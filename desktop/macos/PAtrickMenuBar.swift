@@ -295,7 +295,7 @@ private final class ManagedService {
   }
 
   private func detectNeedsSetup(runtime: RuntimeMetadata, completion: @escaping (Bool) -> Void) {
-    requestLocalSetup(runtime: runtime, path: "/api/v1/setup/status") { data in
+    requestLocalSetup(runtime: runtime, path: "/api/v1/setup/status?view=readiness") { data in
       guard let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         completion(false)
         return

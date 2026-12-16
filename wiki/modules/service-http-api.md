@@ -3,6 +3,8 @@ title: "服务端路由与运行时装配"
 category: modules
 updated: 2026-12-16
 sources:
+  - tests/integration/setup-onboarding.test.ts
+  - docs/plans/PAtrick工作台与首次体验-技术设计.md
   - apps/service/src/feishu-chat.ts
   - apps/service/src/notification-maintenance.ts
   - apps/service/src/notification-source.ts
@@ -24,6 +26,8 @@ tags: [service, hono, routes, api, sse]
 ---
 
 # 服务端路由与运行时装配
+
+`GET /api/v1/setup/status` 禁止缓存。无参数保留完整状态，`view=readiness` 仅返回是否需要配置和是否跳过，`view=form` 保留表单与集成摘要并省略命令探测。`PUT /api/v1/setup/ai` 也支持表单视图。连接测试缺密钥时通过 `invalid_config` 和 `reason=ai_key_required` 定位字段。
 
 本机 `POST /api/v1/setup/github-repositories` 校验域所有者、Origin 与短期 `cred_*` 后分页列出指定 GitHub 账号可见仓库。飞书消息由长连接送入 `createFeishuChat`，复用咨询命令和通知维护周期。每轮最多认领一条终态回复，结果未知时保留证据供核查。
 

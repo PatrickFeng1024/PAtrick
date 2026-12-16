@@ -55,10 +55,11 @@ function KnowledgeView({ operations }: { operations: readonly string[] }) {
   }
 
   return <>
-    <section className="card">
-      <form className="actions" onSubmit={(event) => { event.preventDefault(); select(undefined); setQuery(filter.trim()); }}>
-        <label>{t('learning.search')} <input type="search" maxLength={160} value={filter}
-          onChange={(event) => setFilter(event.target.value)} /></label>
+    <section className="card knowledge-search">
+      <form className="workspace-search-form" onSubmit={(event) => { event.preventDefault(); select(undefined); setQuery(filter.trim()); }}>
+        <input type="search" maxLength={160} value={filter} aria-label={t('learning.search')}
+          placeholder={locale === 'zh' ? '搜索可引用的知识和证据' : 'Search knowledge and evidence'}
+          onChange={(event) => setFilter(event.target.value)} />
         <button type="submit">{t('learning.submitSearch')}</button>
         {connectedVault && <button type="button" className="primary" data-testid="new-knowledge-note"
           onClick={startNewKnowledgeNote}>
@@ -66,11 +67,11 @@ function KnowledgeView({ operations }: { operations: readonly string[] }) {
         </button>}
       </form>
       {list.error && <LocalizedError code={asClientError(list.error).code} onRetry={() => { void list.refetch(); }} />}
-      {results?.length === 0 && <p>{t(query ? 'learning.noMatches' : 'empty.knowledge')}</p>}
-      {results?.length === 0 && !query && <div className="actions">
-        <Link to="/settings/materials">{t('learning.connectSource')}</Link>
+      {results?.length === 0 && <div className="knowledge-empty">
+        <p>{t(query ? 'learning.noMatches' : 'empty.knowledge')}</p>
+        {!query && <Link to="/settings/materials">{t('learning.connectSource')}</Link>}
       </div>}
-      {results && <ul>{results.map((item) => <li key={item.id}>
+      {results && results.length > 0 && <ul>{results.map((item) => <li key={item.id}>
         <button type="button" aria-pressed={selected?.id === item.id} onClick={() => select(item)}>{item.title ?? item.id}</button>
       </li>)}</ul>}
     </section>

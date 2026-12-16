@@ -3,6 +3,14 @@ title: "Web 前端工作台与导航契约"
 category: modules
 updated: 2026-12-16
 sources:
+  - docs/requirements/PAtrick工作台与首次体验-产品设计.md
+  - apps/web/src/patrick.svg
+  - apps/web/src/main.tsx
+  - apps/web/src/components/ServiceLogo.tsx
+  - apps/web/src/styles/tokens.css
+  - apps/web/src/styles/motion.css
+  - apps/web/src/features/knowledge/KnowledgePage.tsx
+  - apps/web/src/components/workspace.css
   - apps/web/src/features/consultation/ChatPage.tsx
   - apps/web/src/styles/channels.css
   - apps/web/src/app/navigation.ts
@@ -28,6 +36,8 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 
 # Web 前端工作台与导航契约
 
+引导、聊天、服务状态和标签页共用[内嵌 P 标志](../../apps/web/src/patrick.svg)，入口脚本注册图标，无额外资源请求。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
+
 真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集默认指定 GitHub 仓库，旧来源显式展开，登记工作目录通过 `?source=directory` 直达。运维设置可按账号分页发现仓库并确认单个 PR 目标。
 
 `@patrick/web` 基于 React、React Router、TanStack Query 与 Vite 构建，支持实时服务（Loopback 回环 Origin 校验）和离线演示两种运行模式。
@@ -45,7 +55,7 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 | 组件 / 文件 | 挂载位置 | 功能说明 |
 |---|---|---|
 | [AiSetupCard.tsx](../../apps/web/src/components/AiSetupCard.tsx) & [setup.css](../../apps/web/src/components/setup.css) | `/setup`（`mode="onboarding"`）与 [SettingsGroup.tsx](../../apps/web/src/features/settings/SettingsGroup.tsx) `group === 'execution'`（`mode="settings"`） | 统一双模热配置卡：服务商小白提示、渐进折叠 `<details data-testid="setup-advanced-options">`（`onboarding` 非 `custom` 默认收起模型/地址/协议/引擎）、一键沿用探测环境、云端预设（OpenAI / Anthropic / DeepSeek / Gemini / 自定义兼容）、本机 CLI / `pi-rpc` / `acp`，以及 **「测试并开始使用 / Test & Start」**（`runTestAndSaveAi` 确保先测试成功再保存热生效） |
-| [SetupOnboardingBanner.tsx](../../apps/web/src/components/SetupOnboardingBanner.tsx) | [AppShell.tsx](../../apps/web/src/app/AppShell.tsx) 主视图顶部 | 仅当 `needs_setup && !dismissed && pathname !== '/setup'` 时展示，可直跳 `/setup` 或一键暂时跳过 |
+| [SetupOnboardingBanner.tsx](../../apps/web/src/components/SetupOnboardingBanner.tsx) | 已登录的真实工作台，排除 `/`、`/setup`、`/settings/execution` | 仅当 `needs_setup && !dismissed` 时展示。可进入引导或跳过，保存偏好失败会保留提示 |
 | [MarkdownWorkspaceSettings.tsx](../../apps/web/src/features/settings/MarkdownWorkspaceSettings.tsx) | `/settings/materials` | 查看 Markdown 保存目录，填写现有目录的绝对路径或恢复默认值。目录切换即时生效 |
 | [WorkMaterials.tsx](../../apps/web/src/features/settings/WorkMaterials.tsx) | `/settings/materials` | 入口连接本机工作目录登记、采集频率和启停管理。Vault 初始化后通过一个向导确认已登记设备，也可将已连接的 Vault 指向新目录 |
 | [GithubDeliverySettings.tsx](../../apps/web/src/features/settings/GithubDeliverySettings.tsx) | `/settings/operation` | 配置 GitHub PR 投递仓库、基准分支与 PAT，支持停用和重启后重新启用 |

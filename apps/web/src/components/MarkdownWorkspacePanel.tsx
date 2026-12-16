@@ -29,17 +29,17 @@ type PanelError = { message: string; action?: 'refresh' | 'reload' };
 const COPY = {
   zh: {
     heading: '统一 Markdown 原稿工作区',
-    subtitle: '以本地 Markdown 文件为唯一真源，支持 FTS5 全文检索、原文编辑、Preview 渲染与三方 Diff 比对。',
+    subtitle: '原稿保存在本机，可随时用其他编辑器打开。',
     kinds: {
       all: '全部',
-      knowledge: '知识 (Knowledge)',
-      standard: '标准 (Standard)',
-      candidate: '候选 (Candidate)',
-      case: '案例 (Case)',
+      knowledge: '知识',
+      standard: '标准',
+      candidate: '候选',
+      case: '案例',
       other: '其他',
     },
-    searchPlaceholder: '搜索标题、标签、正文 (FTS5 Trigram)...',
-    searchBtn: '搜索',
+    searchPlaceholder: '搜索原稿标题、标签或正文',
+    searchBtn: '搜索原稿',
     clearSearch: '重置',
     syncBtn: '重建索引',
     newDocBtn: '新建 .md 原稿',
@@ -48,7 +48,7 @@ const COPY = {
     createBtn: '创建并保存',
     cancelBtn: '取消',
     loading: '加载工作区文档中...',
-    empty: '暂无匹配的 Markdown 原稿。可直接创建，或将 .md 文件放入工作区目录。',
+    empty: '没有符合条件的原稿。可以新建一篇，或将 .md 文件放入工作区目录。',
     editMode: '编辑原文',
     previewMode: 'Markdown 预览',
     saveBtn: '保存原稿',
@@ -64,13 +64,13 @@ const COPY = {
     createConflict: '该路径已有文件。请输入其他路径或打开现有文件。',
     directoryChanged: 'Markdown 目录已变更。请刷新文件列表，并在重新打开文档或新建文件前复制草稿。',
     directoryUnavailable: 'Markdown 目录当前不可用。恢复目录访问后请刷新文件列表。',
-    savedNotice: '已写入本地 Markdown 原稿并同步 SQLite 索引。',
+    savedNotice: '已保存到本机，搜索结果已更新。',
     syncedNotice: (n: number, r: number, t: number) => `索引已同步：更新 ${n}，移除 ${r}，共 ${t} 篇文档。`,
     noService: '本地工作区服务尚未挂载。',
   },
   en: {
     heading: 'Unified Markdown Workspace',
-    subtitle: 'File-first Markdown source of truth with local SQLite FTS5 trigram search, raw editing, preview, and 3-way diff.',
+    subtitle: 'These files stay on this computer. Open them in any Markdown editor.',
     kinds: {
       all: 'All',
       knowledge: 'Knowledge',
@@ -79,7 +79,7 @@ const COPY = {
       case: 'Cases',
       other: 'Other',
     },
-    searchPlaceholder: 'Search titles, tags, or Markdown body (FTS5)...',
+    searchPlaceholder: 'Search titles, tags, or file content',
     searchBtn: 'Search',
     clearSearch: 'Reset',
     syncBtn: 'Sync Index',
@@ -389,7 +389,7 @@ export function MarkdownWorkspacePanel({
     <section className="card workspace-panel" data-testid="markdown-workspace-panel">
       <div className="workspace-toolbar">
         <div>
-          <h3>{title ?? copy.heading}</h3>
+          <h2>{title ?? copy.heading}</h2>
           <p>{copy.subtitle}</p>
           {workspaceDir && <p className="workspace-doc-meta"><code>{workspaceDir}</code></p>}
         </div>
@@ -398,6 +398,7 @@ export function MarkdownWorkspacePanel({
             <button type="button" disabled={documentBusy} onClick={() => void handleSync()}>{copy.syncBtn}</button>
             <button
               type="button"
+              className="primary"
               disabled={documentBusy || !activeWorkspace}
               onClick={() => {
                 if (!activeWorkspace) return;
@@ -438,6 +439,7 @@ export function MarkdownWorkspacePanel({
             <div className="workspace-search-form">
               <input
                 aria-label={copy.searchPlaceholder}
+                title={locale === 'zh' ? '使用本机 FTS5 索引检索原稿' : 'Search the local FTS5 index'}
                 placeholder={copy.searchPlaceholder}
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
@@ -493,13 +495,13 @@ export function MarkdownWorkspacePanel({
             </div>
           )}
 
-          {statusMessage && <p data-testid="workspace-status">{statusMessage}</p>}
-          {loading && <p>{copy.loading}</p>}
+          {statusMessage && <p role="status" data-testid="workspace-status">{statusMessage}</p>}
+          {loading && <p role="status">{copy.loading}</p>}
 
           <div className="workspace-split">
             <div>
               {displayedItems.length === 0 ? (
-                workspaceDir && !loading && <p>{copy.empty}</p>
+                workspaceDir && !loading && !error && <p className="workspace-empty">{copy.empty}</p>
               ) : (
                 <ul className="workspace-doc-list">
                   {displayedItems.map((item) => (

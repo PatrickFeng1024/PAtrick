@@ -3,6 +3,9 @@ title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
 updated: 2026-12-16
 sources:
+  - docs/plans/PAtrick工作台与首次体验-技术设计.md
+  - apps/web/src/app/routes.tsx
+  - tests/benchmarks/setup.mjs
   - docs/requirements/PAtrick三路输入与交付-产品设计.md
   - apps/service/src/local-setup.ts
   - apps/service/src/routes/setup.ts
@@ -21,6 +24,8 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 # 零阻断启动、Web 引导与热生效配置
 
 首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。
+
+首次连接使用 `?view=form` 跳过工具版本检查，选取本机工具时再请求完整状态。初次加载超时可重试。密钥错误聚焦输入框，切换服务商、端点或工具时清空待提交密钥。测试通过并保存后进入对话，跳过成功后进入 `/knowledge`。未连接时仍能写入本机原稿，在首页保留问题草稿。
 
 为了彻底解决“用户未先填 `.env` 就无法启动或必须重启进程”的摩擦，PAtrick 将配置按 L0 / L1 / L2 三层解耦。
 
@@ -52,6 +57,6 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 1. **端口顺延（`autoPortFallback`）**：[server.ts](../../apps/service/src/server.ts) 开启 `PATRICK_AUTO_PORT=1` 后，遇 `EADDRINUSE` 自动递增探测 `port..port+20` 并同步更新实际 `listenerUrl` 与 `origin`，确保本地鉴权与 SSE 同源一致。
 2. **四态静态前端检查与安全自检页**：`resolveStaticRoot()` 区分 `disabled | missing | invalid | ready`；仅当非显式禁用、`missing`、`localControlTrust === true` 且为本地 `GET /` 或 `GET /setup` 主文档 HTML 导航（`Accept` 含 `text/html` 且 `q > 0`、`!Sec-Fetch-Mode || navigate`）时返回 `200` 中文自检页（提示运行 `npm run setup -- --repair`，带 `no-store` / `Vary` / `nosniff` 且不泄露路径或凭据）；`/api/*`、`/healthz`、`HEAD` 与非 HTML 请求维持既有路由契约。
 3. **`runtime.json` 状态文件**：CLI 直接启动或桌面壳运行时会将 `{ pid, url, origin, host, port, dataDir, startedAt }` 原子写入 `<dataDir>/runtime.json`（退出时比对 PID 清理），供 `patrick status`、`patrick stop` 与 `PAtrick.app`（严格匹配 `pid`）使用。
-4. **智能跳转打开浏览器**：CLI 与 `PAtrick.app` 就绪后请求 `/api/v1/session/local` → `GET /api/v1/setup/status`：若 `needs_setup && !dismissed`，直接拉起浏览器前往 `<url>/setup`；否则直达 `<url>/`。
+4. **智能跳转**。CLI 与 `PAtrick.app` 就绪后请求 `/api/v1/session/local`，再请求 `GET /api/v1/setup/status?view=readiness`。若 `needs_setup && !dismissed`，打开 `<url>/setup`，否则直达 `<url>/`。此查询不枚举原稿、不启动命令。
 
 参见：[架构全景](../overview.md)、[服务端路由与运行时装配](../modules/service-http-api.md)、[一键安装、CLI 与 macOS 菜单栏启动器](../modules/installer-cli-and-macos-app.md)。

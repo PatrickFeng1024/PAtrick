@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { healthSnapshotSchema } from '@patrick/contracts/resources';
-import logo from '../../../../docs/designs/设计资产/v2/logo-curious-p.svg?url';
+import logo from '../patrick.svg?inline';
 import '../styles/motion.css';
 
 type Health = ReturnType<typeof healthSnapshotSchema.parse>;

@@ -244,6 +244,7 @@ export interface SetupTestAiResultDto {
   latency_ms: number;
   detail: string;
   credential_source?: 'input' | 'saved' | 'env' | 'none';
+  reason?: 'ai_key_required';
 }
 
 type QueryValues = Record<string, string | number | boolean | undefined>;
@@ -753,8 +754,12 @@ export class ApiClient {
     );
   }
 
-  async readSetupStatus(options?: RequestOptions): Promise<SetupStatusDto> {
-    return this.requestJson('GET', '/api/v1/setup/status', options);
+  async readSetupStatus(options?: RequestOptions & { formOnly?: boolean }): Promise<SetupStatusDto> {
+    return this.requestJson('GET', options?.formOnly ? '/api/v1/setup/status?view=form' : '/api/v1/setup/status', options);
+  }
+
+  async readSetupReadiness(options?: RequestOptions): Promise<Pick<SetupStatusDto, 'needs_setup' | 'dismissed'>> {
+    return this.requestJson('GET', '/api/v1/setup/status?view=readiness', options);
   }
 
   async githubRepositories(owner: string, credential_ref: string, page: number, options?: RequestOptions) {
@@ -771,9 +776,9 @@ export class ApiClient {
 
   async saveSetupAi(
     input: SetupSaveAiInputDto,
-    options?: RequestOptions,
+    options?: RequestOptions & { formOnly?: boolean },
   ): Promise<SetupStatusDto> {
-    return this.requestJson('PUT', '/api/v1/setup/ai', options, input);
+    return this.requestJson('PUT', options?.formOnly ? '/api/v1/setup/ai?view=form' : '/api/v1/setup/ai', options, input);
   }
 
   async clearSetupAi(options?: RequestOptions): Promise<SetupStatusDto> {

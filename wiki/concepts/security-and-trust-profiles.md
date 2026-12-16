@@ -3,6 +3,8 @@ title: "安全、信任边界与无虚拟机门禁"
 category: concepts
 updated: 2026-12-16
 sources:
+  - apps/web/src/components/AiSetupCard.tsx
+  - apps/service/src/local-setup.ts
   - apps/service/src/feishu-chat.ts
   - packages/integrations/feishu/ws-receiver.ts
   - packages/integrations/feishu/live-adapter.ts
@@ -19,6 +21,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+本机状态仅在已有会话中读取，响应禁止缓存。启动判断只返回两个布尔值。表单切换地址或服务商后清空待提交密钥，服务端独立校验已有凭据的地址。首次连接测试失败不会保存该输入。
 
 `feishu` 调用者只获 `consultations.write`。私聊入站和回复出站都校验配对、测试、凭据可用性与授权版本。回复正文仅作纯文本卡片内容。仓库发现只接受短期令牌引用，固定 GitHub 地址且不跟随重定向。发现结果不赋予 PR 写入权。
 

@@ -9,6 +9,8 @@ import {
   clearStoredAiConfig,
   saveStoredAiConfig,
   dismissOnboarding,
+  readOnboardingState,
+  resolveEffectiveWorkBackend,
   testAiBackendConnection,
   type SetupDetectedCli,
   type SetupSaveAiInput,
@@ -35,26 +37,15 @@ export type SetupRouteContext = {
 
 const VALID_BACKENDS = new Set(['pi', 'http-llm', 'pi-rpc', 'acp', 'codex', 'grok', 'dsh']);
 
+function setupStatus(context: SetupRouteContext, view: string | undefined) {
+  return buildSetupStatus(view === 'form' ? { ...context, cliProbes: () => [] } : context);
+}
+
 function parseSaveInput(body: unknown): SetupSaveAiInput {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw new ApiError(422, 'UNPROCESSABLE', { reason: 'body' });
-  }
-  const obj = body as Record<string, unknown>;
-  if (typeof obj.backend !== 'string' || !VALID_BACKENDS.has(obj.backend)) {
-    throw new ApiError(422, 'UNPROCESSABLE', { reason: 'backend' });
-  }
-  return {
-    backend: obj.backend as SetupSaveAiInput['backend'],
-    preset_id: typeof obj.preset_id === 'string' || obj.preset_id === null ? obj.preset_id : undefined,
-    provider: typeof obj.provider === 'string' ? obj.provider : undefined,
-    model_id: typeof obj.model_id === 'string' ? obj.model_id : undefined,
-    base_url: typeof obj.base_url === 'string' || obj.base_url === null ? obj.base_url : undefined,
-    protocol: typeof obj.protocol === 'string' || obj.protocol === null ? obj.protocol : undefined,
-    command: typeof obj.command === 'string' || obj.command === null ? obj.command : undefined,
-    args: Array.isArray(obj.args) ? obj.args.map(String) : undefined,
-    api_key: typeof obj.api_key === 'string' || obj.api_key === null ? obj.api_key : undefined,
-    clear_api_key: obj.clear_api_key === true,
-  };
+  if (body == null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'body' });
+  const input = parseTestInput(body);
+  if (!input.backend) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'backend' });
+  return { ...input, backend: input.backend };
 }
 
 function parseTestInput(body: unknown): Partial<SetupSaveAiInput> {
@@ -97,19 +88,12 @@ export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext)
   app.get('/api/v1/setup/status', (c) => handle(c, async () => {
     await requireSession(c.req.raw);
     const ctx = getContext();
-    const status = await buildSetupStatus({
-      db: ctx.db,
-      credentials: ctx.credentials,
-      env: ctx.env,
-      dataDir: ctx.dataDir,
-      workspaceDir: ctx.workspaceDir,
-      workspace: ctx.workspace,
-      accountId: ctx.accountId,
-      domain: ctx.domain,
-      explicitBackend: ctx.explicitBackend,
-      cliProbes: ctx.cliProbes,
-    });
-    return c.json(status);
+    c.header('Cache-Control', 'no-store');
+    if (c.req.query('view') === 'readiness') {
+      const needs_setup = !resolveEffectiveWorkBackend(ctx.db, ctx.credentials, ctx.env, ctx.explicitBackend);
+      return c.json({ needs_setup, dismissed: needs_setup && !!readOnboardingState(ctx.db).dismissedAt });
+    }
+    return c.json(await setupStatus(ctx, c.req.query('view')));
   }));
 
   app.post('/api/v1/setup/test-ai', (c) => handle(c, async () => {
@@ -144,19 +128,7 @@ export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext)
       throw error;
     }
     notifySessionEvent({ type: 'projection.updated', account_id: ctx.accountId, domain: ctx.domain });
-    const status = await buildSetupStatus({
-      db: ctx.db,
-      credentials: ctx.credentials,
-      env: ctx.env,
-      dataDir: ctx.dataDir,
-      workspaceDir: ctx.workspaceDir,
-      workspace: ctx.workspace,
-      accountId: ctx.accountId,
-      domain: ctx.domain,
-      explicitBackend: ctx.explicitBackend,
-      cliProbes: ctx.cliProbes,
-    });
-    return c.json(status);
+    return c.json(await setupStatus(ctx, c.req.query('view')));
   }));
 
   app.delete('/api/v1/setup/ai', (c) => handle(c, async () => {
@@ -165,19 +137,7 @@ export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext)
     const ctx = getContext();
     clearStoredAiConfig(ctx.db, ctx.credentials);
     notifySessionEvent({ type: 'projection.updated', account_id: ctx.accountId, domain: ctx.domain });
-    const status = await buildSetupStatus({
-      db: ctx.db,
-      credentials: ctx.credentials,
-      env: ctx.env,
-      dataDir: ctx.dataDir,
-      workspaceDir: ctx.workspaceDir,
-      workspace: ctx.workspace,
-      accountId: ctx.accountId,
-      domain: ctx.domain,
-      explicitBackend: ctx.explicitBackend,
-      cliProbes: ctx.cliProbes,
-    });
-    return c.json(status);
+    return c.json(await buildSetupStatus(ctx));
   }));
 
   app.post('/api/v1/setup/dismiss', (c) => handle(c, async () => {
@@ -185,19 +145,7 @@ export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext)
     assertWriteOrigin(c.req.raw);
     const ctx = getContext();
     dismissOnboarding(ctx.db, ctx.now);
-    const status = await buildSetupStatus({
-      db: ctx.db,
-      credentials: ctx.credentials,
-      env: ctx.env,
-      dataDir: ctx.dataDir,
-      workspaceDir: ctx.workspaceDir,
-      workspace: ctx.workspace,
-      accountId: ctx.accountId,
-      domain: ctx.domain,
-      explicitBackend: ctx.explicitBackend,
-      cliProbes: ctx.cliProbes,
-    });
-    return c.json(status);
+    return c.json(await setupStatus(ctx, 'form'));
   }));
 
   app.post('/api/v1/setup/adopt-env', (c) => handle(c, async () => {
@@ -213,18 +161,6 @@ export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext)
       throw error;
     }
     notifySessionEvent({ type: 'projection.updated', account_id: ctx.accountId, domain: ctx.domain });
-    const status = await buildSetupStatus({
-      db: ctx.db,
-      credentials: ctx.credentials,
-      env: ctx.env,
-      dataDir: ctx.dataDir,
-      workspaceDir: ctx.workspaceDir,
-      workspace: ctx.workspace,
-      accountId: ctx.accountId,
-      domain: ctx.domain,
-      explicitBackend: ctx.explicitBackend,
-      cliProbes: ctx.cliProbes,
-    });
-    return c.json(status);
+    return c.json(await buildSetupStatus(ctx));
   }));
 }

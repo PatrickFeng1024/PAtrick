@@ -61,7 +61,7 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
 7. **双模 AI 执行 + 直报配额 + 事后记账（无前置预算锁）**：
    默认内置 [@earendil-works/pi-agent-core](packages/executor/src/backends/pi-agent.ts) 工具循环，并行支持 `pi-rpc`（严格 `0x0A` LF JSONL）/ `acp` JSON-RPC 2.0 / 本机 CLI + `git worktree` 隔离。不设执行前硬预算预留：遇到 HTTP `402/429` 额度不足由 [quota.ts](packages/executor/src/quota.ts) 立即抛出 `QUOTA_EXCEEDED` 并在 `/why` 展示，调用后将实际消耗记入 `spend_logs`。
 8. **服务启动永不卡死 + L0/L1/L2 热配置**：
-   无 `.env` / API Key 亦可秒级启动并自动顺延被占用端口（`7777..7797`）；由 [local-setup.ts](apps/service/src/local-setup.ts) 与 [setup.ts](apps/service/src/routes/setup.ts) 提供 Web `/setup` 1 步配置（可跳过）及 `/settings/execution` 热切换（动态求值立即生效无需重启）。非核心集成全部后置到 `/settings/*`。
+   无 `.env` / API Key 亦可启动并顺延端口（`7777..7797`）。CLI 与菜单栏用 `/api/v1/setup/status?view=readiness` 判断首次引导，避免等待本机命令。`/setup` 使用表单视图，按需探测工具，测试并保存后进入 `/`，跳过进入 `/knowledge`。`/settings/execution` 可热切换。非核心集成后置到 `/settings/*`。
 9. **信任边界与密钥隔离不可妥协**：
    首页 `/` 为只读对话。飞书仅接收已验证的本人私聊，回复前重验绑定。GitHub 账号下的仓库发现与具体 PR 写入分别授权，禁止向整个账号广播。
    `local` 模式严格限定回环绑定并隔离 `/api/v1/setup/*`（强制 `requireSession` + `assertWriteOrigin`）；`hardened` 模式完整保留 Passkey/Origin 门禁；所有 API Key / PAT 必须经 [connector-credentials.ts](packages/host/src/connector-credentials.ts) 写入 `0600` 凭据文件（`conn_*`），绝不明文存入 SQLite 或回显给前端；不可信输入不得直接拼入 System Prompt 或开启 `shell: true`。

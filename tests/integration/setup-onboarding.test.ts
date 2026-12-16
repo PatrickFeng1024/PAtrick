@@ -79,6 +79,7 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
   test('starts cleanly with zero .env AI config, supports workspace & setup HTTP API, and seals keys cleanly', async () => {
     const dataDir = makeTempDir('patrick-setup-e2e-');
     let lastProbeStatus = 200;
+    let toolProbes = 0;
     const server = await startLocalServer({
       profile: 'local',
       host: '127.0.0.1',
@@ -88,12 +89,15 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
       feishu: false,
       env: {},
       setup: {
-        cliProbes: () => [
+        cliProbes: () => {
+          toolProbes++;
+          return [
           { id: 'codex', installed: false, version: null, command: 'codex' },
           { id: 'grok', installed: false, version: null, command: 'grok' },
           { id: 'dsh', installed: false, version: null, command: 'dsh' },
           { id: 'pi', installed: false, version: null, command: 'pi' },
-        ],
+          ];
+        },
         fetchImpl: async () => new Response(
           lastProbeStatus === 200 ? '{"choices":[{"message":{"content":"ok"}}]}' : lastProbeStatus === 429 ? 'insufficient_quota' : 'bad api key',
           { status: lastProbeStatus },
@@ -104,6 +108,12 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
     try {
       const cookie = await openLocalSession(server.url, server.origin);
       const originHeaders = { origin: server.origin, cookie };
+      const readiness = async () => (await fetch(`${server.url}/api/v1/setup/status?view=readiness`, { headers: { cookie } })).json();
+      const before = toolProbes;
+      expect(await readiness()).toEqual({ needs_setup: true, dismissed: false });
+      const form = await fetch(`${server.url}/api/v1/setup/status?view=form`, { headers: { cookie } });
+      expect(await form.json()).toMatchObject({ detected: { clis: [] }, needs_setup: true });
+      expect(toolProbes).toBe(before);
 
       // 1. Starts without blocking and reports needs_setup: true
       const statusRes = await fetch(`${server.url}/api/v1/setup/status`, { headers: { cookie } });
@@ -116,6 +126,7 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
         optional_integrations: { workspace_dir: string | null };
       };
       expect(statusJson.needs_setup).toBe(true);
+      expect(toolProbes).toBe(before + 1);
       expect(statusJson.dismissed).toBe(false);
       expect(statusJson.active_source).toBe('none');
       expect(statusJson.presets.map((p) => p.id)).toContain('openai');
@@ -136,6 +147,7 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
       });
       expect(dismissRes.status).toBe(200);
       const dismissedJson = await dismissRes.json() as { needs_setup: boolean; dismissed: boolean };
+      expect(await readiness()).toEqual({ needs_setup: true, dismissed: true });
       expect(dismissedJson).toMatchObject({ needs_setup: true, dismissed: true });
 
       // 4. Connectivity probe tests 401 -> 429 quota -> 200 ok
@@ -181,6 +193,7 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
         }),
       });
       expect(saveRes.status).toBe(200);
+      expect(await readiness()).toEqual({ needs_setup: false, dismissed: false });
       const saveBodyText = await saveRes.text();
       expect(saveBodyText).not.toContain('sk-valid-secret-value');
       const saveJson = JSON.parse(saveBodyText) as {

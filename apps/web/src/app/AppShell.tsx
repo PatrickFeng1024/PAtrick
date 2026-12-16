@@ -12,6 +12,7 @@ import { ConsultationPanel } from '../features/consultation/ConsultationPanel.js
 import { CommandSession } from '../features/work/CommandSession.js';
 import '../features/work/t15.css';
 import { demoScope, isDemo } from './demo.js';
+import logo from '../patrick.svg?inline';
 import { navigation, settingsNavigation } from './navigation.js';
 import type { NavigationItem } from './navigation.js';
 
@@ -75,26 +76,29 @@ function Shell() {
 
   const title = pathname === '/' ? (locale === 'zh' ? '对话' : 'Chat') : active ? t(active.label) : t('app.name');
 
-  return <div className="app-shell">
+  const onboarding = pathname === '/setup';
+  return <div className="app-shell" data-view={onboarding ? 'setup' : pathname === '/' ? 'chat' : 'workbench'}>
     <a className="skip-link" href="#main-content">{t('aria.skip')}</a>
-    <aside className="desktop-sidebar"><Sidebar health={liveHealth} status={healthStatus} asOf={offlineAsOf} hidden={hidden} /></aside>
+    {!onboarding && <aside className="desktop-sidebar"><Sidebar health={liveHealth} status={healthStatus} asOf={offlineAsOf} hidden={hidden} /></aside>}
     {drawer && <Dialog className="mobile-drawer" title={t('aria.navigation')} onClose={() => setDrawer(false)}>
       <Sidebar health={liveHealth} status={healthStatus} asOf={offlineAsOf} hidden={hidden} onNavigate={() => setDrawer(false)} />
     </Dialog>}
     <div className="main-panel">
       <header className={matchPath({ path: '/settings', end: true }, pathname) ? 'topbar topbar--settings-index' : 'topbar'}>
-        <button className="icon-button drawer-toggle" type="button" onClick={() => setDrawer(true)}
-          aria-expanded={drawer} aria-haspopup="dialog" aria-label={t('aria.openNavigation')}><Icon name="menu" /></button>
-        <span className="crumb">{title}</span>
+        {onboarding ? <span className="setup-wordmark"><img src={logo} alt="" width="36" height="36" />PAtrick</span> : <>
+          <button className="icon-button drawer-toggle" type="button" onClick={() => setDrawer(true)}
+            aria-expanded={drawer} aria-haspopup="dialog" aria-label={t('aria.openNavigation')}><Icon name="menu" /></button>
+          <span className="crumb">{title}</span>
+        </>}
         <div className="topbar-actions">
           <LanguageSelect compact />
-          {pathname !== '/' && <button type="button" onClick={() => setConsulting(pathname + search)} aria-haspopup="dialog">{t('button.consult')}</button>}
-          {!!scope && <button type="button" onClick={() => { void signOut(); }}>{t('button.signOut')}</button>}
+          {!onboarding && pathname !== '/' && <button type="button" onClick={() => setConsulting(pathname + search)} aria-haspopup="dialog">{t('button.consult')}</button>}
+          {!onboarding && !!scope && <button type="button" onClick={() => { void signOut(); }}>{t('button.signOut')}</button>}
         </div>
       </header>
       <main id="main-content" className="page" tabIndex={-1} lang={locale === 'zh' ? 'zh-CN' : 'en'}>
         {isDemo && <p className="demo-banner">{t('app.demo')}</p>}
-        {!isDemo && !!scope && pathname !== '/setup' && <SetupOnboardingBanner />}
+        {!isDemo && !!scope && !onboarding && pathname !== '/' && pathname !== '/settings/execution' && <SetupOnboardingBanner />}
         {scope && accessError && <LocalizedError code={accessError.code} />}
         <Outlet context={{ health, healthStatus, connected, projectionCurrent, verifiedAsOf } satisfies ShellHealthContext} />
       </main>
@@ -109,12 +113,11 @@ function Sidebar({ health, status, asOf, hidden, onNavigate }: {
   health?: ReturnType<typeof healthSnapshotSchema.parse>; status: MessageKey; asOf?: string; hidden: boolean; onNavigate?: () => void;
 }) {
   const { locale, t, reducedMotion } = useLocale();
-  const slogan = t('app.slogan');
   return <>
     <div className="brand">
       <ServiceLogo label={t('app.name')} health={health} reducedMotion={reducedMotion} pageVisible={!hidden} />
+      <strong aria-hidden="true">PAtrick</strong>
       <StatusEvidence status={status} asOf={asOf} announce />
-      <p className="slogan">{locale === 'zh' ? <>{slogan.split('，')[0]}，<wbr />{slogan.split('，')[1]}</> : slogan}</p>
     </div>
     {!isDemo && <NavLink to="/" className="nav-link chat-link" onClick={onNavigate}>
       <Icon name="chat" /><span>{locale === 'zh' ? '对话' : 'Chat'}</span>
