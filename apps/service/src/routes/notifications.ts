@@ -6,8 +6,7 @@ import { browserCreationScopeSchema, type BrowserCreationScope } from '@patrick/
 import { withDeferredTransaction, type SqliteDatabase } from '@patrick/storage';
 import { assertDomainPermission, domainsWithPermission, readPresentedToken, requireSession, type Principal } from '../auth.js';
 import { ApiError } from '../errors.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson } from './http.js';
-import { oneValue } from './work.js';
+import { assertPayloadHash, assertWriteOrigin, handle, oneValue, readJson } from './http.js';
 
 type Ready = () => { db: SqliteDatabase; now: () => Date };
 type NotificationSummary = { pending: number; quiet: number; digest: number; checking: number; retrying: number; blocked: number };

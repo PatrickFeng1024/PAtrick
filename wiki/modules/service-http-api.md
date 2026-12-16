@@ -11,6 +11,13 @@ sources:
   - apps/service/src/server.ts
   - apps/service/src/factory.ts
   - apps/service/src/local-runtime.ts
+  - apps/service/src/local-execution.ts
+  - apps/service/src/routes/command-receipts.ts
+  - apps/service/src/routes/http.ts
+  - apps/service/src/routes/answers.ts
+  - apps/service/src/routes/edits.ts
+  - apps/service/src/routes/standards.ts
+  - packages/integrations/sources/registry.ts
   - apps/service/src/local-setup.ts
   - apps/service/src/routes/setup.ts
   - apps/service/src/routes/workspace-docs.ts
@@ -45,6 +52,8 @@ tags: [service, hono, routes, api, sse]
    - 装配 `Passes` 单飞泵、Sources 收集、WorkOrchestrator、ConsultationBackend / ConversationResponder、PR 交付、飞书通道（未设 `PATRICK_FEISHU=off` 时），并将动态配置读取器注入执行器与咨询协程。
 
 ## 2. 路由模块索引
+
+`http.ts` 统一查找接口契约及拒绝重复单值参数。回答、编辑、标准通过 `command-receipts.ts` 校验指纹并写入回执，各路由仍控制资源查找和重放时机。工作详情和时间线共用投影读取，越权返回 403，授权范围内尚未投影的工作返回可重试的 503。
 
 | 分组 | 关键路由文件与端点 | 职责与门禁要点 |
 |---|---|---|

@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { SqliteDatabase } from '@patrick/storage';
 import { assertDomainPermission, domainsWithPermission, type Principal } from '../auth.js';
 import { ApiError } from '../errors.js';
+import { oneValue } from './http.js';
 
 /** Match the session's default domain; aggregate "some domain" permission is not authority for this route. */
 export function learningDomain(db: SqliteDatabase, principal: Principal, permission: string, domain?: string): string {
@@ -12,9 +13,7 @@ export function learningDomain(db: SqliteDatabase, principal: Principal, permiss
 }
 
 export function queryParameter(c: Context, name: string): string | undefined {
-  const values = new URL(c.req.url).searchParams.getAll(name);
-  if (values.length > 1 || values[0] === '') throw new ApiError(422, 'UNPROCESSABLE', { reason: name });
-  return values[0];
+  return oneValue(new URL(c.req.url).searchParams, name);
 }
 
 export function domainPrincipal(db: SqliteDatabase, principal: Principal, domain: string): Principal {

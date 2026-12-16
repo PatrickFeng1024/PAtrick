@@ -1,11 +1,11 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { storedPreferences } from '@patrick/contracts/resources';
+import type { ReadData } from '../../api/client.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { safeEnvelope } from './envelope.js';
 
-type StoredPreferences = ReturnType<typeof storedPreferences.parse>;
+type StoredPreferences = ReadData<'getPreferences'>;
 type QuietHours = StoredPreferences['quiet_hours'];
 
 function sameQuietHours(left: QuietHours, right: QuietHours) {
@@ -15,7 +15,7 @@ function sameQuietHours(left: QuietHours, right: QuietHours) {
 export function AccountPreferences({ children }: { children: ReactNode }) {
   const { api } = useService();
   const { t, mode, reducedMotion, setReducedMotion, acknowledgePresentation } = useLocale();
-  const prefs = useScopedSnapshot('getPreferences', {}, storedPreferences.parse);
+  const prefs = useScopedSnapshot('getPreferences', {});
   const server = prefs.data?.data;
   const [pending, setPending] = useState(false);
   const [notificationDraft, setNotificationDraft] = useState<StoredPreferences['notifications']>();

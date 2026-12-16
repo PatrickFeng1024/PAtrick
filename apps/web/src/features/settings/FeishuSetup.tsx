@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { z } from 'zod';
-import { channelTestSchema, feishuConnectionSchema } from '@patrick/contracts/resources';
 import type { Json } from '@patrick/contracts';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
@@ -65,14 +64,14 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const [rotation, setRotation] = useState<string>();
   const [configuration, setConfiguration] = useState<{ credential_ref: string; app_id: string }>();
   const titleId = useId();
-  const connection = useScopedSnapshot('getFeishuChannel', {}, feishuConnectionSchema.parse);
+  const connection = useScopedSnapshot('getFeishuChannel', {});
   const pairing = useScopedSnapshot('getFeishuBinding', { id: 'current' }, pairingSchema.parse);
   const refreshConnection = connection.refetch;
   const refreshPairing = pairing.refetch;
   const details = pairing.data?.data;
   const status = connection.data?.data.status;
   const testId = details?.current_test_id ?? '';
-  const report = useScopedSnapshot('getFeishuTest', { id: testId }, channelTestSchema.parse, { enabled: !!testId });
+  const report = useScopedSnapshot('getFeishuTest', { id: testId }, { enabled: !!testId });
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();

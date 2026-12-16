@@ -1,4 +1,3 @@
-import { settingsDashboardSchema } from '@patrick/contracts/resources';
 import { useScopedSnapshot } from '../../api/query.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import type { MessageKey } from '../../i18n/locale.js';
@@ -17,7 +16,7 @@ const groupKeys: Record<string, MessageKey> = {
  */
 export function SettingsReadiness() {
   const { t } = useLocale();
-  const settings = useScopedSnapshot('getSettings', {}, settingsDashboardSchema.parse);
+  const settings = useScopedSnapshot('getSettings', {});
   if (!settings.data) return null;
   return <ul className="settings-readiness" data-testid="settings-readiness">
     <li className="settings-readiness-label">{t('settings.readiness')}</li>

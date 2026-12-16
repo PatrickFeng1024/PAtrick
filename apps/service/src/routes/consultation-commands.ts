@@ -4,9 +4,9 @@ import type { BrowserCreationScope } from '@patrick/contracts';
 import { assertDomainPermission, type Principal } from '../auth.js';
 import { assertBusinessWrite } from '../recovery-runtime.js';
 import { ApiError } from '../errors.js';
+import type { CommandEnvelope } from './http.js';
 
 export type ConsultationReady = () => { db: SqliteDatabase; now: () => Date };
-export type CommandEnvelope<T> = { client_request_id: string; expected_revision: number | null; payload_hash: string; payload: T };
 
 type CommandTarget = { domain: string; resourceId: string | null };
 
@@ -100,8 +100,4 @@ export function ownedConsultationDomain(db: SqliteDatabase, principal: Principal
     throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
   }
   return row.data_domain;
-}
-
-export function commandAccepted(commandId: string, receiptUrl: string) {
-  return { command_id: commandId, state: 'received' as const, receipt_url: receiptUrl };
 }

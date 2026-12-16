@@ -1,8 +1,10 @@
 ---
 title: "双模 AI 执行底座与配额直报"
 category: concepts
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
+  - apps/service/src/local-execution.ts
+  - apps/service/src/local-runtime.ts
   - packages/executor/src/backends/pi-agent.ts
   - packages/executor/src/backends/acp-rpc.ts
   - packages/executor/src/backends/http-llm.ts
@@ -19,7 +21,9 @@ tags: [executor, pi-agent, acp, pi-rpc, quota, worktree]
 
 # 双模 AI 执行底座与配额直报
 
-PAtrick 的 AI 执行层同时面向“内置轻量工具循环（纯 JS/TS 无子进程）”与“外部 Coding Agent / CLI 工具”两类场景，并完全由 [work-orchestrator.ts](../../apps/service/src/work-orchestrator.ts) 与 [local-consultation-backend.ts](../../apps/service/src/local-consultation-backend.ts) 通过动态解析配置驱动。
+工作与咨询通过 [local-setup.ts](../../apps/service/src/local-setup.ts) 读取当前配置。[local-execution.ts](../../apps/service/src/local-execution.ts) 统一后端类型、就绪检查、调用参数、用量记录和配额错误。每次调用按工作或咨询单独记账，取消信号随调用传递。
+
+[work-orchestrator.ts](../../apps/service/src/work-orchestrator.ts) 负责工作目录、批准范围与交付校验。[local-consultation-backend.ts](../../apps/service/src/local-consultation-backend.ts) 保留只读咨询、对话上下文和局部输出回调。共用适配器不会把工作权限传给咨询。
 
 ## 1. 四类后端适配路径
 

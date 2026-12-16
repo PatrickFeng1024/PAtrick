@@ -1,5 +1,5 @@
 import type { Json } from '@patrick/contracts/envelope';
-import { editDraftSchema, editIntentRequestSchema, editReceiptSchema } from '@patrick/contracts/resources';
+import type { editIntentRequestSchema } from '@patrick/contracts/resources';
 import { useEffect, useRef, useState } from 'react';
 import { ClientError } from '../../api/client.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
@@ -52,9 +52,9 @@ export function EditDialog({ operation, payload, target, onClose, onCandidateCre
   const [candidateStandardId, setCandidateStandardId] = useState<string>();
   const locked = useRef(false);
   const request = useRef<{ id: string; payload: EditRequest } | null>(null);
-  const receipt = useScopedSnapshot('getEdit', { id: editId }, editReceiptSchema.parse, { enabled: !!editId });
+  const receipt = useScopedSnapshot('getEdit', { id: editId }, { enabled: !!editId });
   const destination = useScopedSnapshot('getEditDestination', { id: editId }, parseEditTarget, { enabled: !!editId });
-  const draft = useScopedSnapshot('getEditDraft', { id: editId }, editDraftSchema.parse, { enabled: !!editId && editorOpen });
+  const draft = useScopedSnapshot('getEditDraft', { id: editId }, { enabled: !!editId && editorOpen });
   const location = destination.data?.data ?? target;
   const read = receipt.data?.data;
   const retryRequest = useRef<{ id: string; revision: number; intentId: string; projectionRevision: number } | undefined>(undefined);
@@ -126,12 +126,11 @@ export function EditDialog({ operation, payload, target, onClose, onCandidateCre
     setError(undefined);
     setDraftSavedNotice(false);
     try {
-      const response = await api.write('saveEditDraft', { id: editId }, {
+      const { data: saved } = await api.write('saveEditDraft', { id: editId }, {
         content: draftContent,
         ...(draftHash ? { expected_content_hash: draftHash } : {}),
         ...(scope ? { domain: scope.data_domain } : {}),
-      }) as { data: unknown };
-      const saved = editDraftSchema.parse(response.data);
+      });
       setDraftHash(saved.content_hash ?? null);
       setDraftDirty(false);
       setDraftSavedNotice(true);

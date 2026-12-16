@@ -47,19 +47,6 @@ export function Dialog({ title, className, children, onClose }: {
   </dialog>;
 }
 
-export function ConfirmDialog({ title, detail, pending, onClose, onConfirm }: {
-  title: MessageKey; detail: ReactNode; pending?: boolean; onClose: () => void; onConfirm: () => void;
-}) {
-  const { t } = useLocale();
-  return <Dialog title={t(title)} onClose={onClose}>
-    {detail}
-    <footer className="actions">
-      <button type="button" onClick={onClose}>{t('button.cancel')}</button>
-      <button type="button" className="primary" disabled={pending} onClick={onConfirm}>{t('button.confirm')}</button>
-    </footer>
-  </Dialog>;
-}
-
 export function StatusEvidence({ status, asOf, current = false, announce = false }: {
   status: MessageKey; asOf?: string; current?: boolean; announce?: boolean;
 }) {
@@ -101,11 +88,4 @@ export function ConnectionWizard({ steps, current, canContinue, children, onStep
         <button type="button" className="primary" disabled={!canContinue} onClick={() => onStep(current + 1)}>{t('wizard.next')}</button>}
     </footer>
   </section>;
-}
-
-export function EditProgress({ file, business, projection }: { file: MessageKey; business: MessageKey; projection: MessageKey }) {
-  const { t } = useLocale();
-  return <dl className="edit-progress">{([
-    ['receipt.file', file], ['receipt.business', business], ['receipt.projection', projection],
-  ] as const).map(([axis, state]) => <div key={axis}><dt>{t(axis)}</dt><dd>{t(state)}</dd></div>)}</dl>;
 }

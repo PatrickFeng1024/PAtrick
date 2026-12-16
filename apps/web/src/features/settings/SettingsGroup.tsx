@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { Json } from '@patrick/contracts/envelope';
-import { settingsDashboardSchema, settingsInspectionSchema, settingsReceiptSchema, settingsRecoveryOfferSchema } from '@patrick/contracts/resources';
-import { ClientError } from '../../api/client.js';
-import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
+import { asClientError, useScopedSnapshot } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { AiSetupCard } from '../../components/AiSetupCard.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -11,6 +9,7 @@ import { formatDate, type MessageKey } from '../../i18n/locale.js';
 import { FeishuSetup } from './FeishuSetup.js';
 import { GithubDeliverySettings } from './GithubDeliverySettings.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
+import { useSettingsInspection } from './useSettingsInspection.js';
 
 const effectKeys: Record<string, MessageKey> = {
   connectivity_targets: 'settings.connectivityTargets',
@@ -52,29 +51,12 @@ function ConnectivityTargets({ target, onChanged }: { target: SettingsTarget; on
 
 export function SettingsGroup({ group }: { group: string }) {
   const { locale, t } = useLocale();
-  const { api } = useService();
-  const settings = useScopedSnapshot('getSettings', {}, settingsDashboardSchema.parse);
+  const settings = useScopedSnapshot('getSettings', {});
   const snapshot = settings.data;
   const current = snapshot?.data.groups.find((entry) => entry.id === group);
   const delivery = current?.operations.find((entry) => entry.operation === 'configure_github_delivery')?.targets[0];
   const disableDelivery = current?.operations.find((entry) => entry.operation === 'disable_github_delivery')?.targets[0];
-  const [records, setRecords] = useState<Array<{ target: string; observed: string }>>();
-  const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState<string>();
-  async function runChecks() {
-    setChecking(true);
-    setCheckError(undefined);
-    try {
-      const response = await api.submit('inspectSettings', {}, {
-        client_request_id: crypto.randomUUID(), expected_revision: null, payload: {},
-      });
-      setRecords(settingsInspectionSchema.parse((response as { data: unknown }).data).records);
-    } catch (error) {
-      setCheckError(error instanceof ClientError ? error.code : 'UNAVAILABLE');
-    } finally {
-      setChecking(false);
-    }
-  }
+  const { records, busy: checking, error: checkError, run: runChecks } = useSettingsInspection();
   return <section className="card">
     {settings.error && <LocalizedError code={asClientError(settings.error).code} onRetry={() => { void settings.refetch(); }} />}
     {!settings.error && !current && <p role="status">{t('status.unknown')}</p>}
@@ -120,7 +102,7 @@ export function ChangeReceipt({ system = false }: { system?: boolean }) {
   const [search] = useSearchParams();
   const requested = search.get('change') ?? '';
   const id = /^settings_[a-f0-9-]{36}$/u.test(requested) ? requested : '';
-  const result = useScopedSnapshot(system ? 'getSystemIncident' : 'getSettingsChange', { id }, settingsReceiptSchema.parse, {
+  const result = useScopedSnapshot(system ? 'getSystemIncident' : 'getSettingsChange', { id }, {
     enabled: !!id, refetchInterval: 5000,
   });
   if (!id) return requested ? <LocalizedError code="INVALID_REQUEST" /> : null;
@@ -152,7 +134,7 @@ export function ChangeReceipt({ system = false }: { system?: boolean }) {
 
 function NetworkRecovery({ changeId, onChanged, recoveryOperation = false }: { changeId: string; onChanged: () => void; recoveryOperation?: boolean }) {
   const { t } = useLocale();
-  const result = useScopedSnapshot('getSettingsRecovery', { id: changeId }, settingsRecoveryOfferSchema.parse);
+  const result = useScopedSnapshot('getSettingsRecovery', { id: changeId });
   const offer = result.data?.data;
   if (!offer) return result.error ? <LocalizedError code={asClientError(result.error).code} onRetry={() => { void result.refetch(); }} /> : null;
   if (offer.status === 'unavailable') {

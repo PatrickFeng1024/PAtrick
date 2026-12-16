@@ -10,10 +10,7 @@ export type SlotAdmitterOptions = {
 };
 
 export type SlotAdmitter = {
-  readonly maxBackgroundSlots: number;
-  readonly humanPrioritySlots: number;
   readonly humanPriorityThreshold: number;
-  classifyPriority(priority: number): 'background' | 'human';
   canAdmit(priority: number, usage: SlotUsage): boolean;
 };
 
@@ -22,24 +19,14 @@ export function createSlotAdmitter(options: SlotAdmitterOptions = {}): SlotAdmit
   const humanPrioritySlots = Math.max(1, Math.trunc(options.humanPrioritySlots ?? 1));
   const humanPriorityThreshold = options.humanPriorityThreshold ?? 10;
 
-  function classifyPriority(priority: number): 'background' | 'human' {
-    return priority >= humanPriorityThreshold ? 'human' : 'background';
-  }
-
   function canAdmit(priority: number, usage: SlotUsage): boolean {
     const background = Math.max(0, usage.backgroundActive);
     const active = background + Math.max(0, usage.humanActive);
     return active < maxBackgroundSlots + humanPrioritySlots
-      && (background < maxBackgroundSlots || classifyPriority(priority) === 'human');
+      && (background < maxBackgroundSlots || priority >= humanPriorityThreshold);
   }
 
-  return {
-    maxBackgroundSlots,
-    humanPrioritySlots,
-    humanPriorityThreshold,
-    classifyPriority,
-    canAdmit,
-  };
+  return { humanPriorityThreshold, canAdmit };
 }
 
 export type PassesPumpOptions = {

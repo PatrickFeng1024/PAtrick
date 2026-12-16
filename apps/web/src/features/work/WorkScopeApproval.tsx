@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { workScopeProposalSchema, workScopeViewSchema, type workScopeReviewSchema } from '@patrick/contracts/resources';
-import { ClientError, isRecentAuthError, type ApiClient } from '../../api/client.js';
+import { ClientError, isRecentAuthError, type ApiClient, type ReadData } from '../../api/client.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -38,15 +37,15 @@ const zh: Record<keyof typeof en, string> = {
   localConfirmPrompt: '需要确认本机所有者身份以继续本次审批。',
   localConfirmAction: '以本机所有者身份确认',
 };
-type Review = ReturnType<typeof workScopeReviewSchema.parse>;
-type Proposal = ReturnType<typeof workScopeProposalSchema.parse>;
-type ScopeView = ReturnType<typeof workScopeViewSchema.parse>;
+type ScopeView = ReadData<'getWorkScopeApproval'>;
+type Review = NonNullable<ScopeView['review']>;
+type Proposal = ReadData<'getWorkScopeProposal'>;
 type Selection = { decision: 'once' | 'reject' } | { decision: 'project'; expires_at: string };
 type Attempt = { selection: Selection; challenge?: string; stage?: string; confirm?: string; apply?: string };
 type PasskeyError = Extract<MessageKey, 'session.passkeyUnavailable' | 'session.passkeySignInFailed'>;
 
 async function readProposal(api: ApiClient, review: Review, id: string, selection: Selection, signal: AbortSignal) {
-  const next = workScopeProposalSchema.parse((await api.read('getWorkScopeProposal', { id }, { signal })).data);
+  const { data: next } = await api.read('getWorkScopeProposal', { id }, { signal });
   if (next.proposal_id !== id || next.work_id !== review.work_id || next.generation !== review.generation
     || next.preview_hash !== review.preview_hash || next.decision !== selection.decision
     || (selection.decision === 'project' && next.authorization_expires_at !== selection.expires_at)) {
@@ -104,7 +103,7 @@ export function WorkScopeApproval({ workId, generation }: { workId: string; gene
   const { locale } = useLocale();
   const copy = locale === 'zh' ? zh : en;
   const owner = scopeOperations.includes('owner');
-  const access = useScopedSnapshot('getWorkScopeApproval', { id: workId, generation }, workScopeViewSchema.parse,
+  const access = useScopedSnapshot('getWorkScopeApproval', { id: workId, generation },
     { enabled: owner, refetchInterval: 5000 });
   const current = access.data?.data;
   if (!owner) return null;

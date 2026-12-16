@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { statsSnapshotSchema } from '../../../../../packages/contracts/src/stats.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { SpendSummaryCard } from '../../components/SpendSummaryCard.js';
@@ -55,8 +54,7 @@ function AuthorizedStatsPage() {
   const [period, setPeriod] = useState<Period>('7d');
   // Presentation locale never changes the query timezone or period.
   const [timezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
-  const query = useScopedSnapshot('getStats', { period, timezone }, statsSnapshotSchema.parse,
-    { projection: true, refetchInterval: 15_000 });
+  const query = useScopedSnapshot('getStats', { period, timezone }, { projection: true, refetchInterval: 15_000 });
   const snapshot = query.data;
   const data = snapshot?.data;
   const knownSnapshot = snapshot && data?.work.open != null;

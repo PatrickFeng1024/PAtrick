@@ -3,25 +3,22 @@ import { constants, lstatSync, realpathSync, type Stats } from 'node:fs';
 import { mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Context, Hono } from 'hono';
-import { routes, saveEditDraftRequestSchema, type Json } from '@patrick/contracts';
-import { commandFingerprint, recordCommand, withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
+import { saveEditDraftRequestSchema } from '@patrick/contracts';
+import { withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
 import { assertVaultWriteAllowed, requireVault } from '@patrick/integrations/vault/connection';
 import { withVaultDraftPublication } from '@patrick/integrations/vault/create-file';
-import type { EditIntentRequest, createVaultApi } from '@patrick/integrations/vault/drafts';
+import type { createVaultApi } from '@patrick/integrations/vault/drafts';
 import { pinVaultRoot } from '../../../../packages/integrations/vault/root-identity.js';
 import { assertDomainPermission, domainsWithPermission, snapshot, type Principal } from '../auth.js';
 import { assertBusinessWrite } from '../recovery-runtime.js';
 import { ApiError } from '../errors.js';
+import { commandResourceId, existingCommandId, fingerprintCommand, storeCommandReceipt } from './command-receipts.js';
 import { domainPrincipal, learningDomain, queryParameter, vaultRelativePath } from './learning-scope.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson, requirePermission, routeId } from './http.js';
+import { assertPayloadHash, assertWriteOrigin, commandAccepted, handle, readCommand, readJson, requirePermission, routeId } from './http.js';
 
 type VaultApi = ReturnType<typeof createVaultApi>;
 type Ready = () => { db: SqliteDatabase; api: VaultApi; now: () => Date };
-type Envelope<T> = { client_request_id: string; expected_revision: number | null; payload_hash: string; payload: T };
 
-const createRequest = routeRequest('createEdit');
-const retryRequest = routeRequest('retryEditProjection');
-const checkRequest = routeRequest('checkEdit');
 const DRAFT_ROOT_DIRS = new Set(['知识笔记', '判断案例', '标准修订']);
 const MAX_DRAFT_BYTES = 4 * 1024 * 1024;
 
@@ -38,15 +35,16 @@ export function mountEditRoutes(app: Hono, ready: Ready): void {
 async function create(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'edits.write');
-  const parsed = createRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'createEdit');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as Envelope<EditIntentRequest>;
+  const body = parsed.data;
   if (body.expected_revision !== null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const { db, api, now } = ready();
   const vault = connectedVault(db, principal, body.payload.vault_id);
-  const commandId = existingCommand(db, principal, body.client_request_id, fingerprint(body, vault));
-  if (commandId) return c.json(accepted(commandId, commandEditId(db, commandId)), 202);
+  const fingerprint = fingerprintCommand('createEdit', vault.vault_id, vault.data_domain, body);
+  const commandId = existingCommandId(db, principal, body.client_request_id, fingerprint);
+  if (commandId) return c.json(accepted(commandId, commandResourceId(db, commandId)), 202);
   let seededNewKnowledgeId: string | undefined;
   if (body.payload.operation === 'supplement_knowledge' && body.payload.expected_knowledge_revision === 0) {
     seededNewKnowledgeId = seedNewKnowledgeStub(db, principal.account_id, vault.data_domain, body.payload.knowledge_id, now().toISOString());
@@ -60,17 +58,17 @@ async function create(c: Context, ready: Ready): Promise<Response> {
     }
     throw error;
   }
-  const created = storeCommand(db, principal, {
+  const editId = edit.edit_id;
+  const created = storeCommandReceipt(db, principal, {
     operation: 'createEdit',
-    resourceId: edit.edit_id,
+    resolveDomain: () => editDomain(db, principal, editId),
+    resourceId: editId,
     dataDomain: vault.data_domain,
     clientRequestId: body.client_request_id,
-    expectedRevision: null,
-    payloadHash: body.payload_hash,
     permission: 'edits.write',
-    fingerprint: fingerprint(body, vault),
+    fingerprint,
   });
-  return c.json(accepted(created, edit.edit_id), 202);
+  return c.json(accepted(created, editId), 202);
 }
 
 async function readEdit(c: Context, ready: Ready): Promise<Response> {
@@ -298,9 +296,9 @@ async function saveDraft(c: Context, ready: Ready): Promise<Response> {
 async function check(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'edits.write');
-  const parsed = checkRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'checkEdit');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE');
-  const body = parsed.data as Envelope<Record<string, never>>;
+  const body = parsed.data;
   if (body.expected_revision === null) throw new ApiError(422, 'UNPROCESSABLE');
   assertPayloadHash(body.payload, body.payload_hash);
   const { db, api } = ready();
@@ -311,27 +309,28 @@ async function check(c: Context, ready: Ready): Promise<Response> {
   if (!row || row.account_id !== principal.account_id) throw new ApiError(403, 'FORBIDDEN');
   const authorize = () => authorizeEdit(db, principal, editId);
   assertDomainPermission(db, principal, row.data_domain, 'edits.write');
-  const fingerprint = commandFingerprint({ operation: 'checkEdit', resource_id: editId, data_domain: row.data_domain,
-    expected_revision: body.expected_revision, payload_hash: body.payload_hash });
-  const existing = existingCommand(db, principal, body.client_request_id, fingerprint);
+  const fingerprint = fingerprintCommand('checkEdit', editId, row.data_domain, body);
+  const existing = existingCommandId(db, principal, body.client_request_id, fingerprint);
   if (existing) return c.json(accepted(existing, editId), 202);
   await api.checkEdit(editId, body.expected_revision, authorize);
-  const commandId = storeCommand(db, principal, { operation: 'checkEdit', resourceId: editId, dataDomain: row.data_domain,
-    expectedRevision: body.expected_revision, payloadHash: body.payload_hash, clientRequestId: body.client_request_id,
-    permission: 'edits.write', fingerprint });
+  const commandId = storeCommandReceipt(db, principal, {
+    operation: 'checkEdit', resourceId: editId, dataDomain: row.data_domain,
+    resolveDomain: () => editDomain(db, principal, editId),
+    clientRequestId: body.client_request_id, permission: 'edits.write', fingerprint,
+  });
   return c.json(accepted(commandId, editId), 202);
 }
 
 async function retry(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'edits.write');
-  const parsed = retryRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'retryEditProjection');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as Envelope<{ expected_revision: number; intent_id: string; projection_revision: number }>;
+  const body = parsed.data;
   if (body.expected_revision === null || body.expected_revision !== body.payload.expected_revision) {
     throw new ApiError(409, 'CONFLICT', { reason: 'revision' });
   }
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const { db, api } = ready();
   const editId = routeId(c.req.param('id'));
   const intent = db.prepare('SELECT account_id, data_domain FROM edit_intents WHERE edit_id = ?').get(editId) as {
@@ -342,19 +341,16 @@ async function retry(c: Context, ready: Ready): Promise<Response> {
     throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
   }
   assertDomainPermission(db, principal, intent.data_domain, 'edits.write');
-  const fingerprint = commandFingerprint({
-    operation: 'retryEditProjection', resource_id: editId, data_domain: intent.data_domain,
-    expected_revision: body.expected_revision, payload_hash: body.payload_hash,
-  });
-  const existing = existingCommand(db, principal, body.client_request_id, fingerprint);
+  const fingerprint = fingerprintCommand('retryEditProjection', editId, intent.data_domain, body);
+  const existing = existingCommandId(db, principal, body.client_request_id, fingerprint);
   if (existing) return c.json(accepted(existing, editId), 202);
   await api.retryAdoptedProjection(editId, {
     receiptRevision: body.expected_revision, intentId: body.payload.intent_id, projectionRevision: body.payload.projection_revision,
   }, () => authorizeEdit(db, principal, editId));
-  const commandId = storeCommand(db, principal, {
+  const commandId = storeCommandReceipt(db, principal, {
     operation: 'retryEditProjection', resourceId: editId, dataDomain: intent.data_domain,
-    clientRequestId: body.client_request_id, expectedRevision: body.expected_revision, payloadHash: body.payload_hash,
-    permission: 'edits.write', fingerprint,
+    resolveDomain: () => editDomain(db, principal, editId),
+    clientRequestId: body.client_request_id, permission: 'edits.write', fingerprint,
   });
   return c.json(accepted(commandId, editId), 202);
 }
@@ -534,25 +530,20 @@ function sha256(bytes: Uint8Array | string): string {
 }
 
 function authorizeEdit(db: SqliteDatabase, principal: Principal, editId: string): void {
+  const domain = editDomain(db, principal, editId);
+  assertDomainPermission(db, principal, domain, 'edits.write');
+  assertBusinessWrite(db, domain);
+}
+
+function editDomain(db: SqliteDatabase, principal: Principal, editId: string): string {
   const target = db.prepare('SELECT data_domain FROM edit_intents WHERE edit_id=? AND account_id=?')
     .get(editId, principal.account_id) as { data_domain: string } | undefined;
   if (!target) throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
-  assertDomainPermission(db, principal, target.data_domain, 'edits.write');
-  assertBusinessWrite(db, target.data_domain);
+  return target.data_domain;
 }
 
 function accepted(commandId: string, editId: string) {
-  return { command_id: commandId, state: 'received' as const, receipt_url: `/api/v1/edits/${editId}` };
-}
-
-function fingerprint(body: Envelope<EditIntentRequest>, vault: { vault_id: string; data_domain: string }): string {
-  return commandFingerprint({
-    operation: 'createEdit',
-    resource_id: vault.vault_id,
-    data_domain: vault.data_domain,
-    expected_revision: body.expected_revision,
-    payload_hash: body.payload_hash,
-  });
+  return commandAccepted(commandId, `/api/v1/edits/${editId}`);
 }
 
 function connectedVault(db: SqliteDatabase, principal: Principal, vaultId?: string): { vault_id: string; data_domain: string } {
@@ -565,70 +556,4 @@ function connectedVault(db: SqliteDatabase, principal: Principal, vaultId?: stri
   const chosen = visible[0];
   if (!chosen || visible.length !== 1) throw new ApiError(403, 'FORBIDDEN', { reason: 'vault' });
   return chosen;
-}
-
-function existingCommand(db: SqliteDatabase, principal: Principal, clientRequestId: string, expectedFingerprint: string): string | undefined {
-  const row = db.prepare(`SELECT command_id, command_fingerprint FROM command_inbox
-    WHERE account_id = ? AND caller_id = ? AND client_request_id = ?`).get(principal.account_id, principal.caller_id, clientRequestId) as {
-    command_id: string;
-    command_fingerprint: string;
-  } | undefined;
-  if (!row) return undefined;
-  if (row.command_fingerprint !== expectedFingerprint) throw new ApiError(409, 'CONFLICT', { reason: 'idempotency' });
-  return row.command_id;
-}
-
-function commandEditId(db: SqliteDatabase, commandId: string): string {
-  const row = db.prepare('SELECT resource_id FROM command_records WHERE command_id = ?').get(commandId) as { resource_id: string } | undefined;
-  if (!row) throw new ApiError(409, 'CONFLICT', { reason: 'command' });
-  return row.resource_id;
-}
-
-function storeCommand(db: SqliteDatabase, principal: Principal, input: {
-  operation: string;
-  resourceId: string;
-  dataDomain: string;
-  clientRequestId: string;
-  expectedRevision: number | null;
-  payloadHash: string;
-  permission: string;
-  fingerprint: string;
-}): string {
-  const commandId = randomUUID();
-  return withImmediateTransaction(db, () => {
-    const receipt = recordCommand(db, {
-      account_id: principal.account_id,
-      caller_id: principal.caller_id,
-      client_request_id: input.clientRequestId,
-      command_fingerprint: input.fingerprint,
-      command_id: commandId,
-    });
-    if (receipt.created) {
-      const target = db.prepare('SELECT data_domain FROM edit_intents WHERE edit_id=? AND account_id=?')
-        .get(input.resourceId, principal.account_id) as { data_domain: string } | undefined;
-      if (!target) throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
-      assertDomainPermission(db, principal, target.data_domain, input.permission);
-      assertBusinessWrite(db, target.data_domain);
-      if (target.data_domain !== input.dataDomain) throw new ApiError(409, 'CONFLICT', { reason: 'scope' });
-      db.prepare(`INSERT INTO command_records (
-        command_id, account_id, caller_id, operation, resource_id, data_domain, permission, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        receipt.command_id,
-        principal.account_id,
-        principal.caller_id,
-        input.operation,
-        input.resourceId,
-        input.dataDomain,
-        input.permission,
-        new Date().toISOString(),
-      );
-    }
-    return receipt.command_id;
-  });
-}
-
-function routeRequest(operationId: string) {
-  const route = routes.find((item) => item.operationId === operationId);
-  if (!route) throw new Error(`ROUTE_MISSING:${operationId}`);
-  return route.request;
 }

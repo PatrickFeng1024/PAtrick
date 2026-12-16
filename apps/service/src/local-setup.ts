@@ -17,6 +17,7 @@ import type { BackendId } from '@patrick/executor/types';
 import type { ConnectorCredentialStore, CredentialStore } from '@patrick/host';
 import { withImmediateTransaction, type MarkdownWorkspaceStore, type SqliteDatabase } from '@patrick/storage';
 import type { LocalConsultationMode } from './local-consultation-backend.js';
+import { parseAcpArgsEnv } from './local-execution.js';
 import { readActiveDeliveryTarget } from './settings/delivery.js';
 import type { LocalWorkBackendConfig } from './work-orchestrator.js';
 
@@ -299,18 +300,6 @@ function resolveAiMetadata(
     ...(piCatalogApi ? { piCatalogApi } : {}),
     args: input.args ?? (existing?.backend === backend ? existing.args : []),
   };
-}
-
-function parseAcpArgsEnv(raw: string | undefined): string[] {
-  const trimmed = raw?.trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (Array.isArray(parsed)) return parsed.map(String);
-    } catch { /* fall through */ }
-  }
-  return trimmed.split(/\s+/).filter(Boolean);
 }
 
 export function readStoredAiConfig(db: SqliteDatabase): StoredAiBackendConfig | null {
@@ -760,91 +749,49 @@ export async function buildSetupStatus(input: {
   else if (stored && storedAiToWorkBackend(stored, credentials, env)) activeSource = 'web';
   else if (effective) activeSource = 'env';
 
-  let aiSummary: SetupStatusSnapshot['ai'] = {
-    backend: null,
-    preset_id: null,
-    provider: null,
-    model_id: null,
-    base_url: null,
-    protocol: null,
-    command: null,
-    args: [],
-    has_api_key: false,
-    updated_at: null,
+  const aiSummary: SetupStatusSnapshot['ai'] = {
+    backend: stored?.backend ?? null,
+    preset_id: stored?.presetId ?? null,
+    provider: stored?.provider ?? null,
+    model_id: stored?.modelId || null,
+    base_url: stored?.baseUrl ?? null,
+    protocol: stored?.protocol ?? null,
+    command: stored?.command ?? null,
+    args: stored?.args ?? [],
+    has_api_key: Boolean(stored && readStoredApiKey(stored, credentials, env)),
+    updated_at: stored?.updatedAt ?? null,
   };
 
-  if (stored) {
-    aiSummary = {
-      backend: stored.backend,
-      preset_id: stored.presetId,
-      provider: stored.provider,
-      model_id: stored.modelId || null,
-      base_url: stored.baseUrl,
-      protocol: stored.protocol,
-      command: stored.command,
-      args: stored.args,
-      has_api_key: Boolean(readStoredApiKey(stored, credentials, env)),
-      updated_at: stored.updatedAt,
-    };
-  } else if (effective && effective.kind !== 'auto') {
-    if (effective.kind === 'pi-agent') {
-      aiSummary = {
-        backend: 'pi',
-        preset_id: null,
-        provider: effective.config.provider,
-        model_id: effective.config.modelId,
-        base_url: effective.config.baseUrl ?? null,
-        protocol: effective.config.api ?? null,
-        command: null,
-        args: [],
-        has_api_key: Boolean(effective.config.apiKey),
-        updated_at: null,
-      };
-    } else if (effective.kind === 'http-llm') {
-      aiSummary = {
-        backend: 'http-llm',
-        preset_id: null,
-        provider: effective.config.protocol === 'anthropic' ? 'anthropic' : 'openai',
-        model_id: effective.config.model,
-        base_url: effective.config.baseUrl,
-        protocol: effective.config.protocol,
-        command: null,
-        args: [],
-        has_api_key: Boolean(effective.config.apiKey),
-        updated_at: null,
-      };
+  if (!stored && effective) {
+    if (effective.kind === 'pi-agent' || effective.kind === 'http-llm') {
+      aiSummary.base_url = effective.config.baseUrl ?? null;
+      aiSummary.has_api_key = Boolean(effective.config.apiKey);
+      if (effective.kind === 'pi-agent') {
+        aiSummary.backend = 'pi';
+        aiSummary.provider = effective.config.provider;
+        aiSummary.model_id = effective.config.modelId;
+        aiSummary.protocol = effective.config.api ?? null;
+      } else {
+        aiSummary.backend = 'http-llm';
+        aiSummary.provider = effective.config.protocol === 'anthropic' ? 'anthropic' : 'openai';
+        aiSummary.model_id = effective.config.model;
+        aiSummary.protocol = effective.config.protocol;
+      }
     } else if (effective.kind === 'acp-rpc') {
-      aiSummary = {
-        backend: effective.mode === 'pi-rpc' ? 'pi-rpc' : 'acp',
-        preset_id: null,
-        provider: effective.provider ?? effective.mode,
-        model_id: null,
-        base_url: null,
-        protocol: null,
-        command: effective.command,
-        args: [...(effective.args ?? [])],
-        has_api_key: false,
-        updated_at: null,
-      };
+      aiSummary.backend = effective.mode === 'pi-rpc' ? 'pi-rpc' : 'acp';
+      aiSummary.provider = effective.provider ?? effective.mode;
+      aiSummary.command = effective.command;
+      aiSummary.args = [...(effective.args ?? [])];
     } else if (effective.kind === 'local-cli') {
-      aiSummary = {
-        backend: effective.backend,
-        preset_id: null,
-        provider: effective.backend,
-        model_id: null,
-        base_url: null,
-        protocol: null,
-        command: effective.backend,
-        args: [],
-        has_api_key: false,
-        updated_at: null,
-      };
+      aiSummary.backend = effective.backend;
+      aiSummary.provider = effective.backend;
+      aiSummary.command = effective.backend;
     }
   }
 
   let workspaceDocCount: number;
   try {
-    workspaceDocCount = input.workspace ? input.workspace.listDocs().length : 0;
+    workspaceDocCount = input.workspace?.countDocs() ?? 0;
   } catch {
     workspaceDocCount = 0;
   }

@@ -1,16 +1,16 @@
 import { useState } from 'react';
-import { workControlReceiptSchema, workControlViewSchema, type workControlActionSchema } from '@patrick/contracts/resources';
+import type { ReadData } from '../../api/client.js';
 import { asClientError, useScopedSnapshot } from '../../api/query.js';
 import { Dialog, LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { useCommands } from './CommandSession.js';
 import { useT15 } from './messages.js';
 
-type Action = ReturnType<typeof workControlActionSchema.parse>;
+type Action = ReadData<'getWorkControl'>['actions'][number];
 export function WorkControls({ workId, generation, refreshWork }: { workId: string; generation: number; refreshWork: () => void }) {
   const t = useT15();
   const { t: common } = useLocale();
-  const access = useScopedSnapshot('getWorkControl', { id: workId }, workControlViewSchema.parse);
+  const access = useScopedSnapshot('getWorkControl', { id: workId });
   const current = access.data?.data;
   const available = current?.work_id === workId && current.generation === generation ? current : undefined;
   const commands = useCommands();
@@ -18,7 +18,7 @@ export function WorkControls({ workId, generation, refreshWork }: { workId: stri
   const attempt = commands.attempts[key];
   const [review, setReview] = useState<{ action: Action; revision: number }>();
   const receiptId = attempt?.phase === 'received' ? matchReceipt(attempt.receiptUrl, workId) : undefined;
-  const receiptQuery = useScopedSnapshot('getWorkControlReceipt', { id: workId, receiptId }, workControlReceiptSchema.parse,
+  const receiptQuery = useScopedSnapshot('getWorkControlReceipt', { id: workId, receiptId },
     { enabled: !!receiptId, refetchInterval: 2500 });
   const result = receiptQuery.data?.data;
   const sent = attempt?.intent.command.payload;

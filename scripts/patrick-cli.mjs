@@ -45,14 +45,6 @@ export function readRuntimeMetadata(dataDir = defaultDataDir()) {
   return null;
 }
 
-export function writeRuntimeMetadata(dataDir, metadata) {
-  const resolved = resolve(dataDir);
-  mkdirSync(resolved, { recursive: true, mode: 0o700 });
-  const path = runtimeMetadataPath(resolved);
-  writeFileSync(path, `${JSON.stringify(metadata, null, 2)}\n`, { mode: 0o600 });
-  return path;
-}
-
 export function removeRuntimeMetadata(dataDir, expectedPid) {
   const path = runtimeMetadataPath(dataDir);
   if (!existsSync(path)) return;
@@ -263,15 +255,19 @@ export function resolveServiceLaunch(appRoot, _env = process.env) {
 
 async function runStart(parsed, env = process.env) {
   const host = parsed.host ?? env.PATRICK_HOST ?? '127.0.0.1';
-  const requestedPort = Number.parseInt(parsed.port ?? env.PATRICK_PORT ?? '7777', 10);
+  const requestedPort = Number((parsed.port ?? env.PATRICK_PORT)?.trim() || '7777');
+  if (!Number.isSafeInteger(requestedPort) || requestedPort < 0 || requestedPort > 65535) {
+    throw new Error(`INVALID_PATRICK_PORT: ${parsed.port ?? env.PATRICK_PORT}`);
+  }
   const dataDir = parsed.dataDir ? resolve(parsed.dataDir) : defaultDataDir(env);
   const existing = readRuntimeMetadata(dataDir);
   if (existing && isPidAlive(existing.pid)) {
     const alive = await waitForHealth(existing.url, 1500);
     if (alive) {
-      const targetUrl = await resolveLaunchUrl(existing.url, existing.origin ?? existing.url, parsed.setupPage);
       process.stdout.write(`PAtrick is already running (pid=${existing.pid}) at ${existing.url}\n`);
-      if (shouldAutoOpen(parsed, env)) openBrowserDetached(targetUrl);
+      if (shouldAutoOpen(parsed, env)) {
+        openBrowserDetached(await resolveLaunchUrl(existing.url, existing.origin ?? existing.url, parsed.setupPage));
+      }
       return 0;
     }
   }
@@ -282,7 +278,7 @@ async function runStart(parsed, env = process.env) {
   if (!parsed.noAutoInstall && !standaloneReady) {
     const needWebBuild = !existsSync(resolveWebIndex(REPO_ROOT, env));
     const inspection = inspectWorkspaceDeps(REPO_ROOT, { needWebBuild });
-    if (!inspection.ok || needWebBuild) {
+    if (!inspection.ok || needWebBuild || hubManaged) {
       const setup = await runDependencyInstall({
         repoRoot: REPO_ROOT,
         dataDir,
@@ -292,12 +288,15 @@ async function runStart(parsed, env = process.env) {
       });
       reportDependencyProblems(setup);
       if (!setup.ok) return 1;
+      if (hubManaged && setup.hubSource && !env.PATRICK_AUTOLOOP_SRC?.trim()) {
+        env = { ...env, PATRICK_AUTOLOOP_SRC: setup.hubSource };
+      }
     }
   }
 
-  const resolvedPort = Number.isSafeInteger(requestedPort) && requestedPort > 0
-    ? await findAvailablePort(host, requestedPort, 20)
-    : 0;
+  const resolvedPort = requestedPort && (env.PATRICK_AUTO_PORT ?? '1') === '1'
+    ? await findAvailablePort(host, requestedPort, Math.min(20, 65535 - requestedPort))
+    : requestedPort;
   const formattedHost = host === '::1' ? '[::1]' : host;
   const toolsBin = resolveManagedToolsBin(dataDir);
   const childEnv = {
@@ -551,24 +550,9 @@ export async function runPatrickCli(argv = process.argv.slice(2), env = process.
   if (parsed.command === 'repair') return await runRepair(parsed, env);
   if (parsed.command === 'status') return await runStatus(parsed, env);
   if (parsed.command === 'open') return await runOpen(parsed, env);
-  if (parsed.command === 'setup') {
-    const res = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/install-deps.mjs'), ...parsed.rawArgs], {
-      cwd: REPO_ROOT,
-      stdio: 'inherit',
-      env,
-    });
-    return res.status ?? 1;
-  }
-  if (parsed.command === 'doctor') {
-    const res = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/doctor.mjs'), ...parsed.rawArgs], {
-      cwd: REPO_ROOT,
-      stdio: 'inherit',
-      env,
-    });
-    return res.status ?? 1;
-  }
-  if (parsed.command === 'backup') {
-    const res = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/local-backup.mjs'), ...parsed.rawArgs], {
+  const scripts = { setup: 'install-deps.mjs', doctor: 'doctor.mjs', backup: 'local-backup.mjs' };
+  if (Object.hasOwn(scripts, parsed.command)) {
+    const res = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', scripts[parsed.command]), ...parsed.rawArgs], {
       cwd: REPO_ROOT,
       stdio: 'inherit',
       env,

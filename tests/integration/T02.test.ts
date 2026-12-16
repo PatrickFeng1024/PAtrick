@@ -245,6 +245,36 @@ test('openDatabase sets foreign keys, WAL, and the tested busy timeout', () => {
   }
 });
 
+test('upgrading a populated 0035 queue indexes pending jobs by rule without changing claim order', () => {
+  const path = join(temporaryDirectory(), 'queue.sqlite');
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as MigrationEntry[];
+  const position = manifest.findIndex(entry => entry.file === '0036_queued_rule.sql');
+  expect(manifest[position - 1]?.file).toBe('0035_feishu_chat.sql');
+  const previous = openDatabase(path, { manifest: manifest.slice(0, position) });
+  try {
+    previous.exec(`INSERT INTO local_runs(rule_name, rule_group, priority, subject, state, created_at, updated_at)
+      VALUES ('ask','chat',10,'first','queued','now','now'), ('ask','chat',10,'second','queued','now','now'),
+             ('ask','chat',20,'claimed','claimed','now','now'), ('work','work',30,'other','queued','now','now')`);
+  } finally {
+    previous.close();
+  }
+  const upgraded = openDatabase(path);
+  try {
+    const selection = `SELECT run_id, rule_name, priority FROM local_runs INDEXED BY idx_local_runs_queued_rule
+      WHERE state = 'queued' AND rule_name IN (?) ORDER BY priority DESC, run_id ASC`;
+    expect(upgraded.prepare(selection).all('ask')).toEqual([
+      { run_id: 1, rule_name: 'ask', priority: 10 },
+      { run_id: 2, rule_name: 'ask', priority: 10 },
+    ]);
+    upgraded.exec("UPDATE local_runs SET state='queued' WHERE run_id=3");
+    expect(upgraded.prepare(selection).get('ask')).toMatchObject({ run_id: 3, priority: 20 });
+    expect(upgraded.prepare(selection).all('other')).toEqual([]);
+    expect(upgraded.prepare('SELECT count(*) AS total FROM local_runs').get()).toEqual({ total: 4 });
+  } finally {
+    upgraded.close();
+  }
+});
+
 test('BEGIN IMMEDIATE waits inside busy_timeout while another writer holds the lock', async () => {
   const dir = temporaryDirectory();
   const dbPath = join(dir, 'patrick.sqlite');

@@ -1,9 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { hash, randomUUID } from 'node:crypto';
 import {
   accessSync,
+  closeSync,
   constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -13,6 +16,7 @@ import {
   watch,
   writeFileSync,
   type FSWatcher,
+  type Stats,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { withImmediateTransaction, type SqliteDatabase } from './database.js';
@@ -159,6 +163,7 @@ export type MarkdownWorkspaceStore = {
   ensureStructure(): void;
   syncAll(): WorkspaceSyncSummary;
   syncPath(relPath: string): WorkspaceDoc | null;
+  countDocs(): number;
   listDocs(options?: { kind?: WorkspaceDocKind; prefix?: string }): WorkspaceDocMeta[];
   readDoc(relPath: string, expectedIdentity?: string): WorkspaceDoc;
   writeDoc(input: { path: string; content: string; expectedSha256?: string | null; expectedIdentity?: string }): WorkspaceDoc;
@@ -267,6 +272,34 @@ function resolveSafeWorkspaceFilePath(root: string, relPath: string) {
 function readRegularWorkspaceFile(path: string): string {
   if (!lstatSync(path).isFile()) throw new WorkspaceDocPathError('Workspace document is not a regular file');
   return readFileSync(path, 'utf8');
+}
+
+const DARWIN_O_NOFOLLOW_ANY = 0x20000000;
+
+function readScannedFile(root: string, relPath: string): { content: string; stat: Stats } {
+  const checked = process.platform === 'darwin' ? undefined : resolveSafeWorkspaceFilePath(root, relPath);
+  if (checked && !checked.stat?.isFile()) throw new WorkspaceDocPathError('Workspace file changed during scan');
+  const path = checked?.absolutePath ?? join(root, normalizeWorkspaceRelPath(relPath));
+  const flags = constants.O_RDONLY | constants.O_NONBLOCK | (checked ? constants.O_NOFOLLOW : DARWIN_O_NOFOLLOW_ANY);
+  let fd: number;
+  try { fd = openSync(path, flags); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'ENOENT' || code === 'ENOTDIR' || code === 'EMLINK') {
+      throw new WorkspaceDocPathError('Workspace file changed during scan');
+    }
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    const before = checked?.stat;
+    if (!stat.isFile() || (before && (stat.dev !== before.dev || stat.ino !== before.ino))) {
+      throw new WorkspaceDocPathError('Workspace file changed during scan');
+    }
+    return { content: readFileSync(fd, 'utf8'), stat };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function stripOptionalBom(content: string): string {
@@ -501,7 +534,7 @@ export function inferDocKind(relPath: string, fmKind?: string): WorkspaceDocKind
 }
 
 function sha256Text(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
+  return hash('sha256', text);
 }
 
 function collectMarkdownFiles(root: string): Set<string> {
@@ -512,13 +545,14 @@ function collectMarkdownFiles(root: string): Set<string> {
     const realDir = realpathSync.native(currentDir);
     if (visited.has(realDir) || !isInsideWorkspaceRoot(root, realDir)) return;
     visited.add(realDir);
+    const relDir = relative(root, realDir).split(sep).join('/');
+    const prefix = relDir ? `${relDir}/` : '';
     const entries = readdirSync(realDir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
-      const full = join(realDir, entry.name);
       if (entry.isSymbolicLink()) {
-        const resolved = resolveWorkspaceLink(full);
+        const resolved = resolveWorkspaceLink(join(realDir, entry.name));
         if (!resolved || !isInsideWorkspaceRoot(root, resolved)) continue;
         const stat = lstatSync(resolved, { throwIfNoEntry: false });
         if (stat?.isDirectory()) walk(resolved);
@@ -528,9 +562,9 @@ function collectMarkdownFiles(root: string): Set<string> {
         continue;
       }
       if (entry.isDirectory()) {
-        walk(full);
+        walk(join(realDir, entry.name));
       } else if (entry.isFile() && entry.name.endsWith('.md')) {
-        results.add(relative(root, full).split(sep).join('/'));
+        results.add(`${prefix}${entry.name}`);
       }
     }
   }
@@ -658,8 +692,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     ensureStructureAt(root);
   }
 
-  function buildDocFromDisk(relPath: string, absolutePath: string, content = readFileSync(absolutePath, 'utf8'), sha256 = sha256Text(content)): WorkspaceDoc {
-    const stat = lstatSync(absolutePath);
+  function buildDoc(relPath: string, content: string, stat: Stats, sha256 = sha256Text(content)): WorkspaceDoc {
     const parsed = parseMarkdownDocument(content, relPath);
     const mtimeMs = Math.trunc(stat.mtimeMs);
     const updatedAt = typeof parsed.frontmatter.updated_at === 'string' && parsed.frontmatter.updated_at.trim()
@@ -681,6 +714,10 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     };
   }
 
+  function buildDocFromDisk(relPath: string, absolutePath: string, content = readFileSync(absolutePath, 'utf8')): WorkspaceDoc {
+    return buildDoc(relPath, content, lstatSync(absolutePath));
+  }
+
   const saveMeta = db.prepare(`INSERT INTO workspace_docs
       (path, kind, title, summary, tags_json, frontmatter_json, sha256, mtime_ms, size_bytes, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -694,58 +731,83 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
         mtime_ms = excluded.mtime_ms,
         size_bytes = excluded.size_bytes,
         updated_at = excluded.updated_at`);
-  const deleteText = db.prepare('DELETE FROM docs_fts WHERE path = ?');
+  const deleteMeta = db.prepare('DELETE FROM workspace_docs WHERE path = ?');
+  const deleteText = db.prepare('DELETE FROM docs_fts WHERE path IN (SELECT value FROM json_each(?))');
   const insertText = db.prepare('INSERT INTO docs_fts (path, kind, title, summary, body, tags) VALUES (?, ?, ?, ?, ?, ?)');
+  const countMeta = db.prepare('SELECT COUNT(*) FROM workspace_docs').pluck();
 
-  function upsertDocIndex(doc: WorkspaceDoc, rebuilding = false): void {
-    saveMeta.run(
-      doc.path, doc.kind, doc.title, doc.summary, JSON.stringify(doc.tags),
-      JSON.stringify(doc.frontmatter), doc.sha256, doc.mtimeMs, doc.sizeBytes, doc.updatedAt,
-    );
-    if (!rebuilding) deleteText.run(doc.path);
-    insertText.run(doc.path, doc.kind, doc.title, doc.summary, doc.body, doc.tags.join(' '));
+  function applyIndexChanges(docs: WorkspaceDoc[], removed: Iterable<string> | 'rebuild' = []): void {
+    if (removed === 'rebuild') {
+      db.exec('DELETE FROM workspace_docs; DELETE FROM docs_fts');
+    } else {
+      const paths = docs.map(doc => doc.path);
+      for (const path of removed) {
+        deleteMeta.run(path);
+        paths.push(path);
+      }
+      if (paths.length) deleteText.run(JSON.stringify(paths));
+    }
+    for (const doc of docs) {
+      saveMeta.run(
+        doc.path, doc.kind, doc.title, doc.summary, JSON.stringify(doc.tags),
+        JSON.stringify(doc.frontmatter), doc.sha256, doc.mtimeMs, doc.sizeBytes, doc.updatedAt,
+      );
+      insertText.run(doc.path, doc.kind, doc.title, doc.summary, doc.body, doc.tags.join(' '));
+    }
   }
 
-  function removeDocIndex(relPath: string): void {
-    db.prepare('DELETE FROM workspace_docs WHERE path = ?').run(relPath);
-    deleteText.run(relPath);
+  function matchesIndex(docs: WorkspaceDoc[]): boolean {
+    if (countMeta.get() !== docs.length) return false;
+    const remaining = new Map(docs.map(doc => [doc.path, doc]));
+    const rows = db.prepare(`SELECT text.path, text.kind, text.title, text.summary, text.body, text.tags,
+        meta.sha256, meta.mtime_ms, meta.size_bytes, meta.updated_at, meta.tags_json, meta.frontmatter_json
+      FROM docs_fts text LEFT JOIN workspace_docs meta ON text.path = meta.path
+        AND text.kind = meta.kind AND text.title = meta.title AND text.summary = meta.summary`).raw();
+    for (const row of rows.iterate() as Iterable<[string, ...unknown[]]>) {
+      const [path, kind, title, summary, body, tags, digest, mtime, size, updated, tagsJson, frontmatter] = row;
+      const doc = remaining.get(path);
+      if (!doc || kind !== doc.kind || title !== doc.title || summary !== doc.summary
+        || body !== doc.body || tags !== doc.tags.join(' ') || digest !== doc.sha256 || mtime !== doc.mtimeMs
+        || size !== doc.sizeBytes || updated !== doc.updatedAt || tagsJson !== JSON.stringify(doc.tags)
+        || frontmatter !== JSON.stringify(doc.frontmatter)) return false;
+      remaining.delete(path);
+    }
+    return remaining.size === 0;
   }
 
   function syncDirectory(directory: string, realDirectory: string, identity: string, rebuild: boolean, persist?: () => void): WorkspaceSyncSummary {
     ensureStructureAt(realDirectory);
     const files = collectMarkdownFiles(realDirectory);
-    const existingRows = db.prepare('SELECT path, sha256 FROM workspace_docs').all() as Array<{ path: string; sha256: string }>;
-    const indexedByPath = rebuild ? new Map<string, string>() : new Map(existingRows.map((row) => [row.path, row.sha256]));
+    const indexedByPath = new Map(rebuild ? [] :
+      db.prepare('SELECT path, sha256 FROM workspace_docs').raw().all() as [string, string][]);
 
     const toUpsert: WorkspaceDoc[] = [];
     for (const relPath of files) {
-      const { absolutePath, stat } = resolveSafeWorkspaceFilePath(realDirectory, relPath);
-      if (!stat?.isFile()) throw new WorkspaceDocPathError('Workspace file changed during scan');
-      const raw = readFileSync(absolutePath, 'utf8');
-      const digest = sha256Text(raw);
+      const { content, stat } = readScannedFile(realDirectory, relPath);
+      const digest = sha256Text(content);
       if (indexedByPath.get(relPath) !== digest) {
-        toUpsert.push(buildDocFromDisk(relPath, absolutePath, raw, digest));
+        toUpsert.push(buildDoc(relPath, content, stat, digest));
       }
+      indexedByPath.delete(relPath);
     }
     if (requireWorkspaceDirectory(realDirectory, directory) !== identity) throw new WorkspaceDirectoryUnavailableError();
-    const toRemove = existingRows.map((row) => row.path).filter((path) => !files.has(path));
-
-    if (rebuild || toUpsert.length > 0 || toRemove.length > 0 || persist) {
+    let removed = indexedByPath.size;
+    if (rebuild || toUpsert.length || removed || persist) {
       withImmediateTransaction(db, () => {
         if (rebuild) {
-          db.prepare('DELETE FROM docs_fts').run();
-          db.prepare('DELETE FROM workspace_docs').run();
-        } else {
-          for (const path of toRemove) removeDocIndex(path);
+          if (!persist && matchesIndex(toUpsert)) return;
+          for (const path of db.prepare('SELECT path FROM workspace_docs').pluck().iterate() as Iterable<string>) {
+            if (!files.has(path)) removed++;
+          }
         }
-        for (const doc of toUpsert) upsertDocIndex(doc, rebuild);
+        applyIndexChanges(toUpsert, rebuild ? 'rebuild' : indexedByPath.keys());
         persist?.();
       });
     }
 
     return {
       synced: toUpsert.length,
-      removed: toRemove.length,
+      removed,
       total: files.size,
     };
   }
@@ -796,12 +858,17 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     ensureIndexed();
     const { normalized, absolutePath, realPath } = resolveSafeWorkspaceFilePath(root, relPath);
     if (realPath === undefined) {
-      withImmediateTransaction(db, () => removeDocIndex(normalized));
+      withImmediateTransaction(db, () => applyIndexChanges([], [normalized]));
       return null;
     }
     const doc = buildDocFromDisk(normalized, absolutePath, readRegularWorkspaceFile(realPath));
-    withImmediateTransaction(db, () => upsertDocIndex(doc));
+    withImmediateTransaction(db, () => applyIndexChanges([doc]));
     return doc;
+  }
+
+  function countDocs(): number {
+    ensureIndexed({ syncEmpty: true });
+    return countMeta.get() as number;
   }
 
   function listDocs(filter: { kind?: WorkspaceDocKind; prefix?: string } = {}): WorkspaceDocMeta[] {
@@ -864,7 +931,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     if (!doc.frontmatter.updated_at) {
       doc.updatedAt = now().toISOString();
     }
-    withImmediateTransaction(db, () => upsertDocIndex(doc));
+    withImmediateTransaction(db, () => applyIndexChanges([doc]));
     return doc;
   }
 
@@ -881,7 +948,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     currentIdentity(input.expectedIdentity);
     assertInsideWorkspaceRoot(root, realpathSync.native(absolutePath));
     unlinkSync(absolutePath);
-    withImmediateTransaction(db, () => removeDocIndex(normalized));
+    withImmediateTransaction(db, () => applyIndexChanges([], [normalized]));
     return { deleted: true, path: normalized };
   }
 
@@ -1083,6 +1150,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     ensureStructure,
     syncAll,
     syncPath,
+    countDocs,
     listDocs,
     readDoc,
     writeDoc,
@@ -1121,8 +1189,10 @@ function computeLcsAnchors(base: readonly string[], side: readonly string[]): In
   const length = otherEnd - start;
   const available = Math.floor(MAX_LCS_CELLS / height);
   const full = Math.max(height, length);
-  const narrow = Math.min(32, Math.floor((available - 1) / 2));
-  for (const radius of length <= available && full > narrow ? [narrow, full] : [Math.min(narrow, full)]) {
+  const narrow = Math.min(full, 32, Math.floor((available - 1) / 2));
+  const radii = narrow > 4 ? [4, narrow] : [narrow];
+  if (length <= available && full > narrow) radii.push(full);
+  for (const radius of radii) {
     if (Math.abs(height - length) > radius) continue;
     const width = Math.min(length, 2 * radius + 1);
     const scores = new Uint32Array(height * width);

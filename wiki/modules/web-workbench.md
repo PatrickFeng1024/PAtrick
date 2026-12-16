@@ -17,6 +17,10 @@ sources:
   - apps/web/src/app/routes.tsx
   - apps/web/src/app/AppShell.tsx
   - apps/web/src/api/client.ts
+  - apps/web/src/api/query.tsx
+  - apps/web/src/features/settings/useSettingsInspection.tsx
+  - packages/contracts/src/resources.ts
+  - tests/unit/web-api-responses.test.ts
   - apps/web/src/components/AiSetupCard.tsx
   - apps/web/src/components/setup.css
   - apps/web/src/components/SetupOnboardingBanner.tsx
@@ -65,6 +69,8 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 
 ## 3. API 客户端与双语字体约定
 
+- 注册接口的名称和响应类型由 `resources.ts` 推导。`ApiClient` 按契约校验响应并验证授权范围，`useScopedSnapshot` 直接复用结果。自定义投影仍可提供专用解析函数。事件流和工作交付各用独立读取路径。
+- 设置和系统诊断共用 `useSettingsInspection` 管理检查结果、进行中状态及错误。用户可分别从原页面触发检查。
 - [client.ts](../../apps/web/src/api/client.ts) 封装 AI 设置、Markdown 目录与原稿、工作因果链和支出接口。原稿请求携带打开时的目录，目录变化时编辑器保留草稿。
 - 中英双语包分别位于 `apps/web/src/i18n/zh.json` 与 `en.json`；内置本地 font 资产（`Inter`、`Noto Sans SC`）与 `T14` 视觉锁定兼容。
 - 已认证工作台会加载账户语言和动效偏好。多窗口更新时仅重提用户实际更改的字段，保留其他窗口已保存的偏好。

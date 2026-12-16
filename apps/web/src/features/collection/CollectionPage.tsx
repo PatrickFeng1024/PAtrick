@@ -2,16 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import {
-  sourceCollectResultSchema,
-  sourceEntrySchema,
-  sourcePreviewSchema,
-  sourceReaderCapabilitiesSchema,
-  sourceReceiptSchema,
-} from '@patrick/contracts/resources';
-import type { Snapshot } from '@patrick/contracts/envelope';
-import { z } from 'zod';
-import { ClientError, scopedQueryKey } from '../../api/client.js';
+import { ClientError, scopedQueryKey, type ReadData, type WriteResponse } from '../../api/client.js';
 import { sameScope } from '../../api/events.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
@@ -23,8 +14,6 @@ import { SettingsChangeWizard } from '../settings/SettingsChangeWizard.js';
 import { RssHistoryPanel, RssHistoryReceiptFromUrl } from './RssHistoryPanel.js';
 import { safeEnvelope } from '../settings/envelope.js';
 
-const sourcePage = z.strictObject({ items: z.array(sourceEntrySchema), next_cursor: z.string().nullable() });
-const receipts = z.strictObject({ items: z.array(sourceReceiptSchema) });
 const options = ['poll', '30m', '1h', '6h', '24h'] as const;
 const labels: Record<string, MessageKey> = {
   rss: 'collection.rss', webpage: 'collection.webpage', directory: 'collection.directory', github: 'collection.github',
@@ -33,8 +22,8 @@ const labels: Record<string, MessageKey> = {
   success: 'collection.success', failure: 'status.failed', pause: 'collection.pause', resume: 'collection.resume',
   disconnect: 'collection.disconnect', modify: 'collection.modify', withdraw: 'collection.withdraw',
 };
-type Source = z.infer<typeof sourceEntrySchema>;
-type Preview = z.infer<typeof sourcePreviewSchema>;
+type Source = ReadData<'getSource'>;
+type Preview = WriteResponse<'detectSources'>['data'];
 type Edit = 'modify' | 'pause' | 'resume' | 'disconnect';
 const readerLifetimeMs = 30_000;
 const readerRefreshMs = 10_000;
@@ -73,7 +62,7 @@ function useDirectoryReader(enabled: boolean) {
       if (elapsed < 0 || monotonicElapsed < 0 || elapsed >= readerLifetimeMs || monotonicElapsed >= readerLifetimeMs) {
         throw new ClientError('UNAVAILABLE');
       }
-      return { data: sourceReaderCapabilitiesSchema.parse(result.data), startedAt, startedMonotonic,
+      return { data: result.data, startedAt, startedMonotonic,
         generation: requestGeneration, instance: instance.current };
     },
   });
@@ -167,13 +156,13 @@ function ScopedCollection() {
   const active = useRef<AbortController | null>(null);
   const attempt = useRef<{ type: string; url: string; id: string } | null>(null);
   useEffect(() => () => { active.current?.abort(); }, []);
-  const sources = useScopedSnapshot('listSources', { cursor }, sourcePage.parse);
-  const detail = useScopedSnapshot('getSource', { id: selectedId }, sourceEntrySchema.parse, { enabled: !!selectedId });
+  const sources = useScopedSnapshot('listSources', { cursor });
+  const detail = useScopedSnapshot('getSource', { id: selectedId }, { enabled: !!selectedId });
   const source = detail.data?.data;
   const hasDirectory = !!source && source.connector_type === 'directory'
     || !!sources.data?.data.items.some((item) => item.connector_type === 'directory');
   const reader = useDirectoryReader(hasDirectory);
-  const log = useScopedSnapshot('getSourceReceipts', { id: source?.source_id }, receipts.parse,
+  const log = useScopedSnapshot('getSourceReceipts', { id: source?.source_id },
     { enabled: !!source, refetchInterval: 10_000 });
 
   const githubRepoInput = github.repo.trim();
@@ -229,7 +218,7 @@ function ScopedCollection() {
         : { type, target: url };
       const intent = await safeEnvelope({ ...draft, request_scope: { ...scope, caller_id: callerId } }, null, attempt.current.id);
       pending.signal.throwIfAborted();
-      const result = await api.write('detectSources', {}, intent, { signal: pending.signal }) as Snapshot<Preview>;
+      const result = await api.write('detectSources', {}, intent, { signal: pending.signal });
       pending.signal.throwIfAborted();
       if (!sameScope(result.scope, scope)) throw new ClientError('INVALID_RESPONSE');
       attempt.current = null;
@@ -252,17 +241,16 @@ function ScopedCollection() {
         'collectSourceNow',
         { id: source.source_id },
         { domain: scope.data_domain },
-      ) as Snapshot<unknown>;
+      );
       if (!sameScope(result.scope, scope)) throw new ClientError('INVALID_RESPONSE');
-      const parsed = sourceCollectResultSchema.parse(result.data);
       setCollectNotice(
-        parsed.collected
+        result.data.collected
           ? (locale === 'zh'
-            ? `立即采集完成：更新 ${parsed.object_count} 个对象`
-            : `Collection completed: ${parsed.object_count} item(s) updated`)
+            ? `立即采集完成：更新 ${result.data.object_count} 个对象`
+            : `Collection completed: ${result.data.object_count} item(s) updated`)
           : (locale === 'zh'
-            ? `未能完成采集：${parsed.reason ?? parsed.status}`
-            : `Collection not accepted: ${parsed.reason ?? parsed.status}`),
+            ? `未能完成采集：${result.data.reason ?? result.data.status}`
+            : `Collection not accepted: ${result.data.reason ?? result.data.status}`),
       );
       refresh();
     } catch (error) {

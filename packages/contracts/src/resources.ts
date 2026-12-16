@@ -616,13 +616,13 @@ const statsQuerySchema = z.strictObject({
   timezone: z.string().min(1),
 });
 
-function read(
-  operationId: string,
+function read<Name extends string, Request extends z.ZodType, Data>(
+  operationId: Name,
   path: string,
   permission: string,
-  request: z.ZodType,
-  data: z.ZodType,
-): RouteDefinition {
+  request: Request,
+  data: z.ZodType<Data>,
+) {
   return {
     operationId,
     method: 'GET',
@@ -632,16 +632,16 @@ function read(
     request,
     response: snapshotEnvelope(data),
     errors: readErrors,
-  };
+  } satisfies RouteDefinition;
 }
 
-function command(
-  operationId: string,
+function command<Name extends string, Payload>(
+  operationId: Name,
   path: string,
   permission: string,
-  payload: z.ZodType,
+  payload: z.ZodType<Payload>,
   method: 'POST' | 'PATCH' = 'POST',
-): RouteDefinition {
+) {
   return {
     operationId,
     method,
@@ -651,22 +651,22 @@ function command(
     request: commandEnvelope(payload),
     response: commandAcceptedSchema,
     errors: writeErrors,
-  };
+  } satisfies RouteDefinition;
 }
 
-function write(
-  operationId: string,
+function write<Name extends string, Request extends z.ZodType, Response extends z.ZodType>(
+  operationId: Name,
   method: HttpMethod,
   path: string,
   permission: string,
-  request: z.ZodType,
-  response: z.ZodType,
+  request: Request,
+  response: Response,
   errors: readonly string[] = writeErrors,
-): RouteDefinition {
-  return { operationId, method, path, permission, kind: 'write', request, response, errors };
+) {
+  return { operationId, method, path, permission, kind: 'write', request, response, errors } satisfies RouteDefinition;
 }
 
-export const routes: RouteDefinition[] = [
+const definitions = [
   write('createAuthChallenge', 'POST', '/auth/challenge', 'public', z.strictObject({ rp_id: z.string().min(1) }), z.strictObject({ challenge_id: z.string().min(1), challenge: z.unknown() }), ['CONFLICT']),
   write('verifyAuth', 'POST', '/auth/verify', 'public', z.strictObject({ challenge_id: z.string().min(1), credential: z.unknown() }), z.strictObject({ session: z.unknown() }), ['UNAUTHENTICATED', 'CONFLICT']),
   read('getSession', '/session', 'session', emptySchema, z.unknown()),
@@ -806,7 +806,7 @@ export const routes: RouteDefinition[] = [
   command('testNotification', '/notifications/test', 'owner', feishuTestSendPayload),
   write('previewDiagnostics', 'POST', '/diagnostics/preview', 'owner', diagnosticsPreviewRequest, diagnosticsPreviewSchema),
   write('exportDiagnostics', 'POST', '/diagnostics/export', 'owner', diagnosticsExportRequest, diagnosticsReportSchema),
-  { operationId: 'listEvents', method: 'GET', path: '/events', permission: 'events.read', kind: 'read',
+  { operationId: 'listEvents' as const, method: 'GET', path: '/events', permission: 'events.read', kind: 'read',
     scopePermissions: ['work.read'],
     request: z.strictObject({ after: z.string().min(1).optional(), ...domainSchema.shape }), response: sseEventSchema,
     responseMediaType: 'text/event-stream', errors: [...readErrors, 'UNPROCESSABLE'] },
@@ -814,7 +814,18 @@ export const routes: RouteDefinition[] = [
     ...commandAcceptedSchema.shape, resource_id: z.string().min(1), operation: z.string().min(1),
     control_receipt_id: z.string().min(1).optional(),
   })),
-];
+] satisfies RouteDefinition[];
+
+export const routes: RouteDefinition[] = definitions;
+
+type Definition = (typeof definitions)[number];
+type Requests = { [Route in Definition as Route['operationId']]: z.output<Route['request']> };
+type Responses = { [Route in Definition as Route['operationId']]: z.output<Route['response']> };
+export type RouteName<Kind extends RouteDefinition['kind']> = Extract<Definition, { kind: Kind }>['operationId'];
+export type SnapshotRouteName = Exclude<RouteName<'read'>,
+  Extract<Definition, { responseMediaType: 'text/event-stream' }>['operationId']>;
+export type RouteRequest<Name extends keyof Requests> = Requests[Name];
+export type RouteResponse<Name extends keyof Responses> = Responses[Name];
 
 export const MCP_TOOLS = [
   { name: 'patrick_consult', permission: 'mcp:consult' },

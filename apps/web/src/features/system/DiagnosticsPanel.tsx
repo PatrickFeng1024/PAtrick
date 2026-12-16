@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { diagnosticsExportRequest, diagnosticsPreviewSchema,
+import { diagnosticsExportRequest,
   type DiagnosticsExportRequest, type DiagnosticsPreview } from '../../../../../packages/contracts/src/diagnostics.js';
-import { ClientError, type ApiClient } from '../../api/client.js';
+import type { ApiClient } from '../../api/client.js';
 import { asClientError, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -79,10 +79,8 @@ function ScopedDiagnostics({ writeAttachment }: Props) {
         signal.throwIfAborted();
         const response = await api.write('previewDiagnostics', {}, body, { signal });
         signal.throwIfAborted();
-        const parsed = diagnosticsPreviewSchema.safeParse(response);
-        if (!parsed.success) throw new ClientError('INVALID_RESPONSE');
         previewAttempt.current = null;
-        setPreview(parsed.data);
+        setPreview(response);
       } else if (preview) {
         downloadAttempt.current ??= crypto.randomUUID();
         const payload = { request_scope, preview_id: preview.preview_id, manifest_hash: preview.manifest_hash, watermark: preview.watermark };

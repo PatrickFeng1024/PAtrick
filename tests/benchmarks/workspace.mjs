@@ -93,6 +93,34 @@ try {
   });
   await measure('rescan', () => store.syncAll(), result => assert.equal(result.synced, 0));
   await measure('search', () => store.searchDocs({ query: '每周计划', limit: 20 }), result => assert.equal(result.length, 20));
+  await measure('setup count', () => store.countDocs?.() ?? store.listDocs().length, result => assert.equal(result, total));
+  const changed = 500;
+  function editFiles(round) {
+    for (let index = 0; index < changed; index++) {
+      writeFileSync(join(workspaceDir, `note-${index}.md`), `# Note ${index}\n\n每周计划 ${index} 第 ${round} 次修改\n`);
+    }
+  }
+  let revision = 1;
+  editFiles(revision);
+  await measure('edit 500', () => store.syncAll(), result => {
+    assert.deepEqual(result, { synced: changed, removed: 0, total });
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM docs_fts').get().n, total);
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM docs_fts WHERE body LIKE ?').get(`%第 ${revision} 次修改%`).n, changed);
+    editFiles(++revision);
+  });
+  for (let index = 0; index < changed; index++) {
+    writeFileSync(join(workspaceDir, `note-${index}.md`), `# Note ${index}\n\n每周计划 ${index}\n`);
+  }
+  database.exec('DELETE FROM workspace_docs; DELETE FROM docs_fts');
+  await measure('empty index', () => {
+    store = createStore();
+    return store.syncAll();
+  }, result => {
+    assert.deepEqual(result, { synced: total, removed: 0, total });
+    assert.equal(database.prepare('SELECT COUNT(*) AS n FROM docs_fts').get().n, total);
+    database.exec('DELETE FROM workspace_docs; DELETE FROM docs_fts');
+  });
+  console.log({ peakRssMiB: Math.round(process.resourceUsage().maxRSS / 1024) });
 } finally {
   database?.close();
   rmSync(directory, { recursive: true, force: true });

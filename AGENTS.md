@@ -53,12 +53,13 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
 3. **Node 26+ 原生 Type-Stripping（`erasableSyntaxOnly`）**：
    Node `26.0.0+` 已移除 `--experimental-transform-types`。**禁止**在后端/共享包/脚本中使用构造器参数属性（`constructor(readonly x: T)`）、`enum`、运行时 `namespace` 或传递 `--experimental-transform-types`；CLI 与服务主入口检测（`isEntrypoint` / `isDirectMain`）必须对 `process.argv[1]` 与 `import.meta.url` 使用 `realpathSync()` 以兼容 macOS `/var` → `/private/var` 符号链接。
 4. **默认 `node:sqlite` 与不可篡改迁移链**：
-   [database.ts](packages/storage/src/database.ts) 默认选用内置 [node-sqlite.ts](packages/storage/src/node-sqlite.ts)，强校验 `WAL_REQUIRED`（禁止 `:memory:`）与 `DQS=0`（SQL 字符串用单引号）。严禁修改历史迁移 `0002`–`0035`，新增 Schema 变更只追加新编号迁移、更新 [manifest.json](packages/storage/migrations/manifest.json) 的 SHA-256 并同步 [tests/integration/T02.test.ts](tests/integration/T02.test.ts)。
+   [database.ts](packages/storage/src/database.ts) 默认选用内置 [node-sqlite.ts](packages/storage/src/node-sqlite.ts)，强校验 `WAL_REQUIRED`（禁止 `:memory:`）与 `DQS=0`（SQL 字符串用单引号）。严禁修改历史迁移 `0002`–`0036`，新增 Schema 变更只追加新编号迁移、更新 [manifest.json](packages/storage/migrations/manifest.json) 的 SHA-256 并同步 [tests/integration/T02.test.ts](tests/integration/T02.test.ts)。
 5. **Markdown 文件真源（无需 Obsidian，不强制双域分库）**：
    活动工作区下的 `.md` 原稿是权威真源，默认位于 `<dataDir>/workspace/`。本机工作资料区可切换目录，目录设置与派生索引在同一 SQLite 事务更新，原稿保留在原目录。[markdown-store.ts](packages/storage/src/markdown-store.ts) 维护原子 `.tmp` 写盘、SHA-256 `409` 并发锁、`FTS5(trigram)` + 短词 `LIKE` 索引、三方 Diff 与跨平台监听。
 6. **单库内嵌 `Passes` 调度（`N+1` 槽位 + 8 跳防环 + 挂起零消耗）**：
    [local-passes.ts](apps/service/src/local-passes.ts) + [local-engine.ts](apps/service/src/local-engine.ts) 在同一 `patrick.db` 事务中推进状态机（通过 `local_runs.active_key` 唯一索引防重）：保留 `4` 后台槽 + `1` 人类高优槽（`priority >= 10`）、强制 `hops <= 8`，人工问答挂起时释放执行槽零资源等待。仅显式传参时兼容外部 `managed` Hub。
 7. **双模 AI 执行 + 直报配额 + 事后记账（无前置预算锁）**：
+   工作与咨询共用 [local-execution.ts](apps/service/src/local-execution.ts) 的后端调用和用量记录。各自的上下文、授权、取消和交付校验由调用方维护。
    默认内置 [@earendil-works/pi-agent-core](packages/executor/src/backends/pi-agent.ts) 工具循环，并行支持 `pi-rpc`（严格 `0x0A` LF JSONL）/ `acp` JSON-RPC 2.0 / 本机 CLI + `git worktree` 隔离。不设执行前硬预算预留：遇到 HTTP `402/429` 额度不足由 [quota.ts](packages/executor/src/quota.ts) 立即抛出 `QUOTA_EXCEEDED` 并在 `/why` 展示，调用后将实际消耗记入 `spend_logs`。
 8. **服务启动永不卡死 + L0/L1/L2 热配置**：
    无 `.env` / API Key 亦可启动并顺延端口（`7777..7797`）。CLI 与菜单栏用 `/api/v1/setup/status?view=readiness` 判断首次引导，避免等待本机命令。`/setup` 使用表单视图，按需探测工具，测试并保存后进入 `/`，跳过进入 `/knowledge`。`/settings/execution` 可热切换。非核心集成后置到 `/settings/*`。
@@ -82,7 +83,7 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
 ```sh
 npm run setup                     # 本机宿主机依赖检查、安装与构建 Web（CLI 模式默认跳过旧 Hub）
 npm run setup -- --repair         # 强制修复依赖与重新构建 Web（受限 --ignore-scripts 降级 + 能力实测，或用 patrick repair）
-npm start                         # 零阻塞启动本地服务（自动顺延端口并打开 /setup 或 /）
+npm start                         # 与 patrick start 共用启动流程，复用健康实例，按需打开 /setup 或 /
 npm run lint:wiki                 # 校验 wiki/ 与 AGENTS.md（Sources 存在性、无坏链、无孤儿页）
 npm run lint                      # ESLint 10 静态检查
 npm run typecheck                 # TypeScript 严格类型检查（含 @patrick/web）

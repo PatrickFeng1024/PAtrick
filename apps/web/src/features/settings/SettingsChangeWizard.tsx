@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Json } from '@patrick/contracts/envelope';
-import { settingsControlSchema, settingsRecoveryReceiptSchema, settingsValidationSchema } from '@patrick/contracts/resources';
-import { isRecentAuthError } from '../../api/client.js';
+import { isRecentAuthError, type WriteResponse } from '../../api/client.js';
 import { asClientError, useService } from '../../api/query.js';
 import { ConnectionWizard, LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -11,8 +10,8 @@ import { formatDate, type MessageKey } from '../../i18n/locale.js';
 import { safeEnvelope } from './envelope.js';
 
 type Target = { target: string; device: string | null; label?: string; status?: string; revision: number; input?: Json };
-type Proof = ReturnType<typeof settingsValidationSchema.parse>;
-type Proposal = ReturnType<typeof settingsControlSchema.parse> & { challengeId: string };
+type Proof = WriteResponse<'validateSettings'>['data'];
+type Proposal = WriteResponse<'prepareSettingsControl'>['data'] & { challengeId: string };
 type ReauthPhase = 'prepare' | 'confirm';
 type PasskeyError = Extract<MessageKey, 'session.passkeyUnavailable' | 'session.passkeySignInFailed'>;
 const steps = ['settings.stepTarget', 'settings.stepValidation', 'settings.stepConfirmation'] as const satisfies readonly MessageKey[];
@@ -83,18 +82,18 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
   async function validate(signal: AbortSignal): Promise<Proof | undefined> {
     if (!draft || !selected) return undefined;
     const payload = await safeEnvelope(draft, selected.revision);
-    const data = await api.write('validateSettings', {}, payload, { signal }) as { data: Proof };
+    const { data } = await api.write('validateSettings', {}, payload, { signal });
     signal.throwIfAborted();
-    setProof(data.data);
+    setProof(data);
     setStep(1);
-    return data.data;
+    return data;
   }
 
   async function prepareWithProof(activeProof: Proof | undefined, signal: AbortSignal): Promise<Proposal | undefined> {
     if (!activeProof?.valid || !draft) return undefined;
     const auth = await api.write('createAuthChallenge', {}, { rp_id: window.location.hostname }, { signal }) as { challenge_id: string };
     const payload = await safeEnvelope({ draft, validation_id: activeProof.validation_id, challenge_id: auth.challenge_id }, activeProof.base_revision);
-    const prepared = await api.write('prepareSettingsControl', {}, payload, { signal }) as { data: ReturnType<typeof settingsControlSchema.parse> };
+    const prepared = await api.write('prepareSettingsControl', {}, payload, { signal });
     signal.throwIfAborted();
     finalIds.current = { confirm: crypto.randomUUID(), apply: crypto.randomUUID() };
     const nextProposal: Proposal = { ...prepared.data, challengeId: auth.challenge_id };
@@ -122,8 +121,8 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
     let changeId: string;
     if (recoveryChangeId) {
       const recovered = await api.write('recoverSettingsChange', { id: recoveryChangeId },
-        await safeEnvelope(changePayload, activeProposal.object_revision, ids.apply), { signal }) as { data: unknown };
-      changeId = settingsRecoveryReceiptSchema.parse(recovered.data).receipt.change_id;
+        await safeEnvelope(changePayload, activeProposal.object_revision, ids.apply), { signal });
+      changeId = recovered.data.receipt.change_id;
     } else {
       const change = await api.command('applySettingsChanges', {}, {
         client_request_id: ids.apply, expected_revision: activeProposal.object_revision, payload: changePayload,

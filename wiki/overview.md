@@ -10,6 +10,9 @@ sources:
   - apps/service/src/server.ts
   - apps/service/src/factory.ts
   - apps/service/src/local-runtime.ts
+  - apps/service/src/local-execution.ts
+  - apps/service/src/routes/command-receipts.ts
+  - packages/integrations/sources/registry.ts
   - scripts/build-standalone.mjs
   - docs/plans/PAtrick轻量化架构演进-技术设计.md
   - docs/plans/PAtrick一键安装与Web引导配置-技术设计.md
@@ -63,7 +66,7 @@ flowchart TB
 
     subgraph Storage["单库与文件真源 (@patrick/storage + @patrick/host)"]
         NodeSqlite["node-sqlite.ts (内置 node:sqlite + FTS5 trigram + WAL + SAVEPOINT)"]
-        Migrations["migrations/0002..0035 (manifest.json SHA-256 锁定)"]
+        Migrations["migrations/0002..0036 (manifest.json SHA-256 锁定)"]
         MdStore["markdown-store.ts (活动目录 .md 原稿 + SHA-256 冲突锁 + LCS 3-Way Diff)"]
         CredStore["ConnectorCredentialStore (0600 凭据文件, 与 SQLite 隔离)"]
     end
@@ -110,7 +113,7 @@ flowchart TB
 
 ## 3. 当前改造与验收
 
-- [架构精简目标](../docs/requirements/PAtrick架构精简与性能预算-产品设计.md)与[性能基线](../docs/plans/PAtrick架构精简与性能预算-技术设计.md)区分已验证的任务认领、原稿比较和索引重建与待验收的全仓目标。
+- [架构精简目标](../docs/requirements/PAtrick架构精简与性能预算-产品设计.md)与[性能基线](../docs/plans/PAtrick架构精简与性能预算-技术设计.md)分别记录代码行、跨包引用与本机性能。启动入口、模型调用、来源更新和部分命令回执已合并。重启校验已有索引与空库首次导入分开计时。整体减半和端到端十倍仍待验收。
 
 ## 4. 核心概念与模块导航
 
@@ -124,7 +127,7 @@ flowchart TB
 
 ### 代码模块（Modules）
 - [Monorepo 工作区与包依赖拓扑](./modules/monorepo-packages.md) — 8 个 npm workspace 包及周边目录职责边界
-- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0035` 迁移锁机制
+- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0036` 迁移锁机制
 - [服务端路由与运行时装配](./modules/service-http-api.md) — `server.ts` / `factory.ts` / `local-runtime.ts` 与全部 HTTP/SSE 路由清单
 - [Web 前端工作台与导航契约](./modules/web-workbench.md) — React + Vite 页面结构、`navigation.ts` 8+6 契约与双语体系
 - [一键安装、CLI 与 macOS 菜单栏启动器](./modules/installer-cli-and-macos-app.md) — `install.sh`、`patrick` CLI 与 `PAtrickMenuBar.swift`
