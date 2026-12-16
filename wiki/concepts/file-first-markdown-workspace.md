@@ -1,9 +1,10 @@
 ---
 title: "文件真源 Markdown 工作区与三路 Diff"
 category: concepts
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
   - packages/storage/src/markdown-store.ts
+  - tests/benchmarks/workspace.mjs
   - apps/service/src/routes/workspace-docs.ts
   - apps/service/src/factory.ts
   - apps/service/src/local-workspace.ts
@@ -45,12 +46,16 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 
 ## 3. FTS5(trigram) 检索与跨平台文件监听
 
+全量重建在事务中先清空索引，再用预编译语句批量写入，省去逐篇按未索引路径删除的扫描。增量修改仍先删除旧文本再插入。
+
 - **中英文子串搜索（`searchDocs`）**：`docs_fts` 启用 `tokenize='trigram'`，对长度 `>= 3` 的词条走 `FTS5 MATCH`；对 1–2 字的中文短词（如 `"轻"`、`"架构"`）自动回退到转义后的 `LIKE` 精确匹配，并返回围绕命中词的 `snippet`。
 - **目录实时监听（`startWatcher`）**：
   - Linux 下通过递归遍历子目录挂接非阻塞 `fs.watch({ persistent: false })`。
   - **macOS 与 Windows 优化**：由于新建子目录后立即写文件在 macOS `kqueue`/FSEvents 上可能存在事件窗口竞争，`startWatcher` 在 `darwin`/`win32` 上采用原生 `{ persistent: false, recursive: true }` 监听，并配合一个 `unref()` 增量扫表定时器（`200–1000ms` 区间）仅当检测到实际增删改（`synced > 0 || removed > 0`）时补发 `onSync`，保证跨平台一致触发。
 
 ## 4. 基于 LCS 的三路 Contrast/Merge（`computeThreeWayDiff`）
+
+先剔除相同前缀。共同后缀的首行若在任一侧剩余前段重复，保留完整后段做比较以维持原有平局处理。先在对角带内求插删距离，必要时退回全矩阵。单个分数矩阵最多 16 MiB。超过预算且无法精确对齐时保留整块分歧供人确认。连续对齐的行一次生成一个块。
 
 给定 `(base, current, incoming)` 三份文本，通过行级最长公共子序列（LCS）识别 `unchanged`、`incoming_only`、`local_only`、`conflict` 四类块（Hunk）：
 - 当零 `conflict` 时直接输出可落盘的 `merged` 文本；

@@ -689,21 +689,14 @@ export function createEmbeddedEngine(options: EmbeddedEngineOptions): EmbeddedEn
 
     return withImmediateTransaction(db, (): HubJob | null => {
       sweepExpiredAndTimers(nowIso);
-      const usage = slotUsage();
-
-      let candidates: Array<{ run_id: number; rule_name: string; priority: number }>;
-      if (allowedRules) {
-        const placeholders = allowedRules.map(() => '?').join(', ');
-        candidates = db.prepare(`SELECT run_id, rule_name, priority FROM local_runs
-          WHERE state = 'queued' AND rule_name IN (${placeholders})
-          ORDER BY priority DESC, run_id ASC`).all(...allowedRules) as Array<{ run_id: number; rule_name: string; priority: number }>;
-      } else {
-        candidates = db.prepare(`SELECT run_id, rule_name, priority FROM local_runs
-          WHERE state = 'queued' ORDER BY priority DESC, run_id ASC`).all() as Array<{ run_id: number; rule_name: string; priority: number }>;
-      }
-
-      const selected = candidates.find((c) => admitter.canAdmit(c.priority, usage));
-      if (!selected) return null;
+      const filter = allowedRules ? `AND rule_name IN (${allowedRules.map(() => '?').join(', ')})` : '';
+      const queueHead = (numericOnly: boolean) => db.prepare(`SELECT run_id, rule_name, priority FROM local_runs
+        WHERE state = 'queued' ${filter} ${numericOnly ? "AND typeof(priority) IN ('integer','real')" : ''}
+        ORDER BY priority DESC, run_id ASC LIMIT 1`)
+        .get(...(allowedRules ?? [])) as { run_id: number; rule_name: string; priority: number } | undefined;
+      const first = queueHead(false);
+      const selected = first && typeof first.priority !== 'number' ? queueHead(true) : first;
+      if (!selected || !admitter.canAdmit(selected.priority, slotUsage())) return null;
 
       const token = randomUUID();
       const updated = db.prepare(`UPDATE local_runs

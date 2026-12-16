@@ -1,8 +1,10 @@
 ---
 title: "v2-lite 轻量化演进架构"
 category: concepts
-updated: 2026-12-09
+updated: 2026-12-16
 sources:
+  - docs/requirements/PAtrick架构精简与性能预算-产品设计.md
+  - docs/plans/PAtrick架构精简与性能预算-技术设计.md
   - docs/plans/PAtrick轻量化架构演进-技术设计.md
   - docs/requirements/PAtrick轻量化架构演进-产品设计.md
 tags: [architecture, v2-lite, design-decisions]
@@ -20,6 +22,8 @@ v2-lite 是 PAtrick 从“重型多进程/多库隔离/外部依赖协同”向�
 2. **新本机路径不再依赖不可变撤回链**：日常协作、本地工作区与对话不再围绕重型历史撤回链展开，仅保留既有 `T22` 恢复/兼容测试所需的历史模块契约（参见 [工程不变量、锁定资产与编码红线](../operations/invariants-and-guardrails.md)）。
 3. **内置 Markdown 工作区（彻底去掉强 Obsidian 依赖）**：由 [markdown-store.ts](../../packages/storage/src/markdown-store.ts) 直接托管原稿读写、`FTS5(trigram)` 全文检索、SHA-256 并发写锁与 [ThreeWayDiffViewer](../../apps/web/src/components/ThreeWayDiffViewer.tsx) 三方对比；用户仍可随时用任意外部编辑器（含 Obsidian）打开同一目录。
 4. **取消执行前硬预算预留与结算**：执行模型之前不再锁死预算余额；采用“直接调用 + 上游 `402/429` 配额异常立即报错 `QUOTA_EXCEEDED` + 事后记录 `spend_logs`”模型（参见 [双模 AI 执行底座与配额直报](./dual-mode-ai-execution.md)）。
+
+后续[精简与性能预算](../../docs/plans/PAtrick架构精简与性能预算-技术设计.md)以生产代码行数和跨工作区静态引用衡量规模，按路径分别复测延迟。减半和十倍仍为整体设计目标。
 
 ## 2. 吸收的三家架构长处
 

@@ -1,7 +1,7 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
   - .github/workflows/ci.yml
   - .github/workflows/release-darwin.yml
@@ -14,6 +14,8 @@ sources:
   - tests/unit/one-click-install.test.ts
   - tests/unit/zero-friction-install.test.ts
   - tests/unit/local-setup.test.ts
+  - tests/benchmarks/workspace.mjs
+  - docs/plans/PAtrick架构精简与性能预算-技术设计.md
   - tests/integration/workspace-docs.test.ts
   - tests/e2e/settings.config.ts
   - tests/admission/T23-harness-closure.test.ts
@@ -42,6 +44,8 @@ npm run test:recovery             # 恢复与隔离门禁测试（T22/T25）
 node scripts/doctor.mjs --json    # 只读宿主环境检查（ok: true）
 for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir"; done
 ```
+
+使用 `node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs` 独立复测本机认领、三路比较、重建、复扫与查询。详见[性能基线](../../docs/plans/PAtrick架构精简与性能预算-技术设计.md)。该计时不作为共享 CI 机器上的硬门禁。
 
 ## 2. 跨平台 CI 矩阵（[ci.yml](../../.github/workflows/ci.yml) & [release-desktop.yml](../../.github/workflows/release-desktop.yml)）
 

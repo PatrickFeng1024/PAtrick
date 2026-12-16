@@ -555,7 +555,7 @@ function collectDirectories(root: string): string[] {
   return dirs;
 }
 
-function rowToDocMeta(row: {
+type WorkspaceDocRow = {
   path: string;
   kind: string;
   title: string;
@@ -566,7 +566,9 @@ function rowToDocMeta(row: {
   mtime_ms: number;
   size_bytes: number;
   updated_at: string;
-}): WorkspaceDocMeta {
+};
+
+function rowToDocMeta(row: WorkspaceDocRow): WorkspaceDocMeta {
   let tags: string[] = [];
   let frontmatter: WorkspaceDocFrontmatter = {};
   try {
@@ -679,8 +681,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     };
   }
 
-  function upsertDocIndex(doc: WorkspaceDoc): void {
-    db.prepare(`INSERT INTO workspace_docs
+  const saveMeta = db.prepare(`INSERT INTO workspace_docs
       (path, kind, title, summary, tags_json, frontmatter_json, sha256, mtime_ms, size_bytes, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(path) DO UPDATE SET
@@ -692,32 +693,22 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
         sha256 = excluded.sha256,
         mtime_ms = excluded.mtime_ms,
         size_bytes = excluded.size_bytes,
-        updated_at = excluded.updated_at`).run(
-      doc.path,
-      doc.kind,
-      doc.title,
-      doc.summary,
-      JSON.stringify(doc.tags),
-      JSON.stringify(doc.frontmatter),
-      doc.sha256,
-      doc.mtimeMs,
-      doc.sizeBytes,
-      doc.updatedAt,
+        updated_at = excluded.updated_at`);
+  const deleteText = db.prepare('DELETE FROM docs_fts WHERE path = ?');
+  const insertText = db.prepare('INSERT INTO docs_fts (path, kind, title, summary, body, tags) VALUES (?, ?, ?, ?, ?, ?)');
+
+  function upsertDocIndex(doc: WorkspaceDoc, rebuilding = false): void {
+    saveMeta.run(
+      doc.path, doc.kind, doc.title, doc.summary, JSON.stringify(doc.tags),
+      JSON.stringify(doc.frontmatter), doc.sha256, doc.mtimeMs, doc.sizeBytes, doc.updatedAt,
     );
-    db.prepare('DELETE FROM docs_fts WHERE path = ?').run(doc.path);
-    db.prepare('INSERT INTO docs_fts (path, kind, title, summary, body, tags) VALUES (?, ?, ?, ?, ?, ?)').run(
-      doc.path,
-      doc.kind,
-      doc.title,
-      doc.summary,
-      doc.body,
-      doc.tags.join(' '),
-    );
+    if (!rebuilding) deleteText.run(doc.path);
+    insertText.run(doc.path, doc.kind, doc.title, doc.summary, doc.body, doc.tags.join(' '));
   }
 
   function removeDocIndex(relPath: string): void {
     db.prepare('DELETE FROM workspace_docs WHERE path = ?').run(relPath);
-    db.prepare('DELETE FROM docs_fts WHERE path = ?').run(relPath);
+    deleteText.run(relPath);
   }
 
   function syncDirectory(directory: string, realDirectory: string, identity: string, rebuild: boolean, persist?: () => void): WorkspaceSyncSummary {
@@ -747,7 +738,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
         } else {
           for (const path of toRemove) removeDocIndex(path);
         }
-        for (const doc of toUpsert) upsertDocIndex(doc);
+        for (const doc of toUpsert) upsertDocIndex(doc, rebuild);
         persist?.();
       });
     }
@@ -827,18 +818,7 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = db.prepare(`SELECT path, kind, title, summary, tags_json, frontmatter_json, sha256, mtime_ms, size_bytes, updated_at
-      FROM workspace_docs ${where} ORDER BY path ASC`).all(...params) as Array<{
-      path: string;
-      kind: string;
-      title: string;
-      summary: string;
-      tags_json: string;
-      frontmatter_json: string;
-      sha256: string;
-      mtime_ms: number;
-      size_bytes: number;
-      updated_at: string;
-    }>;
+      FROM workspace_docs ${where} ORDER BY path ASC`).all(...params) as WorkspaceDocRow[];
     return rows.map(rowToDocMeta);
   }
 
@@ -1112,44 +1092,69 @@ export function createMarkdownWorkspaceStore(options: MarkdownWorkspaceStoreOpti
   };
 }
 
-type DiffAnchorPair = { baseIdx: number; sideIdx: number };
+const MAX_LCS_CELLS = 4 * 1024 * 1024;
 
-function computeLcsAnchors(base: readonly string[], side: readonly string[]): DiffAnchorPair[] {
-  const n = base.length;
-  const m = side.length;
-  if (n === 0 || m === 0) return [];
-  const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i -= 1) {
-    const row = dp[i]!;
-    const nextRow = dp[i + 1]!;
-    const bLine = base[i]!;
-    for (let j = m - 1; j >= 0; j -= 1) {
-      row[j] = bLine === side[j] ? 1 + nextRow[j + 1]! : Math.max(nextRow[j]!, row[j + 1]!);
-    }
+function computeLcsAnchors(base: readonly string[], side: readonly string[]): Int32Array {
+  const anchors = new Int32Array(base.length).fill(-1);
+  let start = 0;
+  while (start < base.length && base[start] === side[start]) {
+    anchors[start] = start;
+    start++;
   }
-  const anchors: DiffAnchorPair[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (base[i] === side[j]) {
-      anchors.push({ baseIdx: i, sideIdx: j });
-      i += 1;
-      j += 1;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
-      i += 1;
-    } else {
-      j += 1;
+  if (start === base.length || start === side.length) return anchors;
+  let end = base.length;
+  let otherEnd = side.length;
+  while (end > start && otherEnd > start && base[end - 1] === side[otherEnd - 1]) {
+    end--;
+    otherEnd--;
+  }
+  if (end < base.length) {
+    const boundary = base[end]!;
+    if (base.indexOf(boundary, start) !== end || side.indexOf(boundary, start) !== otherEnd) {
+      end = base.length;
+      otherEnd = side.length;
     }
+    for (let index = end; index < base.length; index++) anchors[index] = otherEnd + index - end;
+  }
+  if (end === start || otherEnd === start) return anchors;
+  const height = end - start;
+  const length = otherEnd - start;
+  const available = Math.floor(MAX_LCS_CELLS / height);
+  const full = Math.max(height, length);
+  const narrow = Math.min(32, Math.floor((available - 1) / 2));
+  for (const radius of length <= available && full > narrow ? [narrow, full] : [Math.min(narrow, full)]) {
+    if (Math.abs(height - length) > radius) continue;
+    const width = Math.min(length, 2 * radius + 1);
+    const scores = new Uint32Array(height * width);
+    const offset = (row: number) => row * width - Math.max(0, row - radius);
+    function distance(row: number, column: number) {
+      if (Math.abs(row - column) > radius) return full * 2 + 1;
+      if (row === height || column === length) return height - row + length - column;
+      return scores[offset(row) + column]!;
+    }
+    for (let row = height - 1; row >= 0; row--) {
+      const first = Math.max(0, row - radius);
+      const last = Math.min(length - 1, row + radius);
+      for (let column = last; column >= first; column--) {
+        scores[offset(row) + column] = base[start + row] === side[start + column]
+          ? distance(row + 1, column + 1) : 1 + Math.min(distance(row + 1, column), distance(row, column + 1));
+      }
+    }
+    if (radius !== full && distance(0, 0) > radius) continue;
+    let left = 0;
+    let right = 0;
+    while (left < height && right < length) {
+      if (base[start + left] === side[start + right]) anchors[start + left++] = start + right++;
+      else if (distance(left + 1, right) <= distance(left, right + 1)) left++;
+      else right++;
+    }
+    break;
   }
   return anchors;
 }
 
 function linesEqual(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
+  return left.length === right.length && left.every((line, index) => line === right[index]);
 }
 
 function splitDiffLines(text: string): { lines: string[]; hadTrailingNewline: boolean } {
@@ -1180,68 +1185,34 @@ export function computeThreeWayDiff(input: {
   const current = currentSplit.lines;
   const incoming = incomingSplit.lines;
 
-  const curAnchors = computeLcsAnchors(base, current);
-  const incAnchors = computeLcsAnchors(base, incoming);
-  const curMap = new Map<number, number>(curAnchors.map((pair) => [pair.baseIdx, pair.sideIdx]));
-  const incMap = new Map<number, number>(incAnchors.map((pair) => [pair.baseIdx, pair.sideIdx]));
-
-  const commonBaseIndices: number[] = [];
-  for (let b = 0; b < base.length; b += 1) {
-    if (curMap.has(b) && incMap.has(b)) commonBaseIndices.push(b);
-  }
-
+  const local = computeLcsAnchors(base, current);
+  const remote = computeLcsAnchors(base, incoming);
   const hunks: ThreeWayDiffHunk[] = [];
-  const mergedLines: string[] = [];
   let bCursor = 0;
   let cCursor = 0;
   let iCursor = 0;
 
-  const pushHunk = (kind: ThreeWayDiffHunkKind, baseSlice: string[], curSlice: string[], incSlice: string[]) => {
-    if (baseSlice.length === 0 && curSlice.length === 0 && incSlice.length === 0) return;
-    const prev = hunks[hunks.length - 1];
-    if (prev && prev.kind === kind) {
-      prev.base.push(...baseSlice);
-      prev.current.push(...curSlice);
-      prev.incoming.push(...incSlice);
-      return;
-    }
-    hunks.push({ kind, base: [...baseSlice], current: [...curSlice], incoming: [...incSlice] });
-  };
-
   const emitGap = (bEnd: number, cEnd: number, iEnd: number) => {
+    if (bCursor === bEnd && cCursor === cEnd && iCursor === iEnd) return;
     const bSlice = base.slice(bCursor, bEnd);
     const cSlice = current.slice(cCursor, cEnd);
     const iSlice = incoming.slice(iCursor, iEnd);
-    const cChanged = !linesEqual(bSlice, cSlice);
-    const iChanged = !linesEqual(bSlice, iSlice);
-
-    if (!cChanged && !iChanged) {
-      pushHunk('unchanged', bSlice, cSlice, iSlice);
-      mergedLines.push(...bSlice);
-    } else if (!cChanged && iChanged) {
-      pushHunk('incoming_only', bSlice, cSlice, iSlice);
-      mergedLines.push(...iSlice);
-    } else if (cChanged && !iChanged) {
-      pushHunk('local_only', bSlice, cSlice, iSlice);
-      mergedLines.push(...cSlice);
-    } else if (linesEqual(cSlice, iSlice)) {
-      pushHunk('incoming_only', bSlice, cSlice, iSlice);
-      mergedLines.push(...iSlice);
-    } else {
-      pushHunk('conflict', bSlice, cSlice, iSlice);
-    }
+    const kind = linesEqual(bSlice, iSlice)
+      ? 'local_only'
+      : linesEqual(bSlice, cSlice) || linesEqual(cSlice, iSlice) ? 'incoming_only' : 'conflict';
+    hunks.push({ kind, base: bSlice, current: cSlice, incoming: iSlice });
   };
 
-  for (const bIdx of commonBaseIndices) {
-    const cIdx = curMap.get(bIdx)!;
-    const iIdx = incMap.get(bIdx)!;
-    emitGap(bIdx, cIdx, iIdx);
-    const anchorLine = base[bIdx]!;
-    pushHunk('unchanged', [anchorLine], [anchorLine], [anchorLine]);
-    mergedLines.push(anchorLine);
-    bCursor = bIdx + 1;
-    cCursor = cIdx + 1;
-    iCursor = iIdx + 1;
+  for (let index = 0; index < base.length; index++) {
+    if (local[index]! < 0 || remote[index]! < 0) continue;
+    emitGap(index, local[index]!, remote[index]!);
+    const start = index;
+    while (local[index + 1] === local[index]! + 1 && remote[index + 1] === remote[index]! + 1) index++;
+    bCursor = index + 1;
+    cCursor = local[index]! + 1;
+    iCursor = remote[index]! + 1;
+    hunks.push({ kind: 'unchanged', base: base.slice(start, bCursor),
+      current: current.slice(local[start], cCursor), incoming: incoming.slice(remote[start], iCursor) });
   }
   emitGap(base.length, current.length, incoming.length);
 
@@ -1259,6 +1230,7 @@ export function computeThreeWayDiff(input: {
   }
 
   const hasConflicts = stats.conflicts > 0;
+  const mergedLines = hasConflicts ? [] : hunks.flatMap(hunk => hunk.kind === 'incoming_only' ? hunk.incoming : hunk.current);
   const trailingNewline = incomingSplit.hadTrailingNewline || currentSplit.hadTrailingNewline || baseSplit.hadTrailingNewline;
   const merged = hasConflicts
     ? null
