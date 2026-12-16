@@ -93,5 +93,6 @@ npm run test:contract             # 协议契约测试
 npm run test:integration          # 集成与端到端测试
 npm run test:settings:e2e         # 构建工作台并用 Chromium 验证设置和实际运行效果
 npm run test:recovery             # 恢复与隔离门禁测试
+node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs  # 统计生产源码和跨包引用，复测本机调度与原稿操作
 node scripts/doctor.mjs --json    # 只读环境健康自检
 ```

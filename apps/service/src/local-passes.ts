@@ -27,15 +27,10 @@ export function createSlotAdmitter(options: SlotAdmitterOptions = {}): SlotAdmit
   }
 
   function canAdmit(priority: number, usage: SlotUsage): boolean {
-    const bg = Math.max(0, usage.backgroundActive);
-    const hu = Math.max(0, usage.humanActive);
-    const totalActive = bg + hu;
-    const totalCapacity = maxBackgroundSlots + humanPrioritySlots;
-    if (totalActive >= totalCapacity) return false;
-    if (priority >= humanPriorityThreshold) {
-      return hu < humanPrioritySlots || totalActive < totalCapacity;
-    }
-    return bg < maxBackgroundSlots;
+    const background = Math.max(0, usage.backgroundActive);
+    const active = background + Math.max(0, usage.humanActive);
+    return active < maxBackgroundSlots + humanPrioritySlots
+      && (background < maxBackgroundSlots || classifyPriority(priority) === 'human');
   }
 
   return {

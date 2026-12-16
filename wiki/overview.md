@@ -1,7 +1,7 @@
 ---
 title: "PAtrick 架构全景与阅读指南"
 category: overview
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
   - apps/service/src/server.ts
   - apps/service/src/factory.ts
@@ -14,6 +14,8 @@ sources:
   - docs/plans/PAtrick零门槛安装与自愈体验优化-技术设计.md
   - docs/plans/PAtrick-设置端到端验收与修复.md
   - docs/plans/PAtrick-AI连接与Markdown目录设置-技术设计.md
+  - docs/requirements/PAtrick架构精简与性能预算-产品设计.md
+  - docs/plans/PAtrick架构精简与性能预算-技术设计.md
 tags: [overview, architecture, v2-lite, onboarding]
 ---
 
@@ -98,7 +100,11 @@ flowchart TB
 
 ---
 
-## 3. 核心概念与模块导航
+## 3. 当前改造与验收
+
+- [架构精简目标](../docs/requirements/PAtrick架构精简与性能预算-产品设计.md)与[性能基线](../docs/plans/PAtrick架构精简与性能预算-技术设计.md)区分已验证的任务认领、原稿比较和索引重建与待验收的全仓目标。
+
+## 4. 核心概念与模块导航
 
 ### 核心概念（Concepts）
 - [v2-lite 轻量化演进架构](./concepts/v2-lite-architecture.md) — 核心设计取舍与三大上游开源项目借鉴落地

@@ -64,6 +64,32 @@ test('passes pump coalesces concurrent wakes into single-flight passes and N+1 a
   expect(admitter.canAdmit(10, { backgroundActive: 4, humanActive: 1 })).toBe(false);
 });
 
+test('claims respect role, FIFO and priority when only the reserved lane is free', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'patrick-claim-'));
+  cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  const db = openDatabase(join(directory, 'patrick.db'));
+  cleanups.push(() => db.close());
+  const engine = createEmbeddedEngine({ db, maxBackgroundSlots: 1 });
+  const work = engine.clientForRole('native-work');
+  const all = engine.clientForRole();
+  try {
+    for (const [id, type] of [['first', 'source.changed'], ['second', 'source.changed'],
+      ['question', 'consultation.requested'], ['reply', 'answer.verified']] as const) {
+      await all.postEvent({ id, type, subject: id, summary: id, detail: '{}', hops: 0 });
+    }
+    const reply = await work.claim('worker');
+    expect(reply?.context.events[0]?.id).toBe('reply');
+    expect((await work.claim('worker'))?.context.events[0]?.id).toBe('first');
+    expect(await all.claim('another')).toBeNull();
+    engine.cancelRun(reply!.run);
+    expect(await work.claim('worker')).toBeNull();
+    db.prepare("UPDATE local_runs SET priority = 'broken' WHERE subject = 'second'").run();
+    expect((await all.claim('another'))?.context.events[0]?.id).toBe('question');
+  } finally {
+    await engine.close();
+  }
+});
+
 test('embedded engine enforces N+1 priority saturation, suspend/resume, 8-hop limit, timer fire, lease recovery, causality & spend', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'patrick-engine-chaos-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

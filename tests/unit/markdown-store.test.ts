@@ -272,6 +272,47 @@ test('a failed settings transaction keeps the previous index, directory and watc
   }
 });
 
+test('a full index rebuild followed by incremental edits preserves exactly one searchable version', () => {
+  const { db, store, workspaceDir } = tempSetup();
+  try {
+    for (const name of ['first.md', 'second.md']) writeFileSync(join(workspaceDir, name), '# Previous content');
+    expect(store.syncAll()).toEqual({ synced: 2, removed: 0, total: 2 });
+    writeFileSync(join(workspaceDir, 'first.md'), '# Updated content');
+    expect(store.syncAll()).toEqual({ synced: 1, removed: 0, total: 2 });
+    expect(store.searchDocs({ query: 'Previous' }).map(hit => hit.path)).toEqual(['second.md']);
+    expect(store.searchDocs({ query: 'Updated' }).map(hit => hit.path)).toEqual(['first.md']);
+    expect(store.searchDocs({ query: 'content' })).toHaveLength(2);
+  } finally {
+    db.close();
+  }
+});
+
+test('three-way merge keeps the original tie break at repeated suffix lines and CRLF boundaries', () => {
+  const repeated = computeThreeWayDiff({ base: 'a\nb', current: 'b\nb', incoming: 'a\nb\nc' });
+  expect(repeated.merged).toBeNull();
+  expect(repeated.hunks.at(-1)).toEqual({ kind: 'conflict', base: [], current: ['b'], incoming: ['c'] });
+  expect(computeThreeWayDiff({ base: 'a\nb\nb', current: 'b', incoming: 'a\nb' }).merged).toBe('b');
+  const blank = computeThreeWayDiff({ base: '标题\r\n\r\n内容\r\n', current: '标题\n补充\n\n内容\n', incoming: '标题\n\n新内容\n' });
+  expect(blank.merged).toBe('标题\n补充\n\n新内容\n');
+  expect(blank.stats).toEqual({ unchanged: 2, localOnly: 1, incomingOnly: 1, conflicts: 0 });
+  const middle = Array.from({ length: 20000 }, (_, index) => String(index)).join('\n');
+  const merged = computeThreeWayDiff({
+    base: `start\n${middle}\nend`, current: `first\n${middle}\nend`, incoming: `start\n${middle}\nlast`,
+  });
+  expect(merged.hunks).toHaveLength(3);
+  expect(merged.merged).toEqual(`first\n${middle}\nlast`);
+  const wide = { base: `start\n${middle}\nend`, current: `first\n${middle}\nlast` };
+  expect(computeThreeWayDiff({ ...wide, incoming: wide.base }).merged).toBe(wide.current);
+  const independent = computeThreeWayDiff({ ...wide, incoming: wide.base.replace('\n9000\n', '\ninserted\n9000\n') });
+  expect(independent.merged).toEqual(wide.current.replace('\n9000\n', '\ninserted\n9000\n'));
+  const uncertain = computeThreeWayDiff({ ...wide, incoming: `start\n${middle}\nexternal` });
+  expect(uncertain.merged).toBeNull();
+  expect(uncertain.hunks.at(-1)).toEqual({ kind: 'conflict', base: ['end'], current: ['last'], incoming: ['external'] });
+  const rewrite = computeThreeWayDiff({ ...wide, current: 'new\n'.repeat(20000), incoming: 'other\n'.repeat(20000) });
+  expect(rewrite.merged).toBeNull();
+  expect(rewrite.stats.conflicts).toEqual(1);
+});
+
 test('computeThreeWayDiff cleanly merges disjoint edits and flags overlapping conflicts', () => {
   const base = ['line 1', 'line 2', 'line 3', 'line 4'].join('\n') + '\n';
   const current = ['line 1 (local)', 'line 2', 'line 3', 'line 4'].join('\n') + '\n';
