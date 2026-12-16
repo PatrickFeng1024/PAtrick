@@ -3,6 +3,9 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-16
 sources:
+  - tests/benchmarks/setup.mjs
+  - tests/unit/setup-ui.test.tsx
+  - tests/unit/v2-lite-ui.test.tsx
   - tests/integration/local-bootstrap-auth.test.ts
   - tests/integration/feishu-live-channel.test.ts
   - tests/integration/setup-onboarding.test.ts
@@ -30,6 +33,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+`settings-execution` 覆盖窄屏引导、减少动效、读取重试、密钥与地址错误分流、成功跳转、跳过后草稿恢复及本机工具按需探测。运行 `node --import ./scripts/ts-loader.mjs tests/benchmarks/setup.mjs` 比较完整状态、首次表单和启动判断三种请求。耗时依赖本地命令，基准不作为跨机器固定时限。
 
 `local-bootstrap-auth` 逐项检查五个本机调用者，飞书仅有咨询写入权。重复启动不得恢复飞书或 Web 的已撤销授权。
 

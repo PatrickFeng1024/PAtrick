@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-16
 sources:
+  - docs/requirements/PAtrick工作台与首次体验-产品设计.md
+  - docs/plans/PAtrick工作台与首次体验-技术设计.md
   - docs/requirements/PAtrick三路输入与交付-产品设计.md
   - docs/plans/PAtrick三路输入与交付-技术设计.md
   - apps/service/src/server.ts
@@ -22,6 +24,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[工作台与首次体验](../docs/requirements/PAtrick工作台与首次体验-产品设计.md)在 TJ 原型中展示首次连接、跳过、对话和交付。启动器使用轻量状态选择页面，[技术设计](../docs/plans/PAtrick工作台与首次体验-技术设计.md)记录了三种查询及复测方法。
 
 [三路输入与交付](../docs/plans/PAtrick三路输入与交付-技术设计.md)将指定 GitHub 仓库接入采集，将飞书本人私聊与 Web 首页接入只读咨询。回答回到原渠道，PR 仍需确认具体仓库。
 
@@ -71,7 +75,7 @@ flowchart TB
         Worktree["worktree.ts (git worktree 隔离 + .patrick-untrusted/input.json)"]
     end
 
-    Launchers -->|"PATRICK_AUTO_PORT=1 + 检测 /api/v1/setup/status"| HttpServer
+    Launchers -->|"PATRICK_AUTO_PORT=1 + 检测 /api/v1/setup/status?view=readiness"| HttpServer
     Web <-->|"HTTP + SSE (/api/v1/events) + Origin Gate"| HttpServer
     HttpServer --> Routes
     Routes --> SetupDyn

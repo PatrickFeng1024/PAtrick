@@ -172,7 +172,7 @@ export async function detectNeedsSetup(baseUrl, origin = baseUrl) {
     if (!sessionRes.ok) return false;
     const match = sessionRes.headers.get('set-cookie')?.match(/patrick_session=([^;]+)/);
     const cookie = match?.[1] ? `patrick_session=${match[1]}` : '';
-    const statusRes = await fetch(`${baseUrl}/api/v1/setup/status`, {
+    const statusRes = await fetch(`${baseUrl}/api/v1/setup/status?view=readiness`, {
       headers: cookie ? { cookie } : {},
       signal: AbortSignal.timeout(2500),
     });

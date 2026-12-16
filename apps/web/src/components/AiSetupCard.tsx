@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { ClientError } from '../api/client.js';
 import type {
   AiProviderPresetDto,
@@ -18,84 +19,13 @@ export interface AiSetupCardProps {
   onDismissed?: () => void;
 }
 
-const DEFAULT_PRESETS: readonly AiProviderPresetDto[] = [
-  {
-    id: 'openai',
-    label: 'OpenAI',
-    backend: 'pi',
-    provider: 'openai',
-    protocol: 'openai-chat',
-    base_url: 'https://api.openai.com/v1',
-    default_model: 'gpt-4o-mini',
-    requires_api_key: true,
-  },
-  {
-    id: 'anthropic',
-    label: 'Anthropic Claude',
-    backend: 'pi',
-    provider: 'anthropic',
-    protocol: 'anthropic-messages',
-    base_url: 'https://api.anthropic.com/v1',
-    default_model: 'claude-sonnet-4-5',
-    requires_api_key: true,
-  },
-  {
-    id: 'deepseek',
-    label: 'DeepSeek',
-    backend: 'pi',
-    provider: 'deepseek',
-    protocol: 'openai-chat',
-    base_url: 'https://api.deepseek.com/v1',
-    default_model: 'deepseek-chat',
-    requires_api_key: true,
-  },
-  {
-    id: 'gemini',
-    label: 'Google Gemini (OpenAI Compat)',
-    backend: 'pi',
-    provider: 'google',
-    protocol: 'openai-chat',
-    base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    default_model: 'gemini-2.5-flash',
-    requires_api_key: true,
-  },
-  {
-    id: 'custom',
-    label: 'Custom OpenAI-Compatible API',
-    backend: 'http-llm',
-    provider: 'openai',
-    protocol: 'openai-chat',
-    base_url: '',
-    default_model: 'gpt-4o-mini',
-    requires_api_key: true,
-  },
-];
+const presetNames: Record<string, string> = { openai: 'OpenAI', anthropic: 'Anthropic', deepseek: 'DeepSeek', gemini: 'Gemini' };
 
-const PRESET_GUIDES: Record<string, { zh: string; en: string; url?: string }> = {
-  openai: {
-    zh: '想用 GPT？登录 OpenAI 的开发者平台创建 API Key。',
-    en: 'Want to use GPT? Sign in to the OpenAI developer platform to create an API key.',
-    url: 'https://platform.openai.com/api-keys',
-  },
-  anthropic: {
-    zh: '想用 Claude？在 Anthropic 控制台创建 API Key。',
-    en: 'Want to use Claude? Create an API key in the Anthropic console.',
-    url: 'https://console.anthropic.com/settings/keys',
-  },
-  deepseek: {
-    zh: '想直接使用 DeepSeek？登录 DeepSeek 开放平台创建 API Key。',
-    en: 'Want to use DeepSeek directly? Sign in to the DeepSeek platform to create an API key.',
-    url: 'https://platform.deepseek.com/api_keys',
-  },
-  gemini: {
-    zh: '想用 Google 的 Gemini？在 Google AI Studio 创建 API Key。',
-    en: 'Want to use Google Gemini? Create an API key in Google AI Studio.',
-    url: 'https://aistudio.google.com/apikey',
-  },
-  custom: {
-    zh: '连接自己运行的 AI 或硅基流动等 OpenAI 兼容服务：从服务的说明复制地址和模型名称，如需密钥请到该服务的控制台获取。',
-    en: 'Connect your own local AI or an OpenAI-compatible service such as SiliconFlow. Copy the address and model name from its instructions and get a key from its console if needed.',
-  },
+const keyConsoles: Record<string, string> = {
+  openai: 'https://platform.openai.com/api-keys',
+  anthropic: 'https://console.anthropic.com/settings/keys',
+  deepseek: 'https://platform.deepseek.com/api_keys',
+  gemini: 'https://aistudio.google.com/apikey',
 };
 
 const ADVANCED_FIELD = /\b(?:base[ _-]?url|model[ _-]?id|protocol|backend|execution engine|invalid model|model.{0,40}(?:not found|does not exist|not supported))\b/i;
@@ -108,8 +38,8 @@ function formatCliArgs(args: readonly string[]): string {
 
 const COPY = {
   zh: {
-    onboardingTitle: '第 1 步（唯一必要配置）：连接 AI 模型或本地执行器',
-    onboardingDesc: '不连 AI 也能先用工作台。想试 AI，就选一家服务，粘贴从官网拿到的密钥，再点「测试并开始使用」。',
+    onboardingTitle: '连接你的 AI',
+    onboardingDesc: '选一种连接方式。也可以先使用本地工作区，稍后再设置。',
     settingsTitle: 'AI 执行模型与后端配置（热生效）',
     settingsDesc: '在这里换一家 AI 服务、更新密钥，或使用电脑上已安装的 AI 工具。修改后不用重启。',
     detectedEnvTitle: '已在本机环境探测到可用模型配置',
@@ -117,19 +47,19 @@ const COPY = {
     modeApi: 'API 模型预设 / 自定义端点',
     modeCli: '本地 CLI / ACP / pi-rpc',
     backendLabel: '执行底座引擎',
-    presetLabel: '快捷模型预设',
+    presetLabel: '选择服务商',
     baseUrlLabel: 'Base URL (API 地址)',
     modelIdLabel: 'Model ID (模型名称)',
     protocolLabel: '协议格式',
     apiKeyLabel: 'API Key（同一服务地址可留空以沿用密钥）',
-    apiKeyPlaceholderSaved: '已安全保存密钥；如需更换请填入新 Key',
-    apiKeyPlaceholderNew: '填入 sk-...（以 0600 权限文件单独保存）',
+    apiKeyPlaceholderSaved: '已保存，留空可继续使用',
+    apiKeyPlaceholderNew: '粘贴服务商提供的密钥',
     cliSelectLabel: '本机命令 / 协议模式',
     commandLabel: '执行命令路径',
     argsLabel: '附加参数（空格分隔或 JSON 数组）',
     invalidArgs: '附加参数的 JSON 必须是字符串数组。',
-    advancedOptions: '高级参数（模型 / 接口地址 / 引擎）',
-    providerConsole: '打开官方控制台',
+    advancedOptions: '高级参数',
+    providerConsole: '获取密钥 ↗',
     testAndStart: '测试并开始使用',
     testBtn: '测试连接',
     testingBtn: '连接检测中...',
@@ -156,8 +86,8 @@ const COPY = {
     },
   },
   en: {
-    onboardingTitle: 'Step 1 (Only Required Config): Connect an AI Model or Local Agent',
-    onboardingDesc: 'You can use the workspace without AI. To try AI, choose a provider, paste the key from its website, and click Test & Start.',
+    onboardingTitle: 'Connect your AI',
+    onboardingDesc: 'Choose a connection or start with your local workspace and set up AI later.',
     settingsTitle: 'AI Model & Execution Backend (Hot-Reload)',
     settingsDesc: 'Switch AI providers, update your key, or use an AI tool already installed on your computer. No restart needed.',
     detectedEnvTitle: 'Existing AI configuration detected in your local environment',
@@ -171,13 +101,13 @@ const COPY = {
     protocolLabel: 'Wire Protocol',
     apiKeyLabel: 'API Key (leave blank to reuse the key for the same endpoint)',
     apiKeyPlaceholderSaved: 'Saved securely in 0600 store; enter to replace',
-    apiKeyPlaceholderNew: 'sk-... (sealed in mode 0600 file)',
+    apiKeyPlaceholderNew: 'Paste your provider’s API key',
     cliSelectLabel: 'Local Agent / Protocol Mode',
     commandLabel: 'Executable Command',
     argsLabel: 'Extra Arguments (space-separated or JSON array)',
     invalidArgs: 'Enter extra arguments as a JSON array of strings.',
     advancedOptions: 'Advanced Options',
-    providerConsole: 'Open official console',
+    providerConsole: 'Get a key ↗',
     testAndStart: 'Test & Start',
     testBtn: 'Test Connection',
     testingBtn: 'Testing...',
@@ -229,11 +159,17 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
   const hasApi = Boolean(api && typeof api.saveSetupAi === 'function');
 
   const [status, setStatus] = useState<SetupStatusDto | null>(initialStatus ?? null);
-  const presets = status?.presets ?? DEFAULT_PRESETS;
+  const [reload, setReload] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const presets = status?.presets ?? [];
+  const onboarding = mode === 'onboarding';
+  const chinese = locale === 'zh';
+  const keyId = useId();
+  const keyInput = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<'api' | 'cli'>(() => {
-    const b = initialStatus?.ai.backend;
-    return b === 'codex' || b === 'grok' || b === 'dsh' || b === 'pi-rpc' || b === 'acp' ? 'cli' : 'api';
+    const backend = initialStatus?.ai.backend;
+    return backend && backend !== 'pi' && backend !== 'http-llm' ? 'cli' : 'api';
   });
   const [presetId, setPresetId] = useState<string>(() => initialStatus?.ai.preset_id ?? 'openai');
   const [advancedOpen, setAdvancedOpen] = useState(() => mode === 'settings' || presetId === 'custom');
@@ -246,26 +182,25 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
   const [command, setCommand] = useState(() => initialStatus?.ai.command ?? 'pi');
   const [argsText, setArgsText] = useState(() => formatCliArgs(initialStatus?.ai.args ?? []));
 
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'save' | 'adopt' | 'dismiss' | 'reset' | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<SetupTestAiResultDto | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const hydrateFromStatus = useCallback((next: SetupStatusDto, resetEmpty = false) => {
+  const hydrateFromStatus = useCallback((next: SetupStatusDto) => {
     setStatus(next);
     const { ai } = next;
-    if (!ai.backend && !resetEmpty) return;
-    if (ai.backend === 'codex' || ai.backend === 'grok' || ai.backend === 'dsh'
-      || ai.backend === 'pi-rpc' || ai.backend === 'acp') {
+    if (ai.backend && ai.backend !== 'pi' && ai.backend !== 'http-llm') {
       setTab('cli');
       setBackendKind(ai.backend);
       setCommand(ai.command ?? (ai.backend === 'pi-rpc' ? 'pi' : ai.backend === 'acp' ? '' : ai.backend));
       setArgsText(formatCliArgs(ai.args));
     } else {
       const preset = next.presets.find((candidate) => candidate.id === ai.preset_id)
-        ?? DEFAULT_PRESETS.find((candidate) => candidate.provider === ai.provider)
-        ?? DEFAULT_PRESETS[0];
+        ?? next.presets.find((candidate) => candidate.provider === ai.provider)
+        ?? next.presets[0];
+      if (!preset) return;
       setTab('api');
       setBackendKind(ai.backend ?? preset.backend);
       setPresetId(preset.id);
@@ -277,25 +212,51 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
   }, []);
 
   useEffect(() => {
-    if (!api || typeof api.readSetupStatus !== 'function') return;
+    if (initialStatus || !api || typeof api.readSetupStatus !== 'function') return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
     let active = true;
-    void api.readSetupStatus()
+    void api.readSetupStatus({ signal: controller.signal, formOnly: onboarding })
       .then((res) => {
+        if (!res?.presets?.length) throw new Error('MISSING_PRESETS');
         if (active) hydrateFromStatus(res);
       })
       .catch(() => {
-        // Optional when mocked or unauthorized.
-      });
+        if (active) setLoadFailed(true);
+      }).finally(() => window.clearTimeout(timeout));
     return () => {
       active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, [api, hydrateFromStatus]);
+  }, [api, hydrateFromStatus, initialStatus, onboarding, reload]);
+
+  const probeTools = onboarding && tab === 'cli' && status?.detected.clis.length === 0;
+  useEffect(() => {
+    if (!api || !probeTools) return;
+    const controller = new AbortController();
+    void api.readSetupStatus({ signal: controller.signal }).then(({ detected }) => {
+      if (!controller.signal.aborted) setStatus((previous) => previous && { ...previous, detected });
+    }).catch(() => {
+      if (!controller.signal.aborted) setErrorMessage(chinese ? '自动检测失败，可手动填写命令路径。' : 'Detection failed. Enter the command path manually.');
+    });
+    return () => controller.abort();
+  }, [api, probeTools, chinese]);
 
   useEffect(() => {
     setAdvancedOpen(mode === 'settings' || presetId === 'custom');
   }, [mode, presetId, tab]);
 
+  function clearFeedback() {
+    setTestResult(null);
+    setErrorMessage(null);
+    setFeedback(null);
+  }
+
   function selectPreset(preset: AiProviderPresetDto) {
+    if (presetId === preset.id) return;
+    clearFeedback();
+    setApiKey('');
     setTab('api');
     setPresetId(preset.id);
     setAdvancedOpen(mode === 'settings' || preset.id === 'custom');
@@ -304,14 +265,11 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
     setBaseUrl(preset.base_url);
     setModelId(preset.default_model);
     setProtocol(preset.protocol);
-    setTestResult(null);
   }
 
   function buildPayload(): SetupSaveAiInputDto {
     if (tab === 'cli') {
-      const cliKind: SetupAiBackendKindDto = (
-        backendKind === 'codex' || backendKind === 'grok' || backendKind === 'dsh' || backendKind === 'pi-rpc' || backendKind === 'acp'
-      ) ? backendKind : 'pi-rpc';
+      const cliKind = backendKind === 'pi' || backendKind === 'http-llm' ? 'pi-rpc' : backendKind;
       const text = argsText.trim();
       let args = text ? text.split(/\s+/) : [];
       if (text.startsWith('[')) {
@@ -331,19 +289,17 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
       backend: apiBackend,
       preset_id: presetId,
       provider: provider.trim() || 'openai',
-      model_id: modelId.trim() || 'gpt-4o-mini',
+      model_id: modelId.trim(),
       base_url: baseUrl.trim() || null,
       protocol: protocol.trim() || 'openai-chat',
       ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
     };
   }
 
-  function showTestResult(res: SetupTestAiResultDto, payload: SetupSaveAiInputDto) {
+  function showTestResult(res: SetupTestAiResultDto) {
     setTestResult(res);
-    if (tab !== 'api' || res.ok === true || res.status === 'invalid_key' || res.status === 'quota_exceeded') return;
-    // The service groups missing model/address/key in one response. Don't open this for a missing key alone.
-    const missingFields = res.detail === 'Base URL, model id, and API key are required for connection test';
-    if (missingFields ? !payload.base_url || !modelId.trim() : ADVANCED_FIELD.test(res.detail)) {
+    if (tab === 'api' && res.reason !== 'ai_key_required' && (res.status === 'invalid_config'
+      || (res.status === 'unreachable' && ADVANCED_FIELD.test(res.detail)))) {
       setAdvancedOpen(true);
     }
   }
@@ -356,133 +312,94 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
       return;
     }
     if (tab === 'api' && ADVANCED_FIELD.test(reason ?? message)) setAdvancedOpen(true);
-    setErrorMessage(reason ? `${message}: ${reason}` : message);
+    setErrorMessage(message === copy.invalidArgs ? message : chinese
+      ? '未能完成操作。请检查配置和本机服务后重试。' : 'Check the configuration and local service, then try again.');
   }
 
-  async function handleTest() {
-    if (busy || testing || !api || typeof api.testSetupAi !== 'function') return;
-    setTesting(true);
-    setErrorMessage(null);
-    setTestResult(null);
-    try {
-      const payload = buildPayload();
-      const res = await api.testSetupAi(payload);
-      showTestResult(res, payload);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setTesting(false);
-    }
+  function saved(next: SetupStatusDto) {
+    setApiKey('');
+    hydrateFromStatus(next);
+    setFeedback(copy.savedOk);
+    onCompleted?.(next);
   }
 
-  async function handleTestAndSave() {
-    if (busy || testing || !api || typeof api.testSetupAi !== 'function' || typeof api.saveSetupAi !== 'function') return;
+  async function handleTest(save: boolean) {
+    if (busy || testing || !api) return;
     setTesting(true);
-    setErrorMessage(null);
-    setTestResult(null);
-    setFeedback(null);
+    clearFeedback();
     try {
       const payload = buildPayload();
+      if (!save) return showTestResult(await api.testSetupAi(payload));
       await runTestAndSaveAi({
         payload,
         testSetupAi: (input) => api.testSetupAi(input),
         saveSetupAi: (input) => {
-          setBusy(true);
+          setBusy('save');
           setTesting(false);
-          return api.saveSetupAi(input);
+          return api.saveSetupAi(input, { formOnly: onboarding });
         },
-        onTestResult: (result) => showTestResult(result, payload),
-        onCompleted: (next) => {
-          setApiKey('');
-          hydrateFromStatus(next);
-          setFeedback(copy.savedOk);
-          onCompleted?.(next);
-        },
+        onTestResult: showTestResult,
+        onCompleted: saved,
       });
     } catch (error) {
       showError(error);
     } finally {
       setTesting(false);
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
-    if (submitter instanceof HTMLButtonElement && submitter.value === 'save-only') void handleSave();
-    else void handleTestAndSave();
+    if (!onboarding && submitter instanceof HTMLButtonElement && submitter.value === 'save-only') void updateSetup('save');
+    else void handleTest(true);
   }
 
-  async function handleSave() {
-    if (busy || testing || !api || typeof api.saveSetupAi !== 'function') return;
-    setBusy(true);
-    setErrorMessage(null);
-    setFeedback(null);
+  async function updateSetup(action: NonNullable<typeof busy>) {
+    if (busy || testing || !api) return;
+    setBusy(action);
+    clearFeedback();
     try {
-      const next = await api.saveSetupAi(buildPayload());
-      setApiKey('');
-      hydrateFromStatus(next);
-      setFeedback(copy.savedOk);
-      onCompleted?.(next);
+      if (action === 'dismiss') {
+        await api.dismissSetup();
+        onDismissed?.();
+      } else if (action === 'reset') {
+        hydrateFromStatus(await api.clearSetupAi());
+        setApiKey('');
+        setFeedback(chinese ? '已清除保存的配置。' : 'Saved configuration cleared.');
+      } else {
+        saved(action === 'adopt' ? await api.adoptEnvSetup() : await api.saveSetupAi(buildPayload()));
+      }
     } catch (error) {
       showError(error);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
-  async function handleAdoptEnv() {
-    if (!api || typeof api.adoptEnvSetup !== 'function') return;
-    setBusy(true);
-    setErrorMessage(null);
-    try {
-      const next = await api.adoptEnvSetup();
-      setApiKey('');
-      setTestResult(null);
-      hydrateFromStatus(next);
-      setFeedback(copy.savedOk);
-      onCompleted?.(next);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDismiss() {
-    if (!api || typeof api.dismissSetup !== 'function') return;
-    setBusy(true);
-    setErrorMessage(null);
-    try {
-      const next = await api.dismissSetup();
-      hydrateFromStatus(next);
-      onDismissed?.();
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleClear() {
-    if (!api || typeof api.clearSetupAi !== 'function') return;
-    setBusy(true);
-    setErrorMessage(null);
-    try {
-      const next = await api.clearSetupAi();
-      setApiKey('');
-      hydrateFromStatus(next, true);
-      setFeedback(null);
-      setTestResult(null);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const guide = PRESET_GUIDES[presetId];
+  const keyConsole = keyConsoles[presetId];
+  const sameEndpoint = !!status?.ai.has_api_key && baseUrl.trim() === status.ai.base_url;
+  const missingKey = testResult?.reason === 'ai_key_required';
+  const keyIssue = testResult?.status === 'invalid_key' || missingKey;
+  const blocked = testing || busy !== null;
+  const help = testResult && !testResult.ok ? (
+    tab === 'cli' ? (chinese ? '请检查命令路径、可执行权限和本机登录状态。' : 'Check the executable path, permissions and local sign-in.')
+    : keyIssue ? (chinese ? '检查服务商是否匹配，粘贴有效密钥后重试。' : 'Check the selected provider and paste a valid key.')
+    : testResult.status === 'quota_exceeded' ? (chinese ? '请检查服务商账户的余额和配额。' : 'Check your provider balance and quota.')
+    : testResult.status === 'unreachable' ? (chinese ? '请检查网络、服务地址和速率限制。' : 'Check the endpoint, network and rate limits.')
+    : (chinese ? '请展开高级参数，核对模型名称、地址和协议。' : 'Check the model, URL and protocol under Advanced Options.')
+  ) : '';
+  useEffect(() => {
+    if (!blocked && keyIssue) keyInput.current?.focus();
+  }, [blocked, keyIssue]);
+  if (!status) return <section className="card setup-card" data-mode={mode} aria-busy={!loadFailed}>
+    {loadFailed ? <>
+      <p role="alert">{chinese ? '无法读取本机配置。请检查服务是否运行。' : 'Could not load settings. Check that the local service is running.'}</p>
+      <button type="button" onClick={() => { setLoadFailed(false); setReload((count) => count + 1); }}>{chinese ? '重新读取' : 'Retry'}</button>
+    </> : <p role="status">{chinese ? '正在读取本机配置…' : 'Loading local settings…'}</p>}
+    {onboarding && <Link to="/knowledge">{copy.skipBtn}</Link>}
+  </section>;
   const activeText = status?.active_source === 'web'
     ? copy.statusActiveWeb
     : status?.active_source === 'env'
@@ -491,11 +408,11 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
   const cliProbePassed = testResult?.ok === true && ['codex', 'grok', 'dsh', 'acp', 'pi-rpc'].includes(testResult.provider);
 
   return (
-    <section className="card setup-card" data-testid="ai-setup-card" data-mode={mode}>
+    <section className="card setup-card" data-testid="ai-setup-card" data-mode={mode} aria-busy={blocked}>
       <div>
-        <h2>{mode === 'onboarding' ? copy.onboardingTitle : copy.settingsTitle}</h2>
-        <p>{mode === 'onboarding' ? copy.onboardingDesc : copy.settingsDesc}</p>
-        <p role="status" data-testid="ai-setup-active-source"><strong>{activeText}</strong></p>
+        {onboarding ? <h1>{copy.onboardingTitle}</h1> : <h2>{copy.settingsTitle}</h2>}
+        <p className="setup-intro">{onboarding ? copy.onboardingDesc : copy.settingsDesc}</p>
+        {!onboarding && <p role="status" data-testid="ai-setup-active-source"><strong>{activeText}</strong></p>}
       </div>
 
       {status?.detected.has_any_env_ai && status.active_source !== 'web' && (
@@ -508,87 +425,103 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
             </div>
           </div>
           {hasApi && (
-            <button type="button" data-testid="setup-use-env-btn" disabled={busy || testing} onClick={() => void handleAdoptEnv()}>
+            <button type="button" data-testid="setup-use-env-btn" disabled={blocked} onClick={() => void updateSetup('adopt')}>
               {copy.adoptEnvBtn}
             </button>
           )}
         </div>
       )}
 
-      <div className="setup-preset-row" role="group">
+      <div className="setup-preset-row connection-tabs" role="group" aria-label={chinese ? '连接方式' : 'Connection type'}>
         <button
           type="button"
           className="setup-preset-btn"
           aria-pressed={tab === 'api'}
+          disabled={blocked}
           onClick={() => {
+            if (tab === 'api') return;
+            clearFeedback();
             setTab('api');
-            if (backendKind !== 'pi' && backendKind !== 'http-llm') setBackendKind('pi');
+            setBackendKind(presets.find((preset) => preset.id === presetId)?.backend ?? 'pi');
           }}
         >
-          {copy.modeApi}
+          {onboarding ? (chinese ? '在线模型' : 'API model') : copy.modeApi}
         </button>
         <button
           type="button"
           className="setup-preset-btn"
           aria-pressed={tab === 'cli'}
+          disabled={blocked}
           onClick={() => {
+            if (tab === 'cli') return;
+            clearFeedback();
+            setApiKey('');
             setTab('cli');
             if (backendKind === 'pi' || backendKind === 'http-llm') {
-              setBackendKind('pi-rpc');
-              setCommand('pi');
+              const detected = status.detected.clis.find((item) => item.installed);
+              setBackendKind(detected && detected.id !== 'pi' ? detected.id : 'pi-rpc');
+              setCommand(detected?.command ?? 'pi');
               setArgsText('');
               setTestResult(null);
             }
           }}
         >
-          {copy.modeCli}
+          {onboarding ? (chinese ? '本机工具' : 'Local tool') : copy.modeCli}
         </button>
       </div>
 
       <form
-        className="setup-form-grid"
+        className="setup-form"
         onSubmit={handleSubmit}
+        onChange={clearFeedback}
         onInvalidCapture={(event) => {
           if ((event.target as HTMLElement).closest('details')) setAdvancedOpen(true);
         }}
       >
+        <fieldset className="setup-form-grid" disabled={blocked}>
         {tab === 'api' ? (
           <>
             <div>
-              <div>{copy.presetLabel}</div>
+              <div className="setup-field-title">{copy.presetLabel}</div>
               <div className="setup-preset-row">
-                {presets.map((p) => (
+                {presets.map((preset) => (
                   <button
-                    key={p.id}
+                    key={preset.id}
                     type="button"
                     className="setup-preset-btn"
-                    data-testid={`setup-preset-${p.id}`}
-                    aria-pressed={presetId === p.id}
-                    onClick={() => selectPreset(p)}
+                    data-testid={`setup-preset-${preset.id}`}
+                    aria-pressed={presetId === preset.id}
+                    onClick={() => selectPreset(preset)}
                   >
-                    {p.label}
+                    {preset.id === 'custom' ? (chinese ? '自定义' : 'Custom') : presetNames[preset.id] ?? preset.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            {guide && (
-              <p className="setup-provider-guide">
-                {guide[locale]}{' '}
-                {guide.url && <a href={guide.url} target="_blank" rel="noopener noreferrer">{copy.providerConsole}</a>}
-              </p>
-            )}
-
-            <label>
-              {copy.apiKeyLabel}
+            <div className="setup-key">
+              <div className="setup-field-title">
+                <label htmlFor={keyId}>{onboarding ? 'API Key' : copy.apiKeyLabel}</label>
+                {keyConsole && <a href={keyConsole} target="_blank" rel="noopener noreferrer">{copy.providerConsole}</a>}
+              </div>
               <input
+                ref={keyInput}
+                id={keyId}
+                aria-invalid={!!keyIssue}
+                aria-describedby={`${keyId}-hint`}
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={status?.ai.has_api_key ? copy.apiKeyPlaceholderSaved : copy.apiKeyPlaceholderNew}
+                placeholder={sameEndpoint ? copy.apiKeyPlaceholderSaved : copy.apiKeyPlaceholderNew}
               />
-            </label>
+              {keyIssue ? <small id={`${keyId}-hint`} role="alert" data-testid="setup-test-result">
+                {missingKey ? (chinese ? '请先填写服务商提供的密钥。' : 'Enter your provider’s API key.')
+                  : `${copy.testStatusLabels.invalid_key} · ${help}`}
+              </small> : <small id={`${keyId}-hint`}>{presetId === 'custom'
+                ? (chinese ? '先填写服务地址和模型名称。连接本机服务时可留空密钥。' : 'Set the URL and model first. Local services can run without a key.')
+                : chinese ? '密钥仅保存在这台电脑上。' : 'Your key is stored only on this computer.'}</small>}
+            </div>
             <details
               data-testid="setup-advanced-options"
               open={advancedOpen}
@@ -628,7 +561,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
                   <input
                     type="url"
                     value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
+                    onChange={(event) => { setBaseUrl(event.target.value); setApiKey(''); }}
                     placeholder="https://api.openai.com/v1"
                     spellCheck={false}
                   />
@@ -672,9 +605,14 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
             {status?.detected.clis && status.detected.clis.length > 0 && (
               <div className="setup-preset-row" data-testid="setup-detected-clis">
                 {status.detected.clis.map((cli) => (
-                  <span key={cli.id}>
+                  <button type="button" disabled={!cli.installed} key={cli.id} onClick={() => {
+                    clearFeedback();
+                    setBackendKind(cli.id === 'pi' ? 'pi-rpc' : cli.id);
+                    setCommand(cli.command);
+                    setArgsText('');
+                  }}>
                     <code>{cli.id}</code>: {cli.installed ? `${copy.cliInstalled}${cli.version ? ` (${cli.version})` : ''}` : copy.cliMissing}
-                  </span>
+                  </button>
                 ))}
               </div>
             )}
@@ -703,13 +641,14 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
           </>
         )}
 
+        </fieldset>
         {errorMessage && (
           <div className="setup-test-result setup-test-error" role="alert" data-testid="ai-setup-error">
             {errorMessage}
           </div>
         )}
 
-        {testResult && (
+        {testResult && !errorMessage && !keyIssue && (
           <div
             className={`setup-test-result ${testResult.ok === true ? 'setup-test-ok' : 'setup-test-error'}`}
             role="status"
@@ -717,7 +656,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
           >
             <span data-testid="setup-test-result">
               <strong>{cliProbePassed ? copy.cliReady : copy.testStatusLabels[testResult.status]}</strong> ({testResult.latency_ms} ms) {' '}
-              {cliProbePassed ? copy.cliLoginCheck : testResult.detail}
+              {cliProbePassed ? copy.cliLoginCheck : help}
               {testResult.credential_source === 'env' && <> {copy.envKeyUsed}</>}
             </span>
           </div>
@@ -729,24 +668,25 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
           <button
             className="primary"
             data-testid="setup-test-and-start-btn"
+            aria-busy={testing || busy === 'save'}
             type="submit"
-            disabled={testing || busy || !hasApi || typeof api?.testSetupAi !== 'function'}
+            disabled={blocked || !hasApi || typeof api?.testSetupAi !== 'function'}
           >
-            {testing ? copy.testingBtn : busy ? copy.savingBtn : copy.testAndStart}
+            {testing ? copy.testingBtn : busy === 'save' ? copy.savingBtn : copy.testAndStart}
           </button>
-          <button type="button" disabled={testing || busy || !hasApi} onClick={() => void handleTest()}>
+          {!onboarding && <button type="button" disabled={blocked || !hasApi} onClick={() => void handleTest(false)}>
             {testing ? copy.testingBtn : copy.testBtn}
-          </button>
-          <button type="submit" value="save-only" disabled={busy || testing || !hasApi}>
-            {busy ? copy.savingBtn : copy.saveBtn}
-          </button>
+          </button>}
+          {!onboarding && <button type="submit" value="save-only" disabled={blocked || !hasApi}>
+            {busy === 'save' ? copy.savingBtn : copy.saveBtn}
+          </button>}
           {mode === 'onboarding' && (
-            <button type="button" disabled={busy || testing || !hasApi} onClick={() => void handleDismiss()}>
-              {copy.skipBtn}
+            <button className="setup-skip" type="button" disabled={blocked || !hasApi} onClick={() => void updateSetup('dismiss')}>
+              {busy === 'dismiss' ? (chinese ? '正在打开工作区…' : 'Opening workspace…') : copy.skipBtn}
             </button>
           )}
           {mode === 'settings' && status?.active_source === 'web' && (
-            <button type="button" disabled={busy || testing || !hasApi} onClick={() => void handleClear()}>
+            <button type="button" disabled={blocked || !hasApi} onClick={() => void updateSetup('reset')}>
               {copy.clearBtn}
             </button>
           )}

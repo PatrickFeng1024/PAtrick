@@ -8,14 +8,14 @@ import './setup.css';
 const COPY = {
   zh: {
     title: '尚未配置 AI 执行模型',
-    desc: 'Markdown 工作区与本地存储已就绪；配置任一 API Key 或本地 CLI 后即可启用自动研判与对话。',
-    configureBtn: '前往引导配置 (1 步完成)',
+    desc: '本地资料已可使用。连接模型后可以对话和自动研判。',
+    configureBtn: '连接 AI',
     dismissBtn: '暂不提示',
   },
   en: {
     title: 'AI Model Not Configured Yet',
     desc: 'Your local Markdown workspace is ready. Connect an API key or local CLI whenever you want AI judgment and chat.',
-    configureBtn: 'Complete 1-Step Setup',
+    configureBtn: 'Connect AI',
     dismissBtn: 'Dismiss',
   },
 } as const;
@@ -27,12 +27,13 @@ export function SetupOnboardingBanner({ initialStatus }: { initialStatus?: Setup
   const service = useService() as { api?: ReturnType<typeof useService>['api']; scope?: unknown } | null;
   const api = service?.api;
 
-  const [status, setStatus] = useState<SetupStatusDto | null>(initialStatus ?? null);
+  const [status, setStatus] = useState<Pick<SetupStatusDto, 'needs_setup' | 'dismissed'> | null>(initialStatus ?? null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!api || typeof api.readSetupStatus !== 'function') return;
+    if (!api || typeof api.readSetupReadiness !== 'function') return;
     let active = true;
-    void api.readSetupStatus()
+    void api.readSetupReadiness()
       .then((res) => {
         if (active) setStatus(res);
       })
@@ -54,7 +55,7 @@ export function SetupOnboardingBanner({ initialStatus }: { initialStatus?: Setup
       const next = await api.dismissSetup();
       setStatus(next);
     } catch {
-      setStatus((prev) => (prev ? { ...prev, dismissed: true } : prev));
+      setFailed(true);
     }
   }
 
@@ -63,6 +64,7 @@ export function SetupOnboardingBanner({ initialStatus }: { initialStatus?: Setup
       <div>
         <strong>{copy.title}</strong>
         <div>{copy.desc}</div>
+        {failed && <p role="alert">{locale === 'zh' ? '未能保存偏好，请重试。' : 'Could not save this preference. Try again.'}</p>}
       </div>
       <div className="actions">
         <Link className="primary" to="/setup">{copy.configureBtn}</Link>

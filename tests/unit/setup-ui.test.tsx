@@ -112,7 +112,7 @@ const unconfiguredStatus: SetupStatusDto = {
 describe.each([
   {
     language: 'en-US',
-    onboardingHeading: 'Step 1 (Only Required Config)',
+    onboardingHeading: 'Connect your AI',
     settingsHeading: 'AI Model &amp; Execution Backend (Hot-Reload)',
     adoptLabel: 'Use Detected Config',
     skipLabel: 'Skip for Now (Open Workspace)',
@@ -121,7 +121,7 @@ describe.each([
   },
   {
     language: 'zh-CN',
-    onboardingHeading: '第 1 步（唯一必要配置）',
+    onboardingHeading: '连接你的 AI',
     settingsHeading: 'AI 执行模型与后端配置（热生效）',
     adoptLabel: '一键沿用环境配置',
     skipLabel: '暂时跳过，先使用工作区',
@@ -140,6 +140,8 @@ describe.each([
     expect(onboardingHtml).toContain('data-testid="setup-detected-env"');
     expect(onboardingHtml).toContain(copy.adoptLabel);
     expect(onboardingHtml).toContain(copy.skipLabel);
+    expect(onboardingHtml).not.toContain('value="save-only"');
+    expect(onboardingHtml).toContain('<h1>');
     expect(onboardingHtml).toContain('DeepSeek');
 
     const webConfiguredStatus: SetupStatusDto = {

@@ -1,58 +1,66 @@
-.workspace-panel {
-  margin-top: 1.5rem;
-}
+.workspace-panel, .knowledge-search { grid-template-columns: minmax(0, 1fr); }
+.workspace-panel .actions { margin: 0; justify-content: start; }
+.workspace-panel h2 { margin: 0 0 4px; font-size: 20px; }
+.workspace-panel h2 + p, .knowledge-empty, .workspace-empty { color: var(--secondary); font-size: 14px; }
+.knowledge-empty { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.workspace-split:has(> div:last-child:empty) { grid-template-columns: minmax(0, 1fr); }
+.workspace-split > div:empty { display: none; }
+.workspace-empty { padding: 24px 16px; text-align: center; border-radius: 10px; background: var(--side); }
+.workspace-new-form label { display: grid; min-width: 0; gap: 4px; }
+.workspace-new-form { animation: arrive .18s ease-out; }
 
 .workspace-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
-  margin-bottom: 0.75rem;
+  justify-content: space-between;
 }
 
 .workspace-search-form {
   display: flex;
+  flex-wrap: wrap;
   flex: 1 1 240px;
   gap: 0.5rem;
 }
 
 .workspace-search-form input {
-  flex: 1 1 auto;
-  min-width: 140px;
+  flex: 1 1 125px;
+  min-width: 0;
 }
 
 .workspace-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 0.375rem;
-  margin-bottom: 0.75rem;
 }
 
 .workspace-tab {
-  border: 1px solid #cbd5e1;
+  border: 1px solid transparent;
   background: transparent;
   padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
+  border-radius: 8px;
+  color: var(--secondary);
   cursor: pointer;
   font-size: 0.85rem;
 }
 
 .workspace-tab[aria-pressed='true'] {
-  background: #0f172a;
-  color: #ffffff;
-  border-color: #0f172a;
+  background: var(--soft);
+  color: var(--primary);
+  border-color: var(--primary);
 }
 
 .workspace-split {
   display: grid;
-  grid-template-columns: minmax(220px, 320px) 1fr;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
 }
 
 @media (max-width: 780px) {
   .workspace-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -78,15 +86,15 @@
 }
 
 .workspace-doc-item[aria-current='true'] {
-  border-color: #2563eb;
-  background: rgba(37, 99, 235, 0.08);
+  border-color: var(--primary);
+  background: var(--soft);
 }
 
 .workspace-doc-meta {
   display: flex;
   gap: 0.5rem;
   font-size: 0.78rem;
-  opacity: 0.75;
+  color: var(--secondary);
   flex-wrap: wrap;
 }
 

@@ -117,6 +117,63 @@ function card(page: Page) {
   return page.getByTestId('ai-setup-card');
 }
 
+test('first run recovers after a failed read, protects credentials and keeps a local draft after skipping', async ({ page, runDesk }) => {
+  const desk = await runDesk();
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/v1/setup/status?view=form', (route) => route.abort(), { times: 1 });
+  await page.goto(`${desk.url}/setup`);
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  const setup = card(page);
+  await expect(setup).toHaveCSS('animation-name', 'none');
+  const key = setup.getByLabel('API Key', { exact: true });
+  await key.fill('fixture-key-to-clear');
+  await setup.getByTestId('setup-preset-deepseek').click();
+  await expect(key).toHaveValue('');
+  await setup.getByTestId('setup-test-and-start-btn').click();
+  await expect(key).toBeFocused();
+  await expect(key).toHaveAttribute('aria-invalid', 'true');
+  await expect(setup.getByRole('alert')).toContainText('Enter your provider');
+  await key.fill('another-fixture-key');
+  await expect(setup.getByRole('alert')).toHaveCount(0);
+  await setup.getByText('Advanced Options').click();
+  const address = setup.getByLabel('Base URL', { exact: true });
+  await address.fill('');
+  await setup.getByTestId('setup-test-and-start-btn').click();
+  await expect(setup.getByTestId('setup-test-result')).toContainText('Check Configuration');
+  await expect(key).toHaveAttribute('aria-invalid', 'false');
+  await address.fill('http://127.0.0.1:9001');
+  await expect(key).toHaveValue('');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await setup.getByRole('button', { name: 'Skip for Now', exact: false }).click();
+  await expect(page).toHaveURL(`${desk.url}/knowledge`);
+  await page.goto(desk.url);
+  const question = page.getByRole('textbox', { name: 'Message PAtrick' });
+  await question.fill('Draft before connection');
+  await page.getByRole('button', { name: 'Connect AI', exact: true }).click();
+  await expect(page).toHaveURL(`${desk.url}/setup`);
+  await page.goBack();
+  await expect(question).toHaveValue('Draft before connection');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('onboarding only probes local tools on demand and selects a detected executable', async ({ page, runDesk }) => {
+  let probes = 0;
+  const desk = await runDesk({ setup: { cliProbes: () => {
+    probes++;
+    return [{ id: 'codex', command: '/fixture/bin/codex', installed: true, version: 'v1' }];
+  } } });
+  const before = probes;
+  await page.goto(`${desk.url}/setup`);
+  const setup = card(page);
+  await expect(setup.getByTestId('setup-preset-openai')).toBeVisible();
+  expect(probes).toBe(before);
+  await setup.getByRole('button', { name: 'Local tool' }).click();
+  await setup.getByRole('button', { name: /codex: installed/ }).click();
+  await expect(setup.getByLabel('Executable Command')).toHaveValue('/fixture/bin/codex');
+  expect(probes).toBe(before + 1);
+});
+
 test('home chat sends real consultations, carries recent turns and clears context on new chat', async ({ page, runDesk }) => {
   const model = await startModel();
   try {
@@ -267,10 +324,13 @@ for (const choice of API_CASES) {
         await modelId.fill('rejected-model');
         await setup.getByTestId('setup-test-and-start-btn').click();
         await expect(setup.getByTestId('setup-test-result')).toContainText('Invalid API Key');
+        await expect(setup.getByLabel(/^API Key/)).toBeFocused();
         expect(await readSetupStatus(page, desk.url)).toMatchObject({ needs_setup: true, active_source: 'none', ai: { backend: null } });
         await modelId.fill(choice.model);
+        await expect(setup.getByTestId('setup-test-result')).toHaveCount(0);
         await setup.getByTestId('setup-test-and-start-btn').click();
-        await expect(page).toHaveURL(`${desk.url}/knowledge`);
+        await expect(page).toHaveURL(`${desk.url}/`);
+        await expect(page.getByRole('textbox', { name: 'Message PAtrick' })).toBeFocused();
       } else {
         await modelId.fill(choice.model);
         await setup.getByRole('button', { name: 'Test Connection' }).click();

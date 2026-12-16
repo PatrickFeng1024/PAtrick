@@ -1,8 +1,10 @@
 ---
 title: "一键安装、CLI 与 macOS 菜单栏启动器"
 category: modules
-updated: 2026-12-09
+updated: 2026-12-16
 sources:
+  - apps/service/src/routes/setup.ts
+  - tests/benchmarks/setup.mjs
   - scripts/install.sh
   - scripts/install.ps1
   - scripts/start-patrick.command
@@ -23,6 +25,8 @@ tags: [installer, cli, standalone, macos, windows, swift, dmg, portable]
 ---
 
 # 一键安装、CLI 与 macOS 菜单栏启动器
+
+两个启动器使用回环会话读取 `GET /api/v1/setup/status?view=readiness`。无模型且没有跳过记录时打开 `/setup`，其他情况打开首页。启动判断不再等待命令版本探测，手动打开配置的入口保留。
 
 安装与运行体验涵盖**命令行 / 脚本一键安装与统一 `patrick` CLI**、**`build:standalone` 零 `node_modules` 单文件运行时**、**Windows 与双平台双击入口**以及**原生 macOS Swift AppKit 菜单栏 `.app` / `.dmg` 启动器**，共享一致的 Web `/setup` 引导与后端热生效机制。
 

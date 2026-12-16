@@ -1,8 +1,11 @@
 ---
 title: "Monorepo 工作区与包依赖拓扑"
 category: modules
-updated: 2026-12-07
+updated: 2026-12-16
 sources:
+  - desktop/macos/PAtrickMenuBar.swift
+  - scripts/patrick-cli.mjs
+  - apps/service/src/routes/setup.ts
   - package.json
   - tsconfig.json
   - apps/service/package.json
@@ -59,6 +62,8 @@ flowchart BT
 | `@patrick/web` | [apps/web](../../apps/web) | `@patrick/contracts` | React + Vite 前端工作台与 `/setup` 引导 |
 
 ## 2. 非 Workspace 根目录模块（切勿放入 `apps/` 或 `packages/`）
+
+Swift 和脚本启动器共用 HTTP 就绪查询，服务端负责解释已存配置与环境。Web 消费配置预设与状态视图，不导入服务端实现。
 
 由于 `npm workspaces` 扫描 `apps/*` 与 `packages/*` 下所有目录作为 npm 包，非 JS/TS 子包不得放进这两个目录：
 

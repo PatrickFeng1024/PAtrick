@@ -170,7 +170,7 @@ describe('local-setup dynamic config & credential isolation', () => {
 
       const newAddress = { ...unchanged, base_url: 'https://gemini.fixture.test/team' };
       expect(await testAiBackendConnection(newAddress, { db, credentials, env, fetchImpl })).toMatchObject({
-        ok: false, status: 'invalid_config', credential_source: 'none',
+        ok: false, status: 'invalid_config', credential_source: 'none', reason: 'ai_key_required',
       });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     } finally {

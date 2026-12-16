@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError, SafeMarkdown } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -20,6 +21,15 @@ export function ChatPage() {
 function Chat({ account, domain, caller }: { account: string; domain: string; caller: string }) {
   const { locale } = useLocale();
   const chinese = locale === 'zh';
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [connected, setConnected] = useState(Boolean(location.state?.setupComplete));
+  const { api, accessGeneration } = useService();
+  const readiness = useQuery({
+    queryKey: ['chat-readiness', account, domain, caller, accessGeneration], staleTime: 0, retry: false,
+    queryFn: ({ signal }) => api.readSetupReadiness({ signal }),
+  });
+  const needsSetup = readiness.data?.needs_setup && !connected;
   const messages = useT15();
   const commands = useCommands();
   const draftKey = { account, domain, conversation: 'chat', resource: caller, version: 0, kind: 'consultation' } as const;
@@ -27,6 +37,13 @@ function Chat({ account, domain, caller }: { account: string; domain: string; ca
   const [unsaved, setUnsaved] = useState(false);
   const [history, setHistory] = useState<Turn[]>([]);
   const composer = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!connected) return;
+    void navigate('/', { replace: true, state: null });
+    composer.current?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => setConnected(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [connected, navigate]);
   const end = useRef<HTMLDivElement>(null);
   const attempt = commands.attempts[commandKey];
   const request = attempt?.phase === 'received' ? receiptResource(attempt.receiptUrl, '/api/v1/consultations/') : undefined;
@@ -57,14 +74,17 @@ function Chat({ account, domain, caller }: { account: string; domain: string; ca
   }, [finished, request]);
   const label = chinese ? '给 PAtrick 发消息' : 'Message PAtrick';
   return <section className="chat-page" aria-label={chinese ? '工作台对话' : 'Workspace chat'}>
+    {connected && <p className="connected-notice" role="status">{chinese ? '已保存连接，可以开始对话了。' : 'Connection saved. You can start chatting.'}</p>}
     {!history.length && !pending && <div className="chat-welcome">
+      <img src="/patrick.svg" width="72" height="72" alt="" />
       <h1>{chinese ? '今天想理清什么？' : 'What’s on your mind?'}</h1>
-      <p>{chinese ? '从工作资料中找答案，或一起推敲一个想法。' : 'Explore your work materials or think through an idea.'}</p>
+      <p>{needsSetup ? (chinese ? '可以先写下问题，连接模型后再发送。' : 'Draft a question, then connect a model to send it.')
+        : (chinese ? '从工作资料中找答案，或一起推敲一个想法。' : 'Explore your work materials or think through an idea.')}</p>
     </div>}
     <div className="chat-transcript" role="log" aria-live="polite">
       {history.map((turn) => <article key={turn.id}>
         <p className="chat-question">{turn.question}</p>
-        <strong>PAtrick</strong><SafeMarkdown>{turn.answer}</SafeMarkdown>
+        <strong className="chat-author"><img src="/patrick.svg" width="26" height="26" alt="" />PAtrick</strong><SafeMarkdown>{turn.answer}</SafeMarkdown>
       </article>)}
       {pending && <p className="chat-question">{draft}</p>}
       {attempt?.phase === 'sending' && <p role="status">{chinese ? '正在发送…' : 'Sending…'}</p>}
@@ -91,7 +111,9 @@ function Chat({ account, domain, caller }: { account: string; domain: string; ca
     </div>
     <form className="chat-composer" onSubmit={(event) => {
       event.preventDefault();
-      if (pending || !draft.trim()) return;
+      if (pending || readiness.isPending) return;
+      if (needsSetup) { void navigate('/setup'); return; }
+      if (!draft.trim()) return;
       const context = history.slice(-3).map(({ question, answer }) => ({ question: question.slice(0, 1500), answer: answer.slice(0, 2500) }));
       const text = context.length ? JSON.stringify({ previous_turns: context, question: draft.trim() }) : draft.trim();
       commands.start(commandKey, { operation: 'createConsultation', parameters: {},
@@ -109,7 +131,9 @@ function Chat({ account, domain, caller }: { account: string; domain: string; ca
         {history.length > 0 && <button type="button" disabled={pending} onClick={() => { setHistory([]); composer.current?.focus(); }}>
           {chinese ? '新对话' : 'New chat'}
         </button>}
-        <button className="primary chat-send" type="submit" disabled={pending || !draft.trim()} aria-label={chinese ? '发送消息' : 'Send message'}>↑</button>
+        {needsSetup ? <button className="primary" type="submit" disabled={pending}>{chinese ? '连接 AI' : 'Connect AI'}</button>
+          : <button className="primary chat-send" type="submit" disabled={pending || !draft.trim() || readiness.isPending}
+            aria-label={chinese ? '发送消息' : 'Send message'}>↑</button>}
       </div>
     </form>
     {unsaved && <p role="status">{messages.draftUnsaved}</p>}

@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react';
 import type { healthSnapshotSchema } from '@patrick/contracts/resources';
-import logo from '../../../../docs/designs/设计资产/v2/logo-curious-p.svg?url';
 import '../styles/motion.css';
 
 type Health = ReturnType<typeof healthSnapshotSchema.parse>;
@@ -28,7 +27,7 @@ export function ServiceLogo({ health, reducedMotion, pageVisible, label }: {
   // Keep the same animation and phase while the otherwise eligible page is hidden.
   const paused = !pageVisible && animateServiceLogo(health, reduce, true);
   return <div className="curious-logo" data-background={paused}>
-    <img src={logo} alt={label} />
+    <img src="/patrick.svg" alt={label} />
     <svg aria-hidden="true" focusable="false" viewBox="0 0 96 96" className="logo-orbit" fill="none">
       <circle cx="48" cy="48" r="43" stroke="currentColor" opacity=".16" />
       {(playing || paused) && <g className="logo-runner">

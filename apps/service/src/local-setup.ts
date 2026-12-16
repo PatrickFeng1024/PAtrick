@@ -179,6 +179,7 @@ export type TestAiConnectionResult = {
   latency_ms: number;
   detail: string;
   credential_source?: 'input' | 'saved' | 'env' | 'none';
+  reason?: 'ai_key_required';
 };
 
 const SETTING_KEY_AI = 'ai_backend';
@@ -974,7 +975,7 @@ export async function testAiBackendConnection(
     ...result(status, detail), credential_source: credentialSource,
   });
   const key = providedKey || savedKey || envKey || (isLoopbackHttpUrl(metadata.baseUrl) ? 'local' : undefined);
-  if (!key) return apiResult('invalid_config', 'Base URL, model id, and API key are required for connection test');
+  if (!key) return { ...apiResult('invalid_config', 'An API key is required for this endpoint'), reason: 'ai_key_required' };
   const timeout = AbortSignal.timeout(15_000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -1000,7 +1001,7 @@ export async function testAiBackendConnection(
     }
 
     const config = apiHttpConfig(metadata, key);
-    if (!config) return apiResult('invalid_config', 'Base URL, model id, and API key are required for connection test');
+    if (!config) return apiResult('invalid_config', 'Check the base URL, model id and protocol');
     const prompt = 'Reply with OK.';
     const messages = [{ role: 'user', content: prompt }];
     const payload = config.protocol === 'anthropic'
