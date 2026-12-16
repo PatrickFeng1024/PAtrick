@@ -1,8 +1,9 @@
 ---
 title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
+  - docs/requirements/PAtrick三路输入与交付-产品设计.md
   - apps/service/src/local-setup.ts
   - apps/service/src/routes/setup.ts
   - apps/service/src/server.ts
@@ -18,6 +19,8 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 ---
 
 # 零阻断启动、Web 引导与热生效配置
+
+首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。
 
 为了彻底解决“用户未先填 `.env` 就无法启动或必须重启进程”的摩擦，PAtrick 将配置按 L0 / L1 / L2 三层解耦。
 

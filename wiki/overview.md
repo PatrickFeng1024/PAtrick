@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-16
 sources:
+  - docs/requirements/PAtrick三路输入与交付-产品设计.md
+  - docs/plans/PAtrick三路输入与交付-技术设计.md
   - apps/service/src/server.ts
   - apps/service/src/factory.ts
   - apps/service/src/local-runtime.ts
@@ -20,6 +22,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[三路输入与交付](../docs/plans/PAtrick三路输入与交付-技术设计.md)将指定 GitHub 仓库接入采集，将飞书本人私聊与 Web 首页接入只读咨询。回答回到原渠道，PR 仍需确认具体仓库。
 
 PAtrick 是一个以**本机回环单进程、文件真源（Markdown First）、双模 AI 执行与人机协同**为核心的个人智能工作台与持续推进系统。
 
@@ -55,7 +59,7 @@ flowchart TB
 
     subgraph Storage["单库与文件真源 (@patrick/storage + @patrick/host)"]
         NodeSqlite["node-sqlite.ts (内置 node:sqlite + FTS5 trigram + WAL + SAVEPOINT)"]
-        Migrations["migrations/0002..0034 (manifest.json SHA-256 锁定)"]
+        Migrations["migrations/0002..0035 (manifest.json SHA-256 锁定)"]
         MdStore["markdown-store.ts (活动目录 .md 原稿 + SHA-256 冲突锁 + LCS 3-Way Diff)"]
         CredStore["ConnectorCredentialStore (0600 凭据文件, 与 SQLite 隔离)"]
     end
@@ -116,7 +120,7 @@ flowchart TB
 
 ### 代码模块（Modules）
 - [Monorepo 工作区与包依赖拓扑](./modules/monorepo-packages.md) — 8 个 npm workspace 包及周边目录职责边界
-- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0034` 迁移锁机制
+- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0035` 迁移锁机制
 - [服务端路由与运行时装配](./modules/service-http-api.md) — `server.ts` / `factory.ts` / `local-runtime.ts` 与全部 HTTP/SSE 路由清单
 - [Web 前端工作台与导航契约](./modules/web-workbench.md) — React + Vite 页面结构、`navigation.ts` 8+6 契约与双语体系
 - [一键安装、CLI 与 macOS 菜单栏启动器](./modules/installer-cli-and-macos-app.md) — `install.sh`、`patrick` CLI 与 `PAtrickMenuBar.swift`

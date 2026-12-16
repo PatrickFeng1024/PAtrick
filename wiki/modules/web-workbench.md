@@ -1,8 +1,10 @@
 ---
 title: "Web 前端工作台与导航契约"
 category: modules
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
+  - apps/web/src/features/consultation/ChatPage.tsx
+  - apps/web/src/styles/channels.css
   - apps/web/src/app/navigation.ts
   - apps/web/src/app/routes.tsx
   - apps/web/src/app/AppShell.tsx
@@ -25,6 +27,8 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 ---
 
 # Web 前端工作台与导航契约
+
+真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集默认指定 GitHub 仓库，旧来源显式展开，登记工作目录通过 `?source=directory` 直达。运维设置可按账号分页发现仓库并确认单个 PR 目标。
 
 `@patrick/web` 基于 React、React Router、TanStack Query 与 Vite 构建，支持实时服务（Loopback 回环 Origin 校验）和离线演示两种运行模式。
 

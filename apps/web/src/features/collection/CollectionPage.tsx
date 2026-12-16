@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   sourceCollectResultSchema,
@@ -141,13 +142,18 @@ function ScopedCollection() {
   const owner = scopeOperations.includes('owner');
   const canPreview = owner || scopeOperations.includes('sources.detect');
   const [target, setTarget] = useState('');
-  const [type, setType] = useState<'rss' | 'webpage' | 'github' | 'directory'>('rss');
+  const [params] = useSearchParams();
+  const directory = params.get('source') === 'directory';
+  const [entry, setEntry] = useState<'github' | 'directory' | 'legacy'>(directory ? 'directory' : 'github');
+  const [legacyType, setLegacyType] = useState<'rss' | 'webpage' | 'github' | 'directory'>('rss');
+  const legacy = entry !== 'github';
+  const type = entry === 'legacy' ? legacyType : entry;
   const [github, setGithub] = useState({ repo: '', branch: 'main', path: '' });
   const [token, setToken] = useState('');
   const [credentialRef, setCredentialRef] = useState<string>();
   const [frequency, chooseFrequency] = useState<string>('poll');
   const [editFrequency, chooseEditFrequency] = useState<string>('poll');
-  const [autoTrigger, setAutoTrigger] = useState(false);
+  const [autoTrigger, setAutoTrigger] = useState(directory);
   const [editAutoTrigger, setEditAutoTrigger] = useState(false);
   const [preview, showPreview] = useState<Preview>();
   const [loading, setLoading] = useState(false);
@@ -180,7 +186,8 @@ function ScopedCollection() {
     : target.trim();
 
   function changeType(next: 'rss' | 'webpage' | 'github' | 'directory') {
-    setType(next);
+    setEntry('legacy');
+    setLegacyType(next);
     setAutoTrigger(next === 'directory');
     clearPreview();
   }
@@ -303,15 +310,23 @@ function ScopedCollection() {
 
   return <>
     {canPreview && <section className="card">
-      <h2>{locale === 'zh' ? '添加采集来源' : 'Add a source'}</h2>
+      <h2>{legacy ? (locale === 'zh' ? '兼容来源' : 'Legacy sources') : (locale === 'zh' ? '指定 GitHub 输入仓库' : 'GitHub input repository')}</h2>
+      <label className="check-control"><input type="checkbox" checked={legacy} disabled={loading}
+        onChange={(event) => {
+          setEntry(event.target.checked ? 'legacy' : 'github');
+          setAutoTrigger(event.target.checked && legacyType === 'directory');
+          clearPreview();
+        }} />
+        {locale === 'zh' ? '显示旧版来源选项' : 'Show legacy source options'}
+      </label>
       {(type === 'rss' || type === 'webpage') && <p>{t('collection.previewHint')}</p>}
       <form onSubmit={(event) => { void detect(event); }}>
         <label>{t('collection.type')}
           <select value={type} disabled={loading}
             onChange={(event) => changeType(event.target.value === 'webpage' ? 'webpage' : event.target.value === 'github' ? 'github'
               : event.target.value === 'directory' ? 'directory' : 'rss')}>
-            <option value="rss">{t('collection.rss')}</option><option value="webpage">{t('collection.webpage')}</option>
-            <option value="github">{t('collection.github')}</option><option value="directory">{t('collection.directory')}</option>
+            {legacy && <><option value="rss">{t('collection.rss')}</option><option value="webpage">{t('collection.webpage')}</option></>}
+            <option value="github">{t('collection.github')}</option>{legacy && <option value="directory">{t('collection.directory')}</option>}
           </select>
         </label>
         {type === 'github' ? <>

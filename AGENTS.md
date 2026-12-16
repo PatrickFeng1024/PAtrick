@@ -53,7 +53,7 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
 3. **Node 26+ 原生 Type-Stripping（`erasableSyntaxOnly`）**：
    Node `26.0.0+` 已移除 `--experimental-transform-types`。**禁止**在后端/共享包/脚本中使用构造器参数属性（`constructor(readonly x: T)`）、`enum`、运行时 `namespace` 或传递 `--experimental-transform-types`；CLI 与服务主入口检测（`isEntrypoint` / `isDirectMain`）必须对 `process.argv[1]` 与 `import.meta.url` 使用 `realpathSync()` 以兼容 macOS `/var` → `/private/var` 符号链接。
 4. **默认 `node:sqlite` 与不可篡改迁移链**：
-   [database.ts](packages/storage/src/database.ts) 默认选用内置 [node-sqlite.ts](packages/storage/src/node-sqlite.ts)（零日常 C++ 编译需求）；强校验 `WAL_REQUIRED`（**禁止传 `:memory:`**）与 `DQS=0`（SQL 字符串**一律用单引号**）。严禁修改历史迁移 `0002`–`0034`，新增 Schema 变更只能追加新编号迁移、更新 [manifest.json](packages/storage/migrations/manifest.json) 的 SHA-256 并同步 [tests/integration/T02.test.ts](tests/integration/T02.test.ts)。
+   [database.ts](packages/storage/src/database.ts) 默认选用内置 [node-sqlite.ts](packages/storage/src/node-sqlite.ts)，强校验 `WAL_REQUIRED`（禁止 `:memory:`）与 `DQS=0`（SQL 字符串用单引号）。严禁修改历史迁移 `0002`–`0035`，新增 Schema 变更只追加新编号迁移、更新 [manifest.json](packages/storage/migrations/manifest.json) 的 SHA-256 并同步 [tests/integration/T02.test.ts](tests/integration/T02.test.ts)。
 5. **Markdown 文件真源（无需 Obsidian，不强制双域分库）**：
    活动工作区下的 `.md` 原稿是权威真源，默认位于 `<dataDir>/workspace/`。本机工作资料区可切换目录，目录设置与派生索引在同一 SQLite 事务更新，原稿保留在原目录。[markdown-store.ts](packages/storage/src/markdown-store.ts) 维护原子 `.tmp` 写盘、SHA-256 `409` 并发锁、`FTS5(trigram)` + 短词 `LIKE` 索引、三方 Diff 与跨平台监听。
 6. **单库内嵌 `Passes` 调度（`N+1` 槽位 + 8 跳防环 + 挂起零消耗）**：
@@ -63,6 +63,7 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
 8. **服务启动永不卡死 + L0/L1/L2 热配置**：
    无 `.env` / API Key 亦可秒级启动并自动顺延被占用端口（`7777..7797`）；由 [local-setup.ts](apps/service/src/local-setup.ts) 与 [setup.ts](apps/service/src/routes/setup.ts) 提供 Web `/setup` 1 步配置（可跳过）及 `/settings/execution` 热切换（动态求值立即生效无需重启）。非核心集成全部后置到 `/settings/*`。
 9. **信任边界与密钥隔离不可妥协**：
+   首页 `/` 为只读对话。飞书仅接收已验证的本人私聊，回复前重验绑定。GitHub 账号下的仓库发现与具体 PR 写入分别授权，禁止向整个账号广播。
    `local` 模式严格限定回环绑定并隔离 `/api/v1/setup/*`（强制 `requireSession` + `assertWriteOrigin`）；`hardened` 模式完整保留 Passkey/Origin 门禁；所有 API Key / PAT 必须经 [connector-credentials.ts](packages/host/src/connector-credentials.ts) 写入 `0600` 凭据文件（`conn_*`），绝不明文存入 SQLite 或回显给前端；不可信输入不得直接拼入 System Prompt 或开启 `shell: true`。
 10. **只读锁定资产与严苛静态门禁（提交前零回归）**：
     **绝不修改** `docs/designs/**`、[design-inputs.lock.json](design-inputs.lock.json)、`release-evidence/**`、[LICENSE](LICENSE)、[provider-https.ts](packages/integrations/feishu/provider-https.ts) 以及 [upstream.lock.json](upstream.lock.json) 的 `registered-mac` 路径；[README.md](README.md)/[README.zh-CN.md](README.zh-CN.md) 受 [T28.test.ts](tests/unit/T28.test.ts) 锁定，[navigation.ts](apps/web/src/app/navigation.ts) 受 `T14`/`T28` 锁定（8+6 项）；被 TS 测试引入的 `scripts/*.mjs` 须配 `.d.mts` 声明，代码须过 ESLint 10（注意 `no-useless-assignment`）与 `tsc --noEmit`。

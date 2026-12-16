@@ -936,7 +936,11 @@ export function createLiveFeishuNotificationPort(options: LiveFeishuNotification
         ? readDeliveredPrSummary(db, delivery.accountId, delivery.domain, intent.object_id)
         : { prNumber: null, prBranch: null };
 
-      const card = buildFeishuNotificationCard({
+      const card = delivery.replyText !== undefined ? {
+        config: { wide_screen_mode: true },
+        header: { title: { tag: 'plain_text', content: 'PAtrick · 回复' }, template: 'blue' },
+        elements: [{ tag: 'div', text: { tag: 'plain_text', content: delivery.replyText } }],
+      } : buildFeishuNotificationCard({
         kind: delivery.kind,
         objectId,
         eventVersion,
@@ -981,8 +985,10 @@ export function createLiveFeishuNotificationPort(options: LiveFeishuNotification
         if (!messageId) {
           return { outcome: 'unknown' } as const;
         }
-        sentMessages.set(delivery.deliveryKey, messageId);
-        sentConnections.set(delivery.deliveryKey, connection.connection_id);
+        if (delivery.replyText === undefined) {
+          sentMessages.set(delivery.deliveryKey, messageId);
+          sentConnections.set(delivery.deliveryKey, connection.connection_id);
+        }
         return {
           outcome: 'delivered',
           deliveryKey: delivery.deliveryKey,

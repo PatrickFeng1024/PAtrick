@@ -31,6 +31,51 @@ async function openLocalSession(url: string, origin: string): Promise<string> {
 }
 
 describe('Setup onboarding routes & non-blocking zero-env startup', () => {
+  test('lists only staged-token repositories for the selected owner and never follows external pagination URLs', async () => {
+    const calls: string[] = [];
+    const server = await startLocalServer({
+      profile: 'local', host: '127.0.0.1', port: 0, dataDir: makeTempDir('patrick-repo-list-'),
+      webDistDir: null, feishu: false, env: {}, setup: { cliProbes: () => [] },
+      githubFetch: async (input, init) => {
+        const url = new URL(String(input));
+        calls.push(url.origin + url.pathname);
+        expect(init?.redirect).toBe('error');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture-token');
+        const row = { id: 45, owner: { login: 'Team' }, name: 'notes', default_branch: 'trunk', permissions: { push: true } };
+        return Response.json(url.searchParams.get('page') === '1'
+          ? [row, row, { ...row, id: 46, name: 'old', archived: true }, ...Array(97).fill({ ...row, owner: { login: 'other' } })]
+          : [{ ...row, id: 47, name: 'last', permissions: {} }], { headers: { link: '<https://invalid.example/>; rel="next"' } });
+      },
+    });
+    try {
+      const cookie = await openLocalSession(server.url, server.origin);
+      const post = (path: string, body: unknown, origin = server.origin) => fetch(`${server.url}/api/v1/${path}`, {
+        method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const staged = await (await post('sources/credentials', { token: 'fixture-token' })).json() as { credential_ref: string };
+      const path = 'setup/github-repositories';
+      const input = { ...staged, page: 1, owner: 'team' };
+      expect((await post(path, input, 'https://invalid.example')).status).toBe(403);
+      for (const credential_ref of ['conn_secret', 'env:GITHUB_TOKEN', 'cred_missing']) {
+        expect((await post(path, { ...input, credential_ref })).status).toBe(422);
+      }
+      expect((await post(path, { ...input, owner: 'other/team' })).status).toBe(422);
+      expect(calls).toEqual([]);
+      const result = await post(path, input);
+      expect(result.headers.get('cache-control')).toContain('no-store');
+      expect(await result.json()).toEqual({ next: 2, items: [
+        { id: '45', repo: 'Team/notes', branch: 'trunk', writable: true },
+        { id: '46', repo: 'Team/old', branch: 'trunk', writable: false },
+      ] });
+      expect(await (await post(path, { ...input, page: 2 })).json()).toEqual({
+        next: null, items: [{ id: '47', repo: 'Team/last', branch: 'trunk', writable: false }],
+      });
+      expect(calls).toEqual(Array(2).fill('https://api.github.com/user/repos'));
+    } finally {
+      await server.close();
+    }
+  });
+
   test('starts cleanly with zero .env AI config, supports workspace & setup HTTP API, and seals keys cleanly', async () => {
     const dataDir = makeTempDir('patrick-setup-e2e-');
     let lastProbeStatus = 200;

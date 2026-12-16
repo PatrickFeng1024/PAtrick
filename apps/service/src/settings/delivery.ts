@@ -134,6 +134,45 @@ export function parseGithubRepoSlug(slug: string): { owner: string; repo: string
   return { owner, repo };
 }
 
+export async function githubRepositoryPage(body: unknown, credentials: CredentialStore, signal: AbortSignal, request = fetch) {
+  const { owner, credential_ref: reference, page } = (body ?? {}) as Record<string, unknown>;
+  if (typeof owner !== 'string' || !OWNER_PATTERN.test(owner) || owner.length > 39 ||
+      typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || page > 10000 ||
+      typeof reference !== 'string' || !/^cred_[A-Za-z0-9_-]{1,160}$/u.test(reference)) {
+    throw new ApiError(422, 'UNPROCESSABLE', { reason: 'github_query' });
+  }
+  const secret = credentials.resolve(reference);
+  if (!secret?.length) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'github_token' });
+  const query = new URLSearchParams({ affiliation: 'owner,organization_member,collaborator',
+    sort: 'full_name', direction: 'asc', per_page: '100', page: String(page) });
+  try {
+    const response = await request(`https://api.github.com/user/repos?${query}`, {
+      redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${new TextDecoder().decode(secret)}` },
+    });
+    if (response.status === 401) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'github_token' });
+    if (!response.ok) throw new ApiError(503, 'UNAVAILABLE', { reason: 'github_access' }, true);
+    const rows: unknown = await response.json();
+    if (!Array.isArray(rows) || rows.length > 100) throw new Error('INVALID_PAGE');
+    const items = new Map<string, { id: string; repo: string; branch: string; writable: boolean }>();
+    for (const row of rows) {
+      if (typeof row?.owner?.login !== 'string' || row.owner.login.toLowerCase() !== owner.toLowerCase() ||
+          !Number.isSafeInteger(row.id) || row.id <= 0 || typeof row.name !== 'string' ||
+          !REPO_PATTERN.test(row.name) || row.name === '.' || row.name === '..') continue;
+      const branch = typeof row.default_branch === 'string' ? row.default_branch : '';
+      items.set(String(row.id), { id: String(row.id), repo: `${row.owner.login}/${row.name}`, branch,
+        writable: row.permissions?.push === true && !row.archived && !row.disabled && validBranch(branch) });
+    }
+    const next = rows.length === 100 && page < 10000 ? page + 1 : null;
+    return { items: [...items.values()], next };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(503, 'UNAVAILABLE', { reason: 'github_access' }, true);
+  } finally {
+    secret.fill(0);
+  }
+}
+
 export function readDeliveryTarget(
   db: SqliteDatabase,
   accountId: string,

@@ -14,6 +14,7 @@ const locked: Record<string, string> = {
 };
 // Remaining paths come from the locked interaction prototype.
 const paths: Record<string, string> = {
+  chat: 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-6 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M8 9h8M8 12h5',
   decisions: 'M5 5h14v15H5z M8 2v5m8-5v5M8 11h8M8 15h5',
   work: 'M4 5h16v14H4z M7 9h10M7 13h7M7 16h5',
   standards: 'M6 3h12v18l-6-4-6 4z',

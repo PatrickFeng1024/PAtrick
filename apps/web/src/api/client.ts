@@ -248,6 +248,7 @@ export interface SetupTestAiResultDto {
 
 type QueryValues = Record<string, string | number | boolean | undefined>;
 type RequestOptions = { signal?: AbortSignal };
+export type GithubRepository = { id: string; repo: string; branch: string; writable: boolean };
 type WorkspaceDocRequestOptions = RequestOptions & { workspaceDir?: string; workspaceIdentity?: string };
 type Intent = { client_request_id: string; expected_revision: number | null; payload: Json };
 type Receipt = ReturnType<typeof commandAcceptedSchema.parse>;
@@ -754,6 +755,11 @@ export class ApiClient {
 
   async readSetupStatus(options?: RequestOptions): Promise<SetupStatusDto> {
     return this.requestJson('GET', '/api/v1/setup/status', options);
+  }
+
+  async githubRepositories(owner: string, credential_ref: string, page: number, options?: RequestOptions) {
+    return this.requestJson<{ items: GithubRepository[]; next: number | null }>(
+      'POST', '/api/v1/setup/github-repositories', options, { owner, credential_ref, page });
   }
 
   async testSetupAi(

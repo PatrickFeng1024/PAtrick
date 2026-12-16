@@ -78,7 +78,7 @@ test('a local Git checkout is registered through Work materials and still collec
     await expect(register).toBeVisible();
     await register.click();
     await expect(page).toHaveURL(/\/settings\/collection/);
-    await page.getByRole('combobox', { name: 'Source type' }).selectOption('directory');
+    await expect(page.getByRole('combobox', { name: 'Source type' })).toHaveValue('directory');
     await page.getByRole('textbox', { name: 'Folder path' }).fill(checkout);
     await page.getByRole('button', { name: 'Preview source' }).click();
     const preview = page.getByRole('region', { name: 'Preview source' });

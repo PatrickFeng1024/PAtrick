@@ -27,6 +27,7 @@ import {
 import { resolveEffectiveConsultationMode, resolveEffectiveWorkBackend } from './local-setup.js';
 import type { LocalHubHandle } from './local-hub-launcher.js';
 import { createNotificationMaintenance } from './notification-maintenance.js';
+import { createFeishuChat } from './feishu-chat.js';
 import { createSourceCollectionWorker } from './source-collection.js';
 import { createLocalWorkOrchestrator, type LocalWorkBackendConfig } from './work-orchestrator.js';
 import { registerDeliverySettingsOperations, readActiveDeliveryTarget } from './settings/delivery.js';
@@ -268,18 +269,22 @@ export function createLocalRuntime(config: LocalRuntimeConfig): (resources: Loca
       const outbound: FeishuTestOutbound = createLiveFeishuTestOutbound({ db, credentials: feishuCredentials, transport });
       contribution.feishuTestOutbound = outbound;
       if (hub) {
+        const credentialUsable = (reference: string) => feishuCredentials.resolve(reference) !== null;
+        const chat = createFeishuChat(db, accountId, domain, now, credentialUsable);
         workers.push(createNotificationMaintenance(db, now, {
+          dispatchReply: chat.dispatch,
           hub: hub.notificationClient,
           transport: createLiveFeishuNotificationPort({
             db, credentials: feishuCredentials, transport, workbenchBaseUrl: config.feishu.workbenchBaseUrl,
           }),
-          credentialUsable: (ref) => feishuCredentials.resolve(ref) !== null,
+          credentialUsable,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
           scopes: [{ accountId, dataDomain: domain }],
           signal,
           onError: reportError,
         }));
         workers.push(createFeishuReceiverWorker({
+          onText: chat.receive,
           db, credentials: feishuCredentials, hub: answerHub, domain, accountId, now, signal, onError: reportError,
         }));
       }

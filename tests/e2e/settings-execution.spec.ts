@@ -117,6 +117,39 @@ function card(page: Page) {
   return page.getByTestId('ai-setup-card');
 }
 
+test('home chat sends real consultations, carries recent turns and clears context on new chat', async ({ page, runDesk }) => {
+  const model = await startModel();
+  try {
+    const desk = await runDesk({ env: { PATRICK_BACKEND: 'http-llm', PATRICK_MODEL_BASE_URL: `${model.url}/chat/v1`,
+      PATRICK_MODEL_ID: 'chat-fixture', PATRICK_MODEL_TOKEN: 'fixture-chat' } });
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/consultations')) sent.push(request.postDataJSON().payload.text);
+    });
+    await page.goto(desk.url);
+    const input = page.getByRole('textbox', { name: 'Message PAtrick' });
+    const answer = page.getByText(answerFor('chat-fixture'), { exact: true });
+    await input.fill('First question');
+    await input.press('Shift+Enter');
+    await expect(input).toHaveValue('First question\n');
+    await input.press('Enter');
+    await expect(answer).toHaveCount(1);
+    await input.fill('Follow up');
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect(answer).toHaveCount(2);
+    expect(JSON.parse(sent[1])).toEqual({ previous_turns: [{ question: 'First question\n', answer: answerFor('chat-fixture') }],
+      question: 'Follow up' });
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await expect(answer).toHaveCount(0);
+    await input.fill('Unrelated');
+    await input.press('Enter');
+    await expect(answer).toHaveCount(1);
+    expect(sent[2]).toBe('Unrelated');
+  } finally {
+    await model.close();
+  }
+});
+
 async function saveApi(page: Page, endpoint: string, model: string, key = '') {
   await card(page).getByTestId('setup-preset-custom').click();
   await card(page).getByLabel('Base URL', { exact: true }).fill(endpoint);

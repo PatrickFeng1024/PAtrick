@@ -73,7 +73,7 @@ function Shell() {
     return () => media.removeEventListener('change', onWidth);
   }, []);
 
-  const title = active ? t(active.label) : t('app.name');
+  const title = pathname === '/' ? (locale === 'zh' ? '对话' : 'Chat') : active ? t(active.label) : t('app.name');
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content">{t('aria.skip')}</a>
@@ -88,7 +88,7 @@ function Shell() {
         <span className="crumb">{title}</span>
         <div className="topbar-actions">
           <LanguageSelect compact />
-          <button type="button" onClick={() => setConsulting(pathname + search)} aria-haspopup="dialog">{t('button.consult')}</button>
+          {pathname !== '/' && <button type="button" onClick={() => setConsulting(pathname + search)} aria-haspopup="dialog">{t('button.consult')}</button>}
           {!!scope && <button type="button" onClick={() => { void signOut(); }}>{t('button.signOut')}</button>}
         </div>
       </header>
@@ -116,6 +116,9 @@ function Sidebar({ health, status, asOf, hidden, onNavigate }: {
       <StatusEvidence status={status} asOf={asOf} announce />
       <p className="slogan">{locale === 'zh' ? <>{slogan.split('，')[0]}，<wbr />{slogan.split('，')[1]}</> : slogan}</p>
     </div>
+    {!isDemo && <NavLink to="/" className="nav-link chat-link" onClick={onNavigate}>
+      <Icon name="chat" /><span>{locale === 'zh' ? '对话' : 'Chat'}</span>
+    </NavLink>}
     <nav className="navigation" aria-label={t('aria.navigation')}>
       {navigation.map((item) => <NavigationLink key={item.path} item={item} onNavigate={onNavigate} />)}
     </nav>

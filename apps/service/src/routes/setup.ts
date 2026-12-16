@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import type { ConnectorCredentialStore } from '@patrick/host';
 import type { MarkdownWorkspaceStore, SqliteDatabase } from '@patrick/storage';
-import { notifySessionEvent, requireSession } from '../auth.js';
+import { assertDomainPermission, notifySessionEvent, requireSession } from '../auth.js';
 import { ApiError } from '../errors.js';
 import {
   adoptDetectedEnvConfig,
@@ -14,7 +14,8 @@ import {
   type SetupSaveAiInput,
 } from '../local-setup.js';
 import type { LocalWorkBackendConfig } from '../work-orchestrator.js';
-import { assertWriteOrigin, handle, readJson } from './http.js';
+import { githubRepositoryPage } from '../settings/delivery.js';
+import { assertWriteOrigin, handle, readJson, requirePermission } from './http.js';
 
 export type SetupRouteContext = {
   db: SqliteDatabase;
@@ -28,6 +29,7 @@ export type SetupRouteContext = {
   domain: string;
   explicitBackend?: LocalWorkBackendConfig;
   fetchImpl?: typeof fetch;
+  githubFetch?: typeof fetch;
   cliProbes?: () => Promise<SetupDetectedCli[]> | SetupDetectedCli[];
 };
 
@@ -79,6 +81,19 @@ function parseTestInput(body: unknown): Partial<SetupSaveAiInput> {
 }
 
 export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext): void {
+  app.post('/api/v1/setup/github-repositories', (context) => handle(context, async () => {
+    const request = context.req.raw;
+    assertWriteOrigin(request);
+    const principal = await requirePermission(request, 'owner');
+    const setup = getContext();
+    if (principal.account_id !== setup.accountId) throw new ApiError(403, 'FORBIDDEN');
+    assertDomainPermission(setup.db, principal, setup.domain, 'owner', false);
+    context.header('Cache-Control', 'no-store');
+    const page = await githubRepositoryPage(await readJson(request), setup.credentials, request.signal, setup.githubFetch);
+    assertDomainPermission(setup.db, principal, setup.domain, 'owner', false);
+    return context.json(page);
+  }));
+
   app.get('/api/v1/setup/status', (c) => handle(c, async () => {
     await requireSession(c.req.raw);
     const ctx = getContext();

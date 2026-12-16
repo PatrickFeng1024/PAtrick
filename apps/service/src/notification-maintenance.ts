@@ -9,6 +9,7 @@ type Scope = { accountId: string; dataDomain: string };
 export type NotificationMaintenanceOptions = {
   hub: Pick<HubClient, 'claim' | 'heartbeat' | 'result'>;
   transport: NotificationPort;
+  dispatchReply?: (port: NotificationPort, signal: AbortSignal) => Promise<void>;
   credentialUsable(ref: string): boolean;
   timezone: string;
   scopes: readonly Scope[];
@@ -114,6 +115,8 @@ export function createNotificationMaintenance(db: SqliteDatabase, now: () => Dat
     if (running || options.signal?.aborted) return;
     running = true;
     try {
+      await options.dispatchReply?.(options.transport, bounded(10000)).catch((error) => options.onError?.(error));
+      if (options.signal?.aborted) return;
       const job = await options.hub.claim(NOTIFICATION_WORKER, bounded(4000));
       if (!job || options.signal?.aborted) return;
       if (job.rule.name !== NOTIFICATION_RULE) throw new Error('NOTIFICATION_WORKER_KEY_SCOPE');

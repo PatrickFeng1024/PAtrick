@@ -128,8 +128,9 @@ async function stage(page: Page, token: string) {
 
 async function openGithub(page: Page, repo: string, path: string) {
   const type = page.getByLabel('Source type');
+  await expect(type).toHaveValue('github');
   await expect.poll(() => type.locator('option').evaluateAll((items) => items.map((item) => item.getAttribute('value'))))
-    .toEqual(['rss', 'webpage', 'github', 'directory']);
+    .toEqual(['github']);
   await type.selectOption('github');
   await expect(page.getByLabel('Branch')).toHaveValue('main');
   await expect(page.getByRole('button', { name: 'Stage the token' })).toBeDisabled();
@@ -269,6 +270,7 @@ test('an approved local folder collects actual files and persists lifecycle chan
   const initial = '# Original folder document\n';
   writeFileSync(join(collection.folder, 'note.md'), initial);
   await page.goto(`${desk.url}/settings/collection`);
+  await page.getByLabel('Show legacy source options').check();
   await page.getByLabel('Source type').selectOption('directory');
   await page.getByLabel('Folder path').fill(collection.folder);
   await page.getByRole('button', { name: 'Preview source' }).click();
@@ -291,6 +293,7 @@ test('editing a saved source keeps a separate add-source frequency selection', a
   const type = page.getByLabel('Source type');
   const url = page.getByLabel('Target URL');
   const preview = page.getByRole('button', { name: 'Preview source' });
+  await page.getByLabel('Show legacy source options').check();
   await type.selectOption('webpage');
   await url.fill(collectionPageUrl);
   await preview.click();
@@ -347,6 +350,7 @@ for (const [kind, target, modifyFrequency] of [
   test(`${kind} previews, persists, collects changed content, and supports all lifecycle actions`, async ({ page, collection }) => {
     const desk = await collection.start();
     await page.goto(`${desk.url}/settings/collection`);
+    await page.getByLabel('Show legacy source options').check();
     await page.getByLabel('Source type').selectOption(kind);
     const url = page.getByLabel('Target URL');
     const preview = page.getByRole('button', { name: 'Preview source' });
@@ -363,6 +367,7 @@ for (const [kind, target, modifyFrequency] of [
     await region.getByRole('checkbox', { name: autoTrigger }).check();
     await apply(page, region, target);
     await page.reload();
+    await page.getByLabel('Show legacy source options').check();
     await page.getByLabel('Source type').selectOption(kind);
     await url.fill(target);
     await preview.click();
@@ -407,6 +412,7 @@ test('the background collector schedules each saved frequency from the workbench
   const desk = await collection.start({ sourcePollMs: 50, now: () => new Date(clock) });
   const target = collectionPageUrl;
   await page.goto(`${desk.url}/settings/collection`);
+  await page.getByLabel('Show legacy source options').check();
   await page.getByLabel('Source type').selectOption('webpage');
   await page.getByLabel('Target URL').fill(target);
   await page.getByRole('button', { name: 'Preview source' }).click();
