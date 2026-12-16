@@ -113,6 +113,24 @@ test('frequency, pause, resume and disconnect preserve evidence and fence any pr
   } finally { fx.close(); }
 });
 
+test('HTTP and general source changes keep distinct connector checks after authorization', async () => {
+  const fx = setup();
+  try {
+    const { sourceId } = await fx.registry.enableSource(principal, feedDraft);
+    const beforeWrite = vi.fn(() => {
+      fx.db.prepare("UPDATE source_configs SET connector_type='github' WHERE source_id=?").run(sourceId);
+      return '2026-11-19T03:00:00.000Z';
+    });
+    expect(() => fx.registry.changeHttpSource(principal, sourceId, 'pause', 1, undefined, beforeWrite))
+      .toThrow('SOURCE_NOT_FOUND');
+    expect(() => fx.registry.changeSource(principal, sourceId, 'pause', 1, undefined, beforeWrite))
+      .toThrow('SOURCE_REVISION_CONFLICT');
+    expect(beforeWrite).toHaveBeenCalledTimes(2);
+    expect(fx.registry.describeHttpSource(principal, sourceId)).toMatchObject({ revision: 1, status: 'enabled' });
+    expect(fx.db.prepare('SELECT 1 FROM http_source_config_receipts WHERE source_id=?').get(sourceId)).toBeUndefined();
+  } finally { fx.close(); }
+});
+
 test('two background workers share a durable schedule and an expired worker cannot publish late', async () => {
   const fx = setup();
   const peer = openDatabase(fx.path, { manifest: fx.manifest });

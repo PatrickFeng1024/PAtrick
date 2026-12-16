@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { snapshotEnvelope, type Snapshot } from '@patrick/contracts/envelope';
-import { notificationPreviewSchema, notificationSummarySchema } from '@patrick/contracts/resources';
-import { ClientError } from '../../api/client.js';
+import { ClientError, type WriteResponse } from '../../api/client.js';
 import { sameScope } from '../../api/events.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
@@ -9,8 +7,6 @@ import { useLocale } from '../../i18n/LocaleProvider.js';
 import { formatDate } from '../../i18n/locale.js';
 import { safeEnvelope } from '../settings/envelope.js';
 
-const previewSnapshot = snapshotEnvelope(notificationPreviewSchema);
-type Preview = ReturnType<typeof notificationPreviewSchema.parse>;
 const statuses = ['pending', 'quiet', 'digest', 'checking', 'retrying', 'blocked'] as const;
 const kinds = ['decision', 'blocker', 'delivered', 'progress'] as const;
 const copy = {
@@ -44,8 +40,8 @@ function ScopedNotifications() {
   const { api, scope, callerId } = useService();
   const { locale } = useLocale();
   const strings = copy[locale];
-  const counts = useScopedSnapshot('getNotificationSummary', {}, notificationSummarySchema.parse);
-  const [preview, setPreview] = useState<Snapshot<Preview>>();
+  const counts = useScopedSnapshot('getNotificationSummary', {});
+  const [preview, setPreview] = useState<WriteResponse<'previewNotification'>>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const request = useRef<AbortController | null>(null);
@@ -64,13 +60,11 @@ function ScopedNotifications() {
       signal.throwIfAborted();
       const response = await api.write('previewNotification', {}, body, { signal });
       signal.throwIfAborted();
-      const checked = previewSnapshot.safeParse(response);
-      if (!checked.success) throw new ClientError('INVALID_RESPONSE');
-      if (!sameScope(scope, checked.data.scope)) {
+      if (!sameScope(scope, response.scope)) {
         api.revoke();
         throw new ClientError('FORBIDDEN', 403);
       }
-      setPreview(checked.data);
+      setPreview(response);
     } catch (cause) {
       if (!signal.aborted) setError(asClientError(cause).code);
     } finally {

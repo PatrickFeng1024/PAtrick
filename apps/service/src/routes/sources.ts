@@ -19,8 +19,7 @@ import {
   hasApprovedLocalHttpTarget,
   removeApprovedLocalHttpTarget,
 } from '../settings/sources.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson, requirePermission, routeId } from './http.js';
-import { oneValue } from './work.js';
+import { assertPayloadHash, assertWriteOrigin, handle, oneValue, readJson, requirePermission, routeId } from './http.js';
 
 type Ready = () => {
   db: SqliteDatabase;

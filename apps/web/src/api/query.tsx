@@ -1,9 +1,12 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { UseQueryResult } from '@tanstack/react-query';
 import type { Snapshot } from '@patrick/contracts/envelope';
+import type { SnapshotRouteName } from '@patrick/contracts/resources';
 import { createCommandJournal } from './command-journal.js';
 import { ApiClient, ClientError, scopedQueryKey, verifiedIdentity } from './client.js';
+import type { ReadData } from './client.js';
 import { sameScope } from './events.js';
 import { createProjectionRefresh, purgeAccountQueries, t13ProjectionMeta } from './query-cache.js';
 import type { Scope } from './events.js';
@@ -142,23 +145,36 @@ export function asClientError(error: unknown): ClientError {
 }
 
 type QueryValues = Record<string, string | number | boolean | undefined>;
+type SnapshotOptions = { enabled?: boolean; refetchInterval?: number; projection?: boolean };
+type ValidatedRead = {
+  [Name in SnapshotRouteName]: unknown extends ReadData<Name> ? never : Name;
+}[SnapshotRouteName];
+export type ScopedSnapshotResult<Name extends ValidatedRead> = UseQueryResult<Snapshot<ReadData<Name>>>;
 
-/** Later feature lanes supply projection data schemas; auth, snapshot and query scope are shared. */
+export function useScopedSnapshot<Name extends ValidatedRead>(
+  operation: Name, params: QueryValues, options?: SnapshotOptions,
+): ScopedSnapshotResult<Name>;
 export function useScopedSnapshot<T>(
   operation: string, params: QueryValues, parse: (data: unknown) => T,
-  options: { enabled?: boolean; refetchInterval?: number; projection?: boolean } = {},
+  options?: SnapshotOptions,
+): UseQueryResult<Snapshot<T>>;
+export function useScopedSnapshot(
+  operation: string, params: QueryValues,
+  parseOrOptions: ((data: unknown) => unknown) | SnapshotOptions = {}, parsedOptions: SnapshotOptions = {},
 ) {
   const { api, scope, accessGeneration } = useService();
+  const parse = typeof parseOrOptions === 'function' ? parseOrOptions : undefined;
+  const options = typeof parseOrOptions === 'function' ? parsedOptions : parseOrOptions;
   return useQuery({
     queryKey: scope ? [...scopedQueryKey(scope, operation, params), accessGeneration] : ['patrick:locked', operation],
     enabled: !!scope && options.enabled !== false,
     meta: options.projection ? t13ProjectionMeta : undefined,
     refetchInterval: options.refetchInterval,
-    queryFn: async ({ signal }): Promise<Snapshot<T>> => {
+    queryFn: async ({ signal }): Promise<Snapshot<unknown>> => {
       const result = operation === 'getWorkDelivery'
         ? await api.readWorkDelivery(String(params.id ?? ''), Number(params.generation ?? 0), { signal })
         : await api.read(operation, params, { signal });
-      return { ...result, data: parse(result.data) };
+      return parse ? { ...result, data: parse(result.data) } : result;
     },
     retry: false,
   });

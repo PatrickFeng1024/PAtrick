@@ -3,6 +3,9 @@ title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
 updated: 2026-12-16
 sources:
+  - scripts/dev-local.mjs
+  - scripts/patrick-cli.mjs
+  - packages/storage/src/markdown-store.ts
   - docs/plans/PAtrick工作台与首次体验-技术设计.md
   - apps/web/src/app/routes.tsx
   - tests/benchmarks/setup.mjs
@@ -24,6 +27,8 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 # 零阻断启动、Web 引导与热生效配置
 
 首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。
+
+`npm start` 和 `patrick start` 共用服务启动逻辑，优先复用同一数据目录中的健康实例。首次表单用 `countDocs()` 取得原稿数，避免加载全部标题、标签和正文元数据。只判断是否需要引导时无需查询目录。
 
 首次连接使用 `?view=form` 跳过工具版本检查，选取本机工具时再请求完整状态。初次加载超时可重试。密钥错误聚焦输入框，切换服务商、端点或工具时清空待提交密钥。测试通过并保存后进入对话，跳过成功后进入 `/knowledge`。未连接时仍能写入本机原稿，在首页保留问题草稿。
 

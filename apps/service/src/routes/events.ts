@@ -1,12 +1,10 @@
-import { routes } from '@patrick/contracts';
 import type { Hono } from 'hono';
 import type { ProjectionScope } from '../../../../packages/storage/src/views/cursors.js';
 import { ApiError } from '../errors.js';
-import { handle } from './http.js';
-import { oneValue, projectionScope, type ProjectionReady, type ProjectionResources } from './work.js';
+import { handle, oneValue, routeContract } from './http.js';
+import { projectionScope, type ProjectionReady, type ProjectionResources } from './work.js';
 
-const eventRoute = routes.find((route) => route.operationId === 'listEvents');
-if (!eventRoute) throw new Error('PROJECTION_EVENT_CONTRACT_MISSING');
+const eventRoute = routeContract('listEvents', 'PROJECTION_EVENT_CONTRACT_MISSING');
 const eventPermissions = [eventRoute.permission, ...eventRoute.scopePermissions ?? []];
 const encoder = new TextEncoder();
 const maxBufferedEvents = 64;

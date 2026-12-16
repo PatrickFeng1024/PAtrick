@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { settingsDashboardSchema, sourceEntrySchema, vaultConnectionSchema, vaultInitResultSchema } from '@patrick/contracts/resources';
 import { z } from 'zod';
+import type { ReadData } from '../../api/client.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -10,7 +10,6 @@ import { formatDate, type MessageKey } from '../../i18n/locale.js';
 import { MarkdownWorkspaceSettings } from './MarkdownWorkspaceSettings.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
 
-const sourcePage = z.strictObject({ items: z.array(sourceEntrySchema), next_cursor: z.string().nullable() });
 const vaultPage = z.strictObject({ items: z.array(z.strictObject({
   vault_id: z.string().min(1), status: z.string().min(1), data_domain: z.string().min(1),
 })) });
@@ -19,9 +18,9 @@ const facetKeys: Record<string, MessageKey> = {
   ready: 'materials.facetReady', missing: 'materials.facetMissing', stopped: 'materials.facetStopped',
   unknown: 'status.unknown',
 };
-type Directory = z.infer<typeof sourceEntrySchema>;
+type Directory = ReadData<'listSources'>['items'][number];
 type Vault = z.infer<typeof vaultPage>['items'][number];
-type SettingsOperation = z.infer<typeof settingsDashboardSchema>['groups'][number]['operations'][number];
+type SettingsOperation = ReadData<'getSettings'>['groups'][number]['operations'][number];
 
 /** The work materials of the account: the approved work directory and the Vault.
  *
@@ -32,9 +31,9 @@ export function WorkMaterials() {
   const { locale, t } = useLocale();
   const { scope, scopeOperations } = useService();
   const queryClient = useQueryClient();
-  const sources = useScopedSnapshot('listSources', {}, sourcePage.parse);
+  const sources = useScopedSnapshot('listSources', {});
   const vaults = useScopedSnapshot('listVaults', {}, vaultPage.parse);
-  const settings = useScopedSnapshot('getSettings', {}, settingsDashboardSchema.parse);
+  const settings = useScopedSnapshot('getSettings', {});
   const operations = settings.data?.data.groups.find((item) => item.id === 'materials')?.operations ?? [];
   const directories = (sources.data?.data.items ?? []).filter((item) => item.connector_type === 'directory');
   const vault = vaults.data?.data.items.find((item) => item.data_domain === scope?.data_domain);
@@ -91,12 +90,11 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
     setBusy(true);
     setError(undefined);
     try {
-      const response = await api.write('initVault', {}, {
+      await api.write('initVault', {}, {
         root_path: trimmed,
         initialize_kit: initializeKit,
         ...(scope ? { domain: scope.data_domain } : {}),
-      }) as { data: unknown };
-      vaultInitResultSchema.parse(response.data);
+      });
       onInitialized();
     } catch (cause) {
       setError(asClientError(cause).code);
@@ -192,7 +190,7 @@ function VaultConnectionCard({ vault, operations, onChanged }: {
   onChanged: () => void;
 }) {
   const { locale, t } = useLocale();
-  const connection = useScopedSnapshot('getVaultConnection', { id: vault.vault_id }, vaultConnectionSchema.parse, {
+  const connection = useScopedSnapshot('getVaultConnection', { id: vault.vault_id }, {
     refetchInterval: 5000,
   });
   const state = connection.data?.data;

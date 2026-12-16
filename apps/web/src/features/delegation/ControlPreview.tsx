@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { delegationProposalSchema } from '@patrick/contracts/resources';
-import { ClientError, isRecentAuthError } from '../../api/client.js';
+import { ClientError, isRecentAuthError, type ReadData } from '../../api/client.js';
 import { asClientError, useService } from '../../api/query.js';
 import { Dialog, LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
@@ -9,7 +8,7 @@ import { record, string } from '../edits/support.js';
 
 type Status = 'active' | 'paused' | 'stopped';
 export type Preview = { id: string; revision: number; status: Status; requested: Status };
-type Prepared = ReturnType<typeof delegationProposalSchema.parse>;
+type Prepared = ReadData<'getDelegationProposal'>;
 type ReauthPhase = 'stage' | 'confirm';
 type PasskeyError = Extract<MessageKey, 'session.passkeyUnavailable' | 'session.passkeySignInFailed'>;
 const actions = { active: 'resume', paused: 'pause', stopped: 'stop' } as const;
@@ -56,8 +55,7 @@ export function ControlPreview({ preview, onClose, onApplied }: { preview: Previ
   }
 
   async function read(id: string, signal: AbortSignal) {
-    const response = await api.read('getDelegationProposal', { id }, { signal });
-    const result = delegationProposalSchema.parse(response.data);
+    const { data: result } = await api.read('getDelegationProposal', { id }, { signal });
     if (result.proposal_id !== id || result.mandate_id !== preview.id || result.mandate_revision !== preview.revision ||
         result.before !== preview.status || result.change.action !== actions[preview.requested]) {
       throw new ClientError('INVALID_RESPONSE');

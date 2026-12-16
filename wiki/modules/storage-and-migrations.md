@@ -3,8 +3,11 @@ title: "SQLite 存储、node:sqlite 与迁移体系"
 category: modules
 updated: 2026-12-16
 sources:
+  - packages/storage/migrations/0036_queued_rule.sql
   - packages/storage/migrations/0035_feishu_chat.sql
   - packages/storage/src/node-sqlite.ts
+  - packages/storage/src/markdown-store.ts
+  - tests/unit/markdown-store.test.ts
   - packages/storage/src/database.ts
   - packages/storage/src/index.ts
   - packages/storage/migrations/manifest.json
@@ -15,6 +18,8 @@ tags: [sqlite, node-sqlite, migrations, storage, wal]
 ---
 
 # SQLite 存储、node:sqlite 与迁移体系
+
+`workspace_docs` 与 `docs_fts` 沿用 `0033`。工作区在复扫时只读路径和摘要哈希，新实例逐行核对两张表与原稿，发现缺失、重复或内容不符后原子重建。首次引导统计使用 `COUNT(*)`。这些改动不改变表结构或迁移顺序。
 
 `@patrick/storage` 以零 C++ 编译依赖的内置 **`node:sqlite`** 为默认数据库驱动（仅当显式传入 `PATRICK_SQLITE_DRIVER=better-sqlite3` 时按需加载旧版兼容性驱动；在 zero-`node_modules` standalone 包中加载失败时明确抛出 `LEGACY_SQLITE_UNAVAILABLE`）。
 
@@ -29,19 +34,20 @@ tags: [sqlite, node-sqlite, migrations, storage, wal]
 5. **在线热备份与错误码映射**：支持原生 `sqlite.backup()`（与 `VACUUM INTO` 同为零原生扩展依赖）；将 `errcode` 映射为标准 `SQLITE_BUSY` / `SQLITE_CONSTRAINT_*`。
 6. **双布局迁移目录解析（`resolveMigrationsDir`）**：[database.ts](../../packages/storage/src/database.ts) 优先校对显式 `migrationsDir` 与 `PATRICK_MIGRATIONS_DIR`（若显式设定但目录/清单无效直接报错不降级），未指定时依次探测 `./migrations/`（standalone）→ `../migrations/`（源码包）→ `../../packages/storage/migrations/`。
 
-## 2. 迁移链（当前 30 个文件）
+## 2. 迁移链（当前 31 个文件）
 
 [database.ts](../../packages/storage/src/database.ts) 在启动时严格读取 [manifest.json](../../packages/storage/migrations/manifest.json)，逐个校验**已执行历史文件与 SHA-256 摘要**（不匹配即抛 `SCHEMA_HISTORY_MISMATCH` 或 `SCHEMA_FILE_HASH_MISMATCH`）：
 
-- 目前共登记 **30 个迁移文件**（编号跨越 `0002_core.sql` 至 `0035_feishu_chat.sql`，历史上跳过了 `0001`、`0009`、`0014`–`0016`）。
-- 近三项增量迁移各自承担一项职责。
+- 目前共登记 **31 个迁移文件**（编号跨越 `0002_core.sql` 至 `0036_queued_rule.sql`，历史上跳过了 `0001`、`0009`、`0014`–`0016`）。
+- 近四项增量迁移各自承担一项职责。
+  - [0036_queued_rule.sql](../../packages/storage/migrations/0036_queued_rule.sql) 仅为排队任务建立按规则、优先级与运行编号排序的部分索引。单规则工作者可以直接确认有无待处理项。保留原队列索引服务多规则查询。
   - [0035_feishu_chat.sql](../../packages/storage/migrations/0035_feishu_chat.sql) 为每笔飞书咨询记录原绑定摘要、授权版本与回复状态，按等待状态建立部分索引。
   - [0033_v2_lite_core.sql](../../packages/storage/migrations/0033_v2_lite_core.sql)：新增 `workspace_docs`、`docs_fts`、`local_events`、`local_runs`、`local_run_events`、`local_cards`、`local_timers`、`work_causality`、`spend_logs`。
   - [0034_local_setup_config.sql](../../packages/storage/migrations/0034_local_setup_config.sql)：新增 `local_runtime_settings`（存放 Web 端保存的非敏感引导配置及 `conn_*` 凭据引用）。
 
 ### 追加新迁移的标准流程
 
-1. **严禁修改 `0002`–`0035` 任何已提交 `.sql` 文件内容**。
+1. **严禁修改 `0002`–`0036` 任何已提交 `.sql` 文件内容**。
 2. 新建下一个递增编号 `.sql`（严格使用单引号字符串与向后兼容建表/加列语句）。
 3. 计算文件 SHA-256（例如 `sha256sum`），在 [manifest.json](../../packages/storage/migrations/manifest.json) 末尾追加 `{ "file": "...", "sha256": "..." }`。
 4. 同步更新 [tests/integration/T02.test.ts](../../tests/integration/T02.test.ts) 的表集合预期并验证通过。

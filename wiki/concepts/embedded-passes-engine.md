@@ -5,10 +5,12 @@ updated: 2026-12-16
 sources:
   - apps/service/src/local-engine.ts
   - apps/service/src/local-passes.ts
+  - packages/domain/src/consultations.ts
   - tests/unit/local-engine-sim.test.ts
   - apps/service/src/local-runtime.ts
   - apps/service/src/server.ts
   - packages/storage/migrations/0033_v2_lite_core.sql
+  - packages/storage/migrations/0036_queued_rule.sql
 tags: [engine, passes, coordination, concurrency, causality]
 ---
 
@@ -40,7 +42,9 @@ PAtrick 默认在单一 Node.js 进程和同一份 `patrick.db` 中运行事件�
    - `postEvent`、`submitAnswer`、`submitResult` 或定时触发会调用 `passes.wake()`。
    - 若当前没有 Pass 在执行，立即运行新一轮 Pass；若已有 Pass 正在推进，置位 `dirty` 标志等待当前 Pass 结束后合并重跑，避免并发状态竞争。
 2. **`N+1` 槽位优先模型**：
+   - `createSlotAdmitter` 将容量保存在闭包内，调度器只读取人工优先级阈值和 `canAdmit` 的判断。咨询沿用同一条事件通道及持久化确认。
    - 认领在同一写事务中先按角色筛选，再按优先级降序、运行 ID 升序取一条。准入随优先级单调，队首无可用槽位时余下候选也无法进入。
+   - `0036` 在 `state = 'queued'` 的任务上按 `rule_name, priority DESC, run_id` 建索引。单规则的咨询、通知和周维护可直接定位各自的队首。原有全局索引继续支持跨规则优先级。
    - 默认配额：**`N = 4` 个后台槽**（处理源码采集、变更同步等低优先级事件）+ **`1` 个保留高优槽**（`priority >= 10`，对应 `consultation.requested`、`answer.verified`、`evidence.ready`）。
    - 即使 4 个后台长耗时任务占满后台槽位，用户交互请求、人工回答恢复和证据就绪仍可立刻通过高优槽抢占启动，不会卡死工作流。
 3. **8 跳防环（Circuit Breaker）与挂起语义**：

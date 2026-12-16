@@ -1,8 +1,25 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Context } from 'hono';
-import { canonicalPayload, type Json } from '@patrick/contracts';
+import { canonicalPayload, routes, type commandEnvelope, type Json, type RouteName, type RouteRequest } from '@patrick/contracts';
 import { ApiError, errorBody } from '../errors.js';
 import { assertBrowserOrigin, requireSession, type Principal } from '../auth.js';
+
+export type CommandEnvelope<T> = ReturnType<ReturnType<typeof commandEnvelope<T>>['parse']>;
+
+type WriteRouteName = RouteName<'write'>;
+type CommandName = {
+  [Name in WriteRouteName]: RouteRequest<Name> extends CommandEnvelope<unknown> ? Name : never;
+}[WriteRouteName];
+
+export function routeContract(operationId: string, missingMessage = `ROUTE_MISSING:${operationId}`) {
+  const route = routes.find((item) => item.operationId === operationId);
+  if (!route) throw new Error(missingMessage);
+  return route;
+}
+
+export function commandAccepted(commandId: string, receiptUrl: string) {
+  return { command_id: commandId, state: 'received' as const, receipt_url: receiptUrl };
+}
 
 export async function handle(c: Context, fn: () => Promise<Response>): Promise<Response> {
   try {
@@ -19,6 +36,13 @@ export async function readJson(request: Request): Promise<unknown> {
   } catch {
     throw new ApiError(422, 'UNPROCESSABLE', { reason: 'json' });
   }
+}
+
+export async function readCommand<Name extends CommandName>(
+  request: Request, operationName: Name,
+): Promise<{ success: true; data: RouteRequest<Name> } | { success: false }> {
+  const parsed = routeContract(operationName).request.safeParse(await readJson(request));
+  return parsed.success ? { success: true, data: parsed.data as RouteRequest<Name> } : parsed;
 }
 
 export function assertPayloadHash(payload: Json, claimed: string): void {
@@ -45,6 +69,12 @@ export function assertWriteOrigin(request: Request): void {
 export function routeId(value: string | undefined): string {
   if (!value) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'id' });
   return value;
+}
+
+export function oneValue(query: URLSearchParams, name: string): string | undefined {
+  const values = query.getAll(name);
+  if (values.length > 1 || values[0] === '') throw new ApiError(422, 'UNPROCESSABLE', { reason: name });
+  return values[0];
 }
 
 function asApiError(error: unknown): unknown {

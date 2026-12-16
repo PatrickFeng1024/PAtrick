@@ -439,13 +439,6 @@ export function createConsultationApi(db: SqliteDatabase, options: ConsultationO
 const PAID_RESULT = 'consultation.paid_result';
 const PAID_RESULT_DESTINATION = 'consultation-local';
 
-export function consultationOutbox(db: SqliteDatabase, limit: number): string[] {
-  const rows = db.prepare(`SELECT e.aggregate_id FROM outbox o JOIN domain_events e USING (event_id)
-    WHERE o.destination = 'autoloop' AND o.result IS NULL
-      AND e.event_id = 'consultation.requested:' || e.aggregate_id ORDER BY e.seq LIMIT ?`).all(limit) as { aggregate_id: string }[];
-  return rows.map((row) => row.aggregate_id);
-}
-
 export function acknowledgeConsultationOutbox(
   db: SqliteDatabase, requestId: string, result: 'accepted' | 'duplicate',
 ): void {

@@ -118,5 +118,9 @@
   {
     "file": "0035_feishu_chat.sql",
     "sha256": "145c08289f59cc10dc960541eca1e9bcffd17f90bffb29a3408a13e57357b030"
+  },
+  {
+    "file": "0036_queued_rule.sql",
+    "sha256": "e005e72108dab53c44de9ea2d5f3f8b76b486b30728e6768ad302819cba02ce5"
   }
 ]

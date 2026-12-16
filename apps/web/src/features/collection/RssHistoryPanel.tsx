@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
-import type { Snapshot } from '@patrick/contracts/envelope';
-import { rssHistoryViewSchema } from '@patrick/contracts/resources';
-import { ClientError } from '../../api/client.js';
+import { ClientError, type ReadData } from '../../api/client.js';
 import { sameScope } from '../../api/events.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
@@ -11,7 +9,7 @@ import { formatDate } from '../../i18n/locale.js';
 import { SettingsChangeWizard } from '../settings/SettingsChangeWizard.js';
 import { safeEnvelope } from '../settings/envelope.js';
 
-type History = ReturnType<typeof rssHistoryViewSchema.parse>;
+type History = ReadData<'getRssHistory'>;
 const copy = {
   en: { heading: 'Import RSS history', explanation: 'Choose the exact UTC range and limits. Preview uses only the last verified feed response already stored. It does not read linked pages.',
     from: 'From (UTC, inclusive)', until: 'Until (UTC, exclusive)', items: 'Maximum items', bytes: 'Maximum bytes',
@@ -62,7 +60,7 @@ export function RssHistoryPanel({ sourceId, revision, label }: { sourceId: strin
     setBusy(true);
     try {
       const envelope = await safeEnvelope(payload, revision, pending.current.id);
-      const result = await api.write('previewRssHistory', { id: sourceId }, envelope, { signal: controller.signal }) as Snapshot<History>;
+      const result = await api.write('previewRssHistory', { id: sourceId }, envelope, { signal: controller.signal });
       controller.signal.throwIfAborted();
       if (!sameScope(result.scope, scope) || result.data.source_id !== sourceId || result.data.config_revision !== revision) {
         throw new ClientError('INVALID_RESPONSE');
@@ -116,7 +114,7 @@ export function RssHistoryReceiptFromUrl() {
   const id = query.get('historySource') ?? '';
   const planId = query.get('historyPlan') ?? '';
   const enabled = scopeOperations.includes('owner') && /^src_[a-f0-9]{24}$/u.test(id) && /^history_[a-f0-9]{64}$/u.test(planId);
-  const report = useScopedSnapshot('getRssHistory', { id, planId }, rssHistoryViewSchema.parse, { enabled });
+  const report = useScopedSnapshot('getRssHistory', { id, planId }, { enabled });
   if (!enabled) return null;
   const receipt = report.data?.data.receipt;
   return <section className="receipt" aria-label={text.receipt}>

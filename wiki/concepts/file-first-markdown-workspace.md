@@ -6,6 +6,7 @@ sources:
   - apps/web/src/features/knowledge/KnowledgePage.tsx
   - apps/web/src/components/workspace.css
   - packages/storage/src/markdown-store.ts
+  - apps/service/src/local-setup.ts
   - tests/benchmarks/workspace.mjs
   - apps/service/src/routes/workspace-docs.ts
   - apps/service/src/factory.ts
@@ -50,7 +51,9 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 
 ## 3. FTS5(trigram) 检索与跨平台文件监听
 
-全量重建在事务中先清空索引，再用预编译语句批量写入，省去逐篇按未索引路径删除的扫描。增量修改仍先删除旧文本再插入。
+全量核对重新读取和散列每份原稿。macOS 用 `O_NOFOLLOW_ANY` 打开规范目录中的真实文件，其他平台核验真实路径和文件身份。打开后从同一描述符取属性、确认普通文件并读取。扫描前后复核根目录身份，同大小同修改时间的覆盖仍会被发现。
+
+新实例在写事务内核对元数据数量、路径、标题、摘要、正文、标签、前置字段、时间与哈希。每一行都相同时可保留原索引。有偏差或需要持久化目录切换时，原子清空两张表后用预编译语句重建。增量修改将已删除和需替换的路径作为一个 JSON 数组绑定，单次扫描全文表清理旧行，再写入新内容。`countDocs()` 复用目录检查，直接让 SQLite 返回数量。
 
 - **中英文子串搜索（`searchDocs`）**：`docs_fts` 启用 `tokenize='trigram'`，对长度 `>= 3` 的词条走 `FTS5 MATCH`；对 1–2 字的中文短词（如 `"轻"`、`"架构"`）自动回退到转义后的 `LIKE` 精确匹配，并返回围绕命中词的 `snippet`。
 - **目录实时监听（`startWatcher`）**：
@@ -59,7 +62,7 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 
 ## 4. 基于 LCS 的三路 Contrast/Merge（`computeThreeWayDiff`）
 
-先剔除相同前缀。共同后缀的首行若在任一侧剩余前段重复，保留完整后段做比较以维持原有平局处理。先在对角带内求插删距离，必要时退回全矩阵。单个分数矩阵最多 16 MiB。超过预算且无法精确对齐时保留整块分歧供人确认。连续对齐的行一次生成一个块。
+先剔除相同前缀。共同后缀的首行若在任一侧剩余前段重复，保留完整后段做比较以维持原有平局处理。优先在半宽 4 的对角带内求插删距离，必要时扩到 32，再按剩余容量决定是否使用全矩阵。单个分数矩阵最多 16 MiB。超过预算且无法精确对齐时保留整块分歧供人确认。连续对齐的行一次生成一个块。
 
 给定 `(base, current, incoming)` 三份文本，通过行级最长公共子序列（LCS）识别 `unchanged`、`incoming_only`、`local_only`、`conflict` 四类块（Hunk）：
 - 当零 `conflict` 时直接输出可落盘的 `merged` 文本；

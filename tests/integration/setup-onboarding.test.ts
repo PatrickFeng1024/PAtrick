@@ -139,6 +139,9 @@ describe('Setup onboarding routes & non-blocking zero-env startup', () => {
         body: JSON.stringify({ path: 'knowledge/before-ai.md', content: '# Note\nWorks with zero AI config.' }),
       });
       expect(putDoc.status).toBe(200);
+      const refreshed = await fetch(`${server.url}/api/v1/setup/status?view=form`, { headers: { cookie } });
+      expect(await refreshed.json()).toMatchObject({ optional_integrations: { workspace_doc_count: 1 } });
+      expect(toolProbes).toBe(before + 1);
 
       // 3. Skipping onboarding sets dismissed: true while keeping needs_setup: true
       const dismissRes = await fetch(`${server.url}/api/v1/setup/dismiss`, {

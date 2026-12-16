@@ -1,16 +1,12 @@
 import type { Context, Hono } from 'hono';
-import { routes, type BrowserCreationScope, type Json } from '@patrick/contracts';
 import { createConsultationApi } from '../../../../packages/domain/src/consultations.js';
 import { assertDomainPermission, domainsWithPermission, requireSession, snapshot } from '../auth.js';
 import { ApiError } from '../errors.js';
 import {
-  boundCreationDomain, commandAccepted, ownedConsultationDomain, resolvedWorkDomain, runConsultationCommand,
-  type CommandEnvelope, type ConsultationReady,
+  boundCreationDomain, ownedConsultationDomain, resolvedWorkDomain, runConsultationCommand, type ConsultationReady,
 } from './consultation-commands.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson, routeId } from './http.js';
+import { assertPayloadHash, assertWriteOrigin, commandAccepted, handle, readCommand, routeId } from './http.js';
 
-const createRequest = routeRequest('createConsultation');
-const cancelRequest = routeRequest('cancelConsultation');
 const writePermission = 'consultations.write';
 const readPermission = 'consultations.read';
 
@@ -22,12 +18,12 @@ export function mountConsultationRoutes(app: Hono, ready: ConsultationReady): vo
 
 async function postConsultation(c: Context, ready: ConsultationReady): Promise<Response> {
   assertWriteOrigin(c.req.raw);
-  const parsed = createRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'createConsultation');
   const principal = await requireSession(c.req.raw);
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as CommandEnvelope<{ text: string; parent_work_id: string | null; request_scope: BrowserCreationScope }>;
+  const body = parsed.data;
   if (body.expected_revision !== null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const { db, now } = ready();
   const { commandId, resourceId } = runConsultationCommand(db, now, principal, 'createConsultation', writePermission, body, () => {
     const parent = body.payload.parent_work_id;
@@ -61,12 +57,12 @@ async function readConsultation(c: Context, ready: ConsultationReady): Promise<R
 async function cancelConsultation(c: Context, ready: ConsultationReady): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requireSession(c.req.raw);
-  const parsed = cancelRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'cancelConsultation');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as CommandEnvelope<Record<string, never>>;
+  const body = parsed.data;
   const revision = body.expected_revision;
   if (revision === null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const requestId = routeId(c.req.param('id'));
   const { db, now } = ready();
   const { commandId, resourceId } = runConsultationCommand(db, now, principal, 'cancelConsultation', writePermission, body, () => {
@@ -81,10 +77,4 @@ async function cancelConsultation(c: Context, ready: ConsultationReady): Promise
     return requestId;
   });
   return c.json(commandAccepted(commandId, `/api/v1/consultations/${resourceId}`), 202);
-}
-
-function routeRequest(operationId: string) {
-  const route = routes.find((item) => item.operationId === operationId);
-  if (!route) throw new Error(`ROUTE_MISSING:${operationId}`);
-  return route.request;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { matchPath, NavLink, Outlet, useLocation } from 'react-router';
-import { healthSnapshotSchema } from '@patrick/contracts/resources';
-import { asClientError, useScopedSnapshot, useService, useSnapshotEvents } from '../api/query.js';
+import type { ReadData } from '../api/client.js';
+import { asClientError, useScopedSnapshot, useService, useSnapshotEvents, type ScopedSnapshotResult } from '../api/query.js';
 import { Icon } from '../components/icons.js';
 import { ServiceLogo } from '../components/ServiceLogo.js';
 import { Dialog, LocalizedError, StatusEvidence } from '../components/shared.js';
@@ -17,7 +17,7 @@ import { navigation, settingsNavigation } from './navigation.js';
 import type { NavigationItem } from './navigation.js';
 
 export type ShellHealthContext = {
-  health: ReturnType<typeof useScopedSnapshot<ReturnType<typeof healthSnapshotSchema.parse>>>;
+  health: ScopedSnapshotResult<'getSystemHealth'>;
   healthStatus: MessageKey;
   connected: boolean | undefined;
   projectionCurrent: boolean;
@@ -42,7 +42,7 @@ function Shell() {
   const { pathname, search } = useLocation();
   const active = [...settingsNavigation, ...navigation].find((item) => item.path === pathname)
     ?? (pathname.startsWith('/work/') ? navigation[1] : undefined);
-  const health = useScopedSnapshot('getSystemHealth', {}, healthSnapshotSchema.parse, { enabled: !isDemo, refetchInterval: 15_000, projection: true });
+  const health = useScopedSnapshot('getSystemHealth', {}, { enabled: !isDemo, refetchInterval: 15_000, projection: true });
   const connected = useSnapshotEvents(health.data);
   const latestHealth = health.data;
   const scopeKey = scope ? JSON.stringify([scope.account_id, scope.data_domain, scope.permission_epoch, accessGeneration]) : null;
@@ -110,7 +110,7 @@ function Shell() {
 }
 
 function Sidebar({ health, status, asOf, hidden, onNavigate }: {
-  health?: ReturnType<typeof healthSnapshotSchema.parse>; status: MessageKey; asOf?: string; hidden: boolean; onNavigate?: () => void;
+  health?: ReadData<'getSystemHealth'>; status: MessageKey; asOf?: string; hidden: boolean; onNavigate?: () => void;
 }) {
   const { locale, t, reducedMotion } = useLocale();
   return <>

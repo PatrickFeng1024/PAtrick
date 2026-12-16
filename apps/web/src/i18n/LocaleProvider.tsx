@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { storedPreferences } from '@patrick/contracts/resources';
 import { useScopedSnapshot } from '../api/query.js';
 import { getLocalStorage } from '../state/browserStorage.js';
 import { browserLanguages, isLocaleMode, message, resolveLocale } from './locale.js';
@@ -49,7 +48,7 @@ export function LocaleProvider(props: LocaleProviderProps) {
 }
 
 function AccountLocaleProvider(props: LocaleProviderProps) {
-  const preferences = useScopedSnapshot('getPreferences', {}, storedPreferences.parse);
+  const preferences = useScopedSnapshot('getPreferences', {});
   return <PresentationProvider {...props} saved={preferences.data?.data} />;
 }
 

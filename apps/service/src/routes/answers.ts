@@ -1,22 +1,12 @@
-import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
-import { routes, type Json } from '@patrick/contracts';
-import { commandFingerprint, recordCommand, withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
-import {
-  type AnswerCommand,
-  type AnswerGate,
-  type CardAnswer,
-  type Principal as AnswerPrincipal,
-} from '../../../../packages/domain/src/answer-gate.js';
+import type { SqliteDatabase } from '@patrick/storage';
+import type { AnswerCommand, AnswerGate, Principal as AnswerPrincipal } from '../../../../packages/domain/src/answer-gate.js';
 import { assertDomainPermission, snapshot, type Principal } from '../auth.js';
-import { assertBusinessWrite } from '../recovery-runtime.js';
 import { ApiError } from '../errors.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson, requirePermission, routeId } from './http.js';
+import { fingerprintCommand, storeCommandReceipt } from './command-receipts.js';
+import { assertPayloadHash, assertWriteOrigin, commandAccepted, handle, readCommand, requirePermission, routeId } from './http.js';
 
 type Ready = () => { db: SqliteDatabase; now: () => Date; gate: (domain: string) => AnswerGate };
-type Envelope<T> = { client_request_id: string; expected_revision: number | null; payload_hash: string; payload: T };
-
-const answerRequest = routeRequest('submitAnswer');
 
 export function mountAnswerRoutes(app: Hono, ready: Ready): void {
   app.get('/api/v1/questions/:id', (c) => handle(c, () => readQuestion(c, ready)));
@@ -90,19 +80,11 @@ async function readQuestion(c: Context, ready: Ready): Promise<Response> {
 async function postAnswer(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'questions.answer');
-  const parsed = answerRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'submitAnswer');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as Envelope<{
-    work_id: string;
-    generation: number;
-    question_id: string;
-    question_version: number;
-    proposal_revision: number;
-    options_hash: string;
-    answer: CardAnswer;
-  }>;
+  const body = parsed.data;
   if (body.expected_revision === null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const questionId = routeId(c.req.param('id'));
   if (questionId !== body.payload.question_id) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'question' });
   const { db, gate } = ready();
@@ -115,13 +97,7 @@ async function postAnswer(c: Context, ready: Ready): Promise<Response> {
     throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
   }
   assertDomainPermission(db, principal, scope.data_domain, 'questions.answer');
-  const fingerprint = commandFingerprint({
-    operation: 'submitAnswer',
-    resource_id: questionId,
-    data_domain: scope.data_domain,
-    expected_revision: body.expected_revision,
-    payload_hash: body.payload_hash,
-  });
+  const fingerprint = fingerprintCommand('submitAnswer', questionId, scope.data_domain, body);
   const command: AnswerCommand = {
     client_request_id: body.client_request_id,
     expected_revision: body.expected_revision,
@@ -137,18 +113,22 @@ async function postAnswer(c: Context, ready: Ready): Promise<Response> {
     if (error instanceof Error && error.message === 'CHANNEL_DENIED') throw new ApiError(403, 'FORBIDDEN', { reason: 'channel' });
     throw error;
   }
-  const commandId = storeCommand(db, principal, {
+  const questionVersion = body.payload.question_version;
+  const commandId = storeCommandReceipt(db, principal, {
     operation: 'submitAnswer',
-    questionId, questionVersion: body.payload.question_version,
+    resolveDomain: () => {
+      const question = db.prepare('SELECT data_domain FROM question_bindings WHERE question_id=? AND question_version=?')
+        .get(questionId, questionVersion) as { data_domain: string } | undefined;
+      if (!question) throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
+      return question.data_domain;
+    },
     resourceId: receipt.receipt_id,
     dataDomain: scope.data_domain,
     clientRequestId: body.client_request_id,
-    expectedRevision: body.expected_revision,
-    payloadHash: body.payload_hash,
     permission: 'questions.answer',
     fingerprint,
   });
-  return c.json({ command_id: commandId, state: 'received', receipt_url: `/api/v1/answers/${receipt.receipt_id}` }, 202);
+  return c.json(commandAccepted(commandId, `/api/v1/answers/${receipt.receipt_id}`), 202);
 }
 
 async function readReceipt(c: Context, ready: Ready): Promise<Response> {
@@ -173,53 +153,4 @@ function asAnswerPrincipal(principal: Principal): AnswerPrincipal {
     domains: principal.domains,
     operations: principal.operations,
   };
-}
-
-function storeCommand(db: SqliteDatabase, principal: Principal, input: {
-  operation: string;
-  questionId: string; questionVersion: number;
-  resourceId: string;
-  dataDomain: string;
-  clientRequestId: string;
-  expectedRevision: number | null;
-  payloadHash: string;
-  permission: string;
-  fingerprint: string;
-}): string {
-  const commandId = randomUUID();
-  return withImmediateTransaction(db, () => {
-    const receipt = recordCommand(db, {
-      account_id: principal.account_id,
-      caller_id: principal.caller_id,
-      client_request_id: input.clientRequestId,
-      command_fingerprint: input.fingerprint,
-      command_id: commandId,
-    });
-    if (receipt.created) {
-      const question = db.prepare('SELECT data_domain FROM question_bindings WHERE question_id=? AND question_version=?')
-        .get(input.questionId, input.questionVersion) as { data_domain: string };
-      assertDomainPermission(db, principal, question.data_domain, input.permission);
-      assertBusinessWrite(db, question.data_domain);
-      if (question.data_domain !== input.dataDomain) throw new ApiError(409, 'CONFLICT', { reason: 'scope' });
-      db.prepare(`INSERT INTO command_records (
-        command_id, account_id, caller_id, operation, resource_id, data_domain, permission, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        receipt.command_id,
-        principal.account_id,
-        principal.caller_id,
-        input.operation,
-        input.resourceId,
-        input.dataDomain,
-        input.permission,
-        new Date().toISOString(),
-      );
-    }
-    return receipt.command_id;
-  });
-}
-
-function routeRequest(operationId: string) {
-  const route = routes.find((item) => item.operationId === operationId);
-  if (!route) throw new Error(`ROUTE_MISSING:${operationId}`);
-  return route.request;
 }

@@ -5,6 +5,11 @@ updated: 2026-12-16
 sources:
   - desktop/macos/PAtrickMenuBar.swift
   - scripts/patrick-cli.mjs
+  - scripts/dev-local.mjs
+  - apps/service/src/local-execution.ts
+  - apps/service/src/routes/command-receipts.ts
+  - packages/contracts/src/resources.ts
+  - packages/integrations/sources/registry.ts
   - apps/service/src/routes/setup.ts
   - package.json
   - tsconfig.json
@@ -20,6 +25,10 @@ tags: [monorepo, workspaces, dependencies, layout]
 ---
 
 # Monorepo 工作区与包依赖拓扑
+
+执行器调用封装和命令回执属于 `service` 内部实现，来源版本、规则和游标推进只由 `integrations` 的来源注册表写入。启动器复用 CLI，不增加工作区或运行时依赖。
+
+`contracts` 的路由定义同时提供 `RouteRequest`、`RouteResponse` 等类型。Web 和服务端从这一处推导注册接口的数据结构，运行时仍使用同一套校验规则。
 
 PAtrick 使用 npm workspaces（配置见 [package.json](../../package.json) 中的 `"workspaces": ["apps/*", "packages/*"]`）。
 

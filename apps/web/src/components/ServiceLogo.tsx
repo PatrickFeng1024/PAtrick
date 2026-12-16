@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import type { healthSnapshotSchema } from '@patrick/contracts/resources';
+import type { ReadData } from '../api/client.js';
 import logo from '../patrick.svg?inline';
 import '../styles/motion.css';
 
-type Health = ReturnType<typeof healthSnapshotSchema.parse>;
+type Health = ReadData<'getSystemHealth'>;
 
 export function animateServiceLogo(health: Health | undefined, reducedMotion: boolean, pageVisible: boolean): boolean {
   return health?.service === 'running' && health.freshness === 'fresh' && !reducedMotion && pageVisible;

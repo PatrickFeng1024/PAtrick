@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { evaluationDatasetListSchema } from '@patrick/contracts/resources';
 import { ClientError } from '../../api/client.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
@@ -106,7 +105,7 @@ function VersionComparison({ id, operations, onAdopted }: {
       };
     }),
   }));
-  const datasets = useScopedSnapshot('listEvaluationDatasets', {}, evaluationDatasetListSchema.parse, {
+  const datasets = useScopedSnapshot('listEvaluationDatasets', {}, {
     enabled: may(operations, 'standards.read'),
   });
   const [reportId, selectReport] = useState('');

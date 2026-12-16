@@ -13,6 +13,9 @@ sources:
   - apps/service/src/settings/builtin.ts
   - packages/integrations/vault/connection.ts
   - apps/service/src/routes/http.ts
+  - apps/service/src/routes/command-receipts.ts
+  - packages/integrations/sources/registry.ts
+  - packages/storage/src/markdown-store.ts
   - packages/host/src/connector-credentials.ts
   - deploy/lib/deployment-templates.mjs
   - scripts/pack-release.mjs
@@ -21,6 +24,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+回答、编辑和标准路由在写入新命令回执的事务中重新解析资源所属域，复查权限和恢复状态。同一调用者重复使用请求键时核对指纹。HTTP 来源与通用来源共用配置事务，授权前后各自核验连接器类型和范围。原稿扫描发现路径替换时放弃此次变更，保留已提交的索引。
 
 本机状态仅在已有会话中读取，响应禁止缓存。启动判断只返回两个布尔值。表单切换地址或服务商后清空待提交密钥，服务端独立校验已有凭据的地址。首次连接测试失败不会保存该输入。
 

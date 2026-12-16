@@ -1,8 +1,8 @@
 import type { Hono } from 'hono';
 import type { createStatsProjection } from '../../../../packages/storage/src/views/stats.js';
 import { ApiError } from '../errors.js';
-import { handle } from './http.js';
-import { oneValue, projectionScope, type ProjectionResources } from './work.js';
+import { handle, oneValue } from './http.js';
+import { projectionScope, type ProjectionResources } from './work.js';
 
 export type StatsReady = () => ProjectionResources & { stats: ReturnType<typeof createStatsProjection> };
 

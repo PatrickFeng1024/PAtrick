@@ -1209,6 +1209,113 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     return { ...verifiedHistorySummary(plan), state, receipt };
   }
 
+  function applySourceChange(
+    readScopedSource: typeof scopedSource,
+    principal: Principal,
+    sourceId: string,
+    operation: SourceOperation,
+    expectedRevision: number,
+    frequency: string | undefined,
+    beforeWrite: () => string,
+    trigger?: SourceTriggerChange,
+  ) {
+    return withImmediateTransaction(db, () => {
+      const prepared = readScopedSource(principal, sourceId);
+      const preparedMandate = loadTriggerMandateTypeId(sourceId);
+      if (prepared.config_revision !== expectedRevision) throw new Error('SOURCE_REVISION_CONFLICT');
+      if (prepared.status === 'disconnected') throw new Error('SOURCE_DISCONNECTED');
+      const http = isHttpConnector(prepared.connector_type) ? prepared.connector_type : null;
+      if (operation === 'modify') {
+        if (frequency !== undefined && !httpFrequencies.some((option) => option === frequency)) {
+          throw new Error('SOURCE_FREQUENCY_INVALID');
+        }
+        if (frequency === undefined && trigger === undefined) throw new Error('SOURCE_FREQUENCY_INVALID');
+      } else if (frequency !== undefined || trigger !== undefined || !['pause', 'resume', 'disconnect'].includes(operation)) {
+        throw new Error('SOURCE_HTTP_SCOPE_INVALID');
+      }
+      const plannedHasTriggerRule = operation === 'modify' && trigger?.hasTriggerRule !== undefined
+        ? (trigger.hasTriggerRule ? 1 : 0)
+        : prepared.has_trigger_rule;
+      if (operation === 'modify' && plannedHasTriggerRule === 0 && trigger?.triggerMandateTypeId) {
+        throw new Error('SOURCE_TRIGGER_MANDATE_INVALID');
+      }
+      const plannedMandate = operation !== 'modify'
+        ? preparedMandate
+        : plannedHasTriggerRule === 0
+          ? null
+          : (trigger?.triggerMandateTypeId !== undefined ? trigger.triggerMandateTypeId : preparedMandate);
+      if (operation === 'modify' && plannedHasTriggerRule === 1 && plannedMandate !== null) {
+        assertTriggerMandateType(principal, plannedMandate);
+      }
+      if (http && (operation === 'resume' || operation === 'modify')) {
+        checkHttpScope(principal, prepared.normalized_target, http, parseScope(prepared.scope_json));
+      }
+      const observedAt = beforeWrite();
+      if (http && (operation === 'resume' || operation === 'modify')) {
+        checkHttpScope(principal, prepared.normalized_target, http, parseScope(prepared.scope_json));
+      }
+      const row = readScopedSource(principal, sourceId);
+      const currentMandate = loadTriggerMandateTypeId(sourceId);
+      if (canonicalPayload(row) !== canonicalPayload(prepared) || currentMandate !== preparedMandate) {
+        throw new Error('SOURCE_REVISION_CONFLICT');
+      }
+      if (operation === 'resume' || operation === 'modify') assertRecoveryWriteAllowed(db, row.data_domain);
+      const nextStatus = operation === 'modify' ? row.status : operation === 'pause' ? 'paused' :
+        operation === 'resume' ? 'enabled' : 'disconnected';
+      const nextFrequency = frequency ?? row.frequency;
+      const nextHasTriggerRule = operation === 'modify' ? plannedHasTriggerRule : row.has_trigger_rule;
+      const nextMandate = operation === 'modify' ? plannedMandate : currentMandate;
+      if (operation === 'modify' && nextHasTriggerRule === 1 && nextMandate !== null) {
+        assertTriggerMandateType(principal, nextMandate);
+      }
+      if (row.status === nextStatus && row.frequency === nextFrequency
+        && row.has_trigger_rule === nextHasTriggerRule && currentMandate === nextMandate) {
+        return { changed: false, revision: row.config_revision, status: row.status };
+      }
+      const next = row.config_revision + 1;
+      const cursor = loadCursor(sourceId).cursor;
+      const enabled = nextStatus === 'enabled' ? 1 : 0;
+      const updated = db.prepare(`UPDATE source_configs
+        SET status=?,enabled=?,frequency=?,has_trigger_rule=?,config_revision=?,updated_at=?
+        WHERE source_id=? AND config_revision=?`)
+        .run(nextStatus, enabled, nextFrequency, nextHasTriggerRule, next, observedAt, sourceId, row.config_revision);
+      if (updated.changes !== 1) throw new Error('SOURCE_REVISION_CONFLICT');
+      insertVersion(db, {
+        ...row,
+        config_revision: next,
+        status: nextStatus,
+        enabled,
+        frequency: nextFrequency,
+        has_trigger_rule: nextHasTriggerRule,
+        created_at: observedAt,
+      });
+      if (nextHasTriggerRule === 1 && nextMandate !== null) {
+        db.prepare(`INSERT INTO source_trigger_rules (
+          source_id, account_id, data_domain, mandate_type_id, config_revision, schema_version, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source_id) DO UPDATE SET
+          mandate_type_id = excluded.mandate_type_id,
+          config_revision = excluded.config_revision,
+          updated_at = excluded.updated_at`).run(
+          sourceId,
+          row.account_id,
+          row.data_domain,
+          nextMandate,
+          next,
+          SCHEMA_VERSION,
+          observedAt,
+          observedAt,
+        );
+      } else {
+        db.prepare('DELETE FROM source_trigger_rules WHERE source_id = ?').run(sourceId);
+      }
+      db.prepare('UPDATE source_cursors SET config_revision=? WHERE source_id=?').run(next, sourceId);
+      db.prepare('INSERT INTO http_source_config_receipts(event_id,source_id,config_revision,kind,cursor,observed_at) VALUES (?,?,?,?,?,?)')
+        .run(`config:${sourceId}:${next}`, sourceId, next, operation, cursor, observedAt);
+      return { changed: true, revision: next, status: nextStatus };
+    });
+  }
+
   return {
     async prepareRssHistory(actor, sourceId, expectedRevision, limits) {
       const { scope } = rssSource(actor, sourceId, expectedRevision);
@@ -1355,100 +1462,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     },
 
     changeHttpSource(principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger) {
-      return withImmediateTransaction(db, () => {
-        const prepared = scopedHttp(principal, sourceId);
-        const preparedMandate = loadTriggerMandateTypeId(sourceId);
-        if (prepared.config_revision !== expectedRevision) throw new Error('SOURCE_REVISION_CONFLICT');
-        if (prepared.status === 'disconnected') throw new Error('SOURCE_DISCONNECTED');
-        if (operation === 'modify') {
-          if (frequency !== undefined && !httpFrequencies.some((option) => option === frequency)) {
-            throw new Error('SOURCE_FREQUENCY_INVALID');
-          }
-          if (frequency === undefined && trigger === undefined) throw new Error('SOURCE_FREQUENCY_INVALID');
-        } else if (frequency !== undefined || trigger !== undefined || !['pause', 'resume', 'disconnect'].includes(operation)) {
-          throw new Error('SOURCE_HTTP_SCOPE_INVALID');
-        }
-        const plannedHasTriggerRule = operation === 'modify' && trigger?.hasTriggerRule !== undefined
-          ? (trigger.hasTriggerRule ? 1 : 0)
-          : prepared.has_trigger_rule;
-        if (operation === 'modify' && plannedHasTriggerRule === 0 && trigger?.triggerMandateTypeId) {
-          throw new Error('SOURCE_TRIGGER_MANDATE_INVALID');
-        }
-        const plannedMandate = operation !== 'modify'
-          ? preparedMandate
-          : plannedHasTriggerRule === 0
-            ? null
-            : (trigger?.triggerMandateTypeId !== undefined ? trigger.triggerMandateTypeId : preparedMandate);
-        if (operation === 'modify' && plannedHasTriggerRule === 1 && plannedMandate !== null) {
-          assertTriggerMandateType(principal, plannedMandate);
-        }
-        if (operation === 'resume' || operation === 'modify') {
-          checkHttpScope(principal, prepared.normalized_target, prepared.connector_type, parseScope(prepared.scope_json));
-        }
-        const observedAt = beforeWrite();
-        if (operation === 'resume' || operation === 'modify') {
-          checkHttpScope(principal, prepared.normalized_target, prepared.connector_type, parseScope(prepared.scope_json));
-        }
-        const row = scopedHttp(principal, sourceId);
-        const currentMandate = loadTriggerMandateTypeId(sourceId);
-        if (canonicalPayload(row) !== canonicalPayload(prepared) || currentMandate !== preparedMandate) {
-          throw new Error('SOURCE_REVISION_CONFLICT');
-        }
-        if (operation === 'resume' || operation === 'modify') assertRecoveryWriteAllowed(db, row.data_domain);
-        const nextStatus = operation === 'modify' ? row.status : operation === 'pause' ? 'paused' :
-          operation === 'resume' ? 'enabled' : 'disconnected';
-        const nextFrequency = frequency ?? row.frequency;
-        const nextHasTriggerRule = operation === 'modify' ? plannedHasTriggerRule : row.has_trigger_rule;
-        const nextMandate = operation === 'modify' ? plannedMandate : currentMandate;
-        if (operation === 'modify' && nextHasTriggerRule === 1 && nextMandate !== null) {
-          assertTriggerMandateType(principal, nextMandate);
-        }
-        if (row.status === nextStatus && row.frequency === nextFrequency
-          && row.has_trigger_rule === nextHasTriggerRule && currentMandate === nextMandate) {
-          return { changed: false, revision: row.config_revision, status: row.status };
-        }
-        const next = row.config_revision + 1;
-        const cursor = loadCursor(sourceId).cursor;
-        const enabled = nextStatus === 'enabled' ? 1 : 0;
-        const updated = db.prepare(`UPDATE source_configs
-          SET status=?,enabled=?,frequency=?,has_trigger_rule=?,config_revision=?,updated_at=?
-          WHERE source_id=? AND config_revision=?`)
-          .run(nextStatus, enabled, nextFrequency, nextHasTriggerRule, next, observedAt, sourceId, row.config_revision);
-        if (updated.changes !== 1) throw new Error('SOURCE_REVISION_CONFLICT');
-        insertVersion(db, {
-          ...row,
-          config_revision: next,
-          status: nextStatus,
-          enabled,
-          frequency: nextFrequency,
-          has_trigger_rule: nextHasTriggerRule,
-          created_at: observedAt,
-        });
-        if (nextHasTriggerRule === 1 && nextMandate !== null) {
-          db.prepare(`INSERT INTO source_trigger_rules (
-            source_id, account_id, data_domain, mandate_type_id, config_revision, schema_version, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(source_id) DO UPDATE SET
-            mandate_type_id = excluded.mandate_type_id,
-            config_revision = excluded.config_revision,
-            updated_at = excluded.updated_at`).run(
-            sourceId,
-            row.account_id,
-            row.data_domain,
-            nextMandate,
-            next,
-            SCHEMA_VERSION,
-            observedAt,
-            observedAt,
-          );
-        } else {
-          db.prepare('DELETE FROM source_trigger_rules WHERE source_id = ?').run(sourceId);
-        }
-        db.prepare('UPDATE source_cursors SET config_revision=? WHERE source_id=?').run(next, sourceId);
-        db.prepare('INSERT INTO http_source_config_receipts(event_id,source_id,config_revision,kind,cursor,observed_at) VALUES (?,?,?,?,?,?)')
-          .run(`config:${sourceId}:${next}`, sourceId, next, operation, cursor, observedAt);
-        return { changed: true, revision: next, status: nextStatus };
-      });
+      return applySourceChange(scopedHttp, principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger);
     },
 
     /** Inspects a draft of any connector type. A directory draft resolves its root on disk. */
@@ -1488,101 +1502,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
      * applies to the connectors that hold an approved URL list.
      */
     changeSource(principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger) {
-      return withImmediateTransaction(db, () => {
-        const prepared = scopedSource(principal, sourceId);
-        const preparedMandate = loadTriggerMandateTypeId(sourceId);
-        if (prepared.config_revision !== expectedRevision) throw new Error('SOURCE_REVISION_CONFLICT');
-        if (prepared.status === 'disconnected') throw new Error('SOURCE_DISCONNECTED');
-        const http = isHttpConnector(prepared.connector_type) ? prepared.connector_type : null;
-        if (operation === 'modify') {
-          if (frequency !== undefined && !httpFrequencies.some((option) => option === frequency)) {
-            throw new Error('SOURCE_FREQUENCY_INVALID');
-          }
-          if (frequency === undefined && trigger === undefined) throw new Error('SOURCE_FREQUENCY_INVALID');
-        } else if (frequency !== undefined || trigger !== undefined || !['pause', 'resume', 'disconnect'].includes(operation)) {
-          throw new Error('SOURCE_HTTP_SCOPE_INVALID');
-        }
-        const plannedHasTriggerRule = operation === 'modify' && trigger?.hasTriggerRule !== undefined
-          ? (trigger.hasTriggerRule ? 1 : 0)
-          : prepared.has_trigger_rule;
-        if (operation === 'modify' && plannedHasTriggerRule === 0 && trigger?.triggerMandateTypeId) {
-          throw new Error('SOURCE_TRIGGER_MANDATE_INVALID');
-        }
-        const plannedMandate = operation !== 'modify'
-          ? preparedMandate
-          : plannedHasTriggerRule === 0
-            ? null
-            : (trigger?.triggerMandateTypeId !== undefined ? trigger.triggerMandateTypeId : preparedMandate);
-        if (operation === 'modify' && plannedHasTriggerRule === 1 && plannedMandate !== null) {
-          assertTriggerMandateType(principal, plannedMandate);
-        }
-        if (http && (operation === 'resume' || operation === 'modify')) {
-          checkHttpScope(principal, prepared.normalized_target, http, parseScope(prepared.scope_json));
-        }
-        const observedAt = beforeWrite();
-        if (http && (operation === 'resume' || operation === 'modify')) {
-          checkHttpScope(principal, prepared.normalized_target, http, parseScope(prepared.scope_json));
-        }
-        const row = scopedSource(principal, sourceId);
-        const currentMandate = loadTriggerMandateTypeId(sourceId);
-        if (canonicalPayload(row) !== canonicalPayload(prepared) || currentMandate !== preparedMandate) {
-          throw new Error('SOURCE_REVISION_CONFLICT');
-        }
-        if (operation === 'resume' || operation === 'modify') assertRecoveryWriteAllowed(db, row.data_domain);
-        const nextStatus = operation === 'modify' ? row.status : operation === 'pause' ? 'paused' :
-          operation === 'resume' ? 'enabled' : 'disconnected';
-        const nextFrequency = frequency ?? row.frequency;
-        const nextHasTriggerRule = operation === 'modify' ? plannedHasTriggerRule : row.has_trigger_rule;
-        const nextMandate = operation === 'modify' ? plannedMandate : currentMandate;
-        if (operation === 'modify' && nextHasTriggerRule === 1 && nextMandate !== null) {
-          assertTriggerMandateType(principal, nextMandate);
-        }
-        if (row.status === nextStatus && row.frequency === nextFrequency
-          && row.has_trigger_rule === nextHasTriggerRule && currentMandate === nextMandate) {
-          return { changed: false, revision: row.config_revision, status: row.status };
-        }
-        const next = row.config_revision + 1;
-        const cursor = loadCursor(sourceId).cursor;
-        const enabled = nextStatus === 'enabled' ? 1 : 0;
-        const updated = db.prepare(`UPDATE source_configs
-          SET status=?,enabled=?,frequency=?,has_trigger_rule=?,config_revision=?,updated_at=?
-          WHERE source_id=? AND config_revision=?`)
-          .run(nextStatus, enabled, nextFrequency, nextHasTriggerRule, next, observedAt, sourceId, row.config_revision);
-        if (updated.changes !== 1) throw new Error('SOURCE_REVISION_CONFLICT');
-        insertVersion(db, {
-          ...row,
-          config_revision: next,
-          status: nextStatus,
-          enabled,
-          frequency: nextFrequency,
-          has_trigger_rule: nextHasTriggerRule,
-          created_at: observedAt,
-        });
-        if (nextHasTriggerRule === 1 && nextMandate !== null) {
-          db.prepare(`INSERT INTO source_trigger_rules (
-            source_id, account_id, data_domain, mandate_type_id, config_revision, schema_version, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(source_id) DO UPDATE SET
-            mandate_type_id = excluded.mandate_type_id,
-            config_revision = excluded.config_revision,
-            updated_at = excluded.updated_at`).run(
-            sourceId,
-            row.account_id,
-            row.data_domain,
-            nextMandate,
-            next,
-            SCHEMA_VERSION,
-            observedAt,
-            observedAt,
-          );
-        } else {
-          db.prepare('DELETE FROM source_trigger_rules WHERE source_id = ?').run(sourceId);
-        }
-        db.prepare('UPDATE source_cursors SET config_revision=? WHERE source_id=?').run(next, sourceId);
-        db.prepare('INSERT INTO http_source_config_receipts(event_id,source_id,config_revision,kind,cursor,observed_at) VALUES (?,?,?,?,?,?)')
-          .run(`config:${sourceId}:${next}`, sourceId, next, operation, cursor, observedAt);
-        return { changed: true, revision: next, status: nextStatus };
-      });
+      return applySourceChange(scopedSource, principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger);
     },
 
     async enableSource(principal, draft, guard) {

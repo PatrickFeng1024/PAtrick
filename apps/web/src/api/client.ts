@@ -1,7 +1,7 @@
 import { canonicalPayload, commandAcceptedSchema, errorBodySchema, scopeSchema } from '@patrick/contracts/envelope';
 import type { Json, Snapshot } from '@patrick/contracts/envelope';
 import { routes } from '@patrick/contracts/resources';
-import type { BrowserCreationScope, RouteDefinition } from '@patrick/contracts/resources';
+import type { BrowserCreationScope, RouteDefinition, RouteName, RouteResponse, SnapshotRouteName } from '@patrick/contracts/resources';
 import { EventTracker, readFrames, sameScope } from './events.js';
 import type { Scope, StreamEvent } from './events.js';
 import { waitForDelay } from './timing.js';
@@ -263,6 +263,9 @@ type SubscribeOptions = RequestOptions & {
 
 type ScopeLoss = { kind: 'revoked'; error: ClientError } | { kind: 'reset'; cursor: string };
 
+export type ReadData<Name extends string> = Name extends SnapshotRouteName ? RouteResponse<Name>['data'] : unknown;
+export type WriteResponse<Name extends string> = Name extends RouteName<'write'> ? RouteResponse<Name> : unknown;
+
 const operations = new Map(routes.map((route) => [route.operationId, route]));
 const authRequired = (route: RouteDefinition) => route.permission !== 'public' && route.operationId !== 'getSession';
 
@@ -487,7 +490,7 @@ export class ApiClient {
     return parsed;
   }
 
-  async read(name: string, parameters: QueryValues = {}, options?: RequestOptions): Promise<Snapshot<unknown>> {
+  async read<Name extends string>(name: Name, parameters: QueryValues = {}, options?: RequestOptions): Promise<Snapshot<ReadData<Name>>> {
     const route = operation(name, 'read');
     if (route.responseMediaType === 'text/event-stream') throw new ClientError('INVALID_REQUEST');
     const expected = this.scope;
@@ -499,7 +502,7 @@ export class ApiClient {
     const checked = scoped?.success ? scoped : route.request.safeParse(parameters);
     if (!checked.success) throw new ClientError('INVALID_REQUEST');
     const signal = this.accessSignal(options);
-    const response = await this.call(route, path(route, checked.data as QueryValues), { signal }) as Snapshot<unknown>;
+    const response = await this.call(route, path(route, checked.data as QueryValues), { signal }) as Snapshot<ReadData<Name>>;
     signal.throwIfAborted();
     if (expected) {
       if (!this.scope || !sameScope(expected, this.scope)) throw new ClientError('FORBIDDEN', 403);
@@ -511,11 +514,11 @@ export class ApiClient {
     return response;
   }
 
-  async write(name: string, parameters: QueryValues, body: unknown, options?: RequestOptions): Promise<unknown> {
+  async write<Name extends string>(name: Name, parameters: QueryValues, body: unknown, options?: RequestOptions): Promise<WriteResponse<Name>> {
     const route = operation(name, 'write');
     const checked = route.request.safeParse(body);
     if (!checked.success) throw new ClientError('INVALID_REQUEST');
-    return this.call(route, path(route, parameters), options, route.method === 'DELETE' ? undefined : checked.data);
+    return this.call(route, path(route, parameters), options, route.method === 'DELETE' ? undefined : checked.data) as Promise<WriteResponse<Name>>;
   }
 
   async writeAttachment(name: 'exportDiagnostics', parameters: QueryValues, body: unknown, options?: RequestOptions):
@@ -545,7 +548,7 @@ export class ApiClient {
    * A command that answers with a snapshot instead of a receipt goes through
    * this path; the envelope is hashed the same way the receipt path hashes it.
    */
-  async submit(name: string, parameters: QueryValues, intent: Intent, options?: RequestOptions): Promise<unknown> {
+  async submit<Name extends string>(name: Name, parameters: QueryValues, intent: Intent, options?: RequestOptions): Promise<WriteResponse<Name>> {
     if (!this.scope) throw new ClientError('UNAUTHENTICATED', 401);
     const signal = this.accessSignal(options);
     const payload = structuredClone(intent.payload);

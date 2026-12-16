@@ -1,9 +1,5 @@
 import { dirname } from 'node:path';
 import type { ConnectorCredentialStore, CredentialStore } from '@patrick/host';
-import { httpLlmConfigFromEnv } from '@patrick/executor/http-llm';
-import { envWithManagedToolsPath } from '@patrick/executor/local-cli';
-import { piAgentConfigFromEnv, piAgentHttpProbeConfig } from '@patrick/executor/pi-agent';
-import { probeLocalExecutorReadiness } from '@patrick/executor/readiness';
 import { startNativeWorkWorker } from '@patrick/integrations/autoloop/native-work-runtime';
 import { PINNED_HUB_COMMIT, assertHubIdentity } from '@patrick/integrations/autoloop/client';
 import { createGitHubClient } from '../../../packages/integrations/publisher/github.js';
@@ -22,8 +18,8 @@ import { createLocalWorkStopSupervisor } from './local-work-stop.js';
 import {
   createConversationResponder,
   createLocalConsultationBackend,
-  type LocalConsultationMode,
 } from './local-consultation-backend.js';
+import { probeLocalExecutionReadiness } from './local-execution.js';
 import { resolveEffectiveConsultationMode, resolveEffectiveWorkBackend } from './local-setup.js';
 import type { LocalHubHandle } from './local-hub-launcher.js';
 import { createNotificationMaintenance } from './notification-maintenance.js';
@@ -60,74 +56,6 @@ export type LocalRuntimeConfig = {
   responderPollMs?: number;
   onError?: (error: unknown) => void;
 };
-
-function parseAcpArgs(raw: string | undefined): string[] {
-  const trimmed = raw?.trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      if (Array.isArray(parsed)) return parsed.map(String);
-    } catch { /* fall back to whitespace split */ }
-  }
-  return trimmed.split(/\s+/).filter(Boolean);
-}
-
-/** Resolves the consultation and conversation backend from the work backend choice or the environment. */
-export function resolveConsultationMode(
-  backend: LocalWorkBackendConfig | undefined,
-  env: NodeJS.ProcessEnv,
-): LocalConsultationMode | null {
-  if (backend?.kind === 'http-llm') {
-    const { kind, config, fetch, maxTokens, timeoutMs, maxToolTurns, pricing } = backend;
-    return { kind, config, fetch, maxTokens, timeoutMs, maxToolTurns, pricing };
-  }
-  if (backend?.kind === 'pi-agent') {
-    const { kind, config, streamFn, timeoutMs, sessionDir } = backend;
-    return { kind, config, streamFn, timeoutMs, sessionDir };
-  }
-  if (backend?.kind === 'acp-rpc') {
-    const { kind, mode, command, args, env, timeoutMs, provider } = backend;
-    return { kind, mode, command, args, env, timeoutMs, provider };
-  }
-  if (backend?.kind === 'local-cli') {
-    const { kind, backend: cli, executor, executorOptions, authMode, route, routeToken, timeoutMs } = backend;
-    return { kind, backend: cli, executor, executorOptions, authMode, route, routeToken, timeoutMs };
-  }
-  const effectiveEnv = backend?.kind === 'auto' && backend.env ? backend.env : env;
-  const rawPreferred = (backend?.kind === 'auto' && backend.preferredBackend) || effectiveEnv.PATRICK_BACKEND?.trim().toLowerCase();
-  if (rawPreferred === 'pi' || rawPreferred === 'pi-agent') {
-    const piConfig = piAgentConfigFromEnv(effectiveEnv);
-    return piConfig ? { kind: 'pi-agent', config: piConfig } : null;
-  }
-  if (rawPreferred === 'pi-rpc') {
-    return {
-      kind: 'acp-rpc',
-      mode: 'pi-rpc',
-      command: effectiveEnv.PATRICK_PI_RPC_CMD?.trim() || 'pi',
-      provider: 'pi-rpc',
-    };
-  }
-  if (rawPreferred === 'acp') {
-    const command = effectiveEnv.PATRICK_ACP_CMD?.trim();
-    return command
-      ? { kind: 'acp-rpc', mode: 'acp', command, args: parseAcpArgs(effectiveEnv.PATRICK_ACP_ARGS), provider: 'acp' }
-      : null;
-  }
-  if (rawPreferred === 'codex' || rawPreferred === 'grok' || rawPreferred === 'dsh') {
-    return { kind: 'local-cli', backend: rawPreferred };
-  }
-  const config = httpLlmConfigFromEnv(effectiveEnv);
-  if (config) {
-    const options = backend?.kind === 'auto' ? backend.httpOptions : undefined;
-    return { kind: 'http-llm', config, ...(options ?? {}) };
-  }
-  const fallbackPi = piAgentConfigFromEnv(effectiveEnv);
-  if (fallbackPi) {
-    return { kind: 'pi-agent', config: fallbackPi };
-  }
-  return null;
-}
 
 function secretText(bytes: Uint8Array | null | undefined): string | undefined {
   if (!bytes) return undefined;
@@ -246,18 +174,8 @@ export function createLocalRuntime(config: LocalRuntimeConfig): (resources: Loca
       },
     });
 
-    contribution.executorProbes = (_scope, signal) => {
-      const backend = dynamicWorkBackend();
-      const cli = backend?.kind === 'local-cli' ? backend.executorOptions : undefined;
-      const http = backend?.kind === 'http-llm' ? backend : null;
-      const pi = backend?.kind === 'pi-agent' ? piAgentHttpProbeConfig(backend.config) : null;
-      const rpc = backend?.kind === 'acp-rpc' && backend.mode !== 'command'
-        ? { backend: backend.mode, command: backend.command, env: backend.env } : undefined;
-      return probeLocalExecutorReadiness({
-        env: envWithManagedToolsPath(cli?.env ?? backendEnv), commands: cli?.commands, rpc,
-        httpLlm: http?.config ?? pi, httpBackend: pi ? 'pi-agent' : undefined, fetch: http?.fetch, signal,
-      });
-    };
+    contribution.executorProbes = (_scope, signal) =>
+      probeLocalExecutionReadiness(dynamicWorkBackend(), backendEnv, signal);
 
     if (config.feishu) {
       const feishuCredentials = config.feishu.credentials;

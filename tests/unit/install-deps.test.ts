@@ -265,7 +265,7 @@ it('repairs with the native fallback once, directly builds Vite, and fingerprint
 
 it('patrick start heals an existing incomplete install and patrick repair forces reinstall without npm rebuild', () => {
   const { options, repoDir, npmCalls, fingerprint } = createWorkspaceFixture();
-  for (const name of ['patrick-cli.mjs', 'install-deps.mjs']) {
+  for (const name of ['patrick-cli.mjs', 'install-deps.mjs', 'dev-local.mjs']) {
     writeFixtureFile(repoDir, `scripts/${name}`, readFileSync(join(REPO_ROOT, 'scripts', name), 'utf8'));
   }
   writeFixtureFile(repoDir, 'scripts/ts-loader.mjs', '');
@@ -280,6 +280,18 @@ it('patrick start heals an existing incomplete install and patrick repair forces
   expect(start.stdout).toContain('service test entry');
   expect(npmCalls().map(({ args }) => args[0])).toEqual(['ci']);
   expect(existsSync(fingerprint)).toBe(true);
+  const startWorkspace = (port: string) => spawnSync(process.execPath, [
+    join(repoDir, 'scripts/dev-local.mjs'), '--start', '--no-open',
+  ], {
+    encoding: 'utf8', env: { ...options.env, PATRICK_DATA_DIR: options.dataDir, PATRICK_PORT: port },
+  });
+  const workspace = startWorkspace('0');
+  expect(workspace.status, workspace.stderr).toBe(0);
+  expect(workspace.stdout).toContain('service test entry');
+  const invalid = startWorkspace('7777bad');
+  expect(invalid.status).not.toBe(0);
+  expect(invalid.stderr).toContain('INVALID_PATRICK_PORT');
+  expect(npmCalls()).toHaveLength(1);
   const repair = run('repair');
   expect(repair.status, `${repair.stdout}\n${repair.stderr}`).toBe(0);
   expect(repair.stdout).toMatch(/PAtrick is not running[\s\S]+repair complete/);

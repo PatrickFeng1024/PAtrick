@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   computeThreeWayDiff,
   createMarkdownWorkspaceStore,
@@ -12,6 +12,11 @@ import {
   WorkspaceDocNotFoundError,
   WorkspaceDocPathError,
 } from '@patrick/storage';
+
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, openSync: vi.fn(fs.openSync) };
+});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -197,10 +202,12 @@ test('switching directories fully refreshes metadata and indexes each physical f
     symlinkSync(next, join(next, 'knowledge', 'cycle'), 'dir');
     symlinkSync(join(next, 'knowledge'), join(next, 'alias'), 'dir');
     symlinkSync(join(next, 'missing'), join(next, 'broken'), 'dir');
+    symlinkSync(nextFile, join(next, 'alias.md'));
 
     store.switchDirectory(next);
 
     expect(store.workspaceRevision).toBe(revision + 1);
+    expect(store.countDocs()).toBe(1);
     expect(store.listDocs()).toMatchObject([{ path, sha256: previous.sha256, mtimeMs: +mtime, updatedAt: mtime.toISOString() }]);
     expect(store.searchDocs({ query: 'Searchable' }).map((doc) => doc.path)).toEqual([path]);
     expect(store.syncAll()).toEqual({ synced: 0, removed: 0, total: 1 });
@@ -272,17 +279,94 @@ test('a failed settings transaction keeps the previous index, directory and watc
   }
 });
 
-test('a full index rebuild followed by incremental edits preserves exactly one searchable version', () => {
+test('rebuilds replace stale index rows and rescans detect edits with the same size and mtime', () => {
   const { db, store, workspaceDir } = tempSetup();
   try {
-    for (const name of ['first.md', 'second.md']) writeFileSync(join(workspaceDir, name), '# Previous content');
-    expect(store.syncAll()).toEqual({ synced: 2, removed: 0, total: 2 });
-    writeFileSync(join(workspaceDir, 'first.md'), '# Updated content');
-    expect(store.syncAll()).toEqual({ synced: 1, removed: 0, total: 2 });
+    const first = join(workspaceDir, 'first.md');
+    const mtime = new Date('2025-02-01T12:00:00Z');
+    writeFileSync(first, '# Previous content');
+    utimesSync(first, mtime, mtime);
+    writeFileSync(join(workspaceDir, 'second.md'), '# Previous content');
+    for (let index = 0; index < 64; index++) {
+      writeFileSync(join(workspaceDir, `extra-${index}.md`), '# Additional note');
+    }
+    expect(store.syncAll()).toEqual({ synced: 66, removed: 0, total: 66 });
+    expect(store.countDocs()).toBe(66);
+    writeFileSync(first, '# Modified content');
+    utimesSync(first, mtime, mtime);
+    expect(store.syncAll()).toEqual({ synced: 1, removed: 0, total: 66 });
     expect(store.searchDocs({ query: 'Previous' }).map(hit => hit.path)).toEqual(['second.md']);
-    expect(store.searchDocs({ query: 'Updated' }).map(hit => hit.path)).toEqual(['first.md']);
+    expect(store.searchDocs({ query: 'Modified' }).map(hit => hit.path)).toEqual(['first.md']);
     expect(store.searchDocs({ query: 'content' })).toHaveLength(2);
+    expect(store.syncAll()).toEqual({ synced: 0, removed: 0, total: 66 });
+
+    renameSync(join(workspaceDir, 'second.md'), join(workspaceDir, 'renamed.md'));
+    const fresh = createMarkdownWorkspaceStore({ db, workspaceDir });
+    expect(fresh.syncAll()).toEqual({ synced: 66, removed: 1, total: 66 });
+    expect(fresh.countDocs()).toBe(66);
+    expect(fresh.searchDocs({ query: 'Previous' }).map(hit => hit.path)).toEqual(['renamed.md']);
+    expect(fresh.searchDocs({ query: 'Additional', limit: 100 })).toHaveLength(64);
+    expect(db.prepare('SELECT count(*) AS n FROM docs_fts').get()).toEqual({ n: 66 });
+    const restart = () => createMarkdownWorkspaceStore({ db, workspaceDir });
+    const changes = db.prepare('SELECT total_changes() AS total');
+    const before = changes.get();
+    expect(restart().syncAll()).toEqual({ synced: 66, removed: 0, total: 66 });
+    expect(changes.get()).toEqual(before);
+    writeFileSync(join(workspaceDir, 'extra-0.md'), '# Additional note updated');
+    expect(fresh.syncAll()).toEqual({ synced: 1, removed: 0, total: 66 });
+    const reordered = changes.get();
+    expect(restart().searchDocs({ query: 'updated' })).toHaveLength(1);
+    expect(changes.get()).toEqual(reordered);
+    db.exec(`UPDATE docs_fts SET body = 'stale text' WHERE path = 'first.md'`);
+    expect(restart().searchDocs({ query: 'stale' })).toEqual([]);
+    db.exec(`UPDATE workspace_docs SET title = 'wrong' WHERE path = 'first.md'`);
+    expect(restart().listDocs({ prefix: 'first' })[0]?.title).toBe('Modified content');
+    db.exec(`INSERT INTO docs_fts(path, body) VALUES ('first.md', 'stale text')`);
+    expect(restart().searchDocs({ query: 'stale' })).toEqual([]);
+    db.exec(`DELETE FROM docs_fts WHERE path = 'first.md'`);
+    expect(restart().searchDocs({ query: 'Modified' })).toHaveLength(1);
+    const bulk = restart();
+    bulk.syncAll();
+    for (let index = 0; index < 64; index++) {
+      writeFileSync(join(workspaceDir, `extra-${index}.md`), '# Bulk update');
+    }
+    rmSync(first);
+    writeFileSync(join(workspaceDir, "quote's [note].md"), '# Bulk update');
+    expect(bulk.syncAll()).toEqual({ synced: 65, removed: 1, total: 66 });
+    expect(bulk.searchDocs({ query: 'Additional' })).toHaveLength(0);
+    expect(bulk.searchDocs({ query: 'Modified' })).toHaveLength(0);
+    expect(bulk.searchDocs({ query: 'Bulk update', limit: 100 })).toHaveLength(65);
+    expect(bulk.searchDocs({ query: 'Previous' })).toHaveLength(1);
   } finally {
+    db.close();
+  }
+});
+
+test('a directory swapped for a symlink just before opening a scanned file leaves the index intact', () => {
+  const { dir, db, store, workspaceDir } = tempSetup();
+  const open = vi.mocked(openSync);
+  const actualOpen = open.getMockImplementation()!;
+  try {
+    store.writeDoc({ path: 'previous.md', content: '# Previous' });
+    const nested = join(realpathSync.native(workspaceDir), 'nested');
+    const outside = join(dir, 'outside');
+    mkdirSync(nested);
+    mkdirSync(outside);
+    const note = join(nested, 'note.md');
+    writeFileSync(note, '# Inside');
+    writeFileSync(join(outside, 'note.md'), '# Outside');
+    open.mockImplementation((path, flags, mode) => {
+      if (path === note) {
+        renameSync(nested, join(dir, 'original'));
+        symlinkSync(outside, nested, 'dir');
+      }
+      return actualOpen(path, flags, mode);
+    });
+
+    expect(() => store.syncAll()).toThrow(WorkspaceDocPathError);
+    expect(db.prepare('SELECT path FROM docs_fts').all()).toEqual([{ path: 'previous.md' }]);
+  } finally {
+    open.mockImplementation(actualOpen);
     db.close();
   }
 });

@@ -14,6 +14,7 @@ sources:
   - scripts/build-standalone.mjs
   - scripts/package-portable-runtime.mjs
   - scripts/dev-local.mjs
+  - tests/unit/install-deps.test.ts
   - scripts/doctor.mjs
   - scripts/local-backup.mjs
   - scripts/install-launchagent.mjs
@@ -31,6 +32,8 @@ tags: [installer, cli, standalone, macos, windows, swift, dmg, portable]
 安装与运行体验涵盖**命令行 / 脚本一键安装与统一 `patrick` CLI**、**`build:standalone` 零 `node_modules` 单文件运行时**、**Windows 与双平台双击入口**以及**原生 macOS Swift AppKit 菜单栏 `.app` / `.dmg` 启动器**，共享一致的 Web `/setup` 引导与后端热生效机制。
 
 ## 1. 一键安装、自愈修复与统一 CLI（`scripts/`）
+
+`dev-local.mjs --start` 把前台启动交给 `runPatrickCli`。它与 `patrick start` 共用依赖检查、配置目录、健康实例复用、端口顺延和退出信号转发。`PATRICK_AUTO_PORT=0` 保持指定端口，`0` 号端口由系统分配。仅显式启用托管 Hub 且未提供外部地址时准备 Hub 源码。开发模式仍单独启动前端开发服务器。
 
 | 脚本 | 关键参数 / 子命令 | 核心能力 |
 |---|---|---|

@@ -1,19 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
-import { routes } from '@patrick/contracts';
-import { appendDomainEvent, commandFingerprint, recordCommand, withDeferredTransaction, withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
+import { appendDomainEvent, recordCommand, withDeferredTransaction, withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
 import { createWorkControlApi, type WorkControlCommand, type WorkControlReceipt, type WorkControlState } from '../../../../packages/domain/src/work-control.js';
 import { assertDomainPermission, domainsWithPermission, requireSession, snapshot } from '../auth.js';
 import { assertBusinessWrite } from '../recovery-runtime.js';
 import { ApiError } from '../errors.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson, routeId } from './http.js';
-import { oneValue } from './work.js';
 import { workStopDestination } from '../work-stop.js';
+import { fingerprintCommand } from './command-receipts.js';
+import { assertPayloadHash, assertWriteOrigin, commandAccepted, handle, oneValue, readCommand, routeId } from './http.js';
 
 type Ready = () => { db: SqliteDatabase; now: () => Date };
 type Work = { generation: number; data_domain: string; revision: number; control_state: Exclude<WorkControlState, 'denied'> };
 const operation = 'controlWork';
-const controlRequest = routes.find((entry) => entry.operationId === operation)!.request;
 
 export function mountWorkControlRoutes(app: Hono, ready: Ready, stopAvailable: () => boolean = () => false): void {
   app.get('/api/v1/work/:id/controls', (c) => handle(c, () => readWorkControl(c, ready, stopAvailable())));
@@ -65,10 +63,9 @@ async function readControlReceipt(c: Context, ready: Ready): Promise<Response> {
 
 async function controlWork(c: Context, ready: Ready, stopAvailable: () => boolean): Promise<Response> {
   assertWriteOrigin(c.req.raw);
-  const parsed = controlRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, operation);
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as { client_request_id: string; expected_revision: number | null; payload_hash: string;
-    payload: Pick<WorkControlCommand, 'type' | 'generation'> };
+  const body = parsed.data;
   if (body.expected_revision === null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
   assertPayloadHash(body.payload, body.payload_hash);
   const principal = await requireSession(c.req.raw);
@@ -79,8 +76,7 @@ async function controlWork(c: Context, ready: Ready, stopAvailable: () => boolea
       WHERE work_id=? AND generation=? AND account_id=?`).get(workId, body.payload.generation, principal.account_id) as Work | undefined;
     if (!work) deny();
     assertDomainPermission(db, principal, work.data_domain, 'work.control');
-    const fingerprint = commandFingerprint({ operation, resource_id: workId, data_domain: work.data_domain,
-      expected_revision: body.expected_revision, payload_hash: body.payload_hash });
+    const fingerprint = fingerprintCommand(operation, workId, work.data_domain, body);
     const existing = db.prepare(`SELECT i.command_id,i.command_fingerprint,c.resource_id FROM command_inbox i
       LEFT JOIN command_records c ON c.command_id=i.command_id AND c.operation=?
       WHERE i.account_id=? AND i.caller_id=? AND i.client_request_id=?`)
@@ -129,8 +125,7 @@ async function controlWork(c: Context, ready: Ready, stopAvailable: () => boolea
 
 function accepted(id: string, workId: string, receiptId?: string) {
   const base = '/api/v1/work/' + encodeURIComponent(workId);
-  return { command_id: id, state: 'received' as const,
-    receipt_url: receiptId ? base + '/controls/' + encodeURIComponent(receiptId) : base };
+  return commandAccepted(id, receiptId ? base + '/controls/' + encodeURIComponent(receiptId) : base);
 }
 
 function deny(): never { throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' }); }

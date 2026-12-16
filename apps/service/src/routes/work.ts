@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { PAGE_MAX } from '@patrick/contracts';
 import { withDeferredTransaction } from '@patrick/storage';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import type { ProjectionScope } from '../../../../packages/storage/src/views/cursors.js';
 import type { createWorkProjection, WorkFilters } from '../../../../packages/storage/src/views/work.js';
 import { readPresentedToken, requireSession, runWithAuth, type AuthContext } from '../auth.js';
 import { ApiError } from '../errors.js';
 import { listWorkCausality, summarizeSpendLogs } from '../local-engine.js';
-import { handle, routeId } from './http.js';
+import { handle, oneValue, routeId } from './http.js';
 
 export type ProjectionResources = AuthContext & { projection: ReturnType<typeof createWorkProjection> };
 export type ProjectionReady = () => ProjectionResources;
@@ -38,44 +38,14 @@ export function mountWorkProjectionRoutes(app: Hono, ready: ProjectionReady): vo
       throw error;
     }
   }));
-  app.get('/api/v1/work/:id', (c) => handle(c, async () => {
-    const resources = ready();
-    const scope = await projectionScope(resources, c.req.raw, ['work.read'], oneValue(new URL(c.req.url).searchParams, 'domain'));
-    const id = routeId(c.req.param('id'));
-    const snapshot = withDeferredTransaction(resources.db, () => {
-      const value = resources.projection.readDetail(scope, id);
-      if (value) return value;
-      if (resources.db.prepare('SELECT 1 FROM work_generations WHERE work_id=? AND account_id=? AND data_domain=? LIMIT 1')
-        .get(id, scope.accountId, scope.dataDomain)) {
-        throw new ApiError(503, 'UNAVAILABLE', { reason: 'projection_syncing' }, true);
-      }
-      throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
-    });
-    return c.json(snapshot);
-  }));
-  app.get('/api/v1/work/:id/timeline', (c) => handle(c, async () => {
-    const resources = ready();
-    const scope = await projectionScope(resources, c.req.raw, ['work.read'], oneValue(new URL(c.req.url).searchParams, 'domain'));
-    const id = routeId(c.req.param('id'));
-    const snapshot = withDeferredTransaction(resources.db, () => {
-      const value = resources.projection.readTimeline(scope, id);
-      if (value) return value;
-      if (resources.db.prepare('SELECT 1 FROM work_generations WHERE work_id=? AND account_id=? AND data_domain=? LIMIT 1')
-        .get(id, scope.accountId, scope.dataDomain)) {
-        throw new ApiError(503, 'UNAVAILABLE', { reason: 'projection_syncing' }, true);
-      }
-      throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
-    });
-    return c.json(snapshot);
-  }));
+  app.get('/api/v1/work/:id', (c) => handle(c, () => readProjectedWork(c, ready, 'readDetail')));
+  app.get('/api/v1/work/:id/timeline', (c) => handle(c, () => readProjectedWork(c, ready, 'readTimeline')));
   app.get('/api/v1/work/:id/why', (c) => handle(c, async () => {
     const resources = ready();
     const scope = await projectionScope(resources, c.req.raw, ['work.read'], oneValue(new URL(c.req.url).searchParams, 'domain'));
     const id = routeId(c.req.param('id'));
     const payload = withDeferredTransaction(resources.db, () => {
-      const visible = resources.db.prepare('SELECT 1 FROM work_generations WHERE work_id=? AND account_id=? AND data_domain=? LIMIT 1')
-        .get(id, scope.accountId, scope.dataDomain);
-      if (!visible) throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
+      if (!hasWorkGeneration(resources, scope, id)) throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
       const entries = listWorkCausality(resources.db, id, { limit: 200 });
       const hubEvents = resources.db.prepare(`SELECT event_id, root, cause, generation, hops, kind, request_id, stage_key, hub_event, created_at
         FROM hub_events
@@ -105,6 +75,26 @@ export function mountWorkProjectionRoutes(app: Hono, ready: ProjectionReady): vo
   }));
 }
 
+async function readProjectedWork(context: Context, ready: ProjectionReady, view: 'readDetail' | 'readTimeline'): Promise<Response> {
+  const resources = ready();
+  const scope = await projectionScope(resources, context.req.raw, ['work.read'], oneValue(new URL(context.req.url).searchParams, 'domain'));
+  const id = routeId(context.req.param('id'));
+  const snapshot = withDeferredTransaction(resources.db, () => {
+    const value = resources.projection[view](scope, id);
+    if (value) return value;
+    if (hasWorkGeneration(resources, scope, id)) {
+      throw new ApiError(503, 'UNAVAILABLE', { reason: 'projection_syncing' }, true);
+    }
+    throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
+  });
+  return context.json(snapshot);
+}
+
+function hasWorkGeneration(resources: ProjectionResources, scope: ProjectionScope, id: string): boolean {
+  return Boolean(resources.db.prepare('SELECT 1 FROM work_generations WHERE work_id=? AND account_id=? AND data_domain=? LIMIT 1')
+    .get(id, scope.accountId, scope.dataDomain));
+}
+
 export async function projectionScope(
   resources: ProjectionResources, request: Request, permissions: readonly string[], domain?: string,
 ): Promise<ProjectionScope> {
@@ -129,12 +119,6 @@ export async function projectionScope(
   if (!selected || !allowed.includes(selected)) throw new ApiError(403, 'FORBIDDEN', { reason: 'scope' });
   return { accountId: principal.account_id, callerId: principal.caller_id, dataDomain: selected,
     permissionEpoch: principal.auth_epoch, permissionDigest: sha256(JSON.stringify(active)), sessionDigest: sha256(token) };
-}
-
-export function oneValue(query: URLSearchParams, name: string): string | undefined {
-  const values = query.getAll(name);
-  if (values.length > 1 || values[0] === '') throw new ApiError(422, 'UNPROCESSABLE', { reason: name });
-  return values[0];
 }
 
 function sha256(value: string): string {

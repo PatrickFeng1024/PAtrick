@@ -1,8 +1,8 @@
-import { editReceiptSchema } from '@patrick/contracts/resources';
+import type { ReadData } from '../../api/client.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import type { MessageKey } from '../../i18n/locale.js';
 
-export type EditReceipt = ReturnType<typeof editReceiptSchema.parse>;
+export type EditReceipt = ReadData<'getEdit'>;
 
 export function projectionMessage(receipt: Pick<EditReceipt, 'business' | 'projection'>): MessageKey {
   return receipt.business.state === 'adopted' && receipt.projection.state === 'failed'

@@ -24,6 +24,12 @@ sources:
   - tests/unit/zero-friction-install.test.ts
   - tests/unit/local-setup.test.ts
   - tests/benchmarks/workspace.mjs
+  - tests/unit/install-deps.test.ts
+  - tests/unit/markdown-store.test.ts
+  - tests/unit/web-api-responses.test.ts
+  - tests/integration/T18-registry.test.ts
+  - tests/integration/T02.test.ts
+  - tests/integration/work-orchestrator-e2e.test.ts
   - docs/plans/PAtrick架构精简与性能预算-技术设计.md
   - tests/integration/workspace-docs.test.ts
   - tests/e2e/settings.config.ts
@@ -33,6 +39,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+`T02` 从已写入排队任务和已认领任务的 `0035` 数据库升级到 `0036`，核对部分索引的范围、优先级和同优先级顺序，并验证任务重新入队。
 
 `settings-execution` 覆盖窄屏引导、减少动效、读取重试、密钥与地址错误分流、成功跳转、跳过后草稿恢复及本机工具按需探测。运行 `node --import ./scripts/ts-loader.mjs tests/benchmarks/setup.mjs` 比较完整状态、首次表单和启动判断三种请求。耗时依赖本地命令，基准不作为跨机器固定时限。
 
@@ -62,7 +70,9 @@ node scripts/doctor.mjs --json    # 只读宿主环境检查（ok: true）
 for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir"; done
 ```
 
-使用 `node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs` 独立复测本机认领、三路比较、重建、复扫与查询。详见[性能基线](../../docs/plans/PAtrick架构精简与性能预算-技术设计.md)。该计时不作为共享 CI 机器上的硬门禁。
+使用 `node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs` 独立复测本机认领、三路比较、重启核对、空库重建、复扫、500 篇批量更新、计数与查询。另报进程峰值 RSS。基准采用临时文件数据库，须将新源码纳入 Git 跟踪后再计数。详见[性能基线](../../docs/plans/PAtrick架构精简与性能预算-技术设计.md)。
+
+`web-api-responses` 验证授权范围、异常正文与写入回执。`T18-registry` 覆盖授权回调期间来源变化。`markdown-store` 覆盖扫描时路径替换、批量增删、索引缺行与脏数据恢复。`install-deps` 验证两种启动入口和无效端口。沿用 CI 顺序，单元测试之后才给契约、集成和恢复测试设置 `PATRICK_AUTOLOOP_SRC`，避免影响离线安装夹具。
 
 ## 2. 跨平台 CI 矩阵（[ci.yml](../../.github/workflows/ci.yml) & [release-desktop.yml](../../.github/workflows/release-desktop.yml)）
 

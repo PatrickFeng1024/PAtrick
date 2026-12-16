@@ -1,21 +1,15 @@
-import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
-import { routes, type Json } from '@patrick/contracts';
-import { commandFingerprint, recordCommand, withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
+import type { SqliteDatabase } from '@patrick/storage';
 import { createStandardsApi, type StandardsPrincipal } from '../../../../packages/domain/src/standards.js';
 import type { createVaultApi } from '@patrick/integrations/vault/drafts';
 import { assertDomainPermission, snapshot, type Principal } from '../auth.js';
 import { assertBusinessWrite } from '../recovery-runtime.js';
 import { ApiError } from '../errors.js';
+import { commandResourceId, existingCommandId, fingerprintCommand, storeCommandReceipt } from './command-receipts.js';
 import { domainPrincipal, learningDomain, queryParameter, vaultRelativePath } from './learning-scope.js';
-import { assertPayloadHash, assertWriteOrigin, handle, readJson, requirePermission, routeId } from './http.js';
+import { assertPayloadHash, assertWriteOrigin, commandAccepted, handle, readCommand, requirePermission, routeId } from './http.js';
 
 type Ready = () => { db: SqliteDatabase; now: () => Date; api: ReturnType<typeof createVaultApi> };
-type Envelope<T> = { client_request_id: string; expected_revision: number | null; payload_hash: string; payload: T };
-
-const createRequest = routeRequest('createStandardCandidate');
-const evaluateRequest = routeRequest('evaluateStandardCandidate');
-const adoptRequest = routeRequest('adoptStandardCandidate');
 
 export function mountStandardRoutes(app: Hono, ready: Ready): void {
   app.get('/api/v1/standards', (c) => handle(c, () => listStandards(c, ready)));
@@ -119,26 +113,20 @@ async function standardEditTarget(c: Context, ready: Ready): Promise<Response> {
 async function createCandidate(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'standards.write');
-  const parsed = createRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'createStandardCandidate');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as Envelope<{ standard_id: string | null; draft_key: string }>;
+  const body = parsed.data;
   if (body.expected_revision !== null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const { db, now } = ready();
   const opened = openStandardDraft(db, principal, body.payload.draft_key);
   assertDomainPermission(db, principal, opened.intent.data_domain, 'standards.write');
   if (body.payload.standard_id !== null && body.payload.standard_id !== opened.intent.target_id) {
     throw new ApiError(409, 'CONFLICT', { reason: 'standard' });
   }
-  const fingerprint = commandFingerprint({
-    operation: 'createStandardCandidate',
-    resource_id: opened.intent.target_id,
-    data_domain: opened.document.data_domain,
-    expected_revision: null,
-    payload_hash: body.payload_hash,
-  });
-  const existing = existingCommand(db, principal, body.client_request_id, fingerprint);
-  if (existing) return c.json(accepted(existing, 'createStandardCandidate', commandResource(db, existing)), 202);
+  const fingerprint = fingerprintCommand('createStandardCandidate', opened.intent.target_id, opened.document.data_domain, body);
+  const existing = existingCommandId(db, principal, body.client_request_id, fingerprint);
+  if (existing) return c.json(accepted(existing, 'createStandardCandidate', commandResourceId(db, existing)), 202);
   const api = standardsApi(db, principal, now, opened.intent.data_domain);
   const candidate = await api.openCandidate({
     vault_id: opened.document.vault_id,
@@ -150,14 +138,12 @@ async function createCandidate(c: Context, ready: Ready): Promise<Response> {
     baseVersion: opened.intent.base_version,
     editId: opened.intent.edit_id,
   });
-  const commandId = storeCommand(db, principal, {
+  const commandId = storeCommandReceipt(db, principal, {
     operation: 'createStandardCandidate',
     resolveDomain: () => openStandardDraft(db, principal, body.payload.draft_key).document.data_domain,
     resourceId: candidate.standard_id,
     dataDomain: opened.document.data_domain,
     clientRequestId: body.client_request_id,
-    expectedRevision: null,
-    payloadHash: body.payload_hash,
     permission: 'standards.write',
     fingerprint,
   });
@@ -167,10 +153,10 @@ async function createCandidate(c: Context, ready: Ready): Promise<Response> {
 async function evaluateCandidate(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'standards.write');
-  const parsed = evaluateRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'evaluateStandardCandidate');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as Envelope<{ dataset_id: string }>;
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  const body = parsed.data;
+  assertPayloadHash(body.payload, body.payload_hash);
   const { db, now } = ready();
   const candidateId = routeId(c.req.param('id'));
   const candidate = visibleCandidate(db, principal, candidateId);
@@ -183,25 +169,17 @@ async function evaluateCandidate(c: Context, ready: Ready): Promise<Response> {
     data_domain: string;
   } | undefined;
   if (!dataset || dataset.data_domain !== candidate.data_domain) throw new ApiError(403, 'FORBIDDEN', { reason: 'dataset' });
-  const fingerprint = commandFingerprint({
-    operation: 'evaluateStandardCandidate',
-    resource_id: candidateId,
-    data_domain: candidate.data_domain,
-    expected_revision: body.expected_revision,
-    payload_hash: body.payload_hash,
-  });
-  const existing = existingCommand(db, principal, body.client_request_id, fingerprint);
-  if (existing) return c.json(accepted(existing, 'evaluateStandardCandidate', commandResource(db, existing)), 202);
+  const fingerprint = fingerprintCommand('evaluateStandardCandidate', candidateId, candidate.data_domain, body);
+  const existing = existingCommandId(db, principal, body.client_request_id, fingerprint);
+  if (existing) return c.json(accepted(existing, 'evaluateStandardCandidate', commandResourceId(db, existing)), 202);
   const report = await standardsApi(db, principal, now, candidate.data_domain).evaluate({ id: candidateId }, { version: dataset.policy_version });
   if (report.dataset_id !== body.payload.dataset_id) throw new ApiError(409, 'CONFLICT', { reason: 'dataset' });
-  const commandId = storeCommand(db, principal, {
+  const commandId = storeCommandReceipt(db, principal, {
     operation: 'evaluateStandardCandidate',
     resolveDomain: () => visibleCandidate(db, principal, candidateId).data_domain,
     resourceId: report.id,
     dataDomain: candidate.data_domain,
     clientRequestId: body.client_request_id,
-    expectedRevision: body.expected_revision,
-    payloadHash: body.payload_hash,
     permission: 'standards.write',
     fingerprint,
   });
@@ -211,36 +189,30 @@ async function evaluateCandidate(c: Context, ready: Ready): Promise<Response> {
 async function adoptCandidate(c: Context, ready: Ready): Promise<Response> {
   assertWriteOrigin(c.req.raw);
   const principal = await requirePermission(c.req.raw, 'owner');
-  const parsed = adoptRequest.safeParse(await readJson(c.req.raw));
+  const parsed = await readCommand(c.req.raw, 'adoptStandardCandidate');
   if (!parsed.success) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'schema' });
-  const body = parsed.data as Envelope<{ report_id: string }>;
+  const body = parsed.data;
   if (body.expected_revision === null) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'expected_revision' });
-  assertPayloadHash(body.payload as unknown as Json, body.payload_hash);
+  assertPayloadHash(body.payload, body.payload_hash);
   const { db, now, api } = ready();
   const candidateId = routeId(c.req.param('id'));
   const candidate = visibleCandidate(db, principal, candidateId);
   assertDomainPermission(db, principal, candidate.data_domain, 'owner', false);
-  const fingerprint = commandFingerprint({
-    operation: 'adoptStandardCandidate',
-    resource_id: candidateId,
-    data_domain: candidate.data_domain,
-    expected_revision: body.expected_revision,
-    payload_hash: body.payload_hash,
-  });
+  const fingerprint = fingerprintCommand('adoptStandardCandidate', candidateId, candidate.data_domain, body);
   const reportId = body.payload.report_id;
   const authorize = () => {
     const current = visibleCandidate(db, principal, candidateId);
     assertDomainPermission(db, principal, current.data_domain, 'owner', false);
     assertBusinessWrite(db, current.data_domain);
   };
-  const existing = existingCommand(db, principal, body.client_request_id, fingerprint);
+  const existing = existingCommandId(db, principal, body.client_request_id, fingerprint);
   if (existing) {
     const pending = db.prepare(`SELECT 1 FROM standard_candidates c JOIN edit_receipts r ON r.edit_id=c.edit_id
       WHERE c.candidate_id=? AND r.result_ref=? AND r.business_state='adopted' AND r.projection_state='pending'
       AND r.receipt_revision=(SELECT MAX(latest.receipt_revision) FROM edit_receipts latest WHERE latest.edit_id=c.edit_id)`)
       .get(candidateId, reportId);
     if (pending) await api.projectPendingStandardAdoption(candidateId, reportId, authorize);
-    return c.json(accepted(existing, 'adoptStandardCandidate', commandResource(db, existing)), 202);
+    return c.json(accepted(existing, 'adoptStandardCandidate', commandResourceId(db, existing)), 202);
   }
   const origin = c.req.header('origin') ?? undefined;
   const adopted = await standardsApi(db, principal, now, candidate.data_domain, origin).adoptStandard(candidateId, reportId, body.expected_revision);
@@ -248,14 +220,12 @@ async function adoptCandidate(c: Context, ready: Ready): Promise<Response> {
     // A response lost before the command record can resume the pending publication with the same command.
     await api.projectPendingStandardAdoption(candidateId, reportId, authorize);
   }
-  const commandId = storeCommand(db, principal, {
+  const commandId = storeCommandReceipt(db, principal, {
     operation: 'adoptStandardCandidate',
     resolveDomain: () => visibleCandidate(db, principal, candidateId).data_domain,
     resourceId: body.payload.report_id,
     dataDomain: candidate.data_domain,
     clientRequestId: body.client_request_id,
-    expectedRevision: body.expected_revision,
-    payloadHash: body.payload_hash,
     permission: 'owner',
     fingerprint,
   });
@@ -325,75 +295,7 @@ function visibleCandidate(db: SqliteDatabase, principal: Principal, candidateId:
 }
 
 function accepted(commandId: string, operation: string, resourceId: string) {
-  return { command_id: commandId, state: 'received' as const, receipt_url: receiptUrl(operation, resourceId) };
-}
-
-function receiptUrl(operation: string, resourceId: string): string {
-  if (operation === 'createStandardCandidate') return `/api/v1/standards/${resourceId}/versions`;
-  return `/api/v1/evaluations/${resourceId}`;
-}
-
-function existingCommand(db: SqliteDatabase, principal: Principal, clientRequestId: string, expectedFingerprint: string): string | undefined {
-  const row = db.prepare(`SELECT command_id, command_fingerprint FROM command_inbox
-    WHERE account_id = ? AND caller_id = ? AND client_request_id = ?`).get(principal.account_id, principal.caller_id, clientRequestId) as {
-    command_id: string;
-    command_fingerprint: string;
-  } | undefined;
-  if (!row) return undefined;
-  if (row.command_fingerprint !== expectedFingerprint) throw new ApiError(409, 'CONFLICT', { reason: 'idempotency' });
-  return row.command_id;
-}
-
-function commandResource(db: SqliteDatabase, commandId: string): string {
-  const row = db.prepare('SELECT resource_id FROM command_records WHERE command_id = ?').get(commandId) as { resource_id: string } | undefined;
-  if (!row) throw new ApiError(409, 'CONFLICT', { reason: 'command' });
-  return row.resource_id;
-}
-
-function storeCommand(db: SqliteDatabase, principal: Principal, input: {
-  operation: string;
-  resolveDomain: () => string;
-  resourceId: string;
-  dataDomain: string;
-  clientRequestId: string;
-  expectedRevision: number | null;
-  payloadHash: string;
-  permission: string;
-  fingerprint: string;
-}): string {
-  const commandId = randomUUID();
-  return withImmediateTransaction(db, () => {
-    const receipt = recordCommand(db, {
-      account_id: principal.account_id,
-      caller_id: principal.caller_id,
-      client_request_id: input.clientRequestId,
-      command_fingerprint: input.fingerprint,
-      command_id: commandId,
-    });
-    if (receipt.created) {
-      const domain = input.resolveDomain();
-      assertDomainPermission(db, principal, domain, input.permission);
-      assertBusinessWrite(db, domain);
-      if (domain !== input.dataDomain) throw new ApiError(409, 'CONFLICT', { reason: 'scope' });
-      db.prepare(`INSERT INTO command_records (
-        command_id, account_id, caller_id, operation, resource_id, data_domain, permission, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        receipt.command_id,
-        principal.account_id,
-        principal.caller_id,
-        input.operation,
-        input.resourceId,
-        input.dataDomain,
-        input.permission,
-        new Date().toISOString(),
-      );
-    }
-    return receipt.command_id;
-  });
-}
-
-function routeRequest(operationId: string) {
-  const route = routes.find((item) => item.operationId === operationId);
-  if (!route) throw new Error(`ROUTE_MISSING:${operationId}`);
-  return route.request;
+  const receiptUrl = operation === 'createStandardCandidate'
+    ? `/api/v1/standards/${resourceId}/versions` : `/api/v1/evaluations/${resourceId}`;
+  return commandAccepted(commandId, receiptUrl);
 }

@@ -1,12 +1,7 @@
-import { useState } from 'react';
-import { settingsInspectionSchema } from '@patrick/contracts/resources';
-import { ClientError } from '../../api/client.js';
-import { useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import type { MessageKey } from '../../i18n/locale.js';
-
-type Record = { target: string; observed: string };
+import { useSettingsInspection } from '../settings/useSettingsInspection.js';
 
 const CATEGORIES: Array<{ id: string; label: MessageKey; members: string[] }> = [
   { id: 'network', label: 'system.category.network', members: ['network'] },
@@ -22,26 +17,8 @@ const CATEGORIES: Array<{ id: string; label: MessageKey; members: string[] }> = 
  * never disagree about what the service observed.
  */
 export function SystemCategories() {
-  const { api } = useService();
   const { t } = useLocale();
-  const [records, setRecords] = useState<Record[]>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  async function run() {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const response = await api.submit('inspectSettings', {}, {
-        client_request_id: crypto.randomUUID(), expected_revision: null, payload: {},
-      });
-      setRecords(settingsInspectionSchema.parse((response as { data: unknown }).data).records);
-    } catch (cause) {
-      setError(cause instanceof ClientError ? cause.code : 'UNAVAILABLE');
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { records, busy, error, run } = useSettingsInspection();
 
   const byTarget = new Map((records ?? []).map((record) => [record.target, record.observed]));
 
