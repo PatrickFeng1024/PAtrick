@@ -82,7 +82,9 @@ test('ensureLocalBootstrap is idempotent and preserves revoked scopes and blocke
 
     const callers = (db.prepare('SELECT DISTINCT caller_id FROM caller_scopes ORDER BY caller_id').all() as { caller_id: string }[])
       .map((row) => row.caller_id);
-    expect(callers).toEqual(['patrick-consultation', 'patrick-native-work', 'source-work', 'web']);
+    expect(callers).toEqual(['feishu', 'patrick-consultation', 'patrick-native-work', 'source-work', 'web']);
+    const feishu = db.prepare("SELECT permission, revoked_at FROM caller_scopes WHERE caller_id = 'feishu'");
+    expect(feishu.all()).toEqual([{ permission: 'consultations.write', revoked_at: null }]);
 
     const gate = db.prepare('SELECT status FROM recovery_domain_gates WHERE data_domain = ?').get('personal');
     expect(gate).toEqual({ status: 'open' });
@@ -121,11 +123,13 @@ test('ensureLocalBootstrap is idempotent and preserves revoked scopes and blocke
 
     // Revoked scopes and blocked recovery gates are never reopened by bootstrap
     db.prepare("UPDATE caller_scopes SET revoked_at = ? WHERE caller_id = 'web' AND permission = 'owner'").run(now().toISOString());
+    db.prepare("UPDATE caller_scopes SET revoked_at = ? WHERE caller_id = 'feishu'").run(now().toISOString());
     db.prepare("UPDATE recovery_domain_gates SET status = 'blocked' WHERE data_domain = 'personal'").run();
     await ensureLocalBootstrap(db, { now });
     const revoked = db.prepare("SELECT revoked_at FROM caller_scopes WHERE caller_id = 'web' AND permission = 'owner'")
       .get() as { revoked_at: string | null };
     expect(revoked.revoked_at).toBe(now().toISOString());
+    expect(feishu.all()).toEqual([{ permission: 'consultations.write', revoked_at: now().toISOString() }]);
     expect(db.prepare('SELECT status FROM recovery_domain_gates WHERE data_domain = ?').get('personal')).toEqual({ status: 'blocked' });
   } finally {
     db.close();
