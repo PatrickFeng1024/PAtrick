@@ -35,6 +35,7 @@ const LOCAL_STATS_PRODUCERS = [
 
 const LOCAL_CALLER_SCOPES: ReadonlyArray<readonly [callerId: string, permissions: readonly string[]]> = [
   ['web', ['owner', 'commands.read']],
+  ['feishu', ['consultations.write']],
   ['patrick-native-work', ['work.execute', 'publish_pr', 'work.read', 'standards.read', 'knowledge.read', 'sources.read']],
   ['patrick-consultation', ['consultations.read', 'consultations.write', 'knowledge.read', 'work.read']],
   ['source-work', ['standards.freeze', 'sources.read', 'work.execute']],

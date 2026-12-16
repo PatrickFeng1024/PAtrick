@@ -1,8 +1,11 @@
 ---
 title: "安全、信任边界与无虚拟机门禁"
 category: concepts
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
+  - apps/service/src/feishu-chat.ts
+  - packages/integrations/feishu/ws-receiver.ts
+  - packages/integrations/feishu/live-adapter.ts
   - apps/service/src/auth.ts
   - apps/service/src/routes/setup.ts
   - apps/service/src/settings/builtin.ts
@@ -16,6 +19,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+`feishu` 调用者只获 `consultations.write`。私聊入站和回复出站都校验配对、测试、凭据可用性与授权版本。回复正文仅作纯文本卡片内容。仓库发现只接受短期令牌引用，固定 GitHub 地址且不跟随重定向。发现结果不赋予 PR 写入权。
 
 PAtrick 将**安全默认模式（`hardened`）**与**本机托管回环模式（`local`）**明确区分，同时在打包与准入层强制实施零虚拟机/零容器硬门禁。
 

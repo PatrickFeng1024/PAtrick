@@ -1,8 +1,9 @@
 ---
 title: "工程不变量、锁定资产与编码红线"
 category: operations
-updated: 2026-12-10
+updated: 2026-12-16
 sources:
+  - packages/storage/migrations/0035_feishu_chat.sql
   - deploy/lib/emitted-release.mjs
   - scripts/build-runtime.mjs
   - eslint.config.js
@@ -30,7 +31,7 @@ tags: [invariants, guardrails, nodejs26, typescript, eslint]
 | [provider-https.ts](../../packages/integrations/feishu/provider-https.ts) | `T25` 测试门禁 | 受保护的 Feishu HTTPS 实现与空导出约束 |
 | [README.md](../../README.md) & [README.zh-CN.md](../../README.zh-CN.md) | [T28.test.ts](../../tests/unit/T28.test.ts) | H2 标题顺序、PNG 摘要、受控 `sh` 块、9 项仓库路径严禁破坏；新文档放入 `docs/` 或 `wiki/` |
 | [navigation.ts](../../apps/web/src/app/navigation.ts) | [T14.test.ts](../../tests/unit/T14.test.ts), [T28.test.ts](../../tests/unit/T28.test.ts) | 保持 8 项主导航 + 6 项设置分组结构不增减 |
-| 历史 SQL 迁移 (`0002`–`0034`) | [database.ts](../../packages/storage/src/database.ts), [T02.test.ts](../../tests/integration/T02.test.ts) | 已提交迁移内容与 SHA-256 锁定不可改，新增表结构必须顺延新增编号 |
+| 历史 SQL 迁移 (`0002`–`0035`) | [database.ts](../../packages/storage/src/database.ts), [T02.test.ts](../../tests/integration/T02.test.ts) | 已提交迁移内容与 SHA-256 锁定不可改，新增表结构必须顺延新增编号 |
 
 Darwin 发布候选归档包含执行器辅助材料时，归档校验器核对整套文件的路径、角色与摘要，并核实清单中的工具入口对应已登记文件。
 校验器静态读取归档中构建生成的模块引用，从共用入口核对各分片的可达性，并验证静态及字面量动态引用指向已登记的文件。

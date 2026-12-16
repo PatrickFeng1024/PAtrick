@@ -52,7 +52,7 @@ export function WorkMaterials() {
       {sources.error && <LocalizedError code={asClientError(sources.error).code} onRetry={() => { void sources.refetch(); }} />}
       {directories.every((directory) => directory.status === 'disconnected') && <>
         <p role="status">{t('materials.noWorkDirectory')}</p>
-        {owner && <Link to="/settings/collection">
+        {owner && <Link to="/settings/collection?source=directory">
           {locale === 'zh' ? '登记工作目录' : 'Register a work directory'}
         </Link>}
       </>}

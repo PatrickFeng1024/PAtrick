@@ -93,6 +93,10 @@ export async function startLoopbackGitHubMock(options: { owner?: string; repo?: 
     const body = method === 'GET' ? undefined : await readBody(req);
     calls.push({ method, path: pathname, body, auth: req.headers.authorization ?? null });
 
+    if (pathname === '/user/repos' && method === 'GET') {
+      sendJson(res, 200, [{ id: currentRepoId, name: repo, owner: { login: owner }, default_branch: BASE_REF, permissions: { push: true } }]);
+      return;
+    }
     if (!pathname.startsWith(prefix)) {
       sendJson(res, 404, { message: 'Not Found' });
       return;

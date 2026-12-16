@@ -200,16 +200,29 @@ export function notificationObservations(db: SqliteDatabase, options: Options) {
     const row = preference.get(accountId) as { preferences: string } | undefined;
     return row ? preferencePayload.parse(JSON.parse(row.preferences)) : {};
   };
+  function recipient(accountId: string, domain: string) {
+    const owner = enrolledOwner.get(accountId, domain) as { auth_epoch: number } | undefined;
+    if (!owner) return null;
+    const candidates = destination.all(accountId, domain) as Destination[];
+    const channel = candidates.length === 1 && options.credentialUsable(candidates[0].credential_ref) ? candidates[0] : null;
+    return {
+      authEpoch: owner.auth_epoch,
+      destination: channel ? { target: channel.connection_id, binding: createHash('sha256').update(JSON.stringify([
+        channel.connection_id, channel.binding_id, channel.config_revision, channel.credential_version,
+        channel.channel_incarnation, channel.connection_epoch, channel.binding_revision, channel.app_id, channel.tenant_key,
+        channel.owner_open_id, channel.chat_id,
+      ])).digest('hex') } : null,
+    };
+  }
   return {
+    recipient,
     preferences(accountId: string): QuietPreferences {
       return { timezone: options.timezone, quiet: prefs(accountId).quiet_hours ?? null };
     },
     inspect(intent: Readonly<NotificationIntent>): NotificationSubject | null {
       const pair = [intent.accountId, intent.domain] as const;
-      const owner = enrolledOwner.get(...pair) as { auth_epoch: number } | undefined;
+      const owner = recipient(...pair);
       if (!owner) return null;
-      const candidates = destination.all(...pair) as Destination[];
-      const channel = candidates.length === 1 && options.credentialUsable(candidates[0].credential_ref) ? candidates[0] : null;
       const snapshot = checkpoint.get(HUB_CURSOR, ...pair) as { domain_seq: number; latest: number; imported_at: string } | undefined;
       const age = snapshot ? +options.now() - Date.parse(snapshot.imported_at) : NaN;
       const available = snapshot && snapshot.domain_seq >= snapshot.latest && age >= 0 && age <= checkpointAgeMs;
@@ -221,14 +234,9 @@ export function notificationObservations(db: SqliteDatabase, options: Options) {
           ? live.state === 'blocked' || live.state === 'paused' : live.state === 'researching' || live.state === 'verifying');
       return {
         accountId: intent.accountId, domain: intent.domain, objectId: intent.objectId, eventVersion: intent.eventVersion,
-        authEpoch: owner.auth_epoch, current, availability: available ? 'verified' : 'unavailable',
+        ...owner, current, availability: available ? 'verified' : 'unavailable',
         needsOwner: decisionActive || (current && intent.kind === 'blocker' && needsOwner(intent)),
         subscribed: intent.kind === 'delivered' && prefs(intent.accountId).notifications === 'all',
-        destination: channel ? { target: channel.connection_id, binding: createHash('sha256').update(JSON.stringify([
-          channel.connection_id, channel.binding_id, channel.config_revision, channel.credential_version,
-          channel.channel_incarnation, channel.connection_epoch, channel.binding_revision, channel.app_id, channel.tenant_key,
-          channel.owner_open_id, channel.chat_id,
-        ])).digest('hex') } : null,
       };
     },
   };

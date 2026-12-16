@@ -16,7 +16,7 @@ type Target = NonNullable<NotificationSubject['destination']>;
 export type QuietPreferences = { timezone: string; quiet: { start: string; end: string } | null };
 type Observation = { outcome: 'unknown' } | { outcome: 'delivered' | 'not_delivered'; deliveryKey: string; evidence: string };
 type Lookup = { deliveryKey: string; accountId: string; domain: string; channel: Channel; binding: string };
-type Delivery = Lookup & { kind: NotificationIntent['kind']; destination: string };
+type Delivery = Lookup & { kind: NotificationIntent['kind']; destination: string; replyText?: string };
 export type NotificationPort = {
   send(delivery: Readonly<Delivery>, beforeSend: () => void, signal: AbortSignal): Promise<Observation>;
   lookup(delivery: Readonly<Lookup>, signal: AbortSignal): Promise<Observation>;

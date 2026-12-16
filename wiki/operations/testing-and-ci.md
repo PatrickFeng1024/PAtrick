@@ -3,6 +3,11 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-16
 sources:
+  - tests/integration/feishu-live-channel.test.ts
+  - tests/integration/setup-onboarding.test.ts
+  - tests/e2e/settings-delivery.spec.ts
+  - tests/e2e/settings-collection.spec.ts
+  - tests/e2e/settings-execution.spec.ts
   - .github/workflows/ci.yml
   - .github/workflows/release-darwin.yml
   - .github/workflows/release-desktop.yml
@@ -24,6 +29,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+`feishu-live-channel` 覆盖本人绑定、重复投递、撤权和卡片正文。`setup-onboarding` 覆盖仓库分页与拒绝跨来源凭据。设置端到端套件通过本机替身验证聊天追问、主动清空上下文与 GitHub 仓库选择。
 
 PAtrick 的质量验证涵盖静态检查、知识库一致性检查、契约测试、单元测试、集成测试、恢复隔离测试与双平台真实 GitHub Actions CI。
 

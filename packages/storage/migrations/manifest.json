@@ -114,5 +114,9 @@
   {
     "file": "0034_local_setup_config.sql",
     "sha256": "5b71901a42f110e6103ff527c9cbcb8d99c400bb4897fdaa6d9b086cdf1882ba"
+  },
+  {
+    "file": "0035_feishu_chat.sql",
+    "sha256": "145c08289f59cc10dc960541eca1e9bcffd17f90bffb29a3408a13e57357b030"
   }
 ]

@@ -14,6 +14,8 @@ import { openDatabase, type SqliteDatabase } from '@patrick/storage';
 import { issueCallerSession, mountAuthRoutes, runWithAuth, validateBrowserAuthority } from '../../apps/service/src/auth.js';
 import { mountControlRoutes } from '../../apps/service/src/control.js';
 import { createTaskLifetime } from '../../apps/service/src/lifecycle.js';
+import { createFeishuChat } from '../../apps/service/src/feishu-chat.js';
+import { createConsultationApi } from '../../packages/domain/src/consultations.js';
 import { mountFeishuRoutes } from '../../apps/service/src/routes/feishu.js';
 import { mountSettingsRoutes } from '../../apps/service/src/routes/settings.js';
 import { builtinSettingsHandlers } from '../../apps/service/src/settings/builtin.js';
@@ -684,7 +686,9 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     db.prepare('UPDATE sessions SET authenticated_at = ?').run(now().toISOString());
 
     // 4. Start supervised WebSocket receiver over loopback WS.
+    const chat = createFeishuChat(db, 'owner', 'personal', now, reference => feishuCredentials.resolve(reference) !== null);
     receiver = createFeishuWsReceiver({
+      onText: chat.receive,
       db,
       credentials: feishuCredentials,
       hub,
@@ -986,6 +990,42 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     expect((await notifications.dispatchNotification(deliveredIntentId)).status).toBe('sent');
     const deliveredMsg = mock.sentMessages.get(notificationPort.getMessageId(deliveredIntentId)!)!;
     expect(JSON.parse(deliveredMsg.content).header.template).toBe('green');
+
+    db.prepare(`INSERT INTO caller_scopes (account_id,caller_id,data_domain,permission,revoked_at)
+      VALUES ('owner','feishu','personal','consultations.write',NULL)`).run();
+    const direct = {
+      sender: { sender_id: { open_id: 'ou_owner_live' }, sender_type: 'user', tenant_key: 'tenant_live_001' },
+      message: { message_id: 'om_dm_1', chat_id: 'oc_chat_live', chat_type: 'p2p',
+        message_type: 'text', content: JSON.stringify({ text: '请列出下一步' }) },
+    };
+    const dm = (changes: Partial<typeof direct.message>) =>
+      receiver!.dispatchMessage({ ...direct, message: { ...direct.message, ...changes } });
+    expect(await dm({ chat_type: 'group' })).toMatchObject({ handled: false });
+    expect(await dm({ chat_id: 'another' })).toMatchObject({ handled: false });
+    expect(await dm({ message_id: '' })).toMatchObject({ handled: false });
+    expect(await receiver.dispatchMessage({ ...direct, sender: { ...direct.sender, sender_id: { open_id: 'ou_other' } } }))
+      .toMatchObject({ handled: false });
+    const accepted = await dm({});
+    expect(accepted).toMatchObject({ handled: true, action: 'consultation' });
+    if (!accepted.handled || accepted.action !== 'consultation') throw new Error('missing consultation');
+    expect(await dm({})).toEqual(accepted);
+    expect(db.prepare('SELECT COUNT(*) AS count FROM feishu_chat_replies').get()).toEqual({ count: 1 });
+    const text = '先核对风险。<at id=all>不要解析标记</at>';
+    await createConsultationApi(db, { now }).completeConsultation(accepted.request_id, 0, { text });
+    const previousCount = mock.sentMessages.size;
+    await Promise.all([chat.dispatch(notificationPort, AbortSignal.timeout(5000)), chat.dispatch(notificationPort, AbortSignal.timeout(5000))]);
+    expect(mock.sentMessages.size).toBe(previousCount + 1);
+    const response = Array.from(mock.sentMessages.values()).at(-1)!;
+    expect(response).toMatchObject({ msg_type: 'interactive', receive_id: 'ou_owner_live' });
+    expect(JSON.parse(response.content).elements[0].text).toEqual({ tag: 'plain_text', content: text });
+    expect(db.prepare('SELECT state FROM feishu_chat_replies').get()).toEqual({ state: 'sent' });
+    const pending = await dm({ message_id: 'om_dm_2' });
+    if (!pending.handled || pending.action !== 'consultation') throw new Error('missing consultation');
+    await createConsultationApi(db, { now }).completeConsultation(pending.request_id, 0, { text });
+    db.prepare("UPDATE caller_scopes SET revoked_at=? WHERE caller_id='feishu'").run(now().toISOString());
+    await chat.dispatch(notificationPort, AbortSignal.timeout(5000));
+    expect(mock.sentMessages.size).toBe(previousCount + 1);
+    expect(db.prepare('SELECT state FROM feishu_chat_replies WHERE request_id=?').get(pending.request_id)).toEqual({ state: 'stale' });
 
     // 11. Unauthorized operator clicking the interactive card MUST be rejected & audited.
     const impostorAck = await mock.pushWsEvent('card.action.trigger', {

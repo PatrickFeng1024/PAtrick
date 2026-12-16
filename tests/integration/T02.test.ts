@@ -131,6 +131,7 @@ test('openDatabase sets foreign keys, WAL, and the tested busy timeout', () => {
       'evidence_proofs',
       'evidence_refs',
       'execution_grants',
+      'feishu_chat_replies',
       'http_source_baselines',
       'http_source_config_receipts',
       'http_source_history_plans',

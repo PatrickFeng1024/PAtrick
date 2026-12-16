@@ -587,6 +587,7 @@ export async function startLocalServer(options: LocalServerOptions = {}): Promis
           domain,
           explicitBackend: options.backend,
           fetchImpl: options.setup?.fetchImpl,
+          githubFetch: options.githubFetch,
           cliProbes: options.setup?.cliProbes,
         }),
       } : {}),

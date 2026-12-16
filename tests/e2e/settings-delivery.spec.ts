@@ -31,6 +31,7 @@ test('Operation configures GitHub PR delivery, uses the saved PAT and can disabl
   await page.goto(`${initial.url}/settings/operation`);
   const delivery = page.getByRole('region', { name: 'GitHub PR delivery', exact: true });
   await expect(delivery).toBeVisible();
+  await delivery.getByLabel('GitHub user or organization').fill('fixture-owner');
   await delivery.getByRole('textbox', { name: 'Repository', exact: true }).fill('fixture-owner/plans');
   const branch = delivery.getByRole('textbox', { name: 'Base branch', exact: true });
   await branch.fill('main');
@@ -46,7 +47,9 @@ test('Operation configures GitHub PR delivery, uses the saved PAT and can disabl
   await stage.selectOption({ index: 1 });
   await next.click();
   await expect(delivery.getByText('Validation did not pass', { exact: true })).toBeVisible();
-  await branch.fill('main');
+  await delivery.getByRole('button', { name: 'List authorized repositories' }).click();
+  await delivery.getByRole('button', { name: /fixture-owner\/plans · main/ }).click();
+  await expect(branch).toHaveValue('main');
   await applyDeliveryChange(page, delivery);
   await expect(delivery).toContainText('Enabled');
 

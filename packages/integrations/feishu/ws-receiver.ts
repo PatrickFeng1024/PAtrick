@@ -106,6 +106,7 @@ export type FeishuCardActionEvent = Readonly<{
 }>;
 
 export type FeishuInboundResult =
+  | Readonly<{ handled: true; action: 'consultation'; request_id: string }>
   | Readonly<{ handled: true; action: 'pairing_candidate'; connection_id: string }>
   | Readonly<{ handled: true; action: 'test_verified'; connection_id: string; test_id: string }>
   | Readonly<{ handled: false; reason: string }>;
@@ -148,6 +149,7 @@ export type FeishuWsReceiverOptions = Readonly<{
   encode?: typeof encodeHubAnswer;
   clientFactory?: FeishuWsClientFactory;
   sdkDomain?: string;
+  onText?: (message: { connectionId: string; messageId: string; text: string }) => string | undefined;
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
 }>;
@@ -585,6 +587,18 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
       }
     }
 
+    if (connection.status === 'ready' && connection.transport_mode === 'active' && options.onText) {
+      if (message.chat_type !== 'p2p' || message.message_type !== 'text' || sender.sender_type !== 'user'
+        || !messageId || text.length > 8000 || !tenantKey || tenantKey !== connection.tenant_key
+        || (event.header?.app_id ?? event.app_id ?? connection.app_id) !== connection.app_id
+        || (event.header?.tenant_key ?? tenantKey) !== connection.tenant_key
+        || connection.owner_open_id !== openId || connection.chat_id !== chatId) {
+        return { handled: false, reason: 'message_outside_binding' };
+      }
+      const requestId = options.onText({ connectionId: connection.connection_id, messageId, text });
+      return requestId ? { handled: true, action: 'consultation', request_id: requestId }
+        : { handled: false, reason: 'consultation_unavailable' };
+    }
     return { handled: false, reason: 'stage_ignored' };
   }
 

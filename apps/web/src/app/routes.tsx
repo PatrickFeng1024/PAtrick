@@ -1,4 +1,5 @@
 import { Icon } from '../components/icons.js';
+import { ChatPage } from '../features/consultation/ChatPage.js';
 import { StatsPage } from '../features/stats/StatsPage.js';
 import { NotificationPanel } from '../features/system/NotificationPanel.js';
 import { SystemCategories } from '../features/system/SystemCategories.js';
@@ -208,7 +209,7 @@ function NotFound() {
 
 export const appRoutes: RouteObject[] = [{
   path: '/', element: <AppShell />, children: [
-    { index: true, element: <Navigate to="/decisions" replace /> },
+    { index: true, element: isDemo ? <Navigate to="/decisions" replace /> : <Authenticated><ChatPage /></Authenticated> },
     { path: '/setup', element: isDemo ? <Navigate to="/decisions" replace /> : <SetupPage /> },
     { path: '/decisions', element: isDemo ? <UnconnectedPage item={navigation[0]} empty="empty.decisions" />
       : <PageFrame item={navigation[0]}><Authenticated><DecisionsPage /></Authenticated></PageFrame> },
