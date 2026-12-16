@@ -12,6 +12,7 @@ import { ConsultationPanel } from '../features/consultation/ConsultationPanel.js
 import { CommandSession } from '../features/work/CommandSession.js';
 import '../features/work/t15.css';
 import { demoScope, isDemo } from './demo.js';
+import logo from '../patrick.svg?inline';
 import { navigation, settingsNavigation } from './navigation.js';
 import type { NavigationItem } from './navigation.js';
 
@@ -84,7 +85,7 @@ function Shell() {
     </Dialog>}
     <div className="main-panel">
       <header className={matchPath({ path: '/settings', end: true }, pathname) ? 'topbar topbar--settings-index' : 'topbar'}>
-        {onboarding ? <span className="setup-wordmark"><img src="/patrick.svg" alt="" width="36" height="36" />PAtrick</span> : <>
+        {onboarding ? <span className="setup-wordmark"><img src={logo} alt="" width="36" height="36" />PAtrick</span> : <>
           <button className="icon-button drawer-toggle" type="button" onClick={() => setDrawer(true)}
             aria-expanded={drawer} aria-haspopup="dialog" aria-label={t('aria.openNavigation')}><Icon name="menu" /></button>
           <span className="crumb">{title}</span>

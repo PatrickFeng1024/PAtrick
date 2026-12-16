@@ -4,7 +4,8 @@ category: modules
 updated: 2026-12-16
 sources:
   - docs/requirements/PAtrick工作台与首次体验-产品设计.md
-  - apps/web/public/patrick.svg
+  - apps/web/src/patrick.svg
+  - apps/web/src/main.tsx
   - apps/web/src/components/ServiceLogo.tsx
   - apps/web/src/styles/tokens.css
   - apps/web/src/styles/motion.css
@@ -35,7 +36,7 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 
 # Web 前端工作台与导航契约
 
-引导、聊天、服务状态和标签页共用 [P 标志](../../apps/web/public/patrick.svg)。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
+引导、聊天、服务状态和标签页共用[内嵌 P 标志](../../apps/web/src/patrick.svg)，入口脚本注册图标，无额外资源请求。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
 
 真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集默认指定 GitHub 仓库，旧来源显式展开，登记工作目录通过 `?source=directory` 直达。运维设置可按账号分页发现仓库并确认单个 PR 目标。
 

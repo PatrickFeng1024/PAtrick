@@ -36,6 +36,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 `settings-execution` 覆盖窄屏引导、减少动效、读取重试、密钥与地址错误分流、成功跳转、跳过后草稿恢复及本机工具按需探测。运行 `node --import ./scripts/ts-loader.mjs tests/benchmarks/setup.mjs` 比较完整状态、首次表单和启动判断三种请求。耗时依赖本地命令，基准不作为跨机器固定时限。
 
+该套件同时确认构建后的内嵌 SVG 能解码，标签页与引导字标使用相同地址。独立的 Web 文件仍受 Darwin 发布清单校验。
+
 `local-bootstrap-auth` 逐项检查五个本机调用者，飞书仅有咨询写入权。重复启动不得恢复飞书或 Web 的已撤销授权。
 
 `feishu-live-channel` 覆盖本人绑定、重复投递、撤权和卡片正文。`setup-onboarding` 覆盖仓库分页与拒绝跨来源凭据。设置端到端套件通过本机替身验证聊天追问、主动清空上下文与 GitHub 仓库选择。

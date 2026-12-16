@@ -23,7 +23,7 @@
 
 ## 工作台与视觉
 
-![PAtrick 标志](../../apps/web/public/patrick.svg)
+![PAtrick 标志](../../apps/web/src/patrick.svg)
 
 P 的内侧留出一个对话气泡，橙点标记正在形成的回答。标签页、引导、侧栏、首页和对话头像使用同一图形。侧栏只在服务确实运行且状态新鲜时播放轨道动画。
 

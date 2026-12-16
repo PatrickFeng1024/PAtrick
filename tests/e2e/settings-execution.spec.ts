@@ -125,6 +125,10 @@ test('first run recovers after a failed read, protects credentials and keeps a l
   await page.goto(`${desk.url}/setup`);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   const setup = card(page);
+  const mark = page.locator('.setup-wordmark img');
+  await expect(mark).toHaveAttribute('src', /^data:image\/svg\+xml/);
+  await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', (await mark.getAttribute('src'))!);
   await expect(setup).toHaveCSS('animation-name', 'none');
   const key = setup.getByLabel('API Key', { exact: true });
   await key.fill('fixture-key-to-clear');

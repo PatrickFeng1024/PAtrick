@@ -5,6 +5,7 @@ import { asClientError, useScopedSnapshot, useService } from '../../api/query.js
 import { LocalizedError, SafeMarkdown } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { browserDrafts } from '../../state/browserDrafts.js';
+import logo from '../../patrick.svg?inline';
 import { useCommands } from '../work/CommandSession.js';
 import { parseConsultation, receiptResource } from '../work/contracts.js';
 import { useT15 } from '../work/messages.js';
@@ -76,7 +77,7 @@ function Chat({ account, domain, caller }: { account: string; domain: string; ca
   return <section className="chat-page" aria-label={chinese ? '工作台对话' : 'Workspace chat'}>
     {connected && <p className="connected-notice" role="status">{chinese ? '已保存连接，可以开始对话了。' : 'Connection saved. You can start chatting.'}</p>}
     {!history.length && !pending && <div className="chat-welcome">
-      <img src="/patrick.svg" width="72" height="72" alt="" />
+      <img src={logo} width="72" height="72" alt="" />
       <h1>{chinese ? '今天想理清什么？' : 'What’s on your mind?'}</h1>
       <p>{needsSetup ? (chinese ? '可以先写下问题，连接模型后再发送。' : 'Draft a question, then connect a model to send it.')
         : (chinese ? '从工作资料中找答案，或一起推敲一个想法。' : 'Explore your work materials or think through an idea.')}</p>
@@ -84,7 +85,7 @@ function Chat({ account, domain, caller }: { account: string; domain: string; ca
     <div className="chat-transcript" role="log" aria-live="polite">
       {history.map((turn) => <article key={turn.id}>
         <p className="chat-question">{turn.question}</p>
-        <strong className="chat-author"><img src="/patrick.svg" width="26" height="26" alt="" />PAtrick</strong><SafeMarkdown>{turn.answer}</SafeMarkdown>
+        <strong className="chat-author"><img src={logo} width="26" height="26" alt="" />PAtrick</strong><SafeMarkdown>{turn.answer}</SafeMarkdown>
       </article>)}
       {pending && <p className="chat-question">{draft}</p>}
       {attempt?.phase === 'sending' && <p role="status">{chinese ? '正在发送…' : 'Sending…'}</p>}
