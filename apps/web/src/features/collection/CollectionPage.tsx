@@ -14,6 +14,7 @@ import { SettingsChangeWizard } from '../settings/SettingsChangeWizard.js';
 import { RssHistoryPanel, RssHistoryReceiptFromUrl } from './RssHistoryPanel.js';
 import { safeEnvelope } from '../settings/envelope.js';
 import { absolutePath, SettingField, validToken } from '../settings/SettingField.js';
+import { ChooseDirectory } from '../settings/ChooseDirectory.js';
 import { githubFailures, githubInput } from './githubInput.js';
 
 const options = ['poll', '30m', '1h', '6h', '24h'] as const;
@@ -128,14 +129,13 @@ function ScopedCollection() {
   const [target, setTarget] = useState('');
   const [params] = useSearchParams();
   const directory = params.get('source') === 'directory';
-  const [entry, setEntry] = useState<'github' | 'directory' | 'legacy'>(directory ? 'directory' : 'github');
-  const [legacyType, setLegacyType] = useState<'rss' | 'webpage' | 'github' | 'directory'>('rss');
-  const legacy = entry !== 'github';
-  const type = entry === 'legacy' ? legacyType : entry;
+  const [type, setType] = useState<'rss' | 'webpage' | 'github' | 'directory'>(directory ? 'directory' : 'github');
   const [github, setGithub] = useState({ repo: '', branch: 'main', path: '' });
   const [token, setToken] = useState('');
+  const [tokenFieldKey, setTokenFieldKey] = useState(0);
   const [credential, setCredential] = useState<{ ref: string; expires: number }>();
   const credentialRef = credential?.ref;
+  const tokenReady = !!credentialRef || validToken(token);
   const [frequency, chooseFrequency] = useState<string>('poll');
   const [editFrequency, chooseEditFrequency] = useState<string>('poll');
   const [autoTrigger, setAutoTrigger] = useState(directory);
@@ -149,7 +149,8 @@ function ScopedCollection() {
   const fieldError = (field: string) => problem?.[0] === field ? t(problem[1]) : undefined;
   const [collecting, setCollecting] = useState(false);
   const [collectNotice, setCollectNotice] = useState<string>();
-  const [collectFailure, setCollectFailure] = useState<string>();
+  const [collectFailure, setCollectFailure] = useState<ClientError>();
+  const collectProblem = collectFailure?.reason && githubFailures.get(collectFailure.reason)?.[1];
   const [cursor, setCursor] = useState<string>();
   const [selectedId, select] = useState<string>();
   const [operation, edit] = useState<Edit>();
@@ -199,6 +200,7 @@ function ScopedCollection() {
   function resetCredential() {
     setCredential(undefined);
     setToken('');
+    setTokenFieldKey((previous) => previous + 1);
     clearPreview();
   }
 
@@ -208,35 +210,29 @@ function ScopedCollection() {
   }
 
   function changeType(next: 'rss' | 'webpage' | 'github' | 'directory') {
-    setEntry('legacy');
-    setLegacyType(next);
+    setType(next);
+    setTarget('');
     setAutoTrigger(next === 'directory');
     resetCredential();
   }
 
   /** Stages the GitHub token so the secret never travels with the change. */
-  async function stageToken() {
-    if (!validToken(token) || loading) return;
+  async function stageToken(signal: AbortSignal) {
+    if (credentialRef) return credentialRef;
     const expires = Date.now() + 600_000;
-    setLoading(true);
-    clearPreview();
-    try {
-      const staged = await api.write('putSourceCredential', {}, { token: token.trim() }) as { credential_ref?: string };
-      if (!staged.credential_ref) throw new ClientError('INVALID_RESPONSE');
-      setCredential({ ref: staged.credential_ref, expires });
-      setToken('');
-    } catch (error) {
-      setFailure(asClientError(error));
-    } finally {
-      setLoading(false);
-    }
+    const staged = await api.write('putSourceCredential', {}, { token: token.trim() }, { signal }) as { credential_ref?: string };
+    signal.throwIfAborted();
+    if (!staged.credential_ref) throw new ClientError('INVALID_RESPONSE');
+    setCredential({ ref: staged.credential_ref, expires });
+    setToken('');
+    return staged.credential_ref;
   }
   function clearPreview() { showPreview(undefined); setFailure(undefined); attempt.current = null; }
 
   async function detect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scope || !callerId || !effectiveTarget || active.current) return;
-    if (type === 'github' && (!githubReady || !credentialRef)) return;
+    if (type === 'github' && (!githubReady || !tokenReady)) return;
     showPreview(undefined);
     setFailure(undefined);
     setLoading(true);
@@ -248,7 +244,7 @@ function ScopedCollection() {
     }
     try {
       const draft: Json = type === 'github'
-        ? { type, target: url, repo: githubRepo, branch: githubBranch, path: githubPath, credential_ref: credentialRef ?? '' }
+        ? { type, target: url, repo: githubRepo, branch: githubBranch, path: githubPath, credential_ref: await stageToken(pending.signal) }
         : { type, target: url };
       const intent = await safeEnvelope({ ...draft, request_scope: { ...scope, caller_id: callerId } }, null, attempt.current.id);
       pending.signal.throwIfAborted();
@@ -292,7 +288,7 @@ function ScopedCollection() {
       );
       refresh();
     } catch (error) {
-      setCollectFailure(asClientError(error).code);
+      setCollectFailure(asClientError(error));
     } finally {
       setCollecting(false);
     }
@@ -336,15 +332,17 @@ function ScopedCollection() {
 
   return <>
     {canPreview && <section className="card source-card">
-      <h2>{legacy ? (locale === 'zh' ? '兼容来源' : 'Legacy sources') : (locale === 'zh' ? '指定 GitHub 输入仓库' : 'GitHub input repository')}</h2>
+      <h2>{type === 'github' ? (locale === 'zh' ? '指定 GitHub 输入仓库' : 'GitHub input repository') : t(labels[type]!)}</h2>
       {(type === 'rss' || type === 'webpage') && <p>{t('collection.previewHint')}</p>}
       <form ref={form} className="source-form" onSubmit={(event) => { void detect(event); }}>
         <label className="source-type">{t('collection.type')}
           <select value={type} disabled={loading}
             onChange={(event) => changeType(event.target.value === 'webpage' ? 'webpage' : event.target.value === 'github' ? 'github'
               : event.target.value === 'directory' ? 'directory' : 'rss')}>
-            {legacy && <><option value="rss">{t('collection.rss')}</option><option value="webpage">{t('collection.webpage')}</option></>}
-            <option value="github">{t('collection.github')}</option>{legacy && <option value="directory">{t('collection.directory')}</option>}
+            <option value="github">{t('collection.github')}</option>
+            <option value="rss">{t('collection.rss')}</option>
+            <option value="webpage">{t('collection.webpage')}</option>
+            <option value="directory">{t('collection.directory')}</option>
           </select>
         </label>
         {type === 'github' ? <>
@@ -362,29 +360,19 @@ function ScopedCollection() {
                 {t('github.root')}</button> : /^\/[^/]/u.test(github.path) ? <button type="button" disabled={loading}
                 onClick={() => updateGithub('path', github.path.slice(1))}>{t('github.removeSlash')}</button> : null} />
           </div>
-          <SettingField name="token" label={t('collection.token')} type="password" maxLength={4096} required={!credentialRef}
+          <SettingField key={tokenFieldKey} name="token" label={t('collection.token')} type="password" maxLength={4096} required={!credentialRef}
             value={token} disabled={loading} autoComplete="new-password" placeholder={credentialRef ? t('github.staged') : undefined}
             hint={t('github.scope')} issue={!validToken(token) ? t('github.tokenHint') : undefined} remote={fieldError('token')}
-            success={preview ? t('github.verified') : credentialRef ? t('collection.tokenStaged') : token && t('github.stageHint')}
-            onChange={(event) => { setToken(event.target.value); setCredential(undefined); clearPreview(); }}
-            action={<button type="button" disabled={loading || !validToken(token)} onClick={() => { void stageToken(); }}>
-              {t('collection.stageToken')}
-            </button>} />
+            success={preview ? `✓ ${t('github.verified')}` : credentialRef ? t('collection.tokenStaged') : undefined}
+            onChange={(event) => { setToken(event.target.value); setCredential(undefined); clearPreview(); }} />
         </> : <SettingField label={t(type === 'directory' ? 'collection.path' : 'collection.url')}
           type={type === 'directory' ? 'text' : 'url'} required maxLength={2048} value={target} disabled={loading}
+          action={type === 'directory' && <ChooseDirectory disabled={loading} onChoose={path => { setTarget(path); clearPreview(); }} />}
           issue={addressValid ? undefined : t(type === 'directory' ? 'field.directory' : 'field.url')}
           onChange={(event) => { setTarget(event.target.value); clearPreview(); }} />}
         <div className="source-actions">
-          <label className="check-control"><input type="checkbox" checked={legacy} disabled={loading}
-            onChange={(event) => {
-              setEntry(event.target.checked ? 'legacy' : 'github');
-              setAutoTrigger(event.target.checked && legacyType === 'directory');
-              resetCredential();
-            }} />
-            {locale === 'zh' ? '显示旧版来源选项' : 'Show legacy source options'}
-          </label>
           <button className="primary" type="submit" disabled={loading || !effectiveTarget
-            || (type === 'github' && (!githubReady || !credentialRef))}>
+            || (type === 'github' && (!githubReady || !tokenReady))}>
             {t(loading ? 'status.refreshing' : preview?.type === 'github' ? 'github.previewAgain' : 'collection.preview')}
           </button>
         </div>
@@ -508,7 +496,7 @@ function ScopedCollection() {
         </button>
       </div>}
       {collectNotice && <p role="status">{collectNotice}</p>}
-      {collectFailure && <LocalizedError code={collectFailure} />}
+      {collectFailure && (collectProblem ? <p role="alert">{t(collectProblem)}</p> : <LocalizedError code={collectFailure.code} />)}
       {owner && ['rss', 'webpage', 'directory', 'github'].includes(source.connector_type) && source.status !== 'disconnected' &&
         <div>{(['modify', source.status === 'enabled' ? 'pause' : 'resume', 'disconnect'] as const).map((action) =>
           <button key={action} type="button" onClick={() => {

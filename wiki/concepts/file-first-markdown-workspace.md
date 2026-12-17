@@ -3,6 +3,8 @@ title: "文件真源 Markdown 工作区与三路 Diff"
 category: concepts
 updated: 2026-12-17
 sources:
+  - apps/web/src/features/settings/WorkMaterials.tsx
+  - apps/web/src/features/settings/ChooseDirectory.tsx
   - docs/plans/PAtrick业务页与空状态-技术设计.md
   - apps/web/src/features/knowledge/KnowledgePage.tsx
   - apps/web/src/components/workspace.css
@@ -33,6 +35,8 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 恢复默认目录时重新检查默认路径的解析结果与数据目录的边界，使用恢复动作当时的目录身份。
 
 ## 1. 统一目录拓扑（`WORKSPACE_STANDARD_DIRS`）
+
+本机工作资料页通过系统对话框选择目录，也能手填绝对路径。取消选择、未提交或目录不可用时不写入任何设置。新资料库直接使用已保存的 Markdown 目录，模板初始化需主动勾选。已有独立库保持原址，更换路径需要另行确认。未提供本机工作区接口的服务保留单独的资料库路径输入。
 
 | 相对目录 | 语义类型 (`WorkspaceDocKind`) | 用途 |
 |---|---|---|

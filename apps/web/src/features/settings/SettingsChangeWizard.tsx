@@ -26,7 +26,8 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
   const [, setSearch] = useSearchParams();
   const queries = useQueryClient();
   const [step, setStep] = useState(0);
-  const [selectedId, setSelectedId] = useState('');
+  const delivery = operation === 'configure_github_delivery' || operation === 'disable_github_delivery';
+  const [selectedId, setSelectedId] = useState(() => delivery && targets.length === 1 ? targetKey(targets[0]) : '');
   const [proof, setProof] = useState<Proof>();
   const [proposal, setProposal] = useState<Proposal>();
   const [error, setError] = useState<string>();
@@ -214,7 +215,7 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
         <button type="button" disabled={busy} onClick={() => setReauthPhase(null)}>{t('button.cancel')}</button>
       </div>
     </div>)}
-    {!step && <label>{t('settings.selectTarget')}
+    {!step && delivery && selected ? <p>{selected.label}</p> : !step && <label>{t('settings.selectTarget')}
       <select value={selectedId} onChange={(event) => setSelectedId(event.target.value)} disabled={busy}>
         <option value="">{t('settings.chooseTarget')}</option>
         {targets.map((target) => <option key={targetKey(target)} value={targetKey(target)}>
@@ -226,6 +227,9 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
       <p>{t('settings.selectTarget')}: <code>{selected?.label ?? selected?.target}</code></p>
       <p>{t(proof.valid ? 'settings.validationPassed' : 'settings.validationFailed')}</p>
       {!proof.valid && operation === 'enable_github_source' && <p role="alert">{t('github.revalidate')}</p>}
+      {!proof.valid && delivery && <p role="alert">{zh
+        ? '请重新读取仓库，检查令牌的写权限、勾选范围和目标分支。'
+        : 'Reload repositories and check write access, repository selection and the base branch.'}</p>}
       <p>{t('settings.validationExpiry')}: {formatDate(locale, proof.expires_at)}</p>
     </>}
     {step === 2 && proposal && !reauthPhase && <>

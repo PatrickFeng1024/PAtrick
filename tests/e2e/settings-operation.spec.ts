@@ -5,24 +5,16 @@ import { expect } from '@playwright/test';
 import { diagnosticsPreviewSchema, diagnosticsReportSchema } from '../../packages/contracts/src/diagnostics.js';
 import { test } from './settings-setup-fixture.js';
 
-test('Operation runs host checks and retains the connectivity targets across a service restart', async ({ page, runDesk, fixtureDir }) => {
+test('Operation omits unavailable actions and retains connectivity targets across a restart', async ({ page, runDesk, fixtureDir }) => {
   const options = { env: { PATH: fixtureDir } };
   const service = await runDesk(options);
   await page.goto(`${service.url}/settings/operation`);
 
   const main = page.getByRole('main');
   const host = main.getByRole('listitem').filter({ has: main.page().getByRole('heading', { name: 'Check the host' }) });
-  await expect(host).toBeVisible();
-  await main.getByText('Other optional features').click();
-  for (const action of ['Repair a registered network target', 'Back up', 'Restore']) {
-    await expect(main.getByText(`${action}: Unavailable in this installation`, { exact: true })).toBeVisible();
-  }
-  await host.getByRole('button', { name: 'Run checks', exact: true }).click();
-  const records = main.getByTestId('settings-inspection-records');
-  await expect(records).toContainText(`host: ${process.platform}-${process.arch} node ${process.version}`);
-  await expect(records).toContainText('hub: embedded single-db engine healthy');
-  await expect(records).toContainText('network: no registered target');
-  await expect(records).toContainText('backup: 0 backup target(s), 0 restore target(s)');
+  await expect(main.locator('.github-delivery')).toBeVisible();
+  await expect(host).toHaveCount(0);
+  await expect(main).not.toContainText(/Other optional features|Unavailable in this installation/);
 
   const connectivity = main.getByRole('listitem').filter({ has: page.getByRole('textbox', { name: 'Intranet site' }) });
   const intranet = connectivity.getByRole('textbox', { name: 'Intranet site' });
@@ -60,18 +52,18 @@ test('Operation runs host checks and retains the connectivity targets across a s
   await expect(intranet).toHaveValue('private-connectivity.example.test');
 });
 
-test('Execution checks the actual version command of an available local executor', async ({ page, runDesk, fixtureDir }) => {
+test('Execution discovers actual local tools without a manual check', async ({ page, runDesk, fixtureDir }) => {
   const backends = ['codex', 'grok', 'dsh'];
   for (const backend of backends) {
     await writeFile(join(fixtureDir, backend), `#!/bin/sh\nprintf '${backend} %s\\n' "$PATRICK_INSPECTION_FIXTURE"\n`, { mode: 0o700 });
   }
-  const service = await runDesk({ env: { PATH: fixtureDir, PATRICK_INSPECTION_FIXTURE: 'isolated-version' } });
+  const service = await runDesk({ env: { PATH: fixtureDir, PATRICK_INSPECTION_FIXTURE: 'isolated-version' }, setup: {} });
   await page.goto(`${service.url}/settings/execution`);
   const executor = page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Check an executor' }) });
-  await executor.getByRole('button', { name: 'Run checks', exact: true }).click();
-  const records = page.getByTestId('settings-inspection-records');
+  await expect(executor).toHaveCount(0);
+  const records = page.getByTestId('cli-discovery');
   for (const backend of backends) {
-    await expect(records).toContainText(`executor:${backend}: ready ${backend} isolated-version`);
+    await expect(records).toContainText(backend);
   }
 });
 

@@ -122,5 +122,9 @@
   {
     "file": "0036_queued_rule.sql",
     "sha256": "e005e72108dab53c44de9ea2d5f3f8b76b486b30728e6768ad302819cba02ce5"
+  },
+  {
+    "file": "0037_delivery_access.sql",
+    "sha256": "d07cdd2ca08e851be72fc86d62b76a0ae025f96de30b6c8016649e1adcb222e2"
   }
 ]

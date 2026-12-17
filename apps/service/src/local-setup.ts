@@ -18,7 +18,7 @@ import type { ConnectorCredentialStore, CredentialStore } from '@patrick/host';
 import { withImmediateTransaction, type MarkdownWorkspaceStore, type SqliteDatabase } from '@patrick/storage';
 import type { LocalConsultationMode } from './local-consultation-backend.js';
 import { parseAcpArgsEnv } from './local-execution.js';
-import { readActiveDeliveryTarget } from './settings/delivery.js';
+import { readDeliveryTarget } from './settings/delivery.js';
 import type { LocalWorkBackendConfig } from './work-orchestrator.js';
 
 export type StoredAiBackendKind = 'pi' | 'http-llm' | 'pi-rpc' | 'acp' | 'codex' | 'grok' | 'dsh';
@@ -798,7 +798,7 @@ export async function buildSetupStatus(input: {
 
   let githubConfigured: boolean;
   try {
-    githubConfigured = readActiveDeliveryTarget(db, accountId, domain, 'github') !== null;
+    githubConfigured = readDeliveryTarget(db, accountId, domain, 'github')?.status === 'enabled';
   } catch {
     githubConfigured = false;
   }

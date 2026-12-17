@@ -232,10 +232,10 @@ test('委托状态与具体范围来自服务，预览未核验的变更不会�
   try {
     await page.goto('/delegations');
     await page.getByRole('button', { name: 'mandate-t16' }).click();
-    await page.getByRole('button', { name: '预览暂停' }).click();
-    const preview = page.getByRole('dialog', { name: '委托变更预览' });
+    await page.getByRole('button', { name: '暂停委托' }).click();
+    const preview = page.getByRole('dialog', { name: '暂停委托' });
     await expect(preview.getByText('生效 → 已暂停')).toBeVisible();
-    await expect(preview.getByText(/此预览不会改动委托/)).toBeVisible();
+    await expect(preview.getByText(/确认前委托保持不变/)).toBeVisible();
     await page.keyboard.press('Escape');
     expect(fixture.requests.some(({ method }) => method === 'POST')).toBe(false);
     expect(fixture.db.prepare("SELECT status FROM mandates WHERE mandate_id='mandate-t16'").get()).toEqual({ status: 'active' });
@@ -266,12 +266,12 @@ test('委托在显式确认精确提案后才生效，并可读回相同可信�
   try {
     await page.goto('/delegations');
     await page.getByRole('button', { name: 'mandate-t16' }).click();
-    await page.getByRole('button', { name: '预览暂停' }).click();
-    const preview = page.getByRole('dialog', { name: '委托变更预览' });
-    await preview.getByRole('button', { name: '登记委托提案' }).click({ timeout: 3_000 });
+    await page.getByRole('button', { name: '暂停委托' }).click();
+    const preview = page.getByRole('dialog', { name: '暂停委托' });
+    await preview.getByRole('button', { name: '核对权限' }).click({ timeout: 3_000 });
     await expect(preview.getByTestId('delegation-proposal-hash')).toContainText(/^[a-f0-9]{64}$/);
     expect(fixture.db.prepare("SELECT status FROM mandates WHERE mandate_id='mandate-t16'").get()).toEqual({ status: 'active' });
-    await preview.getByRole('button', { name: '确认并应用委托变更' }).click();
+    await preview.getByRole('button', { name: '确认暂停委托' }).click();
     await expect(preview.getByTestId('delegation-control-receipt')).toContainText(/rcpt_/);
     await expect(preview.getByText('已应用：已暂停')).toBeVisible();
     expect(fixture.db.prepare("SELECT status,revision FROM mandates WHERE mandate_id='mandate-t16'").get())
@@ -288,12 +288,12 @@ test('没有委托时，提出一个范围经过可信控制后才生效', async
     await page.getByRole('button', { name: '新建委托' }).click({ timeout: 3_000 });
     const dialog = page.getByRole('dialog', { name: '新建委托' });
     await dialog.getByLabel('委托类型').fill('t16-scope');
-    await dialog.getByLabel('动作').fill('read');
-    await dialog.getByLabel('资源').fill('source');
-    await dialog.getByLabel('资料域').fill('product');
+    await dialog.getByLabel('允许操作').fill('read');
+    await dialog.getByLabel('可用资源').fill('source');
+    await dialog.getByLabel('资料范围').fill('product');
     await dialog.getByLabel('风险').fill('low');
     await dialog.getByLabel('能力阶段').selectOption('L0');
-    await dialog.getByLabel('预算（微单位）').fill('700');
+    await expect(dialog.getByLabel('预算（微单位）')).toHaveCount(0);
     await dialog.getByLabel('到期时间').fill('2026-12-01T00:00');
     await dialog.getByRole('button', { name: '登记委托提案' }).click();
     await expect(dialog.getByTestId('delegation-proposal-hash')).toContainText(/^[a-f0-9]{64}$/);
@@ -303,7 +303,7 @@ test('没有委托时，提出一个范围经过可信控制后才生效', async
     const applied = fixture.db.prepare('SELECT mandate_id,status,level,budget_micros FROM mandates').get() as {
       mandate_id: string; status: string; level: string; budget_micros: number;
     };
-    expect(applied).toMatchObject({ status: 'active', level: 'L0', budget_micros: 700 });
+    expect(applied).toMatchObject({ status: 'active', level: 'L0', budget_micros: 0 });
     expect(applied.mandate_id).toMatch(/^mandate_/u);
   } finally { fixture.close(); }
 });

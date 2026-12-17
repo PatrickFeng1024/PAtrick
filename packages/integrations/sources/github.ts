@@ -51,7 +51,7 @@ export function createGithubApi(options: GithubApiOptions = {}): GithubApiPort {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     timer.unref?.();
-    try {
+    async function read() {
       const response = await doFetch(`${baseUrl}${path}`, {
         method: 'GET',
         headers: {
@@ -61,12 +61,20 @@ export function createGithubApi(options: GithubApiOptions = {}): GithubApiPort {
           'x-github-api-version': GITHUB_API_VERSION,
         },
         signal: controller.signal,
+        redirect: 'error',
       });
       if (response.status === 403 && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))) {
         throw new Error('GITHUB_API_STATUS_429');
       }
       if (!response.ok) throw new Error(`GITHUB_API_STATUS_${response.status}`);
-      const text = await response.text();
+      return response.text();
+    }
+    try {
+      const text = await read().catch((error: unknown) => {
+        const code = error instanceof Error ? (error.cause as { code?: string } | undefined)?.code : undefined;
+        if (controller.signal.aborted || (code !== 'ECONNRESET' && code !== 'UND_ERR_SOCKET')) throw error;
+        return read();
+      });
       if (text.length > maxBlobBytes * 4) throw new Error('GITHUB_RESPONSE_TOO_LARGE');
       try {
         return JSON.parse(text) as unknown;

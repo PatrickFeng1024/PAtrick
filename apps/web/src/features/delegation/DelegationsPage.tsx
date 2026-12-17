@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
-import { LocalizedError, ScopePreview } from '../../components/shared.js';
+import { LocalizedError } from '../../components/shared.js';
 import { EmptyState, ListStatus } from '../../components/EmptyState.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { formatDate } from '../../i18n/locale.js';
@@ -13,7 +13,7 @@ function parseDelegation(data: unknown) {
   const item = record(data);
   return {
     id: string(item.mandate_id), status: string(item.status), level: string(item.level), revision: integer(item.revision),
-    expires: string(item.expires_at), risk: string(item.risk), budget: integer(item.budget_micros),
+    expires: string(item.expires_at), risk: string(item.risk),
     scope: [
       ['delegations.actions', strings(item.actions)],
       ['delegations.resources', strings(item.resources)],
@@ -37,9 +37,13 @@ function DelegationsView({ operations }: { operations: readonly string[] }) {
   const selected = useScopedSnapshot('getDelegation', { id }, parseDelegation, { enabled: !!id });
   const current = selected.data?.data.id === id ? selected.data.data : undefined;
   const canCreate = may(operations, 'owner');
+  const chinese = locale === 'zh';
+  const descriptions: Record<string, string> = chinese
+    ? { judge: '判断任务', collect: '采集资料', publish_pr: '准备拉取请求', personal: '个人资料', '*': '当前资料域内的资源' }
+    : { judge: 'Assess work', collect: 'Collect materials', publish_pr: 'Prepare pull requests', personal: 'Personal', '*': 'Resources in this domain' };
   const name = (value: string) => value === 'mandate-local-default' ? t('delegations.local') : value;
   function showPreview(requested: Preview['requested']) {
-    if (current?.status === 'active' || current?.status === 'paused') {
+    if (current?.status === 'active' || current?.status === 'paused' || current?.status === 'stopped') {
       propose({ id: current.id, status: current.status, revision: current.revision, requested });
     }
   }
@@ -68,20 +72,23 @@ function DelegationsView({ operations }: { operations: readonly string[] }) {
     </section>}
     {id && selected.isPending && <p role="status">{t('status.loading')}</p>}
     {selected.error && <LocalizedError code={asClientError(selected.error).code} />}
-    {current && <section className="card">
-      <h2>{name(current.id)}</h2>
-      {name(current.id) !== current.id && <code>{current.id}</code>}
-      <p>{status(current.status)} · {current.level}</p>
-      <p>{t('learning.revision')} {current.revision}</p>
-      <p>{t('delegations.expires')} <time dateTime={current.expires}>{formatDate(locale, current.expires)}</time></p>
-      <p>{t('delegations.risk')} {current.risk}</p>
-      <p>{t('delegations.budget')} {new Intl.NumberFormat(locale).format(current.budget)}</p>
-      <ScopePreview><dl>{current.scope.map(([key, items]) => <div key={key}><dt>{t(key)}</dt>
-        <dd>{items.length ? items.join('、') : t('delegations.none')}</dd></div>)}</dl></ScopePreview>
-      {may(operations, 'owner') && current.status !== 'stopped' && <div className="actions">
+    {current && <section className="card delegation-detail">
+      <h2>{chinese ? '委托范围' : 'Delegation scope'}</h2>
+      <p>{current.status === 'stopped' ? t('delegations.stoppedHint') : current.status === 'paused'
+        ? t('delegations.pausedHint') : t('delegations.activeHint')}</p>
+      <dl>{current.scope.map(([key, items]) => <div key={key}><dt>{t(key)}</dt>
+        <dd>{items.length ? items.map((item) => Object.hasOwn(descriptions, item) ? descriptions[item] : item).join(chinese ? '、' : ', ') : t('delegations.none')}</dd></div>)}
+        <div><dt>{t('delegations.expires')}</dt><dd><time dateTime={current.expires}>{formatDate(locale, current.expires)}</time></dd></div>
+      </dl>
+      <details><summary>{chinese ? '技术详情' : 'Technical details'}</summary>
+        <code>{current.id}</code> · {current.level} · {t('delegations.risk')} {current.risk} · {t('learning.revision')} {current.revision}
+      </details>
+      {canCreate && <div className="actions">
         {current.status === 'active' && <button type="button" onClick={() => showPreview('paused')}>{t('delegations.previewPause')}</button>}
-        {current.status === 'paused' && <button type="button" onClick={() => showPreview('active')}>{t('delegations.previewResume')}</button>}
-        <button type="button" onClick={() => showPreview('stopped')}>{t('delegations.previewStop')}</button>
+        {['paused', 'stopped'].includes(current.status) && (Date.parse(current.expires) > Date.now()
+          ? <button type="button" className="primary" onClick={() => showPreview('active')}>{t('delegations.previewResume')}</button>
+          : <span role="status">{chinese ? '委托已过期，无法恢复。' : 'This delegation has expired.'}</span>)}
+        {current.status !== 'stopped' && <button type="button" className="danger" onClick={() => showPreview('stopped')}>{t('delegations.previewStop')}</button>}
       </div>}
     </section>}
     {preview && <ControlPreview preview={preview} onClose={() => propose(undefined)}

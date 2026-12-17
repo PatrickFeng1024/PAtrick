@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-17
 sources:
+  - docs/requirements/PAtrick设置简化与委托恢复-产品设计.md
+  - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
   - docs/requirements/PAtrick业务页与空状态-产品设计.md
   - docs/plans/PAtrick业务页与空状态-技术设计.md
   - docs/requirements/PAtrick设置与GitHub采集-产品设计.md
@@ -32,7 +34,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-[设置与采集](../docs/requirements/PAtrick设置与GitHub采集-产品设计.md)用六项配置状态、分组导航和可修正的输入反馈串联本机配置。GitHub 采集先指定范围并暂存令牌，预览成功后在独立结果卡核对样本、设置频率并确认登记。组件与状态来源见 [Web 工作台](modules/web-workbench.md)。
+[设置简化与委托恢复](../docs/requirements/PAtrick设置简化与委托恢复-产品设计.md)沿用六组导航。GitHub 令牌随预览提交，核对样本、设置频率并确认后登记。新资料库复用 Markdown 目录，已有独立库保持原路径。执行页自动检测 CLI。交付可按账号或指定仓库授权，合并每个 PR 都要确认。已停止的有效委托可重新启用，旧授权保持撤销。见[技术设计](../docs/plans/PAtrick设置简化与委托恢复-技术设计.md)和 [Web 工作台](modules/web-workbench.md)。
 
 [业务页与空状态](../docs/requirements/PAtrick业务页与空状态-产品设计.md)区分已确认的空数据、无匹配、未加载和读取失败。只有本人能从工作或知识空页添加来源，本机原稿可独立创建。系统分开显示服务、检查、通知和诊断，统计将区间活动、当前积累与全期模型用量分开。
 
@@ -74,7 +76,7 @@ flowchart TB
 
     subgraph Storage["单库与文件真源 (@patrick/storage + @patrick/host)"]
         NodeSqlite["node-sqlite.ts (内置 node:sqlite + FTS5 trigram + WAL + SAVEPOINT)"]
-        Migrations["migrations/0002..0036 (manifest.json SHA-256 锁定)"]
+        Migrations["migrations/0002..0037 (manifest.json SHA-256 锁定)"]
         MdStore["markdown-store.ts (活动目录 .md 原稿 + SHA-256 冲突锁 + LCS 3-Way Diff)"]
         CredStore["ConnectorCredentialStore (0600 凭据文件, 与 SQLite 隔离)"]
     end
@@ -114,7 +116,7 @@ flowchart TB
    - **默认 SQLite 切换为 Node 原生 `node:sqlite`**，免除日常运行期的 C++ 编译耦合。详情见 [v2-lite 轻量化演进架构](./concepts/v2-lite-architecture.md)。
 4. **一键安装、Web 零阻断引导与 macOS 菜单栏桌面壳（`0034_local_setup_config.sql`）**：服务启动零阻塞（无 `.env`/API Key 亦秒级就绪）、端口自动顺延、Web `/setup` 1 步配置实时热生效、可选集成后置 `/settings/*`，以及阶段一 CLI / 阶段二原生 Swift `PAtrick.app`。详情见 [零阻断启动、Web 引导与热生效配置](./concepts/zero-block-onboarding.md)。
 
-[设置验收清单](../docs/plans/PAtrick-设置端到端验收与修复.md)覆盖六组设置、首次引导和应用后的任务、采集、文件读写及通知行为。
+[旧版设置验收清单](../docs/plans/PAtrick-设置端到端验收与修复.md)保留历史验收记录。当前版本见[设置简化与委托恢复](../docs/plans/PAtrick设置简化与委托恢复-技术设计.md)。
 5. **零门槛安装与自愈体验优化（P0/P1/P2）**：[build-standalone.mjs](../scripts/build-standalone.mjs) 生成零 `node_modules` 的自包含单文件运行时与闭合侧挂物料，配合 `--standalone` `.app`/`.dmg`、Windows `install.ps1` ZIP 入口、双平台双击启动器与 GitHub Release 流水线（[release-desktop.yml](../.github/workflows/release-desktop.yml)）；源码模式下 `install-deps.mjs` 具备深层能力探测、直接驱动 `vite/bin/vite.js`、受限 `--ignore-scripts` 降级与 `patrick repair` 自愈。详情见 [一键安装、CLI 与 macOS 菜单栏启动器](./modules/installer-cli-and-macos-app.md)。
 
 ---
@@ -135,7 +137,7 @@ flowchart TB
 
 ### 代码模块（Modules）
 - [Monorepo 工作区与包依赖拓扑](./modules/monorepo-packages.md) — 8 个 npm workspace 包及周边目录职责边界
-- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0036` 迁移锁机制
+- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0037` 迁移锁机制
 - [服务端路由与运行时装配](./modules/service-http-api.md) — `server.ts` / `factory.ts` / `local-runtime.ts` 与全部 HTTP/SSE 路由清单
 - [Web 前端工作台与导航契约](./modules/web-workbench.md) — React + Vite 页面结构、`navigation.ts` 8+6 契约与双语体系
 - [一键安装、CLI 与 macOS 菜单栏启动器](./modules/installer-cli-and-macos-app.md) — `install.sh`、`patrick` CLI 与 `PAtrickMenuBar.swift`

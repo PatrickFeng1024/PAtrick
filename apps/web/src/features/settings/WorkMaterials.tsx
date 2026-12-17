@@ -8,6 +8,7 @@ import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { formatDate, type MessageKey } from '../../i18n/locale.js';
 import { MarkdownWorkspaceSettings } from './MarkdownWorkspaceSettings.js';
+import { ChooseDirectory } from './ChooseDirectory.js';
 import { absolutePath, SettingField } from './SettingField.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
 
@@ -46,7 +47,15 @@ export function WorkMaterials() {
     });
   }
   return <>
-    <MarkdownWorkspaceSettings />
+    <MarkdownWorkspaceSettings>{(directory) => <section className="card" aria-label={t('materials.vault')}>
+      <h2>{t('materials.vault')}</h2>
+      {vaults.error && <LocalizedError code={asClientError(vaults.error).code} onRetry={() => { void vaults.refetch(); }} />}
+      {vaults.data && !vault && (owner
+        ? <ConnectVaultForm directory={directory} onInitialized={invalidateVaultQueries} />
+        : <p role="status">{t('materials.noVault')}</p>)}
+      {vault && <VaultConnectionCard key={vault.vault_id} vault={vault} directory={directory ?? ''}
+        operations={operations} onChanged={invalidateVaultQueries} />}
+    </section>}</MarkdownWorkspaceSettings>
     <section className="card" aria-label={t('materials.workDirectory')}>
       <h2>{t('materials.workDirectory')}</h2>
       {sources.error && <LocalizedError code={asClientError(sources.error).code} onRetry={() => { void sources.refetch(); }} />}
@@ -59,34 +68,21 @@ export function WorkMaterials() {
       {directories.map((directory) => <WorkDirectoryCard key={directory.source_id} directory={directory}
         owner={owner} onChanged={() => { void sources.refetch(); }} />)}
     </section>
-    <section className="card" aria-label={t('materials.vault')}>
-      <h2>{t('materials.vault')}</h2>
-      {vaults.error && <LocalizedError code={asClientError(vaults.error).code} onRetry={() => { void vaults.refetch(); }} />}
-      {vaults.data && !vault && <>
-        <p role="status">{t('materials.noVault')}</p>
-        {owner && <ConnectVaultForm onInitialized={invalidateVaultQueries} />}
-      </>}
-      {vault && <VaultConnectionCard
-        key={vault.vault_id}
-        vault={vault}
-        operations={operations}
-        onChanged={invalidateVaultQueries}
-      />}
-    </section>
   </>;
 }
 
-function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
-  const { locale, t } = useLocale();
+function ConnectVaultForm({ directory: workspace, onInitialized }: { directory: string | null; onInitialized: () => void }) {
+  const { locale } = useLocale();
   const { api, scope } = useService();
-  const [rootPath, setRootPath] = useState('');
-  const [initializeKit, setInitializeKit] = useState(true);
+  const [manual, setManual] = useState('');
+  const directory = workspace ?? manual;
+  const [initializeKit, setInitializeKit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmed = rootPath.trim();
+    const trimmed = directory.trim();
     if (!absolutePath(trimmed) || busy) return;
     setBusy(true);
     setError(undefined);
@@ -105,22 +101,12 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
   }
 
   return <form onSubmit={(event) => { void submit(event); }} data-testid="vault-init-form">
-    <p className="muted">
-      {locale === 'zh'
-        ? '选择一个已存在的本机目录作为资料库（Obsidian Vault 或空白文件夹）。'
-        : 'Enter an existing local directory path to use as your Vault (existing Obsidian Vault or empty folder).'}
-    </p>
-    <SettingField label={locale === 'zh' ? '资料库目录路径' : 'Vault directory path'}
-        required issue={absolutePath(rootPath) ? undefined : t('field.directory')}
-        type="text"
-        value={rootPath}
-        disabled={busy}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder="/path/to/your-vault"
-        data-testid="vault-root-path-input"
-        onChange={(event) => setRootPath(event.target.value)}
-      />
+    {workspace === null ? <SettingField label={locale === 'zh' ? '资料库目录路径' : 'Vault directory path'}
+      value={manual} required disabled={busy} onChange={event => setManual(event.target.value)}
+      issue={absolutePath(manual) ? undefined : (locale === 'zh' ? '请填写完整路径。' : 'Enter an absolute path.')} /> : <p className="muted">
+      {directory ? (locale === 'zh' ? '使用上方已保存的 Markdown 目录。' : 'Use the saved Markdown folder above.')
+        : (locale === 'zh' ? '请先保存可用的 Markdown 目录。' : 'Save a valid Markdown folder first.')}
+    </p>}
     <label className="check-control">
       <input
         type="checkbox"
@@ -136,7 +122,7 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
     </label>
     {error && <LocalizedError code={error} />}
     <div className="actions">
-      <button type="submit" className="primary" disabled={busy || !absolutePath(rootPath)} data-testid="vault-init-submit">
+      <button type="submit" className="primary" disabled={busy || !absolutePath(directory)} data-testid="vault-init-submit">
         {busy
           ? (locale === 'zh' ? '正在初始化资料库…' : 'Initializing Vault…')
           : (locale === 'zh' ? '接通资料库目录' : 'Connect Vault Directory')}
@@ -183,8 +169,9 @@ function WorkDirectoryCard({ directory, owner, onChanged }: { directory: Directo
   </>;
 }
 
-function VaultConnectionCard({ vault, operations, onChanged }: {
+function VaultConnectionCard({ vault, operations, directory, onChanged }: {
   vault: Vault;
+  directory: string;
   operations: SettingsOperation[];
   onChanged: () => void;
 }) {
@@ -193,15 +180,15 @@ function VaultConnectionCard({ vault, operations, onChanged }: {
     refetchInterval: 5000,
   });
   const state = connection.data?.data;
-  const [replacement, setReplacement] = useState('');
+  const [replacement, setReplacement] = useState<string>();
   const pending = operations.find((item) => item.operation === 'connect_vault');
   const relocation = operations.find((item) => item.operation === 'change_vault');
   const connectTargets = pending?.registered ? pending.targets.filter((target) => target.target === vault.vault_id) : [];
   const changeTargets = relocation?.registered ? relocation.targets.filter((target) => target.target === vault.vault_id) : [];
   const rootPath = changeTargets[0]?.label;
-  const nextPath = replacement.trim();
+  const nextPath = (replacement ?? directory).trim();
   function completeChange() {
-    setReplacement('');
+    setReplacement(undefined);
     void connection.refetch();
     onChanged();
   }
@@ -228,9 +215,11 @@ function VaultConnectionCard({ vault, operations, onChanged }: {
         onChanged={completeChange}
       />
     </>}
-    {changeTargets.length > 0 && <>
+    {changeTargets.length > 0 && <details>
+      <summary>{locale === 'zh' ? '更改已有资料库的位置' : 'Change existing vault location'}</summary>
       <SettingField label={locale === 'zh' ? '新的 Vault 目录路径' : 'New Vault directory path'}
-        value={replacement} issue={absolutePath(nextPath) ? undefined : t('field.directory')}
+        value={replacement ?? directory} issue={absolutePath(nextPath) ? undefined : t('field.directory')}
+        action={<ChooseDirectory disabled={false} onChoose={setReplacement} />}
         onChange={(event) => setReplacement(event.target.value)} />
       {absolutePath(nextPath) && nextPath !== rootPath && <SettingsChangeWizard
         key={nextPath}
@@ -240,6 +229,6 @@ function VaultConnectionCard({ vault, operations, onChanged }: {
         entryLabel="settings.changeVault"
         onChanged={completeChange}
       />}
-    </>}
+    </details>}
   </>;
 }

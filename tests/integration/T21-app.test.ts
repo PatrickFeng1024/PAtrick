@@ -51,6 +51,6 @@ test('settings discover only fixed registered repairs for the current owner scop
     const response = await unconfigured.request('/api/v1/settings?domain=personal', { headers: { authorization: owner.authorization } });
     const { data } = await response.json() as { data: unknown };
     expect(settingsDashboardSchema.parse(data).groups.flatMap((g) => g.operations).find((op) => op.operation === 'repair_network'))
-      .toEqual({ operation: 'repair_network', registered: false, kind: 'change', origin: 'inherited', targets: [] });
+      .toBeUndefined();
   } finally { db.close(); rmSync(directory, { recursive: true, force: true }); }
 });

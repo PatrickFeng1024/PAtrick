@@ -256,7 +256,7 @@ test('the hardened server requires separate authentication and registration for 
   const { data } = await settings.json() as { data: unknown };
   const operation = settingsDashboardSchema.parse(data).groups.find(({ id }) => id === 'operation');
   for (const name of ['repair_network', 'start_backup', 'start_restore']) {
-    expect(operation?.operations).toContainEqual(expect.objectContaining({ operation: name, registered: false, targets: [] }));
+    expect(operation?.operations.some(item => item.operation === name)).toBe(false);
   }
   const setup = await fetch(`${server.url}/api/v1/setup/status`, { headers: { authorization } });
   expect(setup.status).toBe(404);
@@ -273,6 +273,49 @@ test('the hardened server requires separate authentication and registration for 
   api.authorize((await api.read('getSession')).scope);
   expect(await inspect(api)).not.toContainEqual(expect.objectContaining({ target: 'connectivity' }));
   expect(outbound).toEqual([]);
+});
+
+test('multi-repository delivery verifies every selected ID and cannot fall back to an unscoped PR', async () => {
+  const owner = 'fixture-owner';
+  const github = await startLoopbackGitHubMock({ owner, repo: 'plans', repoId: 812345 });
+  let archived = false;
+  const { server, api } = await startDesk(tempData(), {
+    githubFetch: async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname !== '/user/repos') return github.fetch(input, init);
+      const first = url.searchParams.get('page') === '1';
+      const items = first ? Array.from({ length: 100 }, (_, index) => ({
+        id: 812345 + index, name: index ? `repo-${index}` : 'plans', owner: { login: owner },
+        default_branch: 'main', permissions: { push: true },
+      })) : [{ id: 812450, name: 'docs', owner: { login: owner }, default_branch: 'main', permissions: { push: true }, archived }];
+      return Response.json(items);
+    },
+  });
+  const { credential_ref } = await api.write('putSourceCredential', {}, { token: 'fixture-delivery' }) as { credential_ref: string };
+  const repositories = [{ id: '812345', repo: `${owner}/plans` }, { id: '812450', repo: `${owner}/docs` }];
+  const access = { mode: 'selected', repositories, create_pr: true, merge_main: false };
+  const input = { repo: repositories[0].repo, repo_id: '812345', base_ref: 'main', write_policy: 'pat-single-branch', credential_ref };
+  const draft = { operation: 'configure_github_delivery', domain: 'personal', target: 'github', input: { ...input, access } };
+  const forged = { ...draft, input: { ...input, access: { ...access, repositories: [repositories[0], { id: '812450', repo: `${owner}/other` }] } } };
+  const invalid = await api.submit('validateSettings', {}, intent(forged, 0)) as { data: unknown };
+  expect(settingsValidationSchema.parse(invalid.data).valid).toBe(false);
+  const apply = await prepareChange(api, draft, 0);
+  archived = true;
+  expect(await apply()).toMatchObject({ verified: false, issues: ['delivery_target_unavailable'] });
+  expect(activeDelivery(server)).toBeNull();
+  archived = false;
+  const retry = await prepareChange(api, draft, 0);
+  expect(await retry()).toMatchObject({ verified: true });
+  const persisted = activeDelivery(server)!;
+  expect(JSON.parse(persisted.access_json!)).toEqual(access);
+  const saved = { ...input, credential_ref: persisted.credential_ref };
+  await expect(api.githubRepositories('other-owner', saved.credential_ref!, 1)).rejects.toMatchObject({ reason: 'github_query' });
+  const restricted = await prepareChange(api, { ...draft, input: { ...saved, access: { ...access, create_pr: false, merge_main: true } } }, 1);
+  expect(await restricted()).toMatchObject({ verified: true });
+  expect(activeDelivery(server)).toBeNull();
+  await expect(api.submit('validateSettings', {}, intent({ ...draft, input: saved }, 2)))
+    .rejects.toMatchObject({ reason: 'delivery_settings_input' });
+  expect(activeDelivery(server)).toBeNull();
 });
 
 test('a rejected PAT rotation leaves the previous GitHub credential usable after restart', async () => {

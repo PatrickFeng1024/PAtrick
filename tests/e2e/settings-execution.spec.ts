@@ -173,7 +173,7 @@ test('onboarding only probes local tools on demand and selects a detected execut
   await expect(setup.getByTestId('setup-preset-openai')).toBeVisible();
   expect(probes).toBe(before);
   await setup.getByRole('button', { name: 'Local tool' }).click();
-  await setup.getByRole('button', { name: /codex: installed/ }).click();
+  await setup.getByRole('button', { name: /codex.*installed/ }).click();
   await expect(setup.getByLabel('Executable Command')).toHaveValue('/fixture/bin/codex');
   expect(probes).toBe(before + 1);
 });
@@ -529,10 +529,9 @@ for (const mode of ['codex', 'grok', 'dsh', 'pi-rpc'] as const) {
       const setup = card(page);
       await expect(setup.getByTestId('ai-setup-active-source')).toContainText('Local Environment Variables');
       await setup.getByRole('button', { name: 'Local CLI / ACP / pi-rpc' }).click();
-      await expect(setup.getByTestId('setup-detected-clis')).toContainText('codex: installed (codex 1.2.3-fixture)');
-      await expect(setup.getByTestId('setup-detected-clis')).toContainText('grok: installed (grok 1.2.3-fixture)');
-      await expect(setup.getByTestId('setup-detected-clis')).toContainText('dsh: installed (dsh 1.2.3-fixture)');
-      await expect(setup.getByTestId('setup-detected-clis')).toContainText('pi: installed (pi 1.2.3-fixture)');
+      for (const tool of ['codex', 'grok', 'dsh', 'pi']) {
+        await expect(setup.getByTestId('setup-detected-clis').getByRole('button').filter({ hasText: `${tool} 1.2.3-fixture` })).toBeEnabled();
+      }
       await setup.getByLabel('Local Agent / Protocol Mode').selectOption(mode);
       await setup.getByLabel('Executable Command').fill(executable);
       const args = mode === 'pi-rpc' ? ['--mode', 'rpc', 'fixture value'] : [];

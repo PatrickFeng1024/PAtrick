@@ -25,7 +25,7 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
     .toEqual({ owner_open_id: bot.owner, chat_id: bot.chat });
   await page.reload();
   await expect(state(copy.connection.needs_test)).toBeVisible();
-  await region.getByText(copy.setup, { exact: true }).click();
+  await expect(region.getByText(copy.setup, { exact: true })).toHaveCount(0);
   await verifyFeishuMessage(page, service);
 
   await applyFeishuChange(page, en['settings.enableFeishu']);
@@ -34,7 +34,6 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
   await expect.soft(state(copy.activeUnverified)).toBeVisible({ timeout: 2500 });
   await page.reload();
   await expect(state(copy.activeUnverified)).toBeVisible();
-  await region.getByText(copy.setup, { exact: true }).click();
   await expect.soft(state(copy.transportUnavailable)).toBeHidden({ timeout: 2500 });
   await applyFeishuChange(page, en['settings.disableFeishu']);
   expect(service.db.prepare('SELECT status,transport_mode FROM channel_connections').get())
@@ -43,7 +42,7 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
   await expect(service.dispatchDelivery('disabled-channel')).rejects.toThrow('NOTIFICATION_UNAUTHORIZED');
   expect(service.fixture.messages).toHaveLength(1);
   await page.reload();
-  await expect(region.getByRole('status')).toHaveText(copy.connection.disabled);
+  await expect(region.getByRole('status').filter({ hasText: copy.connection.disabled })).toHaveText(copy.connection.disabled);
 });
 
 test('re-pairs a configured bot and restores the verified rotated connection after a process restart', async ({ page, service }) => {
@@ -80,7 +79,6 @@ test('re-pairs a configured bot and restores the verified rotated connection aft
   expect(rotated.credential_ref).not.toBe(credential.credential_ref);
   await page.reload();
   await expect(region.getByText(copy.connection.needs_binding, { exact: true })).toBeVisible();
-  await region.getByText(copy.setup, { exact: true }).click();
   await pairFeishu(page, service);
   await verifyFeishuMessage(page, service, bot.nextSecret);
   await applyFeishuChange(page, en['settings.enableFeishu']);
@@ -99,7 +97,7 @@ test('re-pairs a configured bot and restores the verified rotated connection aft
   expect(service.fixture.webSocketConnections).toEqual([{ appId: bot.appId, tenantKey: bot.tenant }]);
 
   await page.goto(restarted.origin + '/settings/interaction');
-  await expect(region.getByRole('status')).toHaveText(copy.activeUnverified);
+  await expect(region.getByRole('status').filter({ hasText: copy.activeUnverified })).toContainText('✓');
   await expect(region.getByText(bot.owner, { exact: false })).toBeVisible();
   const read = async (path: string) => {
     const response = await page.request.get(restarted.origin + '/api/v1/channels/feishu' + path);

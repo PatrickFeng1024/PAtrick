@@ -3,6 +3,9 @@ title: "服务端路由与运行时装配"
 category: modules
 updated: 2026-12-17
 sources:
+  - apps/service/src/routes/github-merge.ts
+  - apps/service/src/pr-delivery.ts
+  - packages/domain/src/delegation.ts
   - apps/service/src/routes/sources.ts
   - apps/service/src/settings/sources.ts
   - packages/contracts/src/resources.ts
@@ -39,7 +42,11 @@ tags: [service, hono, routes, api, sse]
 
 `GET /api/v1/setup/status` 禁止缓存。无参数保留完整状态，`view=readiness` 仅返回是否需要配置和是否跳过，`view=form` 保留表单与集成摘要并省略命令探测。`PUT /api/v1/setup/ai` 也支持表单视图。连接测试缺密钥时通过 `invalid_config` 和 `reason=ai_key_required` 定位字段。
 
-本机 `POST /api/v1/setup/github-repositories` 校验域所有者、Origin 与短期 `cred_*` 后分页列出指定 GitHub 账号可见仓库。飞书消息由长连接送入 `createFeishuChat`，复用咨询命令和通知维护周期。每轮最多认领一条终态回复，结果未知时保留证据供核查。
+本机 `POST /api/v1/setup/github-repositories` 校验域所有者、Origin 和短期 `cred_*`，也可复用同一账号、域及仓库所有者已绑定的 `conn_*`。服务分页列出指定 GitHub 账号可见的仓库。`GET /api/v1/setup/github-pulls` 只返回有权限且已有核验回执的 PAtrick 交付。`POST /api/v1/setup/github-pulls/merge` 核对近期认证、配置版本和提交后请求 GitHub 合并到 `main`。
+
+合并请求携带 `intent_id`、`revision`、`repo`、`number` 和 `head_sha`。授权关闭、PR 变化或 GitHub 明确拒绝返回 `409`。身份确认已过期返回 `428`。无法确定合并结果时返回 `503`，用户应先核对 GitHub 状态。
+
+飞书消息由长连接送入 `createFeishuChat`，复用咨询命令和通知维护周期。每轮最多认领一条终态回复，结果未知时保留证据供核查。
 
 `@patrick/service` 将 HTTP/SSE API（Hono）、静态前端托管、SQLite 调度循环和后台工作协程聚合成单一本地运行时进程。
 
@@ -61,17 +68,17 @@ tags: [service, hono, routes, api, sse]
 | 分组 | 关键路由文件与端点 | 职责与门禁要点 |
 |---|---|---|
 | **首屏引导与热设置** | [setup.ts](../../apps/service/src/routes/setup.ts)<br>`GET /api/v1/setup/status`<br>`POST /api/v1/setup/test-ai`<br>`PUT/DELETE /api/v1/setup/ai`<br>`POST /api/v1/setup/dismiss`<br>`POST /api/v1/setup/adopt-env` | 本机挂载。要求会话，写操作校验 Origin。测试连接返回 `ok`、`invalid_key`、`quota_exceeded`、`unreachable` 或 `invalid_config` |
-| **Markdown 工作区设置** | [workspace-settings.ts](../../apps/service/src/routes/workspace-settings.ts)<br>`GET/PUT /api/v1/setup/workspace` | 本机挂载。查询当前目录和可用性，所有者可切换目录或恢复默认路径 |
+| **Markdown 工作区设置** | [workspace-settings.ts](../../apps/service/src/routes/workspace-settings.ts)<br>`GET/PUT /api/v1/setup/workspace`<br>`POST /api/v1/setup/workspace/choose` | 本机挂载。系统选择器只返回路径或取消，保存后才切换目录 |
 | **Markdown 工作区** | [workspace-docs.ts](../../apps/service/src/routes/workspace-docs.ts)<br>`GET/PUT/DELETE /api/v1/workspace/doc`<br>`GET /api/v1/workspace/docs`<br>`GET /api/v1/workspace/search`<br>`POST /api/v1/workspace/diff`<br>`POST /api/v1/workspace/sync` | 对活动目录同步 FTS。原稿读写支持 `workspace_dir`、`workspace_identity` 前置条件及 `expected_sha256` 文件版本校验 |
 | **工作、因果链与花费** | [work.ts](../../apps/service/src/routes/work.ts)、[spend.ts](../../apps/service/src/routes/spend.ts)、[work-controls.ts](../../apps/service/src/routes/work-controls.ts)、[work-scope.ts](../../apps/service/src/routes/work-scope.ts)<br>`GET /api/v1/work/:id/why`、`GET /api/v1/spend` | 查询项目与任务状态、停止控制、因果时间线 (`work_causality`) 与费用日志 (`spend_logs`) |
 | **咨询与对话** | [consultations.ts](../../apps/service/src/routes/consultations.ts)、[consultation-commands.ts](../../apps/service/src/routes/consultation-commands.ts)、[conversations.ts](../../apps/service/src/routes/conversations.ts)、[answers.ts](../../apps/service/src/routes/answers.ts) | 人工问题卡片、人工回答提交与咨询调度 |
 | **知识、标准与资料** | [knowledge.ts](../../apps/service/src/routes/knowledge.ts)、[standards.ts](../../apps/service/src/routes/standards.ts)、[sources.ts](../../apps/service/src/routes/sources.ts)、[edits.ts](../../apps/service/src/routes/edits.ts)、[vaults.ts](../../apps/service/src/routes/vaults.ts)、[learning-scope.ts](../../apps/service/src/routes/learning-scope.ts) | 标准采纳、来源采集与历史 Vault 读写边界 |
 | **系统、设置、通知与推送** | [events.ts](../../apps/service/src/routes/events.ts)、[settings.ts](../../apps/service/src/routes/settings.ts)、[preferences.ts](../../apps/service/src/routes/preferences.ts)、[stats.ts](../../apps/service/src/routes/stats.ts)、[diagnostics.ts](../../apps/service/src/routes/diagnostics.ts)、[notifications.ts](../../apps/service/src/routes/notifications.ts)、[delegations.ts](../../apps/service/src/routes/delegations.ts)、[feishu.ts](../../apps/service/src/routes/feishu.ts)、[http.ts](../../apps/service/src/routes/http.ts) | 同源 SSE 事件流（`projection.updated`）、可信变更设置、飞书适配与健康诊断 |
 
-GitHub 来源预览和采集共享固定的 GitHub REST 入口，分别编码仓库所有者和名称，读取已批准分支及目录范围内的对象。Vault 接通及换址复用设置核验、控制提案与变更回执，返回已登记设备映射。
+GitHub 来源预览和采集共享固定的 GitHub REST 入口，分别编码仓库所有者和名称，读取已批准分支及目录范围内的对象。读取时发生连接重置可在原超时内重试一次。授权错误、限流和写请求不重试。Vault 接通及换址复用设置核验、控制提案与变更回执，返回已登记设备映射。
 
 `POST /api/v1/sources/detect` 通过 `params.reason` 区分 `github_target`（本地格式）、`github_path`（已读取树但路径无匹配）、`github_not_found`（仓库或分支不可见）、令牌及权限问题。限流使用 429，外部服务不可达使用 503。客户端与集成层复用仓库名和分支校验。
 
-GitHub PR 交付在生效前核验凭据和基准分支。普通本机的主机检查可读取已保存的内外网主机，发起无凭据并禁止重定向的 HTTPS HEAD 检查。网络修复、受控备份与恢复仍依赖设备登记。
+GitHub PR 交付在核验和生效时复查令牌对指定仓库的写权限、仓库 ID 和当前基准分支。发布工作者在写入前复查配置版本。系统诊断仍可检查网络与执行器，设置页不再列出检查入口或未注册的主机操作。委托通过已有提案和回执流程恢复，已停止的委托需重新核对资料域、委托类型和到期日。
 
 参见：[零阻断启动、Web 引导与热生效配置](./../concepts/zero-block-onboarding.md)、[安全、信任边界与无虚拟机门禁](../concepts/security-and-trust-profiles.md)、[Web 前端工作台与导航契约](./web-workbench.md)。

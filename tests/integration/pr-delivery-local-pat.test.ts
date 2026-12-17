@@ -12,7 +12,7 @@ import {
   workScopeViewSchema,
   type Json,
 } from '@patrick/contracts';
-import { createCredentialStore } from '@patrick/host';
+import { createConnectorCredentialStore, createCredentialStore } from '@patrick/host';
 import { createBlobStore, openDatabase } from '@patrick/storage';
 import { createApp } from '../../apps/service/src/app.js';
 import { OWNER_DOMAIN } from '../../apps/service/src/auth.js';
@@ -125,8 +125,9 @@ async function startLoopbackGitHubMock(options: { owner?: string; repo?: string;
       merged_at: pr.merged ? pr.updatedAt : null,
       updated_at: pr.updatedAt,
       html_url: `https://github.com/${owner}/${repo}/pull/${pr.number}`,
-      head: { ref: pr.branch, sha: pr.head, repo: { id: currentRepoId } },
-      base: { ref: pr.baseRef, sha: pr.baseSha, repo: { id: currentRepoId } },
+      draft: false,
+      head: { ref: pr.branch, sha: pr.head, repo: { id: currentRepoId, full_name: `${owner}/${repo}` } },
+      base: { ref: pr.baseRef, sha: pr.baseSha, repo: { id: currentRepoId, full_name: `${owner}/${repo}` } },
     };
   }
 
@@ -297,6 +298,18 @@ async function startLoopbackGitHubMock(options: { owner?: string; repo?: string;
       sendJson(res, 200, matched.map(renderPull));
       return;
     }
+    if (rest === '/pulls/1/merge' && method === 'PUT') {
+      const pull = pulls.get(1);
+      if (!pull || pull.state !== 'open' || (body as { sha?: string }).sha !== pull.head) {
+        sendJson(res, 409, { merged: false });
+        return;
+      }
+      pull.state = 'closed';
+      pull.merged = true;
+      pull.updatedAt = MERGE_TIME;
+      sendJson(res, 200, { merged: true });
+      return;
+    }
     if (rest.startsWith('/pulls/') && method === 'GET') {
       const num = Number(rest.slice('/pulls/'.length));
       const pr = pulls.get(num);
@@ -333,13 +346,6 @@ async function startLoopbackGitHubMock(options: { owner?: string; repo?: string;
     pulls,
     wasRulesetRequested: () => rulesetRequested,
     setRepoId(id: number) { currentRepoId = id; },
-    mergePull(number: number, at = MERGE_TIME) {
-      const pr = pulls.get(number);
-      if (!pr) throw new Error(`PR #${number} not found`);
-      pr.state = 'closed';
-      pr.merged = true;
-      pr.updatedAt = at;
-    },
     closePullRejected(number: number, at = CLOSE_TIME) {
       const pr = pulls.get(number);
       if (!pr) throw new Error(`PR #${number} not found`);
@@ -598,8 +604,9 @@ test('end-to-end pat-single-branch delivery: plan.md H1 -> WorkScopeApproval (on
   admitLocalRecoveryGate(db, OWNER_DOMAIN);
   cleanups.push(() => { if (db.open) db.close(); });
   const blobs = createBlobStore(join(dir, 'blobs'));
-  const deliveryCreds = createCredentialStore(join(dir, 'delivery-creds'), now);
-  const patRef = deliveryCreds.put(Buffer.from(PAT_TOKEN, 'utf8'), 24 * 60 * 60_000);
+  const deliveryCreds = createConnectorCredentialStore(join(dir, 'delivery-creds'), { now });
+  const stagedPat = deliveryCreds.put(Buffer.from(PAT_TOKEN, 'utf8'), 24 * 60 * 60_000);
+  const patRef = deliveryCreds.sealStagedCredential(deliveryCreds, stagedPat, 'test-delivery');
 
   // Save delivery target in SQLite (no hardcoded static target passed to PrDeliveryService!)
   saveDeliveryTarget(db, {
@@ -719,6 +726,7 @@ This plan introduces rate limiting and idempotency checks for checkout submissio
     },
   };
 
+  let protectedBranch = true;
   const app = createApp({
     databasePath,
     credentialDirectory,
@@ -727,6 +735,13 @@ This plan introduces rate limiting and idempotency checks for checkout submissio
     localOwnerAccountId: 'owner',
     localControlTrust: true,
     prDeliveryWorker: prWorkerOptions,
+    setup: ({ db: database }) => ({
+      db: database, now, credentials: deliveryCreds, dataDir: dir, accountId: 'owner', domain: OWNER_DOMAIN, env: {},
+      githubFetch: async (url, init) => {
+        if (protectedBranch && init?.method === 'PUT') return Response.json({ message: 'protected' }, { status: 405 });
+        return mock.fetch(url, init);
+      },
+    }),
   });
   const worker = createPrDeliveryService(db, now, { ...prWorkerOptions, blobs });
   cleanups.push(() => worker.stop());
@@ -851,7 +866,40 @@ This plan introduces rate limiting and idempotency checks for checkout submissio
 
   // 5. Merge PR on mock GitHub -> outcome observer records 'accepted' in case_outcomes
   currentMs = Date.parse(MERGE_TIME);
-  mock.mergePull(1, MERGE_TIME);
+  await expect(api.githubPulls()).rejects.toMatchObject({ reason: 'github_merge_disabled' });
+  const scope = { id: String(REPO_ID), repo: `${OWNER}/${REPO}` };
+  saveDeliveryTarget(db, {
+    accountId: 'owner', domain: OWNER_DOMAIN, owner: OWNER, repo: REPO, repoId: scope.id, baseRef: BASE_REF,
+    writePolicy: 'pat-single-branch', credentialRef: patRef, now,
+    access: { mode: 'selected', repositories: [scope], create_pr: true, merge_main: true },
+  });
+  const { items: [verified] } = await api.githubPulls();
+  expect(verified).toMatchObject({ number: 1, repo: scope.repo, revision: 2, head_sha: createdPr.head });
+  const attempted = mock.calls.length;
+  await expect(api.mergeGithubPull(verified)).rejects.toMatchObject({ status: 428 });
+  await api.confirmLocalSession();
+  for (const other of [{ revision: 1 }, { repo: `${OWNER}/other` }, { number: 2 }, { head_sha: 'a'.repeat(40) }]) {
+    await expect(api.mergeGithubPull({ ...verified, ...other })).rejects.toMatchObject({ reason: 'github_pull_changed' });
+  }
+  expect(mock.calls).toHaveLength(attempted);
+  mock.setRepoId(REPO_ID + 1);
+  await expect(api.mergeGithubPull(verified)).rejects.toMatchObject({ reason: 'github_pull_changed' });
+  mock.setRepoId(REPO_ID);
+  createdPr.head = 'b'.repeat(40);
+  await expect(api.mergeGithubPull(verified)).rejects.toMatchObject({ reason: 'github_pull_changed' });
+  createdPr.head = verified.head_sha;
+  createdPr.baseRef = 'other';
+  await expect(api.mergeGithubPull(verified)).rejects.toMatchObject({ reason: 'github_pull_changed' });
+  createdPr.baseRef = BASE_REF;
+  await expect(api.mergeGithubPull(verified)).rejects.toMatchObject({ reason: 'github_merge_blocked' });
+  expect(createdPr.merged).toBe(false);
+  protectedBranch = false;
+  await expect(api.mergeGithubPull(verified)).resolves.toEqual({ merged: true });
+  await expect(api.githubPulls()).resolves.toEqual({ items: [] });
+  await expect(api.mergeGithubPull(verified)).rejects.toMatchObject({ reason: 'github_pull_changed' });
+  expect(mock.calls.filter(call => call.method === 'PUT')).toEqual([
+    { method: 'PUT', path: `/repos/${OWNER}/${REPO}/pulls/1/merge`, auth: `Bearer ${PAT_TOKEN}`, body: { sha: verified.head_sha } },
+  ]);
   await worker.pollOnce();
 
   const outcomeRow = db.prepare('SELECT result, source, observed_at FROM case_outcomes').get();

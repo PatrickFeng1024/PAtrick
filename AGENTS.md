@@ -53,7 +53,7 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
 3. **Node 26+ 原生 Type-Stripping（`erasableSyntaxOnly`）**：
    Node `26.0.0+` 已移除 `--experimental-transform-types`。**禁止**在后端/共享包/脚本中使用构造器参数属性（`constructor(readonly x: T)`）、`enum`、运行时 `namespace` 或传递 `--experimental-transform-types`；CLI 与服务主入口检测（`isEntrypoint` / `isDirectMain`）必须对 `process.argv[1]` 与 `import.meta.url` 使用 `realpathSync()` 以兼容 macOS `/var` → `/private/var` 符号链接。
 4. **默认 `node:sqlite` 与不可篡改迁移链**：
-   [database.ts](packages/storage/src/database.ts) 默认选用内置 [node-sqlite.ts](packages/storage/src/node-sqlite.ts)，强校验 `WAL_REQUIRED`（禁止 `:memory:`）与 `DQS=0`（SQL 字符串用单引号）。严禁修改历史迁移 `0002`–`0036`，新增 Schema 变更只追加新编号迁移、更新 [manifest.json](packages/storage/migrations/manifest.json) 的 SHA-256 并同步 [tests/integration/T02.test.ts](tests/integration/T02.test.ts)。
+   [database.ts](packages/storage/src/database.ts) 默认选用内置 [node-sqlite.ts](packages/storage/src/node-sqlite.ts)，强校验 `WAL_REQUIRED`（禁止 `:memory:`）与 `DQS=0`（SQL 字符串用单引号）。严禁修改历史迁移 `0002`–`0037`，新增 Schema 变更只追加新编号迁移、更新 [manifest.json](packages/storage/migrations/manifest.json) 的 SHA-256 并同步 [tests/integration/T02.test.ts](tests/integration/T02.test.ts)。
 5. **Markdown 文件真源（无需 Obsidian，不强制双域分库）**：
    活动工作区下的 `.md` 原稿是权威真源，默认位于 `<dataDir>/workspace/`。本机工作资料区可切换目录，目录设置与派生索引在同一 SQLite 事务更新，原稿保留在原目录。[markdown-store.ts](packages/storage/src/markdown-store.ts) 维护原子 `.tmp` 写盘、SHA-256 `409` 并发锁、`FTS5(trigram)` + 短词 `LIKE` 索引、三方 Diff 与跨平台监听。
 6. **单库内嵌 `Passes` 调度（`N+1` 槽位 + 8 跳防环 + 挂起零消耗）**：

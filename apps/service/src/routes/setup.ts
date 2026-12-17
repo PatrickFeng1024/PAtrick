@@ -16,7 +16,8 @@ import {
   type SetupSaveAiInput,
 } from '../local-setup.js';
 import type { LocalWorkBackendConfig } from '../work-orchestrator.js';
-import { githubRepositoryPage } from '../settings/delivery.js';
+import { githubRepositoryPage, readDeliveryTarget } from '../settings/delivery.js';
+import { mountGithubMergeRoutes } from './github-merge.js';
 import { assertWriteOrigin, handle, readJson, requirePermission } from './http.js';
 
 export type SetupRouteContext = {
@@ -72,6 +73,7 @@ function parseTestInput(body: unknown): Partial<SetupSaveAiInput> {
 }
 
 export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext): void {
+  mountGithubMergeRoutes(app, getContext);
   app.post('/api/v1/setup/github-repositories', (context) => handle(context, async () => {
     const request = context.req.raw;
     assertWriteOrigin(request);
@@ -80,7 +82,8 @@ export function mountSetupRoutes(app: Hono, getContext: () => SetupRouteContext)
     if (principal.account_id !== setup.accountId) throw new ApiError(403, 'FORBIDDEN');
     assertDomainPermission(setup.db, principal, setup.domain, 'owner', false);
     context.header('Cache-Control', 'no-store');
-    const page = await githubRepositoryPage(await readJson(request), setup.credentials, request.signal, setup.githubFetch);
+    const page = await githubRepositoryPage(await readJson(request), setup.credentials, request.signal, setup.githubFetch,
+      readDeliveryTarget(setup.db, setup.accountId, setup.domain));
     assertDomainPermission(setup.db, principal, setup.domain, 'owner', false);
     return context.json(page);
   }));

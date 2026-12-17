@@ -140,9 +140,15 @@ export function ControlPreview({ preview, onClose, onApplied }: { preview: Previ
     await resumeAfterReauth(phase, signal);
   }
 
-  return <Dialog title={t('delegations.preview')} onClose={() => { if (!pending.current) onClose(); }}>
-    <p><code>{preview.id}</code> · {t('learning.revision')} {preview.revision}</p>
-    <p>{t(statusKeys[preview.status])} → {t(statusKeys[preview.requested])}</p>
+  const title = preview.requested === 'stopped' ? t('delegations.previewStop')
+    : preview.requested === 'paused' ? t('delegations.previewPause') : t('delegations.previewResume');
+  const description = preview.requested === 'stopped' ? t('delegations.stopImpact')
+    : preview.requested === 'paused' ? t('delegations.pauseImpact')
+    : preview.status === 'stopped' ? t('delegations.restartImpact') : t('delegations.resumeImpact');
+  return <Dialog title={title} onClose={() => { if (!pending.current) onClose(); }}>
+    <strong>{preview.id === 'mandate-local-default' ? t('delegations.local') : preview.id}</strong>
+    <p className="delegation-transition">{t(statusKeys[preview.status])} → {t(statusKeys[preview.requested])}</p>
+    <p>{description}</p>
     {error && <LocalizedError code={error} />}
     {reauthPhase && (localConfirmAvailable ? <div aria-busy={busy} data-testid="local-confirm-prompt">
       <p role="alert">{zh ? '变更委托状态需要确认本机所有者身份，确认后将自动继续。' : 'Confirm as Local Owner to continue this delegation control.'}</p>
@@ -165,22 +171,25 @@ export function ControlPreview({ preview, onClose, onApplied }: { preview: Previ
         <button type="button" disabled={busy} onClick={() => setReauthPhase(null)}>{t('button.cancel')}</button>
       </div>
     </div>)}
-    {!prepared && <p>{t('delegations.confirmationUnavailable')}</p>}
+    {!prepared && !reauthPhase && <p className="muted">{zh ? '下一步核对权限，确认前委托保持不变。' : 'Review permissions first. Nothing changes until you confirm.'}</p>}
     {prepared && <>
-      <p>{t('delegations.exactProposal')} <code data-testid="delegation-proposal-hash">{prepared.proposal_hash}</code></p>
-      <p>{t('delegations.expires')} <time dateTime={prepared.expires_at}>{formatDate(locale, prepared.expires_at)}</time></p>
+      <details><summary>{zh ? '核验详情' : 'Verification details'}</summary>
+        <p>{t('delegations.exactProposal')} <code data-testid="delegation-proposal-hash">{prepared.proposal_hash}</code></p>
+        <p>{t('learning.revision')} {preview.revision}</p>
+        {prepared.result && <code data-testid="delegation-control-receipt">{prepared.result.control_receipt_id}</code>}
+      </details>
+      {prepared.state === 'staged' && <p>{zh ? '请在以下时间前确认' : 'Confirm before'} <time dateTime={prepared.expires_at}>{formatDate(locale, prepared.expires_at)}</time></p>}
       {prepared.state === 'expired' && <p role="status">{t('delegations.expired')}</p>}
       {prepared.result && <>
         <p role="status">{t('delegations.applied')}{t(statusKeys[prepared.result.status])}</p>
-        <p>{t('delegations.controlReceipt')} <code data-testid="delegation-control-receipt">{prepared.result.control_receipt_id}</code></p>
       </>}
     </>}
     <div className="actions">
       {!prepared && !reauthPhase && <button type="button" className="primary" disabled={busy}
-        onClick={() => { void explicitly(async (signal) => { await stage(signal); }, 'stage'); }}>{t('delegations.stage')}</button>}
+        onClick={() => { void explicitly(async (signal) => { await stage(signal); }, 'stage'); }}>{zh ? '核对权限' : 'Review permissions'}</button>}
       {prepared?.state === 'staged' && !reauthPhase && <button type="button" className="primary" disabled={busy}
-        onClick={() => { void explicitly(confirmAndApply, 'confirm'); }}>{t('delegations.confirmApply')}</button>}
-      <button type="button" disabled={busy} onClick={onClose}>{t('button.cancel')}</button>
+        onClick={() => { void explicitly(confirmAndApply, 'confirm'); }}>{zh ? `确认${title}` : `Confirm: ${title}`}</button>}
+      {!reauthPhase && <button type="button" disabled={busy} onClick={onClose}>{prepared?.result ? (zh ? '完成' : 'Done') : t('button.cancel')}</button>}
     </div>
   </Dialog>;
 }

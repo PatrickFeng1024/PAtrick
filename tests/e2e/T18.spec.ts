@@ -64,7 +64,7 @@ test('previews an approved feed, applies an exact confirmed configuration and sh
     await page.goto('/settings/collection');
     const main = page.locator('main');
     await expect(main.getByText('No sources are registered yet.')).toBeVisible();
-    await main.getByLabel('Show legacy source options').check();
+    await main.getByLabel('Source type').selectOption('rss');
     const url = main.getByLabel('Target URL');
     const preview = main.getByRole('button', { name: 'Preview source' });
     await url.fill('https://not-registered.example.test/');

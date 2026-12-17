@@ -171,12 +171,10 @@ export function useScopedSnapshot(
     meta: options.projection ? t13ProjectionMeta : undefined,
     refetchInterval: options.refetchInterval,
     refetchOnMount: options.refetchOnMount ?? true,
-    queryFn: async ({ signal }): Promise<Snapshot<unknown>> => {
-      const result = operation === 'getWorkDelivery'
-        ? await api.readWorkDelivery(String(params.id ?? ''), Number(params.generation ?? 0), { signal })
-        : await api.read(operation, params, { signal });
-      return parse ? { ...result, data: parse(result.data) } : result;
-    },
+    queryFn: ({ signal }): Promise<Snapshot<unknown>> => operation === 'getWorkDelivery'
+      ? api.readWorkDelivery(String(params.id ?? ''), Number(params.generation ?? 0), { signal })
+      : api.read(operation, params, { signal }),
+    select: parse ? (result) => ({ ...result, data: parse(result.data) }) : undefined,
     retry: false,
   });
 }

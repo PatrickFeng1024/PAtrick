@@ -3,6 +3,7 @@ title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
 updated: 2026-12-17
 sources:
+  - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
   - apps/web/src/features/settings/SettingsOverview.tsx
   - apps/web/src/features/collection/CollectionPage.tsx
   - scripts/dev-local.mjs
@@ -29,7 +30,7 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 
 首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。GitHub 预览成功仅表示目标可读，选择目标并确认登记后，来源才会进入采集流程。
 
-首屏与设置均默认折叠预设模型的高级参数，自定义端点直接展开。执行分组在总览读取 `?view=readiness`，以待连接或已配置表示当前选择，真实连通性由执行页的测试连接确认。
+首屏与设置均默认折叠预设模型的高级参数，自定义端点直接展开。总览读取 `?view=readiness`。进入执行页先加载 `?view=form`，后台自动探测本机 CLI 并更新安装状态，不重置正在编辑的字段。测试连接可检查当前命令或在线模型。
 
 `npm start` 和 `patrick start` 共用服务启动逻辑，优先复用同一数据目录中的健康实例。首次表单用 `countDocs()` 取得原稿数，避免加载全部标题、标签和正文元数据。只判断是否需要引导时无需查询目录。
 
@@ -42,8 +43,8 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 | 层级 | 配置项范围 | 产品与运行行为 |
 |---|---|---|
 | **L0（零配置默认）** | `PATRICK_PROFILE=local`、回环端口 `7777`（占用自动顺延至 `7778..7797`）、`~/.patrick/local`、统一工作区 `workspace/`、单库 `patrick.db`、`node:sqlite`、内嵌 `Passes` 引擎 | 无需用户输入任何环境变量或手工初始化，秒级启动并写出 `<dataDir>/runtime.json` |
-| **L1（Web 首屏最小引导，可跳过）** | **AI 模型后端**：① 一键沿用已探测到的环境 Key 或本机 CLI（`codex`/`grok`/`dsh`/`pi`）；② API 预设（OpenAI / Anthropic / DeepSeek / Gemini / 自定义兼容端点 + API Key）；③ 本地 Agent CLI / `pi-rpc` / `acp` | [AiSetupCard.tsx](../../apps/web/src/components/AiSetupCard.tsx) 提供小白提示、渐进折叠 `<details data-testid="setup-advanced-options">`（`onboarding` 非 `custom` 默认收起模型/地址/协议/引擎，`custom` 与 `settings` 默认展开）及主按钮 **「测试并开始使用 / Test & Start」**（`runTestAndSaveAi` 复用同一份 payload 先 `testSetupAi` 仅当 `res.ok === true` 后才 `saveSetupAi` 并实时热生效）；点击 **“先跳过”** 可零阻断使用 Markdown 工作台 |
-| **L2（非必要配置后置 `/settings/*`）** | 采集源 (`/settings/collection`)、Markdown 保存目录和工作资料 (`/settings/materials`)、执行模型切换 (`/settings/execution`)、GitHub PAT & 主机 (`/settings/operation`)、飞书 (`/settings/interaction`)、偏好 (`/settings/preferences`) | 按需在设置页补齐 |
+| **L1（Web 首屏最小引导，可跳过）** | 沿用环境密钥、API 预设、自定义端点、本机 CLI、`pi-rpc` 或 `acp` | [AiSetupCard.tsx](../../apps/web/src/components/AiSetupCard.tsx) 的「测试并开始使用」先测试当前表单，成功后才保存并热生效。选择「先跳过」可直接使用 Markdown 工作台 |
+| **L2（非必要配置后置 `/settings/*`）** | 采集、工作资料、执行、GitHub PR 权限和网络目标、飞书交互、偏好 | 按需在六个设置分组补齐 |
 
 ## 2. 动态热生效解析优先级（`local-setup.ts`）
 

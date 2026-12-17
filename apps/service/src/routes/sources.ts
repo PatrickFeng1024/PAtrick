@@ -142,9 +142,9 @@ export function mountSourceRoutes(app: Hono, ready: Ready) {
     const domain = requestedDomain ?? ownerDomains[0];
     if (!domain || !ownerDomains.includes(domain)) forbidden();
     const id = routeId(c.req.param('id'));
-    const found = db.prepare(`SELECT source_id, status, config_revision
+    const found = db.prepare(`SELECT source_id, status, config_revision, connector_type
       FROM source_configs WHERE account_id=? AND data_domain=? AND source_id=?`)
-      .get(principal.account_id, domain, id) as { source_id: string; status: string; config_revision: number } | undefined;
+      .get(principal.account_id, domain, id) as Pick<SourceRow, 'source_id' | 'status' | 'config_revision' | 'connector_type'> | undefined;
     if (!found) throw new ApiError(404, 'NOT_FOUND', { reason: 'source' });
     assertBusinessWrite(db, domain);
     let receipt;
@@ -159,6 +159,12 @@ export function mountSourceRoutes(app: Hono, ready: Ready) {
       }
       if (['GITHUB_CREDENTIAL_REQUIRED', 'GITHUB_CREDENTIAL_UNAVAILABLE'].includes(cause.message)) {
         throw new ApiError(422, 'UNPROCESSABLE', { reason: 'source_credential' });
+      }
+      if (found.connector_type === 'github') {
+        const reason = githubPreviewFailures.get(cause.message);
+        if (reason) throw new ApiError(422, 'UNPROCESSABLE', { reason });
+        if (cause.message === 'GITHUB_API_STATUS_429') throw new ApiError(429, 'RATE_LIMITED', { reason: 'github_limit' }, true);
+        throw new ApiError(503, 'UNAVAILABLE', { reason: 'github_collection' }, true);
       }
       throw new ApiError(503, 'UNAVAILABLE', { reason: 'source_collect' }, true);
     }

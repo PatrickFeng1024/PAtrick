@@ -140,7 +140,21 @@ test('one Vault confirmation activates collection and a trusted change redirects
   try {
     await page.goto(server.url + '/settings/materials');
     const vault = page.getByRole('region', { name: 'Vault', exact: true });
-    await vault.getByRole('textbox', { name: 'Vault directory path' }).fill(original);
+    const workspace = page.getByTestId('markdown-workspace-settings');
+    const field = workspace.getByRole('textbox', { name: 'Absolute directory path' });
+    const previous = await field.inputValue();
+    const chooser = workspace.getByRole('button', { name: 'Choose folder' });
+    await page.route('**/setup/workspace/choose', (route) => route.fulfill({ json: { directory: null } }), { times: 1 });
+    await chooser.click();
+    await expect(chooser).toBeEnabled();
+    await expect(field).toHaveValue(previous);
+    await page.route('**/setup/workspace/choose', (route) => route.fulfill({ json: { directory: original } }));
+    await chooser.click();
+    await expect(field).toHaveValue(original);
+    await expect(vault.getByTestId('vault-init-submit')).toBeDisabled();
+    await workspace.getByRole('button', { name: 'Save Directory', exact: true }).click();
+    await expect(vault.getByRole('textbox')).toHaveCount(0);
+    await vault.getByTestId('vault-init-kit-checkbox').check();
     await vault.getByRole('button', { name: 'Connect Vault Directory' }).click();
     await expect(page.getByRole('heading', { name: 'Connect a Vault', exact: true })).toHaveCount(1);
     await applyChange(page, vault);
@@ -152,6 +166,7 @@ test('one Vault confirmation activates collection and a trusted change redirects
     await expect(vault).toContainText('Write-back: Available');
     expect(existsSync(join(original, '模板'))).toBe(true);
 
+    await vault.getByText('Change existing vault location').click();
     await vault.getByRole('textbox', { name: 'New Vault directory path' }).fill(replacement);
     await applyChange(page, vault);
     await expect(vault).toContainText(replacement);

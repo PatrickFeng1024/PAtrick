@@ -78,7 +78,51 @@ test('empty actions, filter focus, Markdown tools and search recovery remain usa
   await expect(page.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.goto(`${desk.url}/delegations`);
   await page.getByRole('button', { name: 'Default local delegation' }).click();
-  await expect(page.locator('main code').first()).toHaveText('mandate-local-default');
+  await expect(page.locator('.delegation-detail')).not.toContainText('Budget');
+  await expect(page.getByRole('button', { name: 'Pause delegation' })).toBeVisible();
+});
+
+test('shared session and vault queries survive switching views without a reload', async ({ page, runDesk }) => {
+  const desk = await runDesk();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(`${desk.url}/settings/interaction`);
+  await expect(page.locator('.feishu-fields')).toBeVisible();
+  for (const [route, selector] of [['delegations', '.delegation-list'], ['settings', '.settings-grid'],
+    ['settings/materials', '[data-testid=markdown-workspace-settings]'], ['knowledge', '.knowledge-search'],
+    ['delegations', '.delegation-list']]) {
+    await page.locator(`a[href="/${route}"]`).first().click();
+    await expect(page.locator(selector).first()).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('default delegation can be paused, resumed, stopped and reauthorized explicitly', async ({ page, runDesk }) => {
+  const desk = await runDesk();
+  await page.goto(`${desk.url}/delegations`);
+  await page.getByRole('button', { name: 'Default local delegation' }).click();
+  const detail = page.locator('.delegation-detail');
+  const dialog = page.getByRole('dialog');
+  await detail.getByRole('button', { name: 'Stop delegation' }).click();
+  await expect(dialog).toContainText('Revoke all execution grants');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  for (const action of ['Pause', 'Resume', 'Stop', 'Resume']) {
+    const title = `${action} delegation`;
+    await detail.getByRole('button', { name: title }).click();
+    await dialog.getByRole('button', { name: 'Review permissions' }).click();
+    const confirm = dialog.getByRole('button', { name: `Confirm: ${title}` });
+    const owner = dialog.getByTestId('local-owner-confirm');
+    await expect(owner.or(confirm)).toBeVisible();
+    if (await owner.isVisible()) await owner.click();
+    await confirm.click();
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    if (action === 'Stop') {
+      await page.reload();
+      await page.getByRole('button', { name: 'Default local delegation' }).click();
+      await expect(detail).toContainText('revoked');
+    }
+  }
+  await expect(detail.getByRole('button', { name: 'Pause delegation' })).toBeVisible();
 });
 
 test('failed reads offer retry without a misleading empty state', async ({ page, runDesk }) => {
