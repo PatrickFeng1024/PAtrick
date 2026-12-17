@@ -105,6 +105,7 @@ test('openDatabase sets foreign keys, WAL, and the tested busy timeout', () => {
       'decision_submissions',
       'delegation_control_proposals',
       'delete_sweeps',
+      'delivery_merges',
       'delivery_targets',
       'dependency_checks',
       'diagnostic_previews',
@@ -242,6 +243,28 @@ test('openDatabase sets foreign keys, WAL, and the tested busy timeout', () => {
     expect(() => db.prepare('INSERT INTO outbox (event_id, destination) VALUES (?, ?)').run('missing-event', 'hub')).toThrow();
   } finally {
     closeQuietly(db);
+  }
+});
+
+test('0037 preserves the existing single repository without granting any new permissions', () => {
+  const path = join(temporaryDirectory(), 'delivery.sqlite');
+  const manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')) as MigrationEntry[];
+  const position = manifest.findIndex(entry => entry.file === '0037_delivery_access.sql');
+  expect(manifest[position - 1]?.file).toBe('0036_queued_rule.sql');
+  const previous = openDatabase(path, { manifest: manifest.slice(0, position) });
+  try {
+    previous.exec(`INSERT INTO delivery_targets VALUES
+      ('old','account','private','github','team','docs','123','main','pat-single-branch',
+       NULL,NULL,'conn_example',4,'enabled','now','now')`);
+  } finally {
+    previous.close();
+  }
+  const upgraded = openDatabase(path);
+  try {
+    expect(upgraded.prepare('SELECT repo_id,credential_ref,config_revision,access_json FROM delivery_targets').get())
+      .toEqual({ repo_id: '123', credential_ref: 'conn_example', config_revision: 4, access_json: null });
+  } finally {
+    upgraded.close();
   }
 });
 

@@ -95,6 +95,21 @@ export function validGithubRepo(repo: string): boolean {
   return /^[\w.-]+\/[\w.-]+$/u.test(repo) && repo.split('/').every((part) => part !== '.' && part !== '..');
 }
 
+export const githubDeliveryAccess = z.strictObject({
+  mode: z.enum(['all', 'selected']),
+  repositories: z.array(z.strictObject({
+    id: z.string().regex(/^[1-9][0-9]{0,19}$/u),
+    repo: z.string().max(200).refine(validGithubRepo),
+  })),
+  create_pr: z.boolean(),
+  merge_main: z.boolean(),
+}).refine(({ mode, repositories, create_pr, merge_main }) =>
+  (create_pr || merge_main) && (mode === 'all') === (repositories.length === 0) &&
+  new Set(repositories.map(item => item.id)).size === repositories.length &&
+  new Set(repositories.map(item => item.repo.toLowerCase())).size === repositories.length);
+
+export type GithubDeliveryAccess = z.infer<typeof githubDeliveryAccess>;
+
 export function validGithubBranch(branch: string): boolean {
   return !!branch && branch !== 'HEAD' && branch !== '@' && !branch.startsWith('-') && !branch.endsWith('.')
     && !branch.includes('..') && !branch.includes('@{') && !/[\s~^:?*[\\\p{Cc}]/u.test(branch)

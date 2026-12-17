@@ -38,6 +38,13 @@
 .delegation-list .setting-state { min-width: 72px; }
 .delegation-list button > span:last-child { font-size: 21px; transition: transform .15s ease; }
 .delegation-list button[aria-expanded=true] > span:last-child { transform: rotate(90deg); }
+.delegation-detail { display: grid; gap: 18px; overflow-wrap: anywhere; }
+.delegation-detail :is(h2, p, dl, dd) { margin: 0; }
+.delegation-detail :is(p, dt, summary) { color: var(--secondary); }
+.delegation-detail dl > div { display: grid; grid-template-columns: minmax(92px, 25%) 1fr; padding: 12px 0; border-top: 1px solid var(--border, #e6e9ef); gap: 12px; }
+.delegation-detail .danger { color: #a63328; }
+.delegation-detail summary { cursor: pointer; font-size: 14px; }
+.delegation-transition { background: #eef3ff; border-radius: 10px; padding: 12px 16px; color: #353885; font-weight: 600; }
 @media (max-width: 520px) {
   .empty-state { padding: 28px 16px; }
   .work-filter { gap: 12px; }

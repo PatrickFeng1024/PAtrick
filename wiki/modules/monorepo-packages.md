@@ -1,8 +1,9 @@
 ---
 title: "Monorepo 工作区与包依赖拓扑"
 category: modules
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - packages/storage/migrations/manifest.json
   - desktop/macos/PAtrickMenuBar.swift
   - scripts/patrick-cli.mjs
   - scripts/dev-local.mjs
@@ -62,7 +63,7 @@ flowchart BT
 | 包名 / 目录 | 路径 | 对内部包的依赖 | 核心职责 |
 |---|---|---|---|
 | `@patrick/contracts` | [packages/contracts](../../packages/contracts) | 无 | 状态枚举、事件 Schema、资源校验与 OpenAPI 生成 |
-| `@patrick/storage` | [packages/storage](../../packages/storage) | `@patrick/contracts` | `node:sqlite` 兼容层、`openDatabase` 迁移引擎、29 个 SQL 迁移、Blob 存储、Inbox/Outbox 与 Markdown 工作区索引 |
+| `@patrick/storage` | [packages/storage](../../packages/storage) | `@patrick/contracts` | `node:sqlite` 兼容层、`openDatabase` 迁移引擎、[迁移清单](../../packages/storage/migrations/manifest.json)、Blob 存储、Inbox/Outbox 与 Markdown 工作区索引 |
 | `@patrick/domain` | [packages/domain](../../packages/domain) | `@patrick/contracts`, `@patrick/storage` | 领域规则（预算、咨询、委托、交付基准、标准采纳、通知、工单控制与续接） |
 | `@patrick/executor` | [packages/executor](../../packages/executor) | 无 | AI 后端适配（`pi-agent`, `acp-rpc`, `http-llm`, `local-cli`）、`git worktree`、`quota.ts` 配额分类、进程树清理、MCP Bridge |
 | `@patrick/host` | [packages/host](../../packages/host) | 无 | 宿主机凭据存储 (`0600`)、网络探测/VPN 策略解析与恢复辅助 |

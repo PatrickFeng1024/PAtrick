@@ -217,7 +217,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
     let active = true;
-    void api.readSetupStatus({ signal: controller.signal, formOnly: onboarding })
+    void api.readSetupStatus({ signal: controller.signal, formOnly: true })
       .then((res) => {
         if (!res?.presets?.length) throw new Error('MISSING_PRESETS');
         if (active) hydrateFromStatus(res);
@@ -230,17 +230,19 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [api, hydrateFromStatus, initialStatus, onboarding, reload]);
+  }, [api, hydrateFromStatus, initialStatus, reload]);
 
-  const probeTools = onboarding && tab === 'cli' && status?.detected.clis.length === 0;
+  const probeTools = (!onboarding || tab === 'cli') && status?.detected.clis.length === 0;
+  const [probing, setProbing] = useState(false);
   useEffect(() => {
     if (!api || !probeTools) return;
     const controller = new AbortController();
+    setProbing(true);
     void api.readSetupStatus({ signal: controller.signal }).then(({ detected }) => {
       if (!controller.signal.aborted) setStatus((previous) => previous && { ...previous, detected });
     }).catch(() => {
       if (!controller.signal.aborted) setErrorMessage(chinese ? '自动检测失败，可手动填写命令路径。' : 'Detection failed. Enter the command path manually.');
-    });
+    }).finally(() => { if (!controller.signal.aborted) setProbing(false); });
     return () => controller.abort();
   }, [api, probeTools, chinese]);
 
@@ -421,7 +423,10 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
       <div>
         {onboarding ? <h1>{copy.onboardingTitle}</h1> : <h2>{copy.settingsTitle}</h2>}
         <p className="setup-intro">{onboarding ? copy.onboardingDesc : copy.settingsDesc}</p>
-        {!onboarding && <p role="status" data-testid="ai-setup-active-source"><strong>{activeText}</strong></p>}
+        {!onboarding && <p role="status" data-testid="ai-setup-active-source">
+          {status.active_source !== 'none' && <span className="saved-check" aria-hidden="true">✓ </span>}
+          <strong>{activeText}</strong>
+        </p>}
       </div>
 
       {status?.detected.has_any_env_ai && status.active_source !== 'web' && (
@@ -479,6 +484,14 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
         </button>
       </div>
 
+      {!onboarding && <div className="cli-discovery" role="status" data-testid="cli-discovery">
+        {probing ? (chinese ? '正在查找本机命令行工具…' : 'Looking for local tools…')
+          : status.detected.clis.some((tool) => tool.installed)
+            ? <><span className="saved-check" aria-hidden="true">✓ </span>
+              {chinese ? '检测到 ' : 'Installed tools · '}
+              {status.detected.clis.filter((tool) => tool.installed).map((tool) => tool.id).join(' · ')}</>
+            : (chinese ? '未检测到本机工具，可手动指定命令。' : 'No local tools detected. You can enter a command.')}
+      </div>}
       <form
         className="setup-form"
         onSubmit={handleSubmit}
@@ -600,15 +613,16 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
             </label>
 
             {status?.detected.clis && status.detected.clis.length > 0 && (
-              <div className="setup-preset-row" data-testid="setup-detected-clis">
+              <div className="local-tools" data-testid="setup-detected-clis">
                 {status.detected.clis.map((cli) => (
-                  <button type="button" disabled={!cli.installed} key={cli.id} onClick={() => {
+                  <button type="button" disabled={!cli.installed} key={cli.id}
+                    aria-pressed={backendKind === (cli.id === 'pi' ? 'pi-rpc' : cli.id)} onClick={() => {
                     clearFeedback();
                     setBackendKind(cli.id === 'pi' ? 'pi-rpc' : cli.id);
                     setCommand(cli.command);
                     setArgsText('');
                   }}>
-                    <code>{cli.id}</code>: {cli.installed ? `${copy.cliInstalled}${cli.version ? ` (${cli.version})` : ''}` : copy.cliMissing}
+                    <strong>{cli.id}</strong><span>{cli.installed ? `${copy.cliInstalled}${cli.version ? ` (${cli.version})` : ''}` : copy.cliMissing}</span>
                   </button>
                 ))}
               </div>
@@ -648,7 +662,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
           </div>
         )}
 
-        {feedback && <p role="status" data-testid="ai-setup-saved">{feedback}</p>}
+        {feedback && <p role="status" data-testid="ai-setup-saved"><span aria-hidden="true" className="saved-check">✓ </span>{feedback}</p>}
 
         <div className="actions">
           <button

@@ -243,7 +243,8 @@ it.each([
 
 it('ties the documented Settings limits to the current operation and UI entry points', () => {
   const collection = read('apps/web/src/features/collection/CollectionPage.tsx');
-  expect(collection).toContain("useState<'rss' | 'webpage' | 'github' | 'directory'>('rss')");
+  expect(collection).toContain("directory ? 'directory' : 'github'");
+  expect(collection).toContain('<option value="directory">');
   expect(collection).toContain('<option value="rss">');
   expect(collection).toContain('<option value="webpage">');
   expect(collection).toContain('<option value="github">');

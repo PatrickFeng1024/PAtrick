@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { scopedQueryKey, type ClientError, type WorkspaceSettingsDto } from '../../api/client.js';
 import { asClientError, useService } from '../../api/query.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import '../../components/setup.css';
 import { absolutePath, SettingField } from './SettingField.js';
+import { ChooseDirectory } from './ChooseDirectory.js';
 
 const COPY = {
   zh: {
@@ -45,7 +46,7 @@ const COPY = {
   },
 } as const;
 
-export function MarkdownWorkspaceSettings() {
+export function MarkdownWorkspaceSettings({ children }: { children?: (directory: string | null) => ReactNode }) {
   const { locale, t } = useLocale();
   const copy = COPY[locale];
   const { api, scope, accessGeneration } = useService();
@@ -72,6 +73,11 @@ export function MarkdownWorkspaceSettings() {
   const [feedback, setFeedback] = useState<'saved' | 'restored'>();
   const settings = workspace.data;
   const directory = draft ?? settings?.directory ?? '';
+  function edit(value: string) {
+    setDraft(value);
+    setSaveError(undefined);
+    setFeedback(undefined);
+  }
   const invalidDirectory = saveError?.status === 400 || saveError?.status === 422;
   const saveErrorMessage = saveError?.reason === 'directory_protected' ? copy.protected
     : saveError?.reason === 'directory_managed_by_startup' ? copy.managed
@@ -102,9 +108,10 @@ export function MarkdownWorkspaceSettings() {
     if (absolutePath(directory)) void save(directory);
   }
 
-  if (!scope || settings === null || (!settings && !workspace.isError)) return null;
+  if (!scope || (!settings && settings !== null && !workspace.isError)) return null;
+  if (settings === null) return children?.(null);
 
-  return <section className="card setup-card" aria-label={copy.title} data-testid="markdown-workspace-settings">
+  return <><section className="card setup-card" aria-label={copy.title} data-testid="markdown-workspace-settings">
     <h2>{copy.title}</h2>
     {workspace.isError && <div className="actions">
       <p role="alert">{copy.loadFailed}</p>
@@ -112,16 +119,14 @@ export function MarkdownWorkspaceSettings() {
     </div>}
     {settings && <>
       <p>{copy.current} <code>{settings.directory}</code></p>
-      <p role="status">{settings.available ? copy.available : copy.unavailable}</p>
+      <p role="status">{settings.available && directory === settings.directory && <span className="saved-check" aria-hidden="true">✓ </span>}
+        {settings.available ? copy.available : copy.unavailable}</p>
       {settings.editable ? <form className="setup-form-grid" onSubmit={submit}>
         <SettingField label={copy.path} value={directory} required disabled={busy}
           remote={saveError ? saveErrorMessage : !absolutePath(directory) ? copy.invalid : undefined}
           hint={copy.help} success={draft === null ? copy.help : undefined}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            setSaveError(undefined);
-            setFeedback(undefined);
-          }} />
+          action={<ChooseDirectory disabled={busy} onChoose={edit} />}
+          onChange={(event) => edit(event.target.value)} />
         <div className="actions">
           <button type="submit" className="primary" disabled={busy || !absolutePath(directory) || directory === settings.directory}>
             {busy ? copy.saving : copy.save}
@@ -132,5 +137,5 @@ export function MarkdownWorkspaceSettings() {
       </form> : <p className="muted">{copy.managed}</p>}
       {feedback && <p role="status">{copy[feedback]}</p>}
     </>}
-  </section>;
+  </section>{children?.(settings?.available && directory === settings.directory ? settings.directory : '')}</>;
 }

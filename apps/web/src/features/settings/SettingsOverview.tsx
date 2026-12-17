@@ -4,7 +4,6 @@ import { scopedQueryKey } from '../../api/client.js';
 import { useScopedSnapshot, useService } from '../../api/query.js';
 import { settingsNavigation } from '../../app/navigation.js';
 import { Icon } from '../../components/icons.js';
-import { pairingSchema } from './FeishuSetup.js';
 import { SettingsReadiness } from './SettingsReadiness.js';
 import type { ShellHealthContext } from '../../app/AppShell.js';
 import { isDemo } from '../../app/demo.js';
@@ -29,7 +28,6 @@ function useSettingsStatus() {
   const preferences = useScopedSnapshot('getPreferences', {}, refresh);
   const channels = { ...refresh, enabled: owner || scopeOperations.includes('channels.read') };
   const feishu = useScopedSnapshot('getFeishuChannel', {}, channels);
-  const pairing = useScopedSnapshot('getFeishuBinding', { id: 'current' }, pairingSchema.parse, channels);
   const key = (name: string) => scope ? [...scopedQueryKey(scope, name), accessGeneration] : ['patrick:locked', name];
   const workspace = useQuery({
     ...refresh, queryKey: key('readWorkspaceSettings'), enabled: !!scope, retry: false,
@@ -59,13 +57,12 @@ function useSettingsStatus() {
     interaction: !channel || feishu.error || feishu.data?.freshness !== 'fresh' ? unknown
       : channel === 'not_configured' || channel === 'needs_binding' ? ['settings.state.unbound']
       : channel === 'disabled' ? ['collection.disconnected']
-      : channel === 'ready' ? (!pairing.error && pairing.data?.freshness === 'fresh' && pairing.data.data.transport_available
-        ? ['settings.state.connected', 'ready'] : unknown) : pending,
+      : channel === 'ready' ? ['settings.state.configured', 'ready'] : pending,
     preferences: !prefs || preferences.error || preferences.data?.freshness !== 'fresh' ? unknown
       : prefs.mode === 'system' && !prefs.reduced_motion && !prefs.quiet_hours && prefs.notifications === 'necessary'
         ? ['settings.state.defaults', 'ready'] : ['settings.state.custom', 'ready'],
   };
-  const checks = [sources, settings, preferences, feishu, pairing, workspace, setup];
+  const checks = [sources, settings, preferences, feishu, workspace, setup];
   return { states, refreshing: checks.some((check) => check.isFetching),
     refreshAll: () => { for (const check of checks) if (check.isEnabled) void check.refetch(); } };
 }
@@ -102,7 +99,9 @@ export function SettingsOverview() {
             <strong id={item.label}>{t(item.label)}</strong>
             <span id={item.description}>{t(item.description)}</span>
           </span>
-          <span className="setting-state" data-tone={tone} id={`${item.label}-status`}>{t(status)}</span>
+          <span className="setting-state" data-tone={tone} id={`${item.label}-status`}>
+            {tone === 'ready' && <span aria-hidden="true">✓ </span>}{t(status)}
+          </span>
           <span aria-hidden="true">›</span>
         </Link>;
       })}

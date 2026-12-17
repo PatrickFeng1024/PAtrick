@@ -17,13 +17,12 @@ type Scope = {
   domains: string;
   risk: string;
   level: 'L0' | 'L1' | 'L2' | 'L3';
-  budget_micros: string;
   expires_at: string;
 };
 
 const empty: Scope = {
   type_id: '', actions: '', resources: '', effects: '', domains: '',
-  risk: 'low', level: 'L0', budget_micros: '0', expires_at: '',
+  risk: 'low', level: 'L0', expires_at: '',
 };
 
 const list = (value: string) => value.split(',').map((entry) => entry.trim()).filter(Boolean);
@@ -109,7 +108,7 @@ export function DelegationCreate({ domain, onClose, onApplied }: {
         domains: list(scope.domains),
         risk: scope.risk,
         level: scope.level,
-        budget_micros: Number(scope.budget_micros),
+        budget_micros: 0,
         expires_at: new Date(scope.expires_at).toISOString(),
         challenge_id: keys.challenge,
       },
@@ -235,9 +234,6 @@ export function DelegationCreate({ domain, onClose, onApplied }: {
         <select value={scope.level} onChange={(event) => update({ level: event.target.value as Scope['level'] })}>
           {(['L0', 'L1', 'L2', 'L3'] as const).map((level) => <option key={level} value={level}>{level}</option>)}
         </select></label>
-      <label>{t('delegations.budget')}
-        <input required type="number" min={0} step={1} value={scope.budget_micros}
-          onChange={(event) => update({ budget_micros: event.target.value })} /></label>
       <label>{t('delegations.expires')}
         <input required type="datetime-local" value={scope.expires_at}
           onChange={(event) => update({ expires_at: event.target.value })} /></label>

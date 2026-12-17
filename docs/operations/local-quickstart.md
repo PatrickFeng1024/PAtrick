@@ -52,6 +52,15 @@ If you already have Node.js `26.13+` and npm `11+`, you can instead start direct
 
 If AI is not configured, PAtrick opens `/setup`. Choose a provider, enter its API key, and click **Test & Start** to test and save in one step. Choose **Custom OpenAI-Compatible API** and fill in the address and model for services such as SiliconFlow. You can also adopt detected settings, use a local AI CLI, or **Skip** to use the Markdown workspace without AI. Change AI settings later at `/settings/execution` without restarting; optional integrations live under `/settings/*`.
 
+#### Settings and delegation in v1.3.0
+
+- In **Settings → Collection**, choose GitHub, fill in the repository, branch, path and token, then select **Preview source**. Check the samples before registering the source.
+- In **Settings → Work materials**, choose and save a Markdown folder once. New Vaults use this folder. Existing Vaults keep their paths.
+- In **Settings → Operation & backup**, select an account and list its authorized repositories. Grant PR creation and merging separately. Each delivery targets one repository. Use **Review and merge** to check an eligible PAtrick PR and its commit before confirming a merge into `main`.
+- In **Delegation**, open a stopped, unexpired delegation and choose **Resume delegation**. Review the scope and confirm. Previous grants stay revoked and stopped work stays stopped.
+
+Back up your data directory and any external workspace before upgrading. To roll back after migration `0037`, restore the pre-upgrade database with the previous version.
+
 ### Developer commands and troubleshooting
 
 #### Source checkout

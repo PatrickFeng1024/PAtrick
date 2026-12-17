@@ -12,15 +12,11 @@ import { registeredDeliveryTargets } from '../settings/delivery.js';
 import { runSettingsInspections, type InspectionLiveCheck } from '../settings/inspections.js';
 import type { ExecutorReadinessProbe } from '@patrick/executor/readiness';
 
-/** Operations that only report what the service observed; they never change a setting. */
-const INSPECT_ONLY_OPERATIONS = new Set(['inspect_executor', 'inspect_host']);
-
 export const settingsGroups = [
   { id: 'collection', operations: ['configure_source', 'enable_github_source'] },
   { id: 'materials', operations: ['connect_vault', 'change_vault', 'enable_work_directory', 'change_work_directory'] },
-  { id: 'execution', operations: ['inspect_executor'] },
-  { id: 'operation', operations: ['configure_github_delivery', 'disable_github_delivery', 'inspect_host',
-    'set_connectivity_targets', 'repair_network', 'start_backup', 'start_restore'] },
+  { id: 'execution', operations: [] },
+  { id: 'operation', operations: ['configure_github_delivery', 'disable_github_delivery', 'set_connectivity_targets'] },
   { id: 'interaction', operations: ['set_feishu_connection', 'enable_feishu', 'disable_feishu', 'rebind_feishu',
     'rotate_feishu_credential'] },
   { id: 'preferences', operations: [] },
@@ -40,13 +36,20 @@ export function mountSettingsRoutes(app: Hono, ready: Ready): void {
     const principal = await requireSession(c.req.raw);
     const { db, now, engine, networkTargets, recoveryTargets } = ready();
     const domain = getDomain(db, principal, 'settings.read', oneValue(new URL(c.req.url).searchParams, 'domain'));
-    const groups = settingsGroups.map(({ id, operations }) => ({ id, operations: operations.map((operation) => ({
-      operation, registered: INSPECT_ONLY_OPERATIONS.has(operation) ? true : engine.isRegistered(operation),
-      kind: INSPECT_ONLY_OPERATIONS.has(operation) ? 'inspect' : 'change',
-      origin: originOf(db, principal, domain, operation),
-      targets: INSPECT_ONLY_OPERATIONS.has(operation) || engine.isRegistered(operation)
-        ? registeredTargets(db, principal, domain, operation, networkTargets, recoveryTargets) : [],
-    })) }));
+    const groups = settingsGroups.map(({ id, operations }) => {
+      const names: string[] = [...operations];
+      if (id === 'operation') {
+        for (const action of ['repair_network', 'start_backup', 'start_restore']) {
+          if (engine.isRegistered(action)) names.push(action);
+        }
+      }
+      return { id, operations: names.map((operation) => ({
+        operation, registered: engine.isRegistered(operation), kind: 'change',
+        origin: originOf(db, principal, domain, operation),
+        targets: engine.isRegistered(operation)
+          ? registeredTargets(db, principal, domain, operation, networkTargets, recoveryTargets) : [],
+      })) };
+    });
     return c.json(snapshot({ ...principal, domains: [domain] }, { groups }, now(), db));
   }));
 
@@ -213,7 +216,7 @@ function originOf(db: SqliteDatabase, principal: Principal, domain: string, oper
       .get(principal.account_id, domain);
     return saved ? 'user' : 'suggested';
   }
-  if (['inspect_executor', 'inspect_host', 'repair_network', 'start_backup', 'start_restore'].includes(operation)) return 'inherited';
+  if (['repair_network', 'start_backup', 'start_restore'].includes(operation)) return 'inherited';
   if (operation === 'configure_github_delivery' || operation === 'disable_github_delivery') {
     return registeredDeliveryTargets(db, principal, domain)[0]?.revision ? 'user' : 'suggested';
   }

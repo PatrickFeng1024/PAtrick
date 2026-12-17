@@ -23,7 +23,7 @@
 ## 模块与代码地图（Modules）
 
 - [Monorepo 工作区与包依赖拓扑](./modules/monorepo-packages.md) — 8 个 npm workspace 包依赖关系与根目录工程布局（含 `desktop/`, `scripts/`, `skills/`）
-- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — 内置 `node:sqlite` 适配、`DQS=0` 单引号 SQL、`WAL_REQUIRED` 与 `0002`–`0036` 不可篡改迁移链
+- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — 内置 `node:sqlite` 适配、`DQS=0` 单引号 SQL、`WAL_REQUIRED` 与 `0002`–`0037` 不可篡改迁移链
 - [服务端路由与运行时装配](./modules/service-http-api.md) — `server.ts` / `factory.ts` / `local-runtime.ts` 与全量 25 个 Hono HTTP/SSE 路由清单
 - [Web 前端工作台与导航契约](./modules/web-workbench.md) — React + Vite 页面结构、`navigation.ts` 8+6 契约、`/setup` 引导与内置 Markdown/Diff/Why UI
 - [一键安装、CLI 与 macOS 菜单栏启动器](./modules/installer-cli-and-macos-app.md) — `install.sh`、`patrick` CLI、便携归档包及 Swift AppKit `PAtrick.app`/`.dmg` 构建器

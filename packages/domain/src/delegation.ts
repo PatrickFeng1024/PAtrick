@@ -1033,9 +1033,14 @@ export function prepareMandateChange(
   }
   const mandate = requireMandate(db, mandateId);
   if (mandate.account_id !== principal.account_id || mandate.data_domain !== domain) throw new Error('FORBIDDEN');
-  if (mandate.revision !== revision || mandate.status === 'stopped') throw new Error('CONFLICT');
+  if (mandate.revision !== revision || (mandate.status === 'stopped' && change.action !== 'resume')) throw new Error('CONFLICT');
   if (change.action === 'pause' && mandate.status !== 'active' ||
-      change.action === 'resume' && (mandate.status !== 'paused' || mandate.expires_at <= now)) throw new Error('CONFLICT');
+      change.action === 'resume' && (mandate.status === 'active' || mandate.expires_at <= now)) throw new Error('CONFLICT');
+  if (change.action === 'resume' && mandate.status === 'stopped') {
+    const original = viewMandate(mandate);
+    if (original.domains.some((item) => !principal.domains.includes(item))) throw new Error('FORBIDDEN');
+    assertInsideType(original, requireType(db, principal, domain, original.type_id));
+  }
   return { configuration: mandate.config_version, scopeHash: mandate.scope_hash, status: mandate.status };
 }
 
@@ -1049,7 +1054,7 @@ export function applyPreparedMandateChange(
       current.status !== expected.status) throw new Error('CONFLICT');
     return change.action === 'create'
       ? openMandate(db, principal, domain, now, { ...change.scope, mandate_id: mandateId })
-      : changeMandate(db, principal, domain, now, mandateId, change.action, revision ?? undefined);
+      : changeMandate(db, principal, domain, now, mandateId, change.action, revision ?? undefined, current);
   });
 }
 
@@ -1102,16 +1107,18 @@ function changeMandate(
   mandateId: string,
   action: 'pause' | 'resume' | 'stop',
   expectedRevision?: number,
+  confirmed?: MandateChangeBaseline,
 ): DelegationView {
   return withImmediateTransaction(db, () => {
     const mandate = requireMandate(db, mandateId);
     if (mandate.account_id !== principal.account_id || mandate.data_domain !== domain) throw new Error('FORBIDDEN');
     if (expectedRevision !== undefined && mandate.revision !== expectedRevision) throw new Error('CONFLICT');
+    if (mandate.status === 'stopped' && (action !== 'resume' || confirmed?.status !== 'stopped')) throw new Error('DENIED');
     if (action === 'pause') {
       db.prepare(`UPDATE mandates SET status = 'paused', revision = revision + 1, updated_at = ? WHERE mandate_id = ?`).run(stamped, mandateId);
     } else if (action === 'resume') {
       assertRecoveryWriteAllowed(db, domain);
-      if (mandate.status === 'stopped' || mandate.expires_at <= stamped) throw new Error('DENIED');
+      if (mandate.status === 'active' || mandate.expires_at <= stamped) throw new Error('DENIED');
       db.prepare(`UPDATE mandates SET status = 'active', revision = revision + 1, updated_at = ? WHERE mandate_id = ?`).run(stamped, mandateId);
     } else {
       db.prepare(`UPDATE mandates SET status = 'stopped', revision = revision + 1, updated_at = ? WHERE mandate_id = ?`).run(stamped, mandateId);

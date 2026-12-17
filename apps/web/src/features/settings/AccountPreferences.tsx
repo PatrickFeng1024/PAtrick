@@ -99,7 +99,8 @@ export function AccountPreferences({ children }: { children: ReactNode }) {
     {invalid && <p id="quiet-error" role="alert">{t('settings.quietInvalid')}</p>}
     {prefs.error && <LocalizedError code={asClientError(prefs.error).code} onRetry={() => { void prefs.refetch(); }} />}
     {error && <LocalizedError code={error} onRetry={error === 'CONFLICT' ? () => { void refresh(); } : undefined} />}
-    {server && <p role="status">{t(edited ? 'settings.preferencesUnsaved' : 'settings.saved')}</p>}
+    {server && !error && !prefs.error && (edited ? <p role="status">{t('settings.preferencesUnsaved')}</p>
+      : <span role="status" className="saved-check" aria-label={t('settings.saved')}>✓</span>)}
     <button type="button" className="primary" onClick={() => { void save(); }} disabled={pending || !edited || invalid || prefs.isFetching}>
       {t('settings.saveAccount')}
     </button>

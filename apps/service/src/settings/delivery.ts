@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { canonicalPayload, type Json } from '@patrick/contracts';
+import { githubDeliveryAccess, type GithubDeliveryAccess } from '@patrick/contracts/resources';
 import { isConnectorCredentialStore, type CredentialStore } from '@patrick/host';
 import {
   createGitHubClient,
@@ -29,6 +30,7 @@ export type DeliveryTargetRecord = {
   ruleset_id: number | null;
   app_id: number | null;
   credential_ref: string | null;
+  access_json: string | null;
   config_revision: number;
   status: DeliveryTargetStatus;
   created_at: string;
@@ -46,6 +48,7 @@ export type SaveDeliveryTargetInput = {
   rulesetId?: number | null;
   appId?: number | null;
   credentialRef?: string | null;
+  access?: GithubDeliveryAccess;
   status?: DeliveryTargetStatus;
   expectedRevision?: number;
   now?: () => Date;
@@ -89,6 +92,7 @@ type ParsedDeliveryInput = {
   rulesetId: number | null;
   appId: number | null;
   credentialRef: string | null;
+  access?: GithubDeliveryAccess;
   status: DeliveryTargetStatus;
 };
 
@@ -98,6 +102,7 @@ const REPO_ID_PATTERN = /^[1-9][0-9]*$/u;
 const CREDENTIAL_REF_PATTERN = /^[A-Za-z0-9_.:-]{1,200}$/u;
 
 const ALLOWED_INPUT_KEYS = new Set([
+  'access',
   'owner',
   'repo',
   'repo_id',
@@ -134,13 +139,20 @@ export function parseGithubRepoSlug(slug: string): { owner: string; repo: string
   return { owner, repo };
 }
 
-export async function githubRepositoryPage(body: unknown, credentials: CredentialStore, signal: AbortSignal, request = fetch) {
+export async function githubRepositoryPage(body: unknown, credentials: CredentialStore, signal: AbortSignal, request = fetch,
+  saved?: DeliveryTargetRecord | null) {
   const { owner, credential_ref: reference, page } = (body ?? {}) as Record<string, unknown>;
   if (typeof owner !== 'string' || !OWNER_PATTERN.test(owner) || owner.length > 39 ||
       typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || page > 10000 ||
-      typeof reference !== 'string' || !/^cred_[A-Za-z0-9_-]{1,160}$/u.test(reference)) {
+      typeof reference !== 'string' || (!/^cred_[A-Za-z0-9_-]{1,160}$/u.test(reference) &&
+        !(reference.startsWith('conn_') && reference === saved?.credential_ref && owner.toLowerCase() === saved.repo_owner.toLowerCase()))) {
     throw new ApiError(422, 'UNPROCESSABLE', { reason: 'github_query' });
   }
+  return fetchRepositoryPage(owner, reference, page, credentials, signal, request);
+}
+
+async function fetchRepositoryPage(owner: string, reference: string, page: number, credentials: CredentialStore,
+  signal: AbortSignal, request = fetch) {
   const secret = credentials.resolve(reference);
   if (!secret?.length) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'github_token' });
   const query = new URLSearchParams({ affiliation: 'owner,organization_member,collaborator',
@@ -182,7 +194,7 @@ export function readDeliveryTarget(
   const row = db.prepare(`SELECT
       target_id, account_id, data_domain, provider, repo_owner, repo_name, repo_id,
       base_ref, write_policy, ruleset_id, app_id, credential_ref, config_revision,
-      status, created_at, updated_at
+      status, created_at, updated_at, access_json
     FROM delivery_targets
     WHERE account_id = ? AND data_domain = ? AND provider = ?`).get(accountId, domain, provider) as
     DeliveryTargetRecord | undefined;
@@ -196,7 +208,19 @@ export function readActiveDeliveryTarget(
   provider: 'github' = 'github',
 ): DeliveryTargetRecord | null {
   const row = readDeliveryTarget(db, accountId, domain, provider);
-  return row && row.status === 'enabled' ? row : null;
+  if (!row || row.status !== 'enabled') return null;
+  if (row.access_json === null) return row;
+  const access = readDeliveryAccess(row);
+  return access?.create_pr && permitsRepository(row, access, row.repo_id, `${row.repo_owner}/${row.repo_name}`) ? row : null;
+}
+
+export function readDeliveryAccess(row: DeliveryTargetRecord) {
+  return row.access_json ? githubDeliveryAccess.safeParse(JSON.parse(row.access_json)).data : undefined;
+}
+
+export function permitsRepository(row: DeliveryTargetRecord, access: GithubDeliveryAccess, id: string, repo: string) {
+  return row.status === 'enabled' && repo.split('/')[0].toLowerCase() === row.repo_owner.toLowerCase()
+    && (access.mode === 'all' || access.repositories.some(item => item.id === id && item.repo === repo));
 }
 
 export function toApprovedPrTarget(record: Pick<DeliveryTargetRecord, 'repo_owner' | 'repo_name' | 'repo_id' | 'base_ref'>): ApprovedPrTarget {
@@ -250,6 +274,7 @@ export function saveDeliveryTarget(db: SqliteDatabase, input: SaveDeliveryTarget
   const rulesetId = input.rulesetId ?? null;
   const appId = input.appId ?? null;
   const requestedCredentialRef = input.credentialRef ? input.credentialRef.trim() : null;
+  const accessJson = input.access ? JSON.stringify(githubDeliveryAccess.parse(input.access)) : null;
 
   if (!input.accountId.trim() || !input.domain.trim()) throw new Error('DELIVERY_SCOPE_INVALID');
   if (!OWNER_PATTERN.test(owner) || !REPO_PATTERN.test(repo) || repo === '.' || repo === '..') {
@@ -276,6 +301,7 @@ export function saveDeliveryTarget(db: SqliteDatabase, input: SaveDeliveryTarget
 
   return withImmediateTransaction(db, () => {
     const existing = readDeliveryTarget(db, input.accountId, input.domain, 'github');
+    if (existing?.access_json && !input.access) throw new Error('DELIVERY_ACCESS_REQUIRED');
     const currentRevision = existing?.config_revision ?? 0;
     if (input.expectedRevision !== undefined && currentRevision !== input.expectedRevision) {
       throw new Error('DELIVERY_TARGET_REVISION_CONFLICT');
@@ -288,8 +314,8 @@ export function saveDeliveryTarget(db: SqliteDatabase, input: SaveDeliveryTarget
       db.prepare(`INSERT INTO delivery_targets (
           target_id, account_id, data_domain, provider, repo_owner, repo_name, repo_id,
           base_ref, write_policy, ruleset_id, app_id, credential_ref, config_revision,
-          status, created_at, updated_at
-        ) VALUES (?, ?, ?, 'github', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`).run(
+          status, created_at, updated_at, access_json
+        ) VALUES (?, ?, ?, 'github', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`).run(
         targetId,
         input.accountId,
         input.domain,
@@ -304,8 +330,9 @@ export function saveDeliveryTarget(db: SqliteDatabase, input: SaveDeliveryTarget
         status,
         stamp,
         stamp,
+        accessJson,
       );
-      if (status === 'enabled') {
+      if (status === 'enabled' && input.access?.create_pr !== false) {
         syncDefaultMandateTypeDeliveryResource(db, input.accountId, input.domain, repoId);
       }
       return readDeliveryTarget(db, input.accountId, input.domain, 'github')!;
@@ -314,7 +341,7 @@ export function saveDeliveryTarget(db: SqliteDatabase, input: SaveDeliveryTarget
     const updated = db.prepare(`UPDATE delivery_targets
       SET repo_owner = ?, repo_name = ?, repo_id = ?, base_ref = ?, write_policy = ?,
           ruleset_id = ?, app_id = ?, credential_ref = ?, config_revision = ?,
-          status = ?, updated_at = ?
+          status = ?, updated_at = ?, access_json = ?
       WHERE target_id = ? AND config_revision = ?`).run(
       owner,
       repo,
@@ -327,11 +354,12 @@ export function saveDeliveryTarget(db: SqliteDatabase, input: SaveDeliveryTarget
       nextRevision,
       status,
       stamp,
+      accessJson,
       existing.target_id,
       existing.config_revision,
     );
     if (updated.changes !== 1) throw new Error('DELIVERY_TARGET_REVISION_CONFLICT');
-    if (status === 'enabled') {
+    if (status === 'enabled' && input.access?.create_pr !== false) {
       syncDefaultMandateTypeDeliveryResource(db, input.accountId, input.domain, repoId);
     }
     return readDeliveryTarget(db, input.accountId, input.domain, 'github')!;
@@ -373,6 +401,7 @@ export function registeredDeliveryTargets(
       ...(existing.ruleset_id !== null ? { ruleset_id: existing.ruleset_id } : {}),
       ...(existing.app_id !== null ? { app_id: existing.app_id } : {}),
       credential_ref: existing.credential_ref,
+      ...(existing.access_json ? { access: JSON.parse(existing.access_json) as Json } : {}),
       status: existing.status,
     },
   }];
@@ -423,6 +452,21 @@ export function registerDeliverySettingsOperations(
   }
 
   async function verifyDeliveryTarget(input: ParsedDeliveryInput): Promise<string> {
+    if (input.access) {
+      if (!deliveryCredentials || !input.credentialRef || !input.repoId) invalid();
+      const remaining = new Map(input.access.repositories.map(item => [item.id, item.repo]));
+      remaining.set(input.repoId, `${input.owner}/${input.repo}`);
+      const signal = AbortSignal.timeout(30000);
+      let page: number | null = 1;
+      while (page && remaining.size) {
+        const result = await fetchRepositoryPage(input.owner, input.credentialRef, page, deliveryCredentials, signal, fetchPort);
+        for (const item of result.items) {
+          if (item.writable && remaining.get(item.id) === item.repo) remaining.delete(item.id);
+        }
+        page = result.next;
+      }
+      if (remaining.size) invalid();
+    }
     const authorization = await resolveAuthHeader(input.credentialRef);
     if (!authorization) throw new Error('DELIVERY_CREDENTIAL_UNAVAILABLE');
     const github = createGitHubClient({ fetch: fetchPort, authorization });
@@ -435,9 +479,19 @@ export function registerDeliverySettingsOperations(
     return repoId;
   }
 
+  function scopedInput(principal: Principal, draft: SettingsDraft) {
+    const input = parseDeliveryInput(draft, allowPatSingleBranch);
+    const saved = readDeliveryTarget(db, principal.account_id, draft.domain);
+    if (saved?.access_json && !input.access) invalid();
+    if (input.credentialRef?.startsWith('conn_') && (saved?.credential_ref !== input.credentialRef ||
+      saved.repo_owner.toLowerCase() !== input.owner.toLowerCase())) invalid();
+    if (saved?.write_policy === 'ruleset' && (input.writePolicy !== 'ruleset' || input.repoId !== saved.repo_id)) invalid();
+    return input;
+  }
+
   const configureGithubDelivery: SettingsHandler = {
     binding(principal, draft) {
-      const input = parseDeliveryInput(draft, allowPatSingleBranch);
+      const input = scopedInput(principal, draft);
       const existing = readDeliveryTarget(db, principal.account_id, draft.domain, 'github');
       return {
         revision: existing?.config_revision ?? 0,
@@ -455,14 +509,15 @@ export function registerDeliverySettingsOperations(
           input.appId,
           input.credentialRef,
           input.status,
+          input.access ?? null,
           existing?.config_revision ?? 0,
           existing?.status ?? 'not_configured',
         ]),
       };
     },
 
-    async validate(_principal, draft) {
-      const input = parseDeliveryInput(draft, allowPatSingleBranch);
+    async validate(principal, draft) {
+      const input = scopedInput(principal, draft);
       try {
         if (input.status === 'disabled' && input.repoId) {
           return { valid: true };
@@ -477,7 +532,7 @@ export function registerDeliverySettingsOperations(
     authorize,
 
     async apply(principal, draft, proof, beforeWrite) {
-      const input = parseDeliveryInput(draft, allowPatSingleBranch);
+      const input = scopedInput(principal, draft);
       const existing = readDeliveryTarget(db, principal.account_id, draft.domain, 'github');
       if ((existing?.config_revision ?? 0) !== proof.base_revision) {
         throw new SettingsApplyBlocked('confirmation_changed');
@@ -503,6 +558,7 @@ export function registerDeliverySettingsOperations(
           rulesetId: input.rulesetId,
           appId: input.appId,
           credentialRef: input.credentialRef,
+          access: input.access,
           status: input.status,
           expectedRevision: proof.base_revision,
           now,
@@ -532,6 +588,7 @@ export function registerDeliverySettingsOperations(
         && row.base_ref === input.baseRef
         && row.write_policy === input.writePolicy
         && row.credential_ref === credentialRef
+        && row.access_json === (input.access ? JSON.stringify(input.access) : null)
         && row.status === input.status,
       );
       return { verified, ...(!verified ? { issue: 'delivery_target_recheck' } : {}) };
@@ -579,6 +636,7 @@ export function registerDeliverySettingsOperations(
           rulesetId: existing.ruleset_id,
           appId: existing.app_id,
           credentialRef: existing.credential_ref,
+          access: readDeliveryAccess(existing),
           status: 'disabled',
           expectedRevision: proof.base_revision,
           now,
@@ -668,7 +726,15 @@ function parseDeliveryInput(draft: SettingsDraft, allowPatSingleBranch: boolean)
     repoId = rawRepoId.trim();
   }
 
-  return { owner, repo, repoId, baseRef, writePolicy, rulesetId, appId, credentialRef, status };
+  let access: GithubDeliveryAccess | undefined;
+  if (rec.access !== undefined) {
+    access = githubDeliveryAccess.safeParse(rec.access).data;
+    if (!access || !repoId || !credentialRef || !/^(cred|conn)_[A-Za-z0-9_-]+$/u.test(credentialRef) ||
+        (access.merge_main && baseRef !== 'main') ||
+        access.repositories.some(item => item.repo.split('/')[0].toLowerCase() !== owner.toLowerCase()) ||
+        (access.mode === 'selected' && !access.repositories.some(item => item.id === repoId && item.repo === `${owner}/${repo}`))) invalid();
+  }
+  return { owner, repo, repoId, baseRef, writePolicy, rulesetId, appId, credentialRef, status, access };
 }
 
 function optionalPositiveInt(value: unknown): number | null {

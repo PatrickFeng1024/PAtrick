@@ -13,8 +13,10 @@ import {
   type CallReservation,
 } from '../../packages/domain/src/budget.js';
 import {
+  applyPreparedMandateChange,
   createDelegationApi,
   dispatchAllowed,
+  prepareMandateChange,
   workResumeAllowed,
   type AdmissionPrincipal,
   type ExecutionGrant,
@@ -165,6 +167,27 @@ function budgetRow(db: SqliteDatabase, businessId: string) {
   if (!row) throw new Error(`missing budget ${businessId}`);
   return row;
 }
+
+test('reactivating a stopped mandate requires a current confirmation and never restores revoked grants', async () => {
+  const fx = temporaryDatabase();
+  try {
+    const { delegation, mandate, grant } = await admitRunningWork(fx.db);
+    const id = mandate.mandate_id;
+    const stopped = await delegation.stopMandate(id, mandate.revision);
+    await expect(delegation.pauseMandate(id)).rejects.toThrow('DENIED');
+    await expect(delegation.resumeMandate(id)).rejects.toThrow('DENIED');
+    const resume = { action: 'resume' } as const;
+    const proposal = prepareMandateChange(fx.db, principal, DOMAIN, NOW, id, resume, stopped.revision);
+    const confirm = (time: string) => applyPreparedMandateChange(fx.db, principal, DOMAIN, time, id, resume, stopped.revision, proposal);
+    expect(() => confirm(mandate.expires_at)).toThrow('CONFLICT');
+    expect(() => prepareMandateChange(fx.db, { ...principal, domains: [] }, DOMAIN, NOW, id, resume, stopped.revision))
+      .toThrow('FORBIDDEN');
+    expect(confirm(NOW)).toMatchObject({ status: 'active', revision: stopped.revision + 1 });
+    expect(() => confirm(NOW)).toThrow('CONFLICT');
+    expect(fx.db.prepare('SELECT revoked_at FROM execution_grants WHERE grant_id=?').get(grant.grant_id))
+      .toMatchObject({ revoked_at: NOW });
+  } finally { fx.close(); }
+});
 
 test('two calls compete for the last 5000 micros and the winner keeps one dispatch permit', async () => {
   const fx = temporaryDatabase();

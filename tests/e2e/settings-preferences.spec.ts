@@ -14,14 +14,14 @@ async function save(page: Page, messages: typeof en = en, status = 200) {
   const response = await saved;
   expect(response.status()).toBe(status);
   const result = await response.json() as { data?: unknown };
-  if (status === 200) await expect(page.getByText(messages['settings.saved'], { exact: true })).toBeVisible();
+  if (status === 200) await expect(page.getByRole('status', { name: messages['settings.saved'] })).toHaveText('✓');
   return result.data;
 }
 
 test('restores account language and motion in a fresh browser on a different page', async ({ browser, page, service }) => {
   await page.goto(service.origin + preferencePath);
   const form = page.locator('.preference-card');
-  await expect(form.getByText(en['settings.saved'], { exact: true })).toBeVisible();
+  await expect(form.getByRole('status', { name: en['settings.saved'] })).toHaveText('✓');
   await form.getByLabel(en['motion.label']).check();
   await expect(page.locator('html')).toHaveAttribute('data-reduced-motion', 'true');
   await form.getByLabel(en['language.label']).selectOption('zh');
@@ -74,13 +74,13 @@ test('restores account language and motion in a fresh browser on a different pag
 test('keeps another tab’s saved quiet hours when retrying a notification edit', async ({ browser, page, service }) => {
   await page.goto(service.origin + preferencePath);
   const form = page.locator('.preference-card');
-  await expect(form.getByText(en['settings.saved'], { exact: true })).toBeVisible();
+  await expect(form.getByRole('status', { name: en['settings.saved'] })).toHaveText('✓');
   await form.getByRole('combobox', { name: en['settings.notifications'], exact: true }).selectOption('all');
   const second = await browser.newContext({ locale: 'en-US' });
   try {
     const other = await second.newPage();
     await other.goto(service.origin + preferencePath);
-    await expect(other.getByText(en['settings.saved'], { exact: true })).toBeVisible();
+    await expect(other.getByRole('status', { name: en['settings.saved'] })).toHaveText('✓');
     await other.getByRole('checkbox', { name: en['settings.quietHours'], exact: true }).check();
     await other.getByLabel(en['settings.quietHoursStart'], { exact: true }).fill('21:15');
     expect(await save(other)).toMatchObject({ revision: 1, quiet_hours: { start: '21:15', end: '08:00' } });
@@ -111,7 +111,7 @@ test('applies notification subscription and overnight quiet hours to real Feishu
   const quiet = form.getByRole('checkbox', { name: en['settings.quietHours'], exact: true });
   const start = form.getByLabel(en['settings.quietHoursStart'], { exact: true });
   const end = form.getByLabel(en['settings.quietHoursEnd'], { exact: true });
-  await expect(form.getByText(en['settings.saved'], { exact: true })).toBeVisible();
+  await expect(form.getByRole('status', { name: en['settings.saved'] })).toHaveText('✓');
   await expect(notifications).toHaveValue('necessary');
   expect(await service.dispatchDelivery('digest-by-default')).toMatchObject({ status: 'digest', attempts: 0 });
   expect(service.fixture.messages).toHaveLength(1);

@@ -72,7 +72,7 @@
 .setting-help { min-height: 18px; color: var(--secondary); gap: 6px; }
 .setting-help small, .setting-help button { font-size: 13px; font-weight: 450; line-height: 18px; }
 .setting-help button { padding: 0; background: transparent; border: none; color: var(--primary); min-height: 18px; flex-shrink: 0; }
-.settings-detail form:not(.setup-form), .feishu-settings details[open], .settings-pair, .source-scope {
+.settings-detail form:not(.setup-form), .feishu-fields, .settings-pair, .source-scope {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
 }
 .settings-detail form:not(.setup-form) > button, .feishu-settings details button { justify-self: start; }
@@ -87,14 +87,21 @@
 .settings-detail .source-card .source-type select { width: auto; border: none; padding-inline: 4px; }
 .settings-detail form.source-form { gap: 10px; }
 .settings-detail .source-card { gap: 18px; }
-.settings-detail .github-delivery { gap: 10px; }
+.settings-detail .github-delivery { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.github-delivery .delivery-summary { background: var(--soft); border-radius: 12px; padding: 16px; display: grid; gap: 8px; overflow-wrap: anywhere; }
+.github-delivery .delivery-summary button { justify-self: start; }
+.github-delivery :is(.repository-picker, .settings-pair) label:has(input[type=checkbox]) { gap: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.github-delivery input[type=checkbox] { accent-color: var(--primary); flex: 0 0 auto; }
+.github-delivery .settings-pair > label { align-content: start; }
+.github-delivery .settings-pair select { max-width: 100%; min-width: 0; }
+.github-delivery .repository-picker li + li { border-top: 1px solid var(--border); }
 .settings-detail .feishu-settings { gap: 7px; }
 .settings-detail .feishu-settings details[open] { margin-top: 8px; }
 .settings-detail .preference-card { gap: 12px; }
 .settings-detail .preference-card button { justify-self: end; }
 .settings-detail .card:has(> a[href*="source=directory"]) { position: relative; gap: 8px; min-height: 130px; align-content: center; }
 .settings-detail .card > a[href*="source=directory"] { position: absolute; top: 42px; right: 27px; }
-.source-actions { color: var(--secondary); font-size: 14px; }
+.source-actions { justify-content: flex-end; }
 .source-actions .primary { min-width: 132px; justify-content: center; }
 .settings-detail .source-preview { scroll-margin-block: 24px; animation: arrive .18s ease-out; }
 .source-preview-heading, .source-preview-info, .source-samples li {
@@ -116,7 +123,19 @@
 .settings-detail ul { overflow-wrap: anywhere; }
 .setting-operations { margin: 0; padding: 0; list-style: none; }
 .setting-operations li:has(> div > h2) { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; min-height: 124px; }
-.optional-settings, .feishu-settings summary { color: var(--secondary); }
+.feishu-settings summary { color: var(--secondary); }
+.saved-check { color: #14734e; font-size: 18px; font-weight: 700; }
+.directory-chooser { display: grid; gap: 4px; }
+.directory-chooser small { font-size: 13px; color: var(--error); }
+.cli-discovery { font-size: 14px; color: var(--secondary); }
+.local-tools { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); }
+.local-tools button { display: grid; text-align: left; gap: 6px; justify-items: start; align-content: start; padding: 14px; min-width: 0; border-radius: 12px; }
+.local-tools button[aria-pressed=true]:enabled { background: #efefff; border-color: var(--primary); }
+.local-tools button span { font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; white-space: normal; }
+.settings-detail .setting-input input { flex: 1 1 auto; min-width: 0; }
+.settings-detail details[open] > .setting-field { margin-top: 14px; }
+.feishu-fields { min-width: 0; }
+.feishu-fields > button, .feishu-fields form > button { justify-self: start; }
 .feishu-settings details + details { border-top: 1px solid var(--border); }
 .feishu-sample article { max-width: 420px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; }
 .feishu-sample strong, .feishu-sample p { display: block; padding: 12px 16px; }

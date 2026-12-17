@@ -3,6 +3,10 @@ title: "安全、信任边界与无虚拟机门禁"
 category: concepts
 updated: 2026-12-17
 sources:
+  - apps/service/src/routes/github-merge.ts
+  - apps/service/src/routes/workspace-settings.ts
+  - apps/service/src/settings/delivery.ts
+  - packages/domain/src/delegation.ts
   - apps/service/src/routes/sources.ts
   - apps/web/src/features/collection/githubInput.ts
   - apps/web/src/components/AiSetupCard.tsx
@@ -33,7 +37,7 @@ tags: [security, auth, credentials, zero-vm, origin]
 
 本机状态仅在已有会话中读取，响应禁止缓存。启动判断只返回两个布尔值。表单切换地址或服务商后清空待提交密钥，服务端独立校验已有凭据的地址。首次连接测试失败不会保存该输入。
 
-`feishu` 调用者只获 `consultations.write`。私聊入站和回复出站都校验配对、测试、凭据可用性与授权版本。回复正文仅作纯文本卡片内容。仓库发现只接受短期令牌引用，固定 GitHub 地址且不跟随重定向。发现结果不赋予 PR 写入权。
+`feishu` 调用者只获 `consultations.write`。私聊入站和回复出站都校验配对、测试、凭据可用性与授权版本。回复正文仅作纯文本卡片内容。仓库发现接受短期 `cred_*`，也可复用同一账号、域及仓库所有者的已保存交付引用 `conn_*`。请求固定 GitHub 地址且不跟随重定向，发现结果不赋予 PR 写入权。
 
 PAtrick 将**安全默认模式（`hardened`）**与**本机托管回环模式（`local`）**明确区分，同时在打包与准入层强制实施零虚拟机/零容器硬门禁。
 
@@ -48,6 +52,8 @@ PAtrick 将**安全默认模式（`hardened`）**与**本机托管回环模式�
 
 ## 2. 凭据存储与脱敏（Zero Secret Leakage）
 
+GitHub 交付授权绑定到账号、域、凭据引用与配置版本。指定仓库按数字 ID 和完整名称匹配，全部仓库模式仍限制所有者。旧版单仓配置不含合并权限。合并要求域所有者近期认证，复查回执、同仓来源分支、头提交与 `main` 后发送指定 SHA 的写请求，失败不自动重发。停止委托后原执行授权永久保持撤销。重新启用需通过最新版本的确认提案。
+
 - [connector-credentials.ts](../../packages/host/src/connector-credentials.ts)（`ConnectorCredentialStore`）：
   - 在 Web `/setup` 或 `/settings/*` 输入的所有 AI API Key、GitHub PAT 等敏感密钥全部写入 `<dataDir>/credentials/` 下独立 `0600` 权限文件，返回不透明引用 `conn_<hash>`。
   - SQLite 表 `local_runtime_settings` 仅保存非敏感元数据与该引用串，**绝不存明文 Secret**；所有 HTTP GET 返回仅暴露 `has_api_key: boolean`。
@@ -55,6 +61,8 @@ PAtrick 将**安全默认模式（`hardened`）**与**本机托管回环模式�
   - 本地自检脚本 [doctor.mjs](../../scripts/doctor.mjs) 对环境变量仅输出 `set` / `unset`（验证于 `tests/unit/ops-scripts.test.ts`）。
 
 ## 3. 路径安全与命令注入防御
+
+本机目录选择接口检查同源与所有者权限，只允许一个活动对话框。固定命令调用 macOS、Windows 或 Linux 系统选择器，参数不包含用户输入。选择结果仍需走保存时的路径校验。
 
 - Markdown 工作区与安装器均使用 `realpathSync` 做目录前缀验证，拒绝符号链接跳出目标目录与 `..` 路径逃逸。
 - 本机目录设置写操作校验 Origin 和所有者权限。服务检查路径、读写权限和运行时目录身份。

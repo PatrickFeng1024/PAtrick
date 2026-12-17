@@ -74,7 +74,6 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const status = connection.data?.data.status;
   const testId = details?.current_test_id ?? '';
   const report = useScopedSnapshot('getFeishuTest', { id: testId }, { enabled: !!testId });
-  const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [pairCode, setPairCode] = useState<{ pairingId: string; code: string; duration: number }>();
@@ -208,17 +207,11 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
 
   return <section className="card feishu-settings" aria-labelledby={titleId}>
     <h2 id={titleId}>{copy.title}</h2>
-    <p role="status">{checkedStatus}</p>
+    <p role="status">{status === 'ready' && !reportedError && <span className="saved-check" aria-hidden="true">✓ </span>}<span>{checkedStatus}</span></p>
     {details?.app_id && <p>{copy.appId}: {details.app_id}</p>}
     {details?.destination && <p>{copy.identity}: {details.destination}</p>}
     {reportedError && <LocalizedError code={asClientError(reportedError).code} onRetry={() => act(async () => {})} />}
-    <details open={opened} onToggle={(event) => {
-      const open = event.currentTarget.open;
-      setOpened(open);
-      if (!open) setPairCode(undefined);
-    }}>
-      <summary>{copy.setup}</summary>
-      {opened && <>
+    <div className="feishu-fields">
         {connection.data && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
         {failure && <LocalizedError code={failure} />}
         <button type="button" disabled={busy} onClick={() => act(async () => {})}>{copy.refresh}</button>
@@ -307,8 +300,7 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
             </>}
           </>}
         </>}
-      </>}
-    </details>
+    </div>
     <details className="feishu-sample">
       <summary>{locale === 'zh' ? '查看卡片样式' : 'Preview card style'}</summary>
       <article><strong>PAtrick</strong><p>{locale === 'zh' ? '已收到你的消息。回复此卡片即可继续对话。' : 'Message received. Reply to this card to continue.'}</p></article>

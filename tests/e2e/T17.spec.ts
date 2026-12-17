@@ -64,7 +64,8 @@ test('account preferences read back after reload and a failed save keeps the loc
   try {
     await page.goto('/settings/preferences');
     const button = page.getByRole('button', { name: 'Save to account' });
-    await expect(page.getByText('Saved to your account')).toBeVisible();
+    const saved = page.getByRole('status', { name: 'Saved', exact: true });
+    await expect(saved).toHaveText('✓');
     await expect(button).toBeDisabled();
     const pane = page.locator('main');
     await pane.getByRole('checkbox', { name: 'Reduce motion' }).check();
@@ -80,9 +81,9 @@ test('account preferences read back after reload and a failed save keeps the loc
     const committed = page.waitForResponse((response) => response.url().endsWith('/api/v1/preferences') && response.request().method() === 'PATCH');
     await button.click();
     expect((await committed).status()).toBe(200);
-    await expect(page.getByText('Saved to your account')).toBeVisible();
+    await expect(saved).toHaveText('✓');
     await page.reload();
-    await expect(page.getByText('Saved to your account')).toBeVisible();
+    await expect(saved).toHaveText('✓');
     await expect(button).toBeDisabled();
     await expect(pane.getByRole('checkbox', { name: 'Reduce motion' })).toBeChecked();
     await expect(pane.getByRole('combobox', { name: 'Notifications' })).toHaveValue('all');
@@ -101,7 +102,7 @@ test('account preferences read back after reload and a failed save keeps the loc
   } finally { await fx.close(); }
 });
 
-test('settings offer six groups and distinguish unconfigured host actions from the registered Vault handler', async ({ page }) => {
+test('settings offer a Vault path on hosts without a workspace and omit unavailable host actions', async ({ page }) => {
   const fx = await setup(page);
   try {
     await page.goto('/settings');
@@ -112,10 +113,9 @@ test('settings offer six groups and distinguish unconfigured host actions from t
     await vault.getByLabel('Vault directory path').fill(fx.workDirectory);
     await expect(vault.getByRole('button', { name: 'Connect Vault Directory' })).toBeEnabled();
     await page.goto('/settings/operation');
-    await expect(page.getByRole('heading', { name: 'Check the host' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Run checks' })).toBeEnabled();
-    await page.getByText('Other optional features').click();
-    await expect(page.getByText('Repair a registered network target: Unavailable in this installation')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Operation & backup' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Run checks' })).toHaveCount(0);
+    await expect(page.getByText(/Other optional features|Unavailable in this installation|Check the host/)).toHaveCount(0);
   } finally { await fx.close(); }
 });
 
@@ -123,7 +123,6 @@ test('the approved work directory is previewed on this device and registered thr
   const fx = await setup(page);
   try {
     await page.goto('/settings/collection');
-    await page.getByLabel('Show legacy source options').check();
     await page.getByLabel('Source type').selectOption('directory');
     await page.getByLabel('Folder path').fill(fx.workDirectory);
     await page.getByRole('button', { name: 'Preview source' }).click();
@@ -371,7 +370,6 @@ test('Feishu setup reports unavailable ingress instead of asking for a secret on
     await page.goto('/settings/interaction');
     const bot = page.getByRole('region', { name: 'Feishu bot' });
     await expect(bot.getByText('Not configured', { exact: true })).toBeVisible();
-    await bot.getByText('Connection setup', { exact: true }).click();
     await expect(bot.getByText('Secure credential setup is unavailable in this installation.')).toBeVisible();
     await expect(bot.getByLabel('App Secret')).toHaveCount(0);
     expect(fx.db.prepare('SELECT COUNT(*) AS n FROM channel_connections').get()).toEqual({ n: 0 });
@@ -397,7 +395,6 @@ test('Feishu confirms the scoped pairing, previews the exact test and leaves del
       'oc_browser_fixture', 'cli_browser_fixture', 'tenant_fixture', 1, 1, 1, 1, 1, 'candidate', '1.0', ?)`).run(id, 'a'.repeat(64), stamp);
     await page.goto('/settings/interaction');
     const bot = page.getByRole('region', { name: 'Feishu bot' });
-    await bot.getByText('Connection setup', { exact: true }).click();
     await expect(bot.getByText('Personal chat identity: ou_browser_fixture')).toBeVisible();
     await expect(bot.getByText('Data scope: personal')).toBeVisible();
     await bot.getByRole('button', { name: 'Confirm identity and data scope' }).click();
@@ -407,7 +404,6 @@ test('Feishu confirms the scoped pairing, previews the exact test and leaves del
     await expect(bot.getByRole('button', { name: 'Send test message' })).toBeDisabled();
     await expect(bot.getByText('The supervised Feishu connection is not configured.')).toBeVisible();
     await page.reload();
-    await bot.getByText('Connection setup', { exact: true }).click();
     await expect(bot.getByText('Previewed; no message sent')).toBeVisible();
     expect(fx.db.prepare('SELECT status, transport_mode FROM channel_connections').get()).toEqual({ status: 'needs_test', transport_mode: 'probe' });
     expect(fx.db.prepare('SELECT status, message_id, inbound_evidence FROM channel_tests').get()).toEqual({
@@ -1148,17 +1144,13 @@ test('same-origin Vite returns 503 when an in-flight GET loses its backend', asy
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 });
 
-test('running the settings checks shows what each one observed', async ({ page }) => {
+test('the execution settings do not repeat the diagnostic controls on System', async ({ page }) => {
   const fx = await setup(page);
   try {
     await page.goto('/settings/execution');
-    await page.getByRole('button', { name: 'Run checks' }).click({ timeout: 3000 });
-    const records = page.getByTestId('settings-inspection-records');
-    await expect(records).toBeVisible();
-    await expect(records).toContainText('executor:codex');
-    await expect(records).toContainText('ready 1.2.3');
-    await expect(records).toContainText('executor:grok');
-    await expect(records).toContainText('blocked native executor capability not verified');
+    await expect(page.getByRole('heading', { name: 'Execution', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Run checks' })).toHaveCount(0);
+    await expect(page.getByTestId('settings-inspection-records')).toHaveCount(0);
   } finally { await fx.close(); }
 });
 
@@ -1188,7 +1180,7 @@ test('the settings home shows where each entry comes from', async ({ page }) => 
     await expect(readiness).toBeVisible({ timeout: 3000 });
     await expect(readiness).toContainText('Detected on this device');
     await expect(readiness).toContainText('Suggested, still missing');
-    await expect(readiness).toContainText('From this host');
+    await expect(readiness).not.toContainText('From this host');
     await expect(readiness).not.toContainText('Unavailable in this installation');
   } finally { await fx.close(); }
 });

@@ -250,6 +250,9 @@ export interface SetupTestAiResultDto {
 type QueryValues = Record<string, string | number | boolean | undefined>;
 type RequestOptions = { signal?: AbortSignal };
 export type GithubRepository = { id: string; repo: string; branch: string; writable: boolean };
+export type GithubDeliveryPull = {
+  intent_id: string; revision: number; head_sha: string; number: number; repo: string; title: string; branch: string;
+};
 type WorkspaceDocRequestOptions = RequestOptions & { workspaceDir?: string; workspaceIdentity?: string };
 type Intent = { client_request_id: string; expected_revision: number | null; payload: Json };
 type Receipt = ReturnType<typeof commandAcceptedSchema.parse>;
@@ -671,6 +674,10 @@ export class ApiClient {
     return this.requestJson('GET', '/api/v1/setup/workspace', options);
   }
 
+  async chooseDirectory(options?: RequestOptions): Promise<{ directory: string | null }> {
+    return this.requestJson('POST', '/api/v1/setup/workspace/choose', options, {});
+  }
+
   async saveWorkspaceSettings(input: { directory: string | null }, options?: RequestOptions): Promise<WorkspaceSettingsDto> {
     return this.requestJson('PUT', '/api/v1/setup/workspace', options, input);
   }
@@ -768,6 +775,15 @@ export class ApiClient {
   async githubRepositories(owner: string, credential_ref: string, page: number, options?: RequestOptions) {
     return this.requestJson<{ items: GithubRepository[]; next: number | null }>(
       'POST', '/api/v1/setup/github-repositories', options, { owner, credential_ref, page });
+  }
+
+  githubPulls(options?: RequestOptions) {
+    return this.requestJson<{ items: GithubDeliveryPull[] }>('GET', '/api/v1/setup/github-pulls', options);
+  }
+
+  mergeGithubPull({ intent_id, revision, head_sha, number, repo }: GithubDeliveryPull, options?: RequestOptions) {
+    return this.requestJson<{ merged: boolean }>('POST', '/api/v1/setup/github-pulls/merge', options,
+      { intent_id, revision, head_sha, number, repo });
   }
 
   async testSetupAi(

@@ -3,6 +3,14 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-17
 sources:
+  - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
+  - tests/integration/T08.test.ts
+  - tests/integration/local-operation-settings.test.ts
+  - tests/integration/pr-delivery-local-pat.test.ts
+  - tests/e2e/settings-materials.spec.ts
+  - tests/e2e/settings-preferences.spec.ts
+  - tests/e2e/settings-operation.spec.ts
+  - tests/e2e/settings-interaction.spec.ts
   - tests/e2e/settings-workbench.spec.ts
   - tests/e2e/T16.spec.ts
   - tests/e2e/T17.spec.ts
@@ -48,13 +56,15 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 # 测试矩阵、发布证据与双平台 CI
 
-`settings-collection` 核对 GitHub 预览成功后的焦点、动效结束后 18 像素卡片间距、320 像素视口的页面宽度和键盘顺序，并检查登记成功后需要重新暂存令牌才能发起下一轮预览。
+`settings-collection` 核对 GitHub 预览自动提交令牌、焦点、动效结束后 18 像素卡片间距、320 像素视口的宽度、键盘顺序及登记后令牌输入框重置。`settings-materials` 模拟系统选择器返回路径和取消，使用真实临时目录验证接通与索引。
+
+`settings-delivery`、`local-operation-settings` 和 `pr-delivery-local-pat` 验证分页多选、只允许合并的配置、重启和停用、提交变化、分支保护和重复确认。出站 GitHub 操作仅使用模拟服务。`T08` 核对委托恢复后旧授权仍然撤销。`settings-workbench` 覆盖同一会话跨页读取和停止后刷新浏览器，再明确确认恢复委托。
 
 `settings-layout` 在 1280、768、390、320 四档宽度检查中英文设置首页和分组的导航、内容宽度与首卡位置。`PATRICK_LAYOUT_CAPTURE=1` 在测试输出目录保留对照截图。`collection-github` 通过隔离服务验证格式拒绝、读取范围、错误映射和凭证保密。`T24-settings-index` 另验缩放、键盘及受限会话。
 
 `settings-workbench` 使用同一组视口和本机隔离实例核对七个业务页。覆盖空状态的真实操作、已有默认委托、搜索与筛选焦点、工作区分类以及请求失败后重试。`T16`、`T17`、`T19` 和 `T24-responsive` 补充可信控制与回执、偏好读取、时段切换及真实浏览器缩放检查。
 
-`T02` 从已写入排队任务和已认领任务的 `0035` 数据库升级到 `0036`，核对部分索引的范围、优先级和同优先级顺序，并验证任务重新入队。
+`T02` 核对 `0036` 部分索引的范围、队列优先级和重新入队，再验证 `0037` 升级保留已有单仓目标、凭据引用与配置版本，默认不授予合并权限。
 
 `settings-execution` 覆盖窄屏引导、减少动效、读取重试、密钥与地址错误分流、成功跳转、跳过后草稿恢复及本机工具按需探测。运行 `node --import ./scripts/ts-loader.mjs tests/benchmarks/setup.mjs` 比较完整状态、首次表单和启动判断三种请求。耗时依赖本地命令，基准不作为跨机器固定时限。
 
@@ -94,7 +104,7 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 - **并发与矩阵配置**：`fail-fast: false`，并行运行 **`verify (ubuntu-latest, 26.13.0)`** 与 **`verify (macos-latest, 26.13.0)`**（Node `26.13.0`）。
 - **步骤流水线**：`npm ci` → `npm run lint` → `npm run typecheck` → `T00 native contract` → `Unit tests` → 准备固定 Hub 版本 → `Contract tests` → `Integration tests` → `Recovery tests` → `Release evidence`。
 - 契约和集成套件通过 `PATRICK_AUTOLOOP_SRC` 共用经过提交与文件摘要校验的 Hub 源码。准备源码在业务用例计时之前完成。本机静态检查与 Vitest 排除 `.worktrees/` 和 `.superpowers/` 内的其他检出。
-- Linux CI 在恢复测试后安装 Chromium，运行设置端到端测试。测试启动独立的回环服务并使用临时数据目录，外部协议可使用本机供应商替身。各分组的配置动作和下游证据见[设置验收清单](../../docs/plans/PAtrick-设置端到端验收与修复.md)。
+- Linux CI 在恢复测试后安装 Chromium，运行设置端到端测试。测试启动独立的回环服务并使用临时数据目录，外部协议可使用本机供应商替身。当前验收范围见[技术设计](../../docs/plans/PAtrick设置简化与委托恢复-技术设计.md)。[旧版设置验收清单](../../docs/plans/PAtrick-设置端到端验收与修复.md)仅供历史对照。
 - Darwin 发布候选作业验证执行器辅助材料随签名候选归档完整收录，并覆盖缺失文件、额外文件、入口不匹配以及模块分片不可达的拒绝路径。
 - **Node 26 兼容验证（额外防御）**：后端源码与测试可执行以下过滤检查确认无不可擦除语法：
   ```sh

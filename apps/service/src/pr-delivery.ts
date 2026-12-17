@@ -248,7 +248,11 @@ export function createPrDeliveryService(db: SqliteDatabase, now: () => Date, opt
       authorization: config.authorization,
       writeAuthorization: allowWrites && config.writeAuthorization
         ? recoveryWriteCredential(db, options.domain, config.writeAuthorization) : undefined,
-      assertWriteAllowed: () => { lifetime.signal.throwIfAborted(); assertBusinessWrite(db, options.domain); },
+      assertWriteAllowed: () => {
+        lifetime.signal.throwIfAborted();
+        assertBusinessWrite(db, options.domain);
+        if (resolveConfig()?.cacheKey !== config.cacheKey) throw new Error('DELIVERY_TARGET_REVISION_CONFLICT');
+      },
       branchAuthority: config.branchAuthority,
       writePolicy: config.writePolicy,
     });

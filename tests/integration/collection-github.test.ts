@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { canonicalPayload, sourcePreviewSchema, type Json } from '@patrick/contracts';
+import { createGithubApi } from '@patrick/integrations/sources/github';
 import { startLocalServer } from '../../apps/service/src/server.js';
 import {
   collectionBranch, collectionRepo, collectionToken, collectionTreePath, startCollectionUpstream,
@@ -91,6 +92,28 @@ test('a missing GitHub path fails preview instead of returning an empty approval
     expect(missing.status).toBe(422);
     expect(await missing.json()).toMatchObject({ code: 'UNPROCESSABLE', params: { reason: 'github_path' } });
   });
+});
+
+test('GitHub GET retries one disconnected read within its original deadline but never retries denials', async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  let failure: 'drop' | 'deny' | 'recover' = 'recover';
+  const reader = createGithubApi({ fetchImpl: async (_url, init) => {
+    expect(init?.method).toBe('GET');
+    signals.push(init?.signal);
+    if (failure === 'deny') return new Response(null, { status: 403 });
+    if (failure === 'drop' || signals.length === 1) throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    return Response.json({ tree: [] });
+  } });
+  const list = () => reader.listTree({ repo: collectionRepo, branch: collectionBranch, token: collectionToken });
+  await expect(list()).resolves.toEqual([]);
+  expect(signals).toHaveLength(2);
+  expect(signals[0]).toBe(signals[1]);
+  failure = 'drop';
+  await expect(list()).rejects.toThrow('fetch failed');
+  expect(signals).toHaveLength(4);
+  failure = 'deny';
+  await expect(list()).rejects.toThrow('GITHUB_API_STATUS_403');
+  expect(signals).toHaveLength(5);
 });
 
 test('an invalid GitHub path is rejected before accessing the remote repository', async () => {

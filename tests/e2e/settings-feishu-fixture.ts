@@ -285,7 +285,7 @@ export async function applyFeishuChange(page: Page, title: string, target?: stri
 export async function stageFeishu(page: Page) {
   const region = feishuRegion(page);
   await expect(region.getByText(copy.connection.not_configured, { exact: true })).toBeVisible();
-  await region.getByText(copy.setup, { exact: true }).click();
+  await expect(region.getByLabel(copy.appId, { exact: true })).toBeVisible();
   await region.getByLabel(copy.appId).fill(bot.appId);
   const input = region.getByLabel(copy.secret, { exact: true });
   await input.fill(bot.firstSecret);
