@@ -145,7 +145,7 @@ export function asClientError(error: unknown): ClientError {
 }
 
 type QueryValues = Record<string, string | number | boolean | undefined>;
-type SnapshotOptions = { enabled?: boolean; refetchInterval?: number; projection?: boolean };
+type SnapshotOptions = { enabled?: boolean; refetchInterval?: number; projection?: boolean; refetchOnMount?: 'always' };
 type ValidatedRead = {
   [Name in SnapshotRouteName]: unknown extends ReadData<Name> ? never : Name;
 }[SnapshotRouteName];
@@ -170,6 +170,7 @@ export function useScopedSnapshot(
     enabled: !!scope && options.enabled !== false,
     meta: options.projection ? t13ProjectionMeta : undefined,
     refetchInterval: options.refetchInterval,
+    refetchOnMount: options.refetchOnMount ?? true,
     queryFn: async ({ signal }): Promise<Snapshot<unknown>> => {
       const result = operation === 'getWorkDelivery'
         ? await api.readWorkDelivery(String(params.id ?? ''), Number(params.generation ?? 0), { signal })

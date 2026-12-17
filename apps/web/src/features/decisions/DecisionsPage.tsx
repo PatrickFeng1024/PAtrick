@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { EmptyState } from '../../components/EmptyState.js';
+import { useLocale } from '../../i18n/LocaleProvider.js';
 import { asClientError, useScopedSnapshot } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { useCommands } from '../work/CommandSession.js';
@@ -11,6 +13,7 @@ type CardRef = { questionId: string; workId: string };
 
 export function DecisionsPage() {
   const [params] = useSearchParams();
+  const { t: text } = useLocale();
   const t = useT15();
   const commands = useCommands();
   const list = useScopedSnapshot('listWork', { state: 'awaiting_answer' }, parseWorkList, { projection: true, refetchInterval: 10_000 });
@@ -35,7 +38,10 @@ export function DecisionsPage() {
     {list.error && <LocalizedError code={asClientError(list.error).code} onRetry={() => void list.refetch()} />}
     {list.isPending && <p role="status">{t.unknown}</p>}
     {list.data && list.data.freshness !== 'fresh' && <p role="status">{t.snapshot}</p>}
-    {list.data?.freshness === 'fresh' && !cards.length && <p>{t.noDecisions}</p>}
+    {!list.error && list.data?.freshness === 'fresh' && !cards.length &&
+      <EmptyState icon="decisions" title={t.noDecisions} description={text('empty.decisionsHint')}>
+        <Link className="primary" to="/work">{text('empty.viewWork')}</Link>
+      </EmptyState>}
     {cards.map(({ questionId, workId }) => <BoundDecision key={questionId} questionId={questionId} workId={workId}
       retain={() => setRetained((prior) => prior.some((reference) => reference.questionId === questionId)
         ? prior : [...prior, { questionId, workId }])} />)}

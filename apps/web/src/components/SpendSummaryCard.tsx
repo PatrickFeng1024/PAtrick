@@ -6,11 +6,13 @@ import './workspace.css';
 
 const COPY = {
   zh: {
-    heading: '后验模型消耗明细 (spend_logs)',
-    subtitle: 'v2-lite 采用直接执行与后验对账模式；额度不足时即时报错 QUOTA_EXCEEDED。',
+    heading: '模型用量',
+    subtitle: '所有时间的累计用量与近期调用记录。',
+    unavailable: '暂时无法读取模型用量。',
+    failed: '调用失败',
     calls: '总调用数',
     okCalls: '成功',
-    quotaCalls: '额度不足 (QUOTA_EXCEEDED)',
+    quotaCalls: '额度不足',
     tokens: '总 Tokens',
     cost: '累计费用 (USD)',
     colTime: '时间',
@@ -18,11 +20,13 @@ const COPY = {
     colTokens: 'Tokens (In/Out)',
     colStatus: '状态',
     colCost: '费用 ($)',
-    empty: '暂无 spend_logs 调用记录。',
+    empty: '还没有模型调用记录。',
   },
   en: {
-    heading: 'Post-Hoc Model Spend Logs (spend_logs)',
-    subtitle: 'v2-lite executes directly and records spend post-hoc; upstream quota exhaustion surfaces immediately as QUOTA_EXCEEDED.',
+    heading: 'Model usage',
+    subtitle: 'All-time totals and recent calls.',
+    unavailable: 'Model usage is unavailable.',
+    failed: 'Failed',
     calls: 'Calls',
     okCalls: 'OK',
     quotaCalls: 'Quota Exceeded',
@@ -33,45 +37,47 @@ const COPY = {
     colTokens: 'Tokens (In/Out)',
     colStatus: 'Status',
     colCost: 'Cost ($)',
-    empty: 'No spend_logs entries recorded yet.',
+    empty: 'No model calls have been recorded yet.',
   },
 } as const;
 
 export function SpendSummaryCard({ limit = 25, initialSummary }: { limit?: number; initialSummary?: SpendSummaryDto }) {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const copy = COPY[locale];
   const service = useService() as { api?: ReturnType<typeof useService>['api'] } | null;
   const api = service?.api;
   const hasApi = Boolean(api && typeof api.readSpendSummary === 'function');
 
   const [summary, setSummary] = useState<SpendSummaryDto | null>(initialSummary ?? null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
 
   useEffect(() => {
     if (!api || typeof api.readSpendSummary !== 'function') return;
-    let active = true;
-    void api.readSpendSummary({ limit })
+    const request = new AbortController();
+    setFailed(false);
+    void api.readSpendSummary({ limit }, { signal: request.signal })
       .then((res) => {
-        if (active) setSummary(res);
+        if (!request.signal.aborted) setSummary(res);
       })
       .catch(() => {
-        // Optional spend stats card; keep dashboard functional if unavailable.
+        if (!request.signal.aborted) setFailed(true);
       });
-    return () => {
-      active = false;
-    };
-  }, [api, limit]);
+    return () => request.abort();
+  }, [api, limit, attempt]);
 
   if (!hasApi && !initialSummary) return null;
 
   return (
-    <section className="card" data-testid="stats-spend-summary">
-      <h3>{copy.heading}</h3>
-      <p>{copy.subtitle}</p>
-
-      {!summary || summary.totals.calls === 0 ? (
+    <section className="stats-usage" data-testid="stats-spend-summary">
+      <h2>{copy.heading}</h2>
+      {failed ? <div role="alert"><p>{copy.unavailable}</p>
+        <button type="button" onClick={() => retry((prior) => prior + 1)}>{t('button.retry')}</button>
+      </div> : !summary ? <p role="status">{t('status.loading')}</p> : summary.totals.calls === 0 ? (
         <p>{copy.empty}</p>
       ) : (
         <>
+          <p>{copy.subtitle}</p>
           <div className="diff-stats">
             <span>{copy.calls}: {summary.totals.calls}</span>
             <span>{copy.okCalls}: {summary.totals.ok_calls}</span>
@@ -81,7 +87,7 @@ export function SpendSummaryCard({ limit = 25, initialSummary }: { limit?: numbe
           </div>
 
           {summary.recent.length > 0 && (
-            <table className="spend-table">
+            <div className="stats-history"><table className="spend-table">
               <thead>
                 <tr>
                   <th>{copy.colTime}</th>
@@ -97,12 +103,12 @@ export function SpendSummaryCard({ limit = 25, initialSummary }: { limit?: numbe
                     <td>{row.created_at}</td>
                     <td><code>{row.backend}</code> · {row.provider}/{row.model}</td>
                     <td>{row.input_tokens} / {row.output_tokens}</td>
-                    <td>{row.error_code ?? row.status}</td>
+                    <td>{row.status === 'ok' ? copy.okCalls : row.status === 'quota_exceeded' ? copy.quotaCalls : copy.failed}</td>
                     <td>${(row.cost_micros / 1_000_000).toFixed(4)}</td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           )}
         </>
       )}

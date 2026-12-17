@@ -1,8 +1,16 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - tests/e2e/settings-workbench.spec.ts
+  - tests/e2e/T16.spec.ts
+  - tests/e2e/T17.spec.ts
+  - tests/e2e/T19.spec.ts
+  - tests/e2e/T24-responsive.spec.ts
+  - tests/e2e/settings-layout.spec.ts
+  - tests/integration/collection-github.test.ts
+  - tests/visual/T24-settings-index.spec.ts
   - tests/benchmarks/setup.mjs
   - tests/unit/setup-ui.test.tsx
   - tests/unit/v2-lite-ui.test.tsx
@@ -39,6 +47,12 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+`settings-collection` 核对 GitHub 预览成功后的焦点、动效结束后 18 像素卡片间距、320 像素视口的页面宽度和键盘顺序，并检查登记成功后需要重新暂存令牌才能发起下一轮预览。
+
+`settings-layout` 在 1280、768、390、320 四档宽度检查中英文设置首页和分组的导航、内容宽度与首卡位置。`PATRICK_LAYOUT_CAPTURE=1` 在测试输出目录保留对照截图。`collection-github` 通过隔离服务验证格式拒绝、读取范围、错误映射和凭证保密。`T24-settings-index` 另验缩放、键盘及受限会话。
+
+`settings-workbench` 使用同一组视口和本机隔离实例核对七个业务页。覆盖空状态的真实操作、已有默认委托、搜索与筛选焦点、工作区分类以及请求失败后重试。`T16`、`T17`、`T19` 和 `T24-responsive` 补充可信控制与回执、偏好读取、时段切换及真实浏览器缩放检查。
 
 `T02` 从已写入排队任务和已认领任务的 `0035` 数据库升级到 `0036`，核对部分索引的范围、优先级和同优先级顺序，并验证任务重新入队。
 

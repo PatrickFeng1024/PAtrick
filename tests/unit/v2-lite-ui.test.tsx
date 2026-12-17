@@ -33,22 +33,26 @@ describe.each([
     cleanLabel: 'Clean three-way merge ready',
     applyLabel: 'Apply Merged Result',
     conflictLabel: '1 merge conflict(s) detected',
-    workspaceHeading: 'Unified Markdown Workspace',
+    workspaceHeading: 'Local documents',
+    searchLabel: 'Search titles, tags, or file content',
     syncLabel: 'Sync Index',
     newDocLabel: 'New .md File',
-    quotaLabel: 'Model Quota Exceeded (QUOTA_EXCEEDED)',
-    spendHeading: 'Post-Hoc Model Spend Logs (spend_logs)',
+    quotaLabel: 'Model quota exceeded',
+    quotaStatus: 'Quota Exceeded',
+    spendHeading: 'Model usage',
   },
   {
     language: 'zh-CN',
     cleanLabel: '无冲突，可直接合并',
     applyLabel: '采用无冲突合并结果',
     conflictLabel: '检测到 1 处合并冲突',
-    workspaceHeading: '统一 Markdown 原稿工作区',
+    workspaceHeading: '本机原稿',
+    searchLabel: '搜索原稿标题、标签或正文',
     syncLabel: '重建索引',
     newDocLabel: '新建 .md 原稿',
-    quotaLabel: '模型额度已用尽 (QUOTA_EXCEEDED)',
-    spendHeading: '后验模型消耗明细 (spend_logs)',
+    quotaLabel: '模型额度已用尽',
+    quotaStatus: '额度不足',
+    spendHeading: '模型用量',
   },
 ] as const)('v2-lite web workbench UI components in $language', (copy) => {
   test('ThreeWayDiffViewer renders clean merges and conflict panes', () => {
@@ -106,7 +110,8 @@ describe.each([
     expect(html).toContain(copy.workspaceHeading);
     expect(html).toContain(copy.syncLabel);
     expect(html).toContain(copy.newDocLabel);
-    expect(html).toContain('FTS5');
+    expect(html).toContain(`aria-label="${copy.searchLabel}"`);
+    expect(html).not.toContain('FTS5');
   });
 
   test('WorkWhySection surfaces causal trace and prominent QUOTA_EXCEEDED alert', () => {
@@ -183,7 +188,8 @@ describe.each([
     expect(html).toContain('data-testid="work-why-panel"');
     expect(html).toContain('data-testid="quota-exceeded-banner"');
     expect(html).toContain(copy.quotaLabel);
-    expect(html).toContain('HTTP 429 insufficient_quota');
+    expect(html).not.toContain('HTTP 429 insufficient_quota');
+    expect(html).not.toContain('QUOTA_EXCEEDED');
     expect(html).toContain('pi-agent');
     expect(html).toContain('work.executed');
     expect(html).toContain('$0.0125');
@@ -232,7 +238,8 @@ describe.each([
     expect(html).toContain(copy.spendHeading);
     expect(html).toContain('pi-agent');
     expect(html).toContain('openai/gpt-4o-mini');
-    expect(html).toContain('QUOTA_EXCEEDED');
+    expect(html).toContain(`<td>${copy.quotaStatus}</td>`);
+    expect(html).not.toMatch(/QUOTA_EXCEEDED|spend_logs|v2-lite/u);
     expect(html).toContain('$0.0450');
   });
 });

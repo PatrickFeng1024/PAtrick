@@ -68,6 +68,16 @@ async function readOptionalJson(request: Request): Promise<unknown> {
   }
 }
 
+const githubPreviewFailures = new Map([
+  ['GITHUB_CREDENTIAL_REQUIRED', 'github_expired'], ['GITHUB_CREDENTIAL_UNAVAILABLE', 'github_expired'],
+  ['GITHUB_API_STATUS_401', 'github_token'], ['GITHUB_API_STATUS_403', 'github_access'],
+  ['GITHUB_API_STATUS_404', 'github_not_found'], ['GITHUB_API_STATUS_409', 'github_empty'],
+  ['GITHUB_API_STATUS_422', 'github_ref'], ['GITHUB_PATH_MISSING', 'github_path'],
+  ['GITHUB_TREE_TRUNCATED', 'github_size'], ['GITHUB_TREE_TOO_LARGE', 'github_size'],
+  ['GITHUB_RESPONSE_TOO_LARGE', 'github_size'], ['SOURCE_CREDENTIAL_IN_TARGET', 'github_target'],
+  ['SOURCE_TARGET_INVALID', 'github_target'],
+]);
+
 export function mountSourceRoutes(app: Hono, ready: Ready) {
   const inFlight = new Map<string, { fingerprint: string; reply: Promise<string> }>();
   app.post('/api/v1/sources/credentials', (c) => handle(c, async () => {
@@ -76,11 +86,11 @@ export function mountSourceRoutes(app: Hono, ready: Ready) {
     const { sourceCredentials } = ready();
     if (!sourceCredentials) throw new ApiError(503, 'UNAVAILABLE', { reason: 'credential_provider_not_configured' });
     const body = await readJson(c.req.raw) as { token?: unknown } | null;
-    if (typeof body?.token !== 'string' || !body.token.trim() || body.token.length > 4096) {
+    if (typeof body?.token !== 'string' || !/^[!-~]+$/u.test(body.token.trim()) || body.token.length > 4096) {
       throw new ApiError(422, 'UNPROCESSABLE', { reason: 'credential' });
     }
     // The token is staged here and only the reference travels with a change.
-    const secret = new TextEncoder().encode(body.token);
+    const secret = new TextEncoder().encode(body.token.trim());
     c.header('Cache-Control', 'no-store');
     try {
       return c.json({ credential_ref: sourceCredentials.put(secret, 10 * 60 * 1000), version: 1 });
@@ -320,11 +330,16 @@ export function mountSourceRoutes(app: Hono, ready: Ready) {
         if (cause instanceof ApiError || !(cause instanceof Error)) throw cause;
         if (cause.message === 'SOURCE_ROOT_TAKEN') throw new ApiError(409, 'CONFLICT', { reason: 'source_exists' });
         if (cause.message === 'SOURCE_TARGET_OUTSIDE_SCOPE') throw new ApiError(422, 'UNPROCESSABLE', { reason: 'source_target' });
+        if (payload.type === 'github') {
+          const reason = githubPreviewFailures.get(cause.message);
+          if (reason) throw new ApiError(422, 'UNPROCESSABLE', { reason });
+          if (cause.message === 'GITHUB_API_STATUS_429') throw new ApiError(429, 'RATE_LIMITED', { reason: 'github_limit' }, true);
+          throw new ApiError(503, 'UNAVAILABLE', { reason: 'github_unavailable' }, true);
+        }
         if (cause.message === 'SOURCE_TARGET_INVALID') throw new ApiError(422, 'UNPROCESSABLE', { reason: 'source_target' });
         if (cause.message === 'DIRECTORY_READER_UNAVAILABLE') throw new ApiError(503, 'UNAVAILABLE', { reason: 'source_reader' }, true);
         if (['SOURCE_URL_INVALID', 'SOURCE_CREDENTIAL_IN_TARGET', 'SOURCE_REQUIRES_LOGIN', 'SOURCE_MEDIA_TYPE',
-          'SOURCE_FEED_INVALID', 'SOURCE_XML_DTD_DENIED', 'SOURCE_HTML_REDIRECT',
-          'GITHUB_CREDENTIAL_REQUIRED', 'GITHUB_CREDENTIAL_UNAVAILABLE'].includes(cause.message)) {
+          'SOURCE_FEED_INVALID', 'SOURCE_XML_DTD_DENIED', 'SOURCE_HTML_REDIRECT'].includes(cause.message)) {
           throw new ApiError(422, 'UNPROCESSABLE', { reason: 'source_preview' });
         }
         throw new ApiError(503, 'UNAVAILABLE', { reason: 'source_preview' }, true);

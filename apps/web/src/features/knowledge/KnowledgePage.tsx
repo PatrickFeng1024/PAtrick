@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { EmptyState, ListStatus } from '../../components/EmptyState.js';
 import { Link } from 'react-router';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError, SafeMarkdown } from '../../components/shared.js';
@@ -33,6 +34,7 @@ function KnowledgeView({ operations }: { operations: readonly string[] }) {
   const { locale, t } = useLocale();
   const { scope } = useService();
   const [filter, setFilter] = useState('');
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [selected, select] = useState<Knowledge>();
   const [newNoteDraft, setNewNoteDraft] = useState<EditRequest>();
@@ -55,26 +57,31 @@ function KnowledgeView({ operations }: { operations: readonly string[] }) {
   }
 
   return <>
-    <section className="card knowledge-search">
-      <form className="workspace-search-form" onSubmit={(event) => { event.preventDefault(); select(undefined); setQuery(filter.trim()); }}>
-        <input type="search" maxLength={160} value={filter} aria-label={t('learning.search')}
+      <form className="knowledge-search" onSubmit={(event) => { event.preventDefault(); select(undefined); setQuery(filter.trim()); }}>
+        <input ref={search} type="search" maxLength={160} value={filter} aria-label={t('learning.search')}
           placeholder={locale === 'zh' ? '搜索可引用的知识和证据' : 'Search knowledge and evidence'}
-          onChange={(event) => setFilter(event.target.value)} />
+          onChange={(event) => {
+            setFilter(event.target.value);
+            if (!event.target.value) { setQuery(''); select(undefined); }
+          }} />
         <button type="submit">{t('learning.submitSearch')}</button>
         {connectedVault && <button type="button" className="primary" data-testid="new-knowledge-note"
           onClick={startNewKnowledgeNote}>
           {locale === 'zh' ? '新建知识笔记' : 'New Knowledge Note'}
         </button>}
       </form>
-      {list.error && <LocalizedError code={asClientError(list.error).code} onRetry={() => { void list.refetch(); }} />}
-      {results?.length === 0 && <div className="knowledge-empty">
-        <p>{t(query ? 'learning.noMatches' : 'empty.knowledge')}</p>
-        {!query && <Link to="/settings/materials">{t('learning.connectSource')}</Link>}
-      </div>}
-      {results && results.length > 0 && <ul>{results.map((item) => <li key={item.id}>
+      <ListStatus query={list} />
+      {!list.error && list.data?.freshness === 'fresh' && results?.length === 0 &&
+        <EmptyState icon="knowledge" title={t(query ? 'learning.noMatches' : 'empty.knowledge')}
+          description={t(query ? 'empty.searchHint' : may(operations, 'owner') ? 'empty.knowledgeHint' : 'empty.readOnly')}>
+          {query ? <button type="button" className="primary" onClick={() => {
+            setFilter(''); setQuery(''); select(undefined); search.current?.focus();
+          }}>{t('empty.clear')}</button> : may(operations, 'owner') &&
+            <Link className="primary" to="/settings/collection">{t('learning.connectSource')}</Link>}
+        </EmptyState>}
+      {results && results.length > 0 && <section className="card"><ul className="record-list">{results.map((item) => <li key={item.id}>
         <button type="button" aria-pressed={selected?.id === item.id} onClick={() => select(item)}>{item.title ?? item.id}</button>
-      </li>)}</ul>}
-    </section>
+      </li>)}</ul></section>}
     {selected && <KnowledgeDetail key={selected.id} item={selected} operations={operations} />}
     {newNoteDraft && <EditDialog
       operation={newNoteDraft.operation}

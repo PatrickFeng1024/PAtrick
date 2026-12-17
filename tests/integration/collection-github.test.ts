@@ -12,14 +12,14 @@ import {
 async function withCollectionService(run: (fixture: {
   upstream: Awaited<ReturnType<typeof startCollectionUpstream>>;
   preview: (path: string) => Promise<Response>;
-}) => Promise<void>) {
+}) => Promise<void>, githubFetch?: typeof fetch) {
   const dataDir = mkdtempSync(join(tmpdir(), 'patrick-collection-service-'));
   let upstream: Awaited<ReturnType<typeof startCollectionUpstream>> | undefined;
   let server: Awaited<ReturnType<typeof startLocalServer>> | undefined;
   try {
     upstream = await startCollectionUpstream();
     const desk = await startLocalServer({ host: '127.0.0.1', port: 0, dataDir, webDistDir: null,
-      env: {}, hub: 'disabled', feishu: false, githubFetch: upstream.githubFetch });
+      env: {}, hub: 'disabled', feishu: false, githubFetch: githubFetch ?? upstream.githubFetch });
     server = desk;
     const headers = new Headers({ origin: desk.origin, 'content-type': 'application/json' });
     const post = (route: string, payload: unknown) => fetch(desk.url + '/api/v1' + route, {
@@ -89,8 +89,33 @@ test('a missing GitHub path fails preview instead of returning an empty approval
     upstream.putFile('docs-private/hidden.md', '# Private\n');
     const missing = await preview('docs');
     expect(missing.status).toBe(422);
-    expect(await missing.json()).toMatchObject({ code: 'UNPROCESSABLE', params: { reason: 'source_target' } });
+    expect(await missing.json()).toMatchObject({ code: 'UNPROCESSABLE', params: { reason: 'github_path' } });
   });
+});
+
+test('an invalid GitHub path is rejected before accessing the remote repository', async () => {
+  await withCollectionService(async ({ preview, upstream }) => {
+    for (const path of ['/docs', '../docs', 'docs\\guide.md', 'https://example.com']) {
+      const response = await preview(path);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ params: { reason: 'github_target' } });
+    }
+    expect(upstream.githubRequests).toEqual([]);
+  });
+});
+
+test.each([
+  [401, 'github_token', 422], [403, 'github_access', 422], [404, 'github_not_found', 422],
+  [409, 'github_empty', 422], [422, 'github_ref', 422], [429, 'github_limit', 429],
+  [403, 'github_limit', 429], [502, 'github_unavailable', 503],
+] as const)('GitHub status %i returns only the safe reason %s', async (status, reason, expected) => {
+  await withCollectionService(async ({ preview }) => {
+    const response = await preview('docs');
+    expect(response.status).toBe(expected);
+    const body = await response.json();
+    expect(body).toMatchObject({ params: { reason } });
+    expect(JSON.stringify(body)).not.toContain(collectionToken);
+  }, async () => new Response(collectionToken, { status, headers: reason === 'github_limit' ? { 'x-ratelimit-remaining': '0' } : {} }));
 });
 
 test('an explicit dot previews files from the repository root and its subfolders', async () => {

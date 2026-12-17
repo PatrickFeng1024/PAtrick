@@ -9,8 +9,9 @@ import { formatDate } from '../../i18n/locale.js';
 import { feishuSetupCopy } from './FeishuSetupCopy.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
 import { ClientError } from '../../api/client.js';
+import { SettingField } from './SettingField.js';
 
-const pairingSchema = z.strictObject({
+export const pairingSchema = z.strictObject({
   pairing_id: z.string().nullable(),
   status: z.enum(['open', 'candidate', 'expired', 'consumed']).nullable(),
   expires_at: z.string().nullable(),
@@ -47,7 +48,7 @@ export function FeishuSetup({ onChanged }: { onChanged: () => void }) {
   if (operations?.some((permission) => permission === 'owner' || permission === 'channels.read')) {
     return <FeishuSetupDetails onChanged={onChanged} />;
   }
-  return <section className="receipt" aria-labelledby={id}>
+  return <section className="card" aria-labelledby={id}>
     <h2 id={id}>{copy.title}</h2>
     {permissions.error ? <LocalizedError code={asClientError(permissions.error).code} onRetry={() => { void permissions.refetch(); }} />
       : <p role="status">{operations ? copy.readUnavailable : copy.checking}</p>}
@@ -63,6 +64,7 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const copy = feishuSetupCopy[locale];
   const [rotation, setRotation] = useState<string>();
   const [configuration, setConfiguration] = useState<{ credential_ref: string; app_id: string }>();
+  const [secretGeneration, resetSecret] = useState(0);
   const titleId = useId();
   const connection = useScopedSnapshot('getFeishuChannel', {});
   const pairing = useScopedSnapshot('getFeishuBinding', { id: 'current' }, pairingSchema.parse);
@@ -139,6 +141,7 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
     if (!canConfigure || !(appId instanceof HTMLInputElement) || !(secret instanceof HTMLInputElement)) return;
     const body = { app_id: appId.value.trim(), app_secret: secret.value };
     secret.value = '';
+    resetSecret((generation) => generation + 1);
     act(async (signal) => {
       try {
         // The endpoint only holds the secret. The connection itself is created
@@ -203,12 +206,11 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const channel = connection.data?.data;
   const canRebind = details?.owner_actions_available && status !== 'draining' && (details.destination || status === 'disabled');
 
-  return <section className="receipt" aria-labelledby={titleId}>
+  return <section className="card feishu-settings" aria-labelledby={titleId}>
     <h2 id={titleId}>{copy.title}</h2>
     <p role="status">{checkedStatus}</p>
     {details?.app_id && <p>{copy.appId}: {details.app_id}</p>}
     {details?.destination && <p>{copy.identity}: {details.destination}</p>}
-    {connection.data && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
     {reportedError && <LocalizedError code={asClientError(reportedError).code} onRetry={() => act(async () => {})} />}
     <details open={opened} onToggle={(event) => {
       const open = event.currentTarget.open;
@@ -217,14 +219,16 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
     }}>
       <summary>{copy.setup}</summary>
       {opened && <>
+        {connection.data && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
         {failure && <LocalizedError code={failure} />}
         <button type="button" disabled={busy} onClick={() => act(async () => {})}>{copy.refresh}</button>
         <h3>{copy.credentialsStage}</h3>
         {localLoopbackNotice && <p>{locale === 'zh' ? '本机回环配置（Local loopback setup）' : 'Local loopback setup'}</p>}
-        {status === 'not_configured' && (canConfigure ? <form onSubmit={saveCredentials} autoComplete="off">
-          <label>{copy.appId}<input name="app_id" required maxLength={200} autoCapitalize="none" spellCheck={false} /></label>
-          <label>{copy.secret}<input name="app_secret" type="password" maxLength={1024} required autoComplete="new-password" /></label>
-          <button type="submit" disabled={busy}>{copy.stage}</button>
+        {status === 'not_configured' && (canConfigure ? <form onSubmit={saveCredentials} autoComplete="off" onChange={() => setConfiguration(undefined)}>
+          <SettingField label={copy.appId} name="app_id" pattern="\S+" required maxLength={200} autoCapitalize="none" disabled={busy} />
+          <SettingField key={secretGeneration} label={copy.secret} name="app_secret" type="password" pattern="\S+"
+            maxLength={1024} required autoComplete="new-password" disabled={busy} />
+          <button className="primary" type="submit" disabled={busy}>{copy.stage}</button>
         </form> : <p>{copy.secureUnavailable}</p>)}
         {configuration && <SettingsChangeWizard operation="set_feishu_connection"
           targets={[{ target: configuration.app_id, device: null, revision: 0,
@@ -237,8 +241,8 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
         {status !== 'not_configured' && connection.data?.data.connection_id && <section>
           <h3>{copy.rotationStage}</h3>
           {!canConfigure ? <p>{copy.secureUnavailable}</p> : !rotation ? <form onSubmit={stageRotation} autoComplete="off">
-            <label>{copy.rotationSecret}
-              <input name="rotation_secret" type="password" maxLength={1024} required autoComplete="new-password" /></label>
+            <SettingField label={copy.rotationSecret} name="rotation_secret" type="password" pattern="\S+" maxLength={1024}
+              required autoComplete="new-password" disabled={busy} />
             <button type="submit" disabled={busy}>{copy.rotationStageSecret}</button>
           </form> : <SettingsChangeWizard operation="rotate_feishu_credential"
             targets={[{ target: connection.data.data.connection_id, device: null,
@@ -304,6 +308,10 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
           </>}
         </>}
       </>}
+    </details>
+    <details className="feishu-sample">
+      <summary>{locale === 'zh' ? '查看卡片样式' : 'Preview card style'}</summary>
+      <article><strong>PAtrick</strong><p>{locale === 'zh' ? '已收到你的消息。回复此卡片即可继续对话。' : 'Message received. Reply to this card to continue.'}</p></article>
     </details>
   </section>;
 }

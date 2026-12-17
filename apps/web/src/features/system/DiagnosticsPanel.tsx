@@ -15,7 +15,7 @@ type Props = { writeAttachment: AttachmentWriter };
 
 const copy = {
   en: {
-    title: 'Diagnostics', detail: 'Preview a redacted summary for this workspace. You can then download it to this device.',
+    title: 'Diagnostics', detail: 'Preview a redacted summary before downloading it.',
     prepare: 'Preview diagnostics', refresh: 'Create a new preview', preparing: 'Preparing preview…',
     preview: 'Included in the download', download: 'Download diagnostics', downloading: 'Verifying download…',
     started: 'Download started.', changed: 'This preview changed or expired. Create a new preview to download.',
@@ -24,7 +24,7 @@ const copy = {
     editsFailed: 'Edits requiring attention', vault: 'Vault', feishu: 'Feishu',
   },
   zh: {
-    title: '诊断', detail: '先预览当前资料域的脱敏摘要，再选择是否下载到此设备。',
+    title: '诊断', detail: '先预览脱敏摘要，再决定是否下载。',
     prepare: '预览诊断', refresh: '重新生成预览', preparing: '正在生成预览…',
     preview: '下载内容', download: '下载诊断', downloading: '正在核验下载内容…',
     started: '已开始下载。', changed: '预览已失效或过期。请重新生成预览后下载。',
@@ -114,11 +114,12 @@ function ScopedDiagnostics({ writeAttachment }: Props) {
   const countFormat = new Intl.NumberFormat(locale);
   const number = (value: number | undefined) => value === undefined ? status('unknown') : countFormat.format(value);
   return <section className="card" aria-label={strings.title}>
-    <h2>{strings.title}</h2>
-    <p>{strings.detail}</p>
-    <button type="button" className="secondary" disabled={!!pending} onClick={() => { void run('preview'); }}>
-      {pending === 'preview' ? strings.preparing : preview || result?.kind === 'changed' ? strings.refresh : strings.prepare}
-    </button>
+    <div className="system-row">
+      <div><h2>{strings.title}</h2><p>{strings.detail}</p></div>
+      <button type="button" disabled={!!pending} onClick={() => { void run('preview'); }}>
+        {pending === 'preview' ? strings.preparing : preview || result?.kind === 'changed' ? strings.refresh : strings.prepare}
+      </button>
+    </div>
     {preview && projection && <section aria-label={strings.preview}>
       <h3>{strings.preview}</h3>
       <dl>

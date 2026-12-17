@@ -16,8 +16,8 @@ const filenames = {
 const scenarios = { mobile: rendering.viewports.mobile, tablet: rendering.viewports.tablet, desktop: rendering.viewports.desktop };
 const sidebarPaths = ['/decisions', '/work', '/standards', '/knowledge', '/delegations', '/system', '/stats', '/settings'];
 const settingsSummaries = {
-  en: { index: 'Connect your inputs. Keep the essentials simple.', collection: 'Manage sources, tools, and preferences.' },
-  zh: { index: '接入所需资料，让必要设置保持简单。', collection: '管理来源、工具和偏好。' },
+  en: { index: 'Connect your inputs. Keep the essentials simple.', collection: 'Connect a GitHub repository and manage input sources' },
+  zh: { index: '按需连接服务，随时调整你的工作方式。', collection: '指定 GitHub 仓库，管理输入来源' },
 };
 const controls = 'a[href]:visible,button:enabled:visible,select:enabled:visible,input:enabled:visible,textarea:enabled:visible';
 
@@ -152,7 +152,7 @@ async function flow(page: Page, locale: Locale, info: TestInfo, width: number, z
       expect(item.height).toBeGreaterThanOrEqual(44);
       expect(item.width).toBeGreaterThanOrEqual(44);
       if (index > 0 && index < sidebarPaths.length - 1) {
-        expect.soft(item.top - navigation[index - 1].bottom, 'sidebar link gap').toBe(10);
+        expect.soft(item.top - navigation[index - 1].bottom, 'TJ sidebar link gap').toBe(8);
       }
     }
     await expect(nav.getByRole('link', { name: t['nav.standards'] })).toHaveAttribute('aria-current', 'page');

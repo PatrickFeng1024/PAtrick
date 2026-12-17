@@ -8,6 +8,7 @@ import { LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { formatDate, type MessageKey } from '../../i18n/locale.js';
 import { MarkdownWorkspaceSettings } from './MarkdownWorkspaceSettings.js';
+import { absolutePath, SettingField } from './SettingField.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
 
 const vaultPage = z.strictObject({ items: z.array(z.strictObject({
@@ -49,9 +50,9 @@ export function WorkMaterials() {
     <section className="card" aria-label={t('materials.workDirectory')}>
       <h2>{t('materials.workDirectory')}</h2>
       {sources.error && <LocalizedError code={asClientError(sources.error).code} onRetry={() => { void sources.refetch(); }} />}
-      {directories.every((directory) => directory.status === 'disconnected') && <>
+      {sources.data && !sources.error && directories.every((directory) => directory.status === 'disconnected') && <>
         <p role="status">{t('materials.noWorkDirectory')}</p>
-        {owner && <Link to="/settings/collection?source=directory">
+        {owner && <Link className="secondary" to="/settings/collection?source=directory">
           {locale === 'zh' ? '登记工作目录' : 'Register a work directory'}
         </Link>}
       </>}
@@ -76,7 +77,7 @@ export function WorkMaterials() {
 }
 
 function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const { api, scope } = useService();
   const [rootPath, setRootPath] = useState('');
   const [initializeKit, setInitializeKit] = useState(true);
@@ -86,7 +87,7 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = rootPath.trim();
-    if (!trimmed || busy) return;
+    if (!absolutePath(trimmed) || busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -109,9 +110,8 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
         ? '选择一个已存在的本机目录作为资料库（Obsidian Vault 或空白文件夹）。'
         : 'Enter an existing local directory path to use as your Vault (existing Obsidian Vault or empty folder).'}
     </p>
-    <label>
-      {locale === 'zh' ? '资料库目录路径' : 'Vault directory path'}
-      <input
+    <SettingField label={locale === 'zh' ? '资料库目录路径' : 'Vault directory path'}
+        required issue={absolutePath(rootPath) ? undefined : t('field.directory')}
         type="text"
         value={rootPath}
         disabled={busy}
@@ -121,7 +121,6 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
         data-testid="vault-root-path-input"
         onChange={(event) => setRootPath(event.target.value)}
       />
-    </label>
     <label className="check-control">
       <input
         type="checkbox"
@@ -137,7 +136,7 @@ function ConnectVaultForm({ onInitialized }: { onInitialized: () => void }) {
     </label>
     {error && <LocalizedError code={error} />}
     <div className="actions">
-      <button type="submit" className="primary" disabled={busy || !rootPath.trim()} data-testid="vault-init-submit">
+      <button type="submit" className="primary" disabled={busy || !absolutePath(rootPath)} data-testid="vault-init-submit">
         {busy
           ? (locale === 'zh' ? '正在初始化资料库…' : 'Initializing Vault…')
           : (locale === 'zh' ? '接通资料库目录' : 'Connect Vault Directory')}
@@ -230,11 +229,10 @@ function VaultConnectionCard({ vault, operations, onChanged }: {
       />
     </>}
     {changeTargets.length > 0 && <>
-      <label>{locale === 'zh' ? '新的 Vault 目录路径' : 'New Vault directory path'}
-        <input value={replacement} autoComplete="off" spellCheck={false}
-          onChange={(event) => setReplacement(event.target.value)} />
-      </label>
-      {nextPath && nextPath !== rootPath && <SettingsChangeWizard
+      <SettingField label={locale === 'zh' ? '新的 Vault 目录路径' : 'New Vault directory path'}
+        value={replacement} issue={absolutePath(nextPath) ? undefined : t('field.directory')}
+        onChange={(event) => setReplacement(event.target.value)} />
+      {absolutePath(nextPath) && nextPath !== rootPath && <SettingsChangeWizard
         key={nextPath}
         operation="change_vault"
         targets={changeTargets.map((target) => ({ ...target, label: nextPath,

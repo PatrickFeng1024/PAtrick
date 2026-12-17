@@ -1,8 +1,28 @@
 ---
 title: "Web 前端工作台与导航契约"
 category: modules
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - docs/requirements/PAtrick业务页与空状态-产品设计.md
+  - docs/plans/PAtrick业务页与空状态-技术设计.md
+  - apps/web/src/components/EmptyState.tsx
+  - apps/web/src/components/empty-state.css
+  - apps/web/src/features/decisions/DecisionsPage.tsx
+  - apps/web/src/features/work/WorkPage.tsx
+  - apps/web/src/features/delegation/DelegationsPage.tsx
+  - apps/web/src/features/standards/StandardsPage.tsx
+  - apps/web/src/features/stats/StatsPage.tsx
+  - apps/web/src/features/stats/stats.css
+  - apps/web/src/features/system/system.css
+  - apps/web/src/features/system/SystemCategories.tsx
+  - apps/web/src/features/system/DiagnosticsPanel.tsx
+  - apps/web/src/features/system/NotificationPanel.tsx
+  - docs/requirements/PAtrick设置与GitHub采集-产品设计.md
+  - docs/plans/PAtrick设置与GitHub采集-技术设计.md
+  - apps/web/src/styles/settings.css
+  - apps/web/src/features/settings/SettingsOverview.tsx
+  - apps/web/src/features/settings/SettingField.tsx
+  - apps/web/src/features/collection/githubInput.ts
   - docs/requirements/PAtrick工作台与首次体验-产品设计.md
   - apps/web/src/patrick.svg
   - apps/web/src/main.tsx
@@ -35,10 +55,15 @@ sources:
   - apps/web/src/features/settings/FeishuSetup.tsx
   - apps/web/src/features/settings/GithubDeliverySettings.tsx
   - apps/web/src/features/collection/CollectionPage.tsx
+  - apps/web/src/features/settings/SettingsChangeWizard.tsx
 tags: [web, react, navigation, ui, i18n, onboarding]
 ---
 
 # Web 前端工作台与导航契约
+
+[设置首页](../../apps/web/src/features/settings/SettingsOverview.tsx)分别查询来源、工作区、执行就绪度、交付、飞书连接与传输、偏好。只读刷新按权限执行，未核验状态不推定为可用。子页共享返回链接和分组导航，使用 [SettingField](../../apps/web/src/features/settings/SettingField.tsx) 关联说明与错误。切换目标、替换令牌或暂存过期会清空旧预览。
+
+[采集](../../apps/web/src/features/collection/CollectionPage.tsx)预览成功后聚焦独立结果卡，展示范围、样本、有效期和采集频率。登记仍经[变更向导](../../apps/web/src/features/settings/SettingsChangeWizard.tsx)核验目标和确认。GitHub 登记成功后结束暂存提示。已登记来源列表仅在最新查询确认没有记录时展示空状态。
 
 引导、聊天、服务状态和标签页共用[内嵌 P 标志](../../apps/web/src/patrick.svg)，入口脚本注册图标，无额外资源请求。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
 
@@ -56,16 +81,20 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 
 ## 2. 核心新增与增强 UI 组件
 
+[业务页布局](../../docs/plans/PAtrick业务页与空状态-技术设计.md)沿用 8+6 导航顺序。双语工作台侧栏每项高至少 44，间隔 8。判断标准、知识和委托列表通过 `ListStatus` 呈现加载、异常或旧快照，仅在最新读取确认无记录后展示 `EmptyState`。工作筛选保留焦点，知识搜索可清空，受限账户不显示新增来源动作。默认委托的名称只在显示时替换，详情和控制请求保留真实 ID、版本与确认。
+
+系统的服务状态、分类检查、通知与诊断各自展示状态和操作。待投递时可以本机预览通知摘要，诊断下载保留预览和校验。设置变更回执中的设置快照时间与实际核验时间使用各自的时间戳。
+
 | 组件 / 文件 | 挂载位置 | 功能说明 |
 |---|---|---|
 | [AiSetupCard.tsx](../../apps/web/src/components/AiSetupCard.tsx) & [setup.css](../../apps/web/src/components/setup.css) | `/setup`（`mode="onboarding"`）与 [SettingsGroup.tsx](../../apps/web/src/features/settings/SettingsGroup.tsx) `group === 'execution'`（`mode="settings"`） | 统一双模热配置卡：服务商小白提示、渐进折叠 `<details data-testid="setup-advanced-options">`（`onboarding` 非 `custom` 默认收起模型/地址/协议/引擎）、一键沿用探测环境、云端预设（OpenAI / Anthropic / DeepSeek / Gemini / 自定义兼容）、本机 CLI / `pi-rpc` / `acp`，以及 **「测试并开始使用 / Test & Start」**（`runTestAndSaveAi` 确保先测试成功再保存热生效） |
-| [SetupOnboardingBanner.tsx](../../apps/web/src/components/SetupOnboardingBanner.tsx) | 已登录的真实工作台，排除 `/`、`/setup`、`/settings/execution` | 仅当 `needs_setup && !dismissed` 时展示。可进入引导或跳过，保存偏好失败会保留提示 |
+| [SettingsOverview.tsx](../../apps/web/src/features/settings/SettingsOverview.tsx) | `/settings` | 执行行显示待连接状态，业务页面不再重复挂载配置横幅。服务健康时间和配置来源可展开 |
 | [MarkdownWorkspaceSettings.tsx](../../apps/web/src/features/settings/MarkdownWorkspaceSettings.tsx) | `/settings/materials` | 查看 Markdown 保存目录，填写现有目录的绝对路径或恢复默认值。目录切换即时生效 |
 | [WorkMaterials.tsx](../../apps/web/src/features/settings/WorkMaterials.tsx) | `/settings/materials` | 入口连接本机工作目录登记、采集频率和启停管理。Vault 初始化后通过一个向导确认已登记设备，也可将已连接的 Vault 指向新目录 |
 | [GithubDeliverySettings.tsx](../../apps/web/src/features/settings/GithubDeliverySettings.tsx) | `/settings/operation` | 配置 GitHub PR 投递仓库、基准分支与 PAT，支持停用和重启后重新启用 |
 | [MarkdownWorkspacePanel.tsx](../../apps/web/src/components/MarkdownWorkspacePanel.tsx) & [ThreeWayDiffViewer.tsx](../../apps/web/src/components/ThreeWayDiffViewer.tsx) | `KnowledgePage` 与 `StandardsPage` | 无需 Obsidian 直接新建/编辑 `.md` 原稿、全文检索、提示 SHA-256 `409` 并发冲突并执行三方 Diff 比对与合并 |
-| [WorkWhySection.tsx](../../apps/web/src/components/WorkWhySection.tsx) | `WorkDetail` | 展示 `/api/v1/work/:id/why` 因果推演时间线与 `QUOTA_EXCEEDED` 配额告警 |
-| [SpendSummaryCard.tsx](../../apps/web/src/components/SpendSummaryCard.tsx) | `StatsPage` | 展示基于 `spend_logs` 的模型消费统计与配额错误记录 |
+| [WorkWhySection.tsx](../../apps/web/src/components/WorkWhySection.tsx) | `WorkDetail` | 按需展开执行步骤与事件。额度不足时说明处理方法，不直接展示服务商原始错误 |
+| [SpendSummaryCard.tsx](../../apps/web/src/components/SpendSummaryCard.tsx) | `StatsPage` | 展示全期模型用量及最近调用状态，读取失败可重试。统计时段仅控制活动指标，未知值用破折号 |
 
 ## 3. API 客户端与双语字体约定
 

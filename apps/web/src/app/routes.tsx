@@ -1,13 +1,12 @@
-import { Icon } from '../components/icons.js';
 import { ChatPage } from '../features/consultation/ChatPage.js';
 import { StatsPage } from '../features/stats/StatsPage.js';
 import { NotificationPanel } from '../features/system/NotificationPanel.js';
 import { SystemCategories } from '../features/system/SystemCategories.js';
 import { DiagnosticsPanel } from '../features/system/DiagnosticsPanel.js';
+import '../features/system/system.css';
 import { CollectionPage } from '../features/collection/CollectionPage.js';
 import { AccountPreferences } from '../features/settings/AccountPreferences.js';
 import { SettingsOverview } from '../features/settings/SettingsOverview.js';
-import { SettingsReadiness } from '../features/settings/SettingsReadiness.js';
 import { ChangeReceipt, SettingsGroup } from '../features/settings/SettingsGroup.js';
 import { WorkMaterials } from '../features/settings/WorkMaterials.js';
 import { DecisionsPage } from '../features/decisions/DecisionsPage.js';
@@ -32,11 +31,11 @@ import { demoWork, isDemo } from './demo.js';
 import { navigation, settingsNavigation, workDetailPath } from './navigation.js';
 import type { NavigationItem } from './navigation.js';
 
-function PageFrame({ item, action, children }: { item: Pick<NavigationItem, 'label' | 'summary'>; action?: ReactNode; children?: ReactNode }) {
+function PageFrame({ item, children }: { item: Pick<NavigationItem, 'label' | 'summary'> & { description?: MessageKey }; children?: ReactNode }) {
   const { t } = useLocale();
   return <>
-    <div className={action ? 'page-title settings-page-title' : 'page-title'}>
-      <h1>{t(item.label)}</h1><p>{t(item.summary)}</p>{action}
+    <div className="page-title">
+      <h1>{t(item.label)}</h1><p>{t(item.description ?? item.summary)}</p>
     </div>
     {children}
   </>;
@@ -97,47 +96,30 @@ function SystemPage() {
   const { t } = useLocale();
   const { health, healthStatus, projectionCurrent, verifiedAsOf } = useOutletContext<ShellHealthContext>();
   return <PageFrame item={navigation[5]}><Authenticated>
-    <section className="card">
+    <div className="system-view">
       {isDemo ? <p>{t('empty.demo')}</p> : <>
-        <StatusEvidence status={healthStatus} asOf={verifiedAsOf} current={projectionCurrent} />
-        {health.error && <LocalizedError code={asClientError(health.error).code} />}
-        <button type="button" className="primary" disabled={health.isFetching} onClick={() => { void health.refetch(); }}>
-          {t(health.isFetching ? 'status.refreshing' : 'button.refreshStatus')}
-        </button>
+        <section className="card" data-status={healthStatus}>
+          <div className="system-row">
+            <StatusEvidence status={healthStatus} asOf={verifiedAsOf} current={projectionCurrent} />
+            <button type="button" disabled={health.isFetching} onClick={() => { void health.refetch(); }}>
+              {t(health.isFetching ? 'status.refreshing' : 'button.refreshStatus')}
+            </button>
+          </div>
+          {health.error && <LocalizedError code={asClientError(health.error).code} />}
+        </section>
         <ChangeReceipt system />
         <SystemCategories />
         <NotificationPanel />
         <DiagnosticsPanel writeAttachment={(api, request, signal) =>
           api.writeAttachment('exportDiagnostics', {}, request, { signal })} />
       </>}
-    </section>
+    </div>
   </Authenticated></PageFrame>;
 }
 
 function SettingsPage() {
-  const { t } = useLocale();
   const { scope } = useService();
-  // The home keeps the locked design's unavailable action. The checks themselves run
-  // from the execution and operation groups, where the backend and host status live.
-  const action = (isDemo || !!scope) ? <div className="settings-checks-action">
-    <button className="primary" type="button" disabled aria-describedby="settings-checks-unavailable">{t('settings.overview.checks')}</button>
-    <p id="settings-checks-unavailable">{t('settings.overview.checksUnavailable')}</p>
-  </div> : undefined;
-  return <PageFrame item={navigation[7]} action={action}><Authenticated>
-    <SettingsOverview />
-    <nav className="settings-grid" aria-label={t('aria.settings')}>
-      {settingsNavigation.map(item => <Link key={item.path} to={item.path} className="settings-row"
-        aria-labelledby={item.label} aria-describedby={item.description}>
-        <Icon name={item.icon} />
-        <span className="settings-row-copy">
-          <strong id={item.label}>{t(item.label)}</strong>
-          <span id={item.description}>{t(item.description)}</span>
-        </span>
-        <span aria-hidden="true">→</span>
-      </Link>)}
-    </nav>
-    <SettingsReadiness />
-  </Authenticated></PageFrame>;
+  return isDemo || scope ? <SettingsOverview /> : <PageFrame item={navigation[7]}><Authenticated>{null}</Authenticated></PageFrame>;
 }
 
 function PreferencesPage() {

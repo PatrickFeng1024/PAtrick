@@ -11,8 +11,9 @@ test('Operation runs host checks and retains the connectivity targets across a s
   await page.goto(`${service.url}/settings/operation`);
 
   const main = page.getByRole('main');
-  const host = main.getByRole('listitem').filter({ hasText: /^Check the host: Available/u });
+  const host = main.getByRole('listitem').filter({ has: main.page().getByRole('heading', { name: 'Check the host' }) });
   await expect(host).toBeVisible();
+  await main.getByText('Other optional features').click();
   for (const action of ['Repair a registered network target', 'Back up', 'Restore']) {
     await expect(main.getByText(`${action}: Unavailable in this installation`, { exact: true })).toBeVisible();
   }
@@ -28,6 +29,9 @@ test('Operation runs host checks and retains the connectivity targets across a s
   const publicSite = connectivity.getByRole('textbox', { name: 'Public site' });
   await expect(intranet).toHaveValue('git.lifepilot.xyz');
   await expect(publicSite).toHaveValue('www.google.com');
+  await intranet.fill('https://example.com');
+  await expect(intranet).toHaveAttribute('aria-invalid', 'true');
+  await expect(connectivity.getByRole('combobox', { name: 'Registered target' })).toHaveCount(0);
   await intranet.fill('private-connectivity.example.test');
   await publicSite.fill('public-connectivity.example.test');
   await connectivity.getByRole('combobox', { name: 'Registered target' }).selectOption({ index: 1 });
@@ -63,7 +67,7 @@ test('Execution checks the actual version command of an available local executor
   }
   const service = await runDesk({ env: { PATH: fixtureDir, PATRICK_INSPECTION_FIXTURE: 'isolated-version' } });
   await page.goto(`${service.url}/settings/execution`);
-  const executor = page.getByRole('main').getByRole('listitem').filter({ hasText: /^Check an executor: Available/u });
+  const executor = page.getByRole('main').getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Check an executor' }) });
   await executor.getByRole('button', { name: 'Run checks', exact: true }).click();
   const records = page.getByTestId('settings-inspection-records');
   for (const backend of backends) {

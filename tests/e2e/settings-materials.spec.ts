@@ -51,12 +51,24 @@ test('Settings shows six groups and refreshes the running service projection', a
   try {
     await page.goto(server.url + '/settings');
     const overview = page.getByRole('region', { name: 'Service projection snapshot' });
+    await expect(overview).toContainText('Service running');
+    await overview.getByText('Configuration sources and checks').click();
     await expect(overview).toContainText('Service projection status: Current');
-    await expect(page.getByRole('navigation', { name: 'Settings sections', exact: true }).getByRole('link')).toHaveCount(6);
-    await expect(page.getByRole('button', { name: 'Run checks', exact: true })).toBeDisabled();
+    const menu = page.getByRole('navigation', { name: 'Settings sections', exact: true });
+    await expect(menu.getByRole('link')).toHaveCount(6);
+    await expect(menu.getByRole('link', { name: 'Collection' })).toContainText('Add a source');
+    await expect(menu.getByRole('link', { name: 'Work materials' })).toContainText('Available');
+    await expect(menu.getByRole('link', { name: 'Preferences' })).toContainText('Defaults');
+    await expect(page.getByRole('button', { name: 'Run checks', exact: true })).toHaveCount(0);
     const health = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/system/health');
-    await overview.getByRole('button', { name: 'Refresh health snapshot' }).click();
+    await page.getByRole('button', { name: 'Refresh status' }).click();
     expect(await (await health).json()).toMatchObject({ data: { service: 'running' } });
+    await menu.getByRole('link', { name: 'Collection' }).click();
+    await expect(menu.getByRole('link', { name: 'Collection' })).toHaveAttribute('aria-current', 'page');
+    await menu.getByRole('link', { name: 'Preferences' }).click();
+    await expect(page.getByRole('heading', { name: 'Account preferences' })).toBeVisible();
+    await page.getByRole('banner').getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(page).toHaveURL(server.url + '/settings');
   } finally {
     await page.close();
     await server.close();

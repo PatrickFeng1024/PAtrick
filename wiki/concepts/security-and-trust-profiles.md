@@ -1,8 +1,10 @@
 ---
 title: "安全、信任边界与无虚拟机门禁"
 category: concepts
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - apps/service/src/routes/sources.ts
+  - apps/web/src/features/collection/githubInput.ts
   - apps/web/src/components/AiSetupCard.tsx
   - apps/service/src/local-setup.ts
   - apps/service/src/feishu-chat.ts
@@ -24,6 +26,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+输入仓库令牌通过 `POST /api/v1/sources/credentials` 暂存十分钟。令牌前后空白会被去除，内部空白和控制字符在提交前被拒绝。预览错误只传受控原因，不能通过 GitHub 404 推断私有仓库是否存在。仅选择 `.` 可明确批准根目录，路径出错不能自动扩大范围。
 
 回答、编辑和标准路由在写入新命令回执的事务中重新解析资源所属域，复查权限和恢复状态。同一调用者重复使用请求键时核对指纹。HTTP 来源与通用来源共用配置事务，授权前后各自核验连接器类型和范围。原稿扫描发现路径替换时放弃此次变更，保留已提交的索引。
 

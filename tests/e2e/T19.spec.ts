@@ -70,7 +70,7 @@ test('Stats uses verified scope snapshots; date filters and localized presentati
     const priorReads = reads.length;
     await page.getByRole('combobox', { name: 'Language' }).selectOption('zh');
     await expect(page.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('heading', { name: '主人决策' }).locator('..')).toContainText('1');
+    await expect(page.getByRole('heading', { name: '本人决策' }).locator('..')).toContainText('1');
     expect(reads.length).toBe(priorReads);
     work.apply(scope, { watermark: { hub_seq: 6, domain_seq: 1 }, at, coverage: 'stale',
       items: [{ work_id: 'waiting', generation: 1, updated_at: at, state: 'awaiting_answer',
@@ -78,7 +78,7 @@ test('Stats uses verified scope snapshots; date filters and localized presentati
     await page.reload();
     await expect(page.getByText('暂时无法更新，保留上次已核验的快照。', { exact: false })).toBeVisible();
     await expect(page.locator('.stats-view time').first()).toHaveAttribute('datetime', at);
-    await expect(page.getByRole('heading', { name: '主人决策' }).locator('..')).toContainText('1');
+    await expect(page.getByRole('heading', { name: '本人决策' }).locator('..')).toContainText('1');
 
     const waiting = page.getByRole('link', { name: '等待决策: 1' });
     await waiting.click();

@@ -113,7 +113,7 @@ describe.each([
   {
     language: 'en-US',
     onboardingHeading: 'Connect your AI',
-    settingsHeading: 'AI Model &amp; Execution Backend (Hot-Reload)',
+    settingsHeading: 'Connect your AI',
     adoptLabel: 'Use Detected Config',
     skipLabel: 'Skip for Now (Open Workspace)',
     bannerTitle: 'AI Model Not Configured Yet',
@@ -122,7 +122,7 @@ describe.each([
   {
     language: 'zh-CN',
     onboardingHeading: '连接你的 AI',
-    settingsHeading: 'AI 执行模型与后端配置（热生效）',
+    settingsHeading: '连接你的 AI',
     adoptLabel: '一键沿用环境配置',
     skipLabel: '暂时跳过，先使用工作区',
     bannerTitle: '尚未配置 AI 执行模型',
@@ -173,7 +173,8 @@ describe.each([
   test.each([
     { mode: 'onboarding', presetId: 'openai', open: false },
     { mode: 'onboarding', presetId: 'custom', open: true },
-    { mode: 'settings', presetId: 'openai', open: true },
+    { mode: 'settings', presetId: 'openai', open: false },
+    { mode: 'settings', presetId: 'custom', open: true },
   ] as const)('AiSetupCard defaults advanced options to open=$open in $mode with $presetId', ({ mode, presetId, open }) => {
     const html = renderLocalized(
       copy.language,

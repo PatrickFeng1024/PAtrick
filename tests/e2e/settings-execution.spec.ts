@@ -311,6 +311,7 @@ for (const choice of API_CASES) {
       await page.goto(`${desk.url}/${firstRun ? 'setup' : 'settings/execution'}`);
       const setup = card(page);
       await setup.getByTestId(`setup-preset-${choice.preset}`).click();
+      if (choice.preset !== 'custom') await setup.getByText('Advanced Options').click();
       await expect(setup.getByTestId('setup-advanced-options')).toHaveAttribute('open');
       const baseUrl = `${model.url}/${choice.preset}/v1`;
       const engine = setup.getByLabel('Execution Engine');
@@ -564,7 +565,9 @@ test('switching from pi-rpc to ACP requires an ACP command before the service re
   await expect(setup.getByTestId('ai-setup-active-source')).toContainText('Local Environment Variables');
   await expect(setup.getByLabel('Executable Command')).toHaveValue('pi');
   await setup.getByLabel('Local Agent / Protocol Mode').selectOption('acp');
-  await setup.getByRole('button', { name: 'Test Connection' }).click();
-  await expect(setup.getByTestId('setup-test-result')).toContainText('Check Configuration');
+  await expect(setup.getByRole('button', { name: 'Test Connection' })).toBeDisabled();
+  await expect(setup.getByRole('alert')).toHaveText('Enter the ACP executable command.');
+  await setup.getByLabel('Executable Command').fill('acp');
+  await expect(setup.getByRole('button', { name: 'Test Connection' })).toBeEnabled();
   expect(await readSetupStatus(page, desk.url)).toMatchObject({ active_source: 'env', ai: { backend: 'pi-rpc' } });
 });

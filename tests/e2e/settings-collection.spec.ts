@@ -167,6 +167,49 @@ async function manageSource(page: Page, desk: LocalServerHandle, target: string,
   await expect(detail.getByText('Disconnected', { exact: false })).toBeVisible();
 }
 
+test('GitHub field corrections prevent invalid requests and distinguish missing paths from token failures', async ({ page, collection }) => {
+  const desk = await collection.start();
+  collection.upstream.putFile('docs/guide.md', '# Guide\n');
+  await page.goto(`${desk.url}/settings/collection`);
+  await openGithub(page, `https://github.com/${collectionRepo}`, '/docs');
+  const preview = page.getByRole('button', { name: 'Preview source' });
+  const path = page.getByLabel('Repository-relative path');
+  const branch = page.getByLabel('Branch', { exact: true });
+  await expect(path).toHaveAttribute('aria-invalid', 'true');
+  await page.getByLabel('Access token').fill('bad token');
+  await expect(page.getByRole('button', { name: 'Stage the token' })).toBeDisabled();
+  await stage(page, `  ${collectionToken}  `);
+  await expect(preview).toBeDisabled();
+  await page.getByRole('button', { name: 'Remove slash' }).click();
+  await expect(path).toHaveValue('docs');
+  await branch.fill('wrong..ref');
+  await expect(preview).toBeDisabled();
+  await branch.fill(collectionBranch);
+  expect(collection.upstream.githubRequests).toEqual([]);
+  await path.fill('missing');
+  await preview.click();
+  await expect(page.locator('main').getByRole('alert')).toContainText('Path not found');
+  await expect(path).toBeFocused();
+  await path.fill('docs');
+  await preview.click();
+  await expect(previewRegion(page)).toContainText('docs/guide.md');
+  await expect(previewRegion(page)).toBeFocused();
+  await expect(previewRegion(page).getByRole('link', { name: 'Back to settings' })).toHaveAttribute('href', '/settings');
+  await expect(page.getByRole('button', { name: 'Preview again' })).toBeEnabled();
+  await expect.poll(() => previewRegion(page).evaluate((panel) =>
+    panel.getBoundingClientRect().top - document.querySelector('.source-card')!.getBoundingClientRect().bottom
+  )).toBe(18);
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByLabel('Show legacy source options').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Preview again' })).toBeFocused();
+  await page.getByLabel('Access token').fill('new-token');
+  await expect(previewRegion(page)).toHaveCount(0);
+  await expect(preview).toBeDisabled();
+  expect(sourceConfig(desk, githubTarget('docs'))).toBeUndefined();
+});
+
 test('GitHub stages a token, previews and saves a path, then collects after a restart', async ({ page, collection }) => {
   let desk = await collection.start();
   const text = '# Scoped fixture guide\n';
@@ -178,7 +221,7 @@ test('GitHub stages a token, previews and saves a path, then collects after a re
   await stage(page, 'invalid-fixture-token');
   const preview = page.getByRole('button', { name: 'Preview source' });
   await preview.click();
-  await expect(page.locator('main').getByRole('alert')).toBeVisible();
+  await expect(page.locator('main').getByRole('alert')).toContainText('GitHub rejected this token');
   expect(sourceConfig(desk, target)).toBeUndefined();
 
   const staged = await stage(page, collectionToken);
@@ -192,6 +235,7 @@ test('GitHub stages a token, previews and saves a path, then collects after a re
   await region.getByRole('checkbox', { name: autoTrigger }).check();
   await apply(page, region, target);
   const saved = sourceConfig(desk, target);
+  await expect(page.getByRole('button', { name: 'Preview source' })).toBeDisabled();
   expect(saved).toMatchObject({ connector_type: 'github', status: 'enabled', config_revision: 1, frequency: '30m', has_trigger_rule: 1 });
   expect(saved?.credential_ref).toMatch(/^conn_/u);
   expect(saved?.credential_ref).not.toBe(staged);

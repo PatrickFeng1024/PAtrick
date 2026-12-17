@@ -1,5 +1,7 @@
 import { useId, useState } from 'react';
 import type { Json } from '@patrick/contracts/envelope';
+import { validGithubBranch, validGithubRepo } from '@patrick/contracts/resources';
+import { SettingField, validToken } from './SettingField.js';
 import { ClientError, type GithubRepository } from '../../api/client.js';
 import { asClientError, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
@@ -34,6 +36,7 @@ export function GithubDeliverySettings({ target, disableTarget, onChanged }: {
   const [action, setAction] = useState<'configure' | 'disable' | null>(target.revision === 0 ? 'configure' : null);
   const repository = repo.trim();
   const base = branch.trim();
+  const ownerValid = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/iu.test(owner.trim());
   const sameRepo = repository.toLowerCase() === savedRepo.toLowerCase();
   const input: Json = {
     repo: repository,
@@ -53,7 +56,7 @@ export function GithubDeliverySettings({ target, disableTarget, onChanged }: {
     setLookupError('');
   }
   async function list(page: number) {
-    if (!staged || busy || !owner.trim()) return;
+    if (!staged || busy || !ownerValid) return;
     setBusy(true);
     setLookupError('');
     try {
@@ -71,7 +74,7 @@ export function GithubDeliverySettings({ target, disableTarget, onChanged }: {
     }
   }
   async function stageToken() {
-    if (busy || !token.trim()) return;
+    if (busy || !validToken(token)) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -93,23 +96,22 @@ export function GithubDeliverySettings({ target, disableTarget, onChanged }: {
     onChanged();
   }
 
-  return <section className="receipt" aria-labelledby={title}>
+  return <section className="card github-delivery" aria-labelledby={title}>
     <h2 id={title}>{t('settings.githubDelivery')}</h2>
     <p role="status">{t(target.status === 'enabled' ? 'collection.enabled'
       : target.status === 'disabled' ? 'settings.githubDisabled' : 'settings.githubNotConfigured')}</p>
-    <label>{chinese ? 'GitHub 个人或组织账号' : 'GitHub user or organization'}
-      <input value={owner} maxLength={39} disabled={busy} autoComplete="off" spellCheck={false}
-        onChange={(event) => {
-          setOwner(event.target.value); resetList(); setRepo(''); setBranch(''); setAction(null);
-        }} />
-    </label>
-    <label>{t('settings.githubPat')}
-      <input type="password" value={token} maxLength={4096} autoComplete="new-password" disabled={busy}
-        onChange={(event) => { setToken(event.target.value); setStaged(undefined); resetList(); }} />
-    </label>
+    <SettingField label={chinese ? 'GitHub 个人或组织账号' : 'GitHub user or organization'}
+      value={owner} maxLength={39} disabled={busy} issue={ownerValid ? undefined : t('field.owner')}
+      placeholder="TJ" onChange={(event) => {
+        setOwner(event.target.value); resetList(); setRepo(''); setBranch(''); setAction(null);
+      }} />
+    <SettingField label={t('settings.githubPat')} type="password" value={token} maxLength={4096}
+      autoComplete="new-password" disabled={busy} issue={validToken(token) ? undefined : t('github.tokenHint')}
+      success={staged ? t('settings.githubTokenStaged') : token && t('github.stageHint')}
+      onChange={(event) => { setToken(event.target.value); setStaged(undefined); setError(undefined); resetList(); }} />
     <div className="actions">
-      <button type="button" disabled={busy || !token.trim()} onClick={() => { void stageToken(); }}>{t('collection.stageToken')}</button>
-      <button type="button" disabled={busy || !staged || !owner.trim()} onClick={() => void list(1)}>
+      <button type="button" disabled={busy || !validToken(token)} onClick={() => { void stageToken(); }}>{t('collection.stageToken')}</button>
+      <button className="primary" type="button" disabled={busy || !staged || !ownerValid} onClick={() => void list(1)}>
         {chinese ? '读取授权仓库' : 'List authorized repositories'}
       </button>
       {target.revision > 0 && action !== 'configure' && <button type="button" onClick={() => setAction('configure')}>
@@ -119,7 +121,6 @@ export function GithubDeliverySettings({ target, disableTarget, onChanged }: {
         {t('settings.githubDisable')}
       </button>}
     </div>
-    {staged && <p role="status">{t('settings.githubTokenStaged')}</p>}
     {error && <LocalizedError code={error} />}
     {busy && <p role="status">{chinese ? '正在连接…' : 'Connecting…'}</p>}
     {lookupError && <p role="alert">{lookupError}</p>}
@@ -136,17 +137,17 @@ export function GithubDeliverySettings({ target, disableTarget, onChanged }: {
         </button></li>)}</ul>
       {next && <button type="button" disabled={busy} onClick={() => void list(next)}>{chinese ? '加载更多' : 'Load more'}</button>}
     </div>}
-    <label>{t('collection.repo')}
-      <input value={repo} placeholder="owner/repo" autoComplete="off" spellCheck={false} disabled={busy}
+    {(owner || repo || staged || action === 'configure' && target.revision > 0) && <div className="settings-pair">
+      <SettingField label={t('collection.repo')} value={repo} placeholder="owner/repo" disabled={busy}
+        issue={validGithubRepo(repository) ? undefined : (chinese ? '填写 owner/repo。' : 'Enter owner/repo.')}
         onChange={(event) => { setRepo(event.target.value); setSelected(undefined); setAction('configure'); }} />
-    </label>
-    <label>{t('settings.githubBaseBranch')}
-      <input value={branch} autoComplete="off" spellCheck={false} disabled={busy}
+      <SettingField label={t('settings.githubBaseBranch')} value={branch} disabled={busy}
+        issue={validGithubBranch(base) ? undefined : t('github.branchHint')}
         onChange={(event) => { setBranch(event.target.value); setAction('configure'); }} />
-    </label>
+    </div>}
     {owner.trim() && repository && repository.split('/')[0].toLowerCase() !== owner.trim().toLowerCase() &&
       <p role="alert">{chinese ? '请先切换到目标仓库所属的账号。' : 'Switch to the account that owns this repository.'}</p>}
-    {action === 'configure' && repository && base && !busy && !token.trim() &&
+    {action === 'configure' && validGithubRepo(repository) && validGithubBranch(base) && !busy && !token.trim() &&
       (!owner.trim() || repository.split('/')[0].toLowerCase() === owner.trim().toLowerCase()) &&
       <SettingsChangeWizard key={JSON.stringify(input)} operation="configure_github_delivery"
         targets={[{ ...target, label: `${repository} (${base})`, input }]} entryLabel="settings.githubConfigure" onChanged={finish} />}

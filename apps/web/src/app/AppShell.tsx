@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import { matchPath, NavLink, Outlet, useLocation } from 'react-router';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import type { ReadData } from '../api/client.js';
 import { asClientError, useScopedSnapshot, useService, useSnapshotEvents, type ScopedSnapshotResult } from '../api/query.js';
 import { Icon } from '../components/icons.js';
 import { ServiceLogo } from '../components/ServiceLogo.js';
 import { Dialog, LocalizedError, StatusEvidence } from '../components/shared.js';
-import { SetupOnboardingBanner } from '../components/SetupOnboardingBanner.js';
 import { LocaleProvider, useLocale } from '../i18n/LocaleProvider.js';
 import type { LocaleMode, MessageKey } from '../i18n/locale.js';
 import { ConsultationPanel } from '../features/consultation/ConsultationPanel.js';
@@ -77,6 +76,18 @@ function Shell() {
   const title = pathname === '/' ? (locale === 'zh' ? '对话' : 'Chat') : active ? t(active.label) : t('app.name');
 
   const onboarding = pathname === '/setup';
+  const section = settingsNavigation.find((item) => item.path === pathname);
+  useEffect(() => {
+    if (!section) return;
+    const tab = document.querySelector<HTMLElement>('.settings-tabs [aria-current="page"]');
+    if (!tab?.parentElement) return;
+    const tabs = tab.parentElement;
+    const reveal = () => { tabs.scrollLeft = tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2; };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tabs);
+    reveal();
+    return () => observer.disconnect();
+  }, [section]);
   return <div className="app-shell" data-view={onboarding ? 'setup' : pathname === '/' ? 'chat' : 'workbench'}>
     <a className="skip-link" href="#main-content">{t('aria.skip')}</a>
     {!onboarding && <aside className="desktop-sidebar"><Sidebar health={liveHealth} status={healthStatus} asOf={offlineAsOf} hidden={hidden} /></aside>}
@@ -84,21 +95,26 @@ function Shell() {
       <Sidebar health={liveHealth} status={healthStatus} asOf={offlineAsOf} hidden={hidden} onNavigate={() => setDrawer(false)} />
     </Dialog>}
     <div className="main-panel">
-      <header className={matchPath({ path: '/settings', end: true }, pathname) ? 'topbar topbar--settings-index' : 'topbar'}>
+      <header className="topbar">
         {onboarding ? <span className="setup-wordmark"><img src={logo} alt="" width="36" height="36" />PAtrick</span> : <>
           <button className="icon-button drawer-toggle" type="button" onClick={() => setDrawer(true)}
             aria-expanded={drawer} aria-haspopup="dialog" aria-label={t('aria.openNavigation')}><Icon name="menu" /></button>
-          <span className="crumb">{title}</span>
+          <span className="crumb">{section && <><Link to="/settings"><span aria-hidden="true">‹ </span>{t('nav.settings')}</Link>
+            <span aria-hidden="true"> / </span></>}<span>{title}</span></span>
         </>}
         <div className="topbar-actions">
           <LanguageSelect compact />
-          {!onboarding && pathname !== '/' && <button type="button" onClick={() => setConsulting(pathname + search)} aria-haspopup="dialog">{t('button.consult')}</button>}
+          {!onboarding && pathname !== '/' && <button type="button" className="consult-action" onClick={() => setConsulting(pathname + search)} aria-haspopup="dialog">
+            <Icon name="chat" /><span>{t('button.consult')}</span>
+          </button>}
           {!onboarding && !!scope && <button type="button" onClick={() => { void signOut(); }}>{t('button.signOut')}</button>}
         </div>
       </header>
-      <main id="main-content" className="page" tabIndex={-1} lang={locale === 'zh' ? 'zh-CN' : 'en'}>
+      <main id="main-content" className={section ? 'page settings-detail' : 'page'} tabIndex={-1} lang={locale === 'zh' ? 'zh-CN' : 'en'}>
         {isDemo && <p className="demo-banner">{t('app.demo')}</p>}
-        {!isDemo && !!scope && !onboarding && pathname !== '/' && pathname !== '/settings/execution' && <SetupOnboardingBanner />}
+        {section && <nav className="settings-tabs" aria-label={t('aria.settings')}>
+          {settingsNavigation.map((item) => <NavLink key={item.path} to={item.path}>{t(item.label)}</NavLink>)}
+        </nav>}
         {scope && accessError && <LocalizedError code={accessError.code} />}
         <Outlet context={{ health, healthStatus, connected, projectionCurrent, verifiedAsOf } satisfies ShellHealthContext} />
       </main>
@@ -114,7 +130,7 @@ function Sidebar({ health, status, asOf, hidden, onNavigate }: {
 }) {
   const { locale, t, reducedMotion } = useLocale();
   return <>
-    <div className="brand">
+    <div className="brand" data-status={status}>
       <ServiceLogo label={t('app.name')} health={health} reducedMotion={reducedMotion} pageVisible={!hidden} />
       <strong aria-hidden="true">PAtrick</strong>
       <StatusEvidence status={status} asOf={asOf} announce />

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ClientError, scopedQueryKey, type ReadData, type WriteResponse } from '../../api/client.js';
 import { sameScope } from '../../api/events.js';
@@ -13,6 +13,8 @@ import { ChangeReceipt } from '../settings/SettingsGroup.js';
 import { SettingsChangeWizard } from '../settings/SettingsChangeWizard.js';
 import { RssHistoryPanel, RssHistoryReceiptFromUrl } from './RssHistoryPanel.js';
 import { safeEnvelope } from '../settings/envelope.js';
+import { absolutePath, SettingField, validToken } from '../settings/SettingField.js';
+import { githubFailures, githubInput } from './githubInput.js';
 
 const options = ['poll', '30m', '1h', '6h', '24h'] as const;
 const labels: Record<string, MessageKey> = {
@@ -27,13 +29,6 @@ type Preview = WriteResponse<'detectSources'>['data'];
 type Edit = 'modify' | 'pause' | 'resume' | 'disconnect';
 const readerLifetimeMs = 30_000;
 const readerRefreshMs = 10_000;
-
-function repositoryRelativePath(input: string): string {
-  const path = input.trim();
-  if (!path || path.startsWith('/') || path.includes('://')) return path;
-  const parts = path.split('/').filter((part) => part && part !== '.');
-  return parts.join('/') || '.';
-}
 
 /** A capability response is current only for a bounded interval from request start. */
 function useDirectoryReader(enabled: boolean) {
@@ -139,14 +134,19 @@ function ScopedCollection() {
   const type = entry === 'legacy' ? legacyType : entry;
   const [github, setGithub] = useState({ repo: '', branch: 'main', path: '' });
   const [token, setToken] = useState('');
-  const [credentialRef, setCredentialRef] = useState<string>();
+  const [credential, setCredential] = useState<{ ref: string; expires: number }>();
+  const credentialRef = credential?.ref;
   const [frequency, chooseFrequency] = useState<string>('poll');
   const [editFrequency, chooseEditFrequency] = useState<string>('poll');
   const [autoTrigger, setAutoTrigger] = useState(directory);
   const [editAutoTrigger, setEditAutoTrigger] = useState(false);
   const [preview, showPreview] = useState<Preview>();
+  const previewPanel = useRef<HTMLElement>(null);
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<ClientError>();
+  const form = useRef<HTMLFormElement>(null);
+  const problem = type === 'github' && failure?.reason ? githubFailures.get(failure.reason) : undefined;
+  const fieldError = (field: string) => problem?.[0] === field ? t(problem[1]) : undefined;
   const [collecting, setCollecting] = useState(false);
   const [collectNotice, setCollectNotice] = useState<string>();
   const [collectFailure, setCollectFailure] = useState<string>();
@@ -165,34 +165,68 @@ function ScopedCollection() {
   const log = useScopedSnapshot('getSourceReceipts', { id: source?.source_id },
     { enabled: !!source, refetchInterval: 10_000 });
 
-  const githubRepoInput = github.repo.trim();
-  const githubRepo = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/iu.exec(githubRepoInput)?.[1] ?? githubRepoInput;
-  const githubBranch = github.branch.trim();
-  const githubPath = repositoryRelativePath(github.path);
-  const githubReady = Boolean(githubRepo && githubBranch && githubPath);
+  const { repo: githubRepo, branch: githubBranch, path: githubPath, issues, ready: githubReady } = githubInput(github);
+  const addressValid = type === 'directory' ? absolutePath(target) : /^https?:\/\/[^/\s]+/iu.test(target.trim())
+    && URL.canParse(target.trim()) && !new URL(target.trim()).username && !new URL(target.trim()).password;
   const effectiveTarget = type === 'github'
     ? (githubReady ? `github://${githubRepo}@${githubBranch}/${githubPath}` : '')
-    : target.trim();
+    : addressValid ? target.trim() : '';
+
+  useEffect(() => {
+    if (!credential) return;
+    const timer = window.setTimeout(() => {
+      active.current?.abort();
+      active.current = null;
+      setLoading(false);
+      setCredential(undefined);
+      showPreview(undefined);
+      attempt.current = null;
+      setFailure(new ClientError('UNPROCESSABLE', 422, false, undefined, undefined, 'github_expired'));
+    }, credential.expires - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [credential]);
+
+  useEffect(() => {
+    if (problem?.[0] && !loading) form.current?.querySelector<HTMLInputElement>(`[name="${problem[0]}"]`)?.focus();
+  }, [problem, loading]);
+
+  useEffect(() => {
+    if (!preview || !previewPanel.current) return;
+    previewPanel.current.focus({ preventScroll: true });
+    previewPanel.current.scrollIntoView({ block: 'nearest' });
+  }, [preview]);
+
+  function resetCredential() {
+    setCredential(undefined);
+    setToken('');
+    clearPreview();
+  }
+
+  function updateGithub(field: keyof typeof github, value: string) {
+    setGithub({ ...github, [field]: value });
+    clearPreview();
+  }
 
   function changeType(next: 'rss' | 'webpage' | 'github' | 'directory') {
     setEntry('legacy');
     setLegacyType(next);
     setAutoTrigger(next === 'directory');
-    clearPreview();
+    resetCredential();
   }
 
   /** Stages the GitHub token so the secret never travels with the change. */
   async function stageToken() {
-    if (!token.trim() || loading) return;
+    if (!validToken(token) || loading) return;
+    const expires = Date.now() + 600_000;
     setLoading(true);
     clearPreview();
     try {
-      const staged = await api.write('putSourceCredential', {}, { token }) as { credential_ref?: string };
+      const staged = await api.write('putSourceCredential', {}, { token: token.trim() }) as { credential_ref?: string };
       if (!staged.credential_ref) throw new ClientError('INVALID_RESPONSE');
-      setCredentialRef(staged.credential_ref);
+      setCredential({ ref: staged.credential_ref, expires });
       setToken('');
     } catch (error) {
-      setFailure(asClientError(error).code);
+      setFailure(asClientError(error));
     } finally {
       setLoading(false);
     }
@@ -224,7 +258,11 @@ function ScopedCollection() {
       attempt.current = null;
       showPreview(result.data);
     } catch (error) {
-      if (!pending.signal.aborted) setFailure(asClientError(error).code);
+      if (!pending.signal.aborted) {
+        const failure = asClientError(error);
+        if (failure.reason === 'github_expired' || failure.reason === 'github_token') setCredential(undefined);
+        setFailure(failure);
+      }
     } finally {
       if (active.current === pending) active.current = null;
       if (!pending.signal.aborted) setLoading(false);
@@ -297,19 +335,11 @@ function ScopedCollection() {
   }
 
   return <>
-    {canPreview && <section className="card">
+    {canPreview && <section className="card source-card">
       <h2>{legacy ? (locale === 'zh' ? '兼容来源' : 'Legacy sources') : (locale === 'zh' ? '指定 GitHub 输入仓库' : 'GitHub input repository')}</h2>
-      <label className="check-control"><input type="checkbox" checked={legacy} disabled={loading}
-        onChange={(event) => {
-          setEntry(event.target.checked ? 'legacy' : 'github');
-          setAutoTrigger(event.target.checked && legacyType === 'directory');
-          clearPreview();
-        }} />
-        {locale === 'zh' ? '显示旧版来源选项' : 'Show legacy source options'}
-      </label>
       {(type === 'rss' || type === 'webpage') && <p>{t('collection.previewHint')}</p>}
-      <form onSubmit={(event) => { void detect(event); }}>
-        <label>{t('collection.type')}
+      <form ref={form} className="source-form" onSubmit={(event) => { void detect(event); }}>
+        <label className="source-type">{t('collection.type')}
           <select value={type} disabled={loading}
             onChange={(event) => changeType(event.target.value === 'webpage' ? 'webpage' : event.target.value === 'github' ? 'github'
               : event.target.value === 'directory' ? 'directory' : 'rss')}>
@@ -318,70 +348,84 @@ function ScopedCollection() {
           </select>
         </label>
         {type === 'github' ? <>
-          <label>{t('collection.repo')}
-            <input required maxLength={200} value={github.repo} disabled={loading} placeholder="owner/repo"
-              aria-describedby="github-repository-hint"
-              onChange={(event) => { setGithub({ ...github, repo: event.target.value }); clearPreview(); }} />
+          <SettingField name="repo" label={t('collection.repo')} required maxLength={200} value={github.repo} disabled={loading}
+            placeholder="owner/repo" hint={t('github.repoHint')} issue={issues.repo && t(issues.repo)} remote={fieldError('repo')}
+            success={github.repo && t('github.repoValid')} onChange={(event) => updateGithub('repo', event.target.value)} />
+          <div className="source-scope">
+            <SettingField name="branch" label={t('collection.branch')} required maxLength={200} value={github.branch}
+              disabled={loading} issue={issues.branch && t(issues.branch)} remote={fieldError('branch')}
+              success={github.branch && t('github.branchValid')} onChange={(event) => updateGithub('branch', event.target.value)} />
+            <SettingField name="path" label={t('github.path')} required maxLength={1024} value={github.path} disabled={loading}
+              placeholder="docs" hint={t('github.pathHint')} issue={issues.path && t(issues.path)} remote={fieldError('path')}
+              success={preview ? t('github.pathValid') : undefined} onChange={(event) => updateGithub('path', event.target.value)}
+              extra={!github.path || github.path === '/' ? <button type="button" disabled={loading} onClick={() => updateGithub('path', '.')}>
+                {t('github.root')}</button> : /^\/[^/]/u.test(github.path) ? <button type="button" disabled={loading}
+                onClick={() => updateGithub('path', github.path.slice(1))}>{t('github.removeSlash')}</button> : null} />
+          </div>
+          <SettingField name="token" label={t('collection.token')} type="password" maxLength={4096} required={!credentialRef}
+            value={token} disabled={loading} autoComplete="new-password" placeholder={credentialRef ? t('github.staged') : undefined}
+            hint={t('github.scope')} issue={!validToken(token) ? t('github.tokenHint') : undefined} remote={fieldError('token')}
+            success={preview ? t('github.verified') : credentialRef ? t('collection.tokenStaged') : token && t('github.stageHint')}
+            onChange={(event) => { setToken(event.target.value); setCredential(undefined); clearPreview(); }}
+            action={<button type="button" disabled={loading || !validToken(token)} onClick={() => { void stageToken(); }}>
+              {t('collection.stageToken')}
+            </button>} />
+        </> : <SettingField label={t(type === 'directory' ? 'collection.path' : 'collection.url')}
+          type={type === 'directory' ? 'text' : 'url'} required maxLength={2048} value={target} disabled={loading}
+          issue={addressValid ? undefined : t(type === 'directory' ? 'field.directory' : 'field.url')}
+          onChange={(event) => { setTarget(event.target.value); clearPreview(); }} />}
+        <div className="source-actions">
+          <label className="check-control"><input type="checkbox" checked={legacy} disabled={loading}
+            onChange={(event) => {
+              setEntry(event.target.checked ? 'legacy' : 'github');
+              setAutoTrigger(event.target.checked && legacyType === 'directory');
+              resetCredential();
+            }} />
+            {locale === 'zh' ? '显示旧版来源选项' : 'Show legacy source options'}
           </label>
-          <small id="github-repository-hint">{locale === 'zh'
-            ? '可填写 owner/repo 或 GitHub 仓库网址。'
-            : 'Enter owner/repo or a GitHub repository URL.'}</small>
-          <label>{t('collection.branch')}
-            <input required maxLength={200} value={github.branch} disabled={loading}
-              onChange={(event) => { setGithub({ ...github, branch: event.target.value }); clearPreview(); }} />
-          </label>
-          <label>{locale === 'zh' ? '仓库相对路径' : 'Repository-relative path'}
-            <input required maxLength={1024} value={github.path} disabled={loading} aria-describedby="github-path-hint"
-              onChange={(event) => { setGithub({ ...github, path: event.target.value }); clearPreview(); }} />
-          </label>
-          <small id="github-path-hint">{locale === 'zh'
-            ? '填写仓库内的文件或目录路径。填写 . 选择仓库根目录。'
-            : 'Enter a file or folder path in the repository. Use . for the repository root.'}</small>
-          <label>{t('collection.token')}
-            <input type="password" maxLength={4096} value={token} disabled={loading} autoComplete="new-password"
-              onChange={(event) => setToken(event.target.value)} />
-          </label>
-          <button type="button" disabled={loading || !token.trim()} onClick={() => { void stageToken(); }}>
-            {t('collection.stageToken')}
+          <button className="primary" type="submit" disabled={loading || !effectiveTarget
+            || (type === 'github' && (!githubReady || !credentialRef))}>
+            {t(loading ? 'status.refreshing' : preview?.type === 'github' ? 'github.previewAgain' : 'collection.preview')}
           </button>
-          {credentialRef && <p role="status">{t('collection.tokenStaged')}</p>}
-        </> : <label>{t(type === 'directory' ? 'collection.path' : 'collection.url')}
-          <input type={type === 'directory' ? 'text' : 'url'} required maxLength={2048} value={target} disabled={loading}
-            onChange={(event) => { setTarget(event.target.value); clearPreview(); }} />
-        </label>}
-        <button className="primary" type="submit" disabled={loading || !effectiveTarget
-          || (type === 'github' && (!githubReady || !credentialRef))}>
-          {t('collection.preview')}
-        </button>
+        </div>
       </form>
-      {failure && <LocalizedError code={failure} />}
-      {preview && <section className="receipt" aria-label={t('collection.preview')}>
-        <h3>{t('collection.preview')}</h3>
-        <p><code>{preview.target}</code></p>
-        <p>{t('settings.validationExpiry')}: {formatDate(locale, preview.expires_at)}</p>
+      {problem && !problem[0] && <p role="alert">{t(problem[1])}</p>}
+      {failure && !problem && <LocalizedError code={failure.code} />}
+    </section>}
+    {canPreview && preview && <section className="card source-preview" aria-label={t('collection.preview')} ref={previewPanel} tabIndex={-1}>
+        <div className="source-preview-heading">
+          <div>
+            <h2>{t('collection.preview')}</h2>
+            <p>{preview.type === 'github' ? <>{githubRepo} · {githubBranch} / {githubPath}</> : <code>{preview.target}</code>}</p>
+          </div>
+          <Link className="secondary" to="/settings">{t('github.backSettings')}</Link>
+        </div>
+        <div className="source-preview-info">
+          <p>{t('collection.samples')}: {preview.samples.length}</p>
+          <p>{t('settings.validationExpiry')} <time dateTime={preview.expires_at}>{formatDate(locale, preview.expires_at)}</time></p>
+        </div>
+        {preview.samples.length > 0 && <ul className="source-samples">{preview.samples.map(({ locator, byteLength }) =>
+          <li key={locator}><code>{locator}</code><span>{new Intl.NumberFormat(locale).format(byteLength)} B</span></li>)}</ul>}
         {preview.type === 'directory' ? <p>{t('collection.directoryScope')}</p>
-          : preview.type === 'github' ? <p>{locale === 'zh'
-            ? '仅读取已批准仓库分支及路径范围内的对象；访问令牌不会写入数据库或回执。'
-            : 'Reads only objects inside the approved repository branch and path; the token is sealed outside SQLite.'}</p>
+          : preview.type === 'github' ? <p className="muted">{t('github.scopePreview')}</p>
           : <>
             <p>{t('collection.allowedScope')}</p>
             <ul>{preview.allowed_urls.map((url) => <li key={url}><code>{url}</code></li>)}</ul>
           </>}
-        <p>{t('collection.samples')}: {preview.samples.length}</p>
-        {preview.samples.length > 0 && <ul>{preview.samples.map(({ locator, byteLength }) =>
-          <li key={locator}><code>{locator}</code> · {byteLength} bytes</li>)}</ul>}
         {preview.duplicate_source_id
           ? <p>{t('collection.duplicate')} <button type="button" onClick={() => selectSource(preview.duplicate_source_id!)}>
             {t('collection.showExisting')}
           </button></p>
           : owner && <>
-            <label>{t('collection.frequency')}
-              <Frequency value={frequency} onChange={chooseFrequency} />
-            </label>
-            <label>
-              <input type="checkbox" checked={autoTrigger} onChange={(event) => setAutoTrigger(event.target.checked)} />
-              {' '}{triggerToggleLabel}
-            </label>
+            <div className="source-preview-options">
+              <label>{t('collection.frequency')}
+                <Frequency value={frequency} onChange={chooseFrequency} />
+              </label>
+              <label className="check-control">
+                <input type="checkbox" checked={autoTrigger} onChange={(event) => setAutoTrigger(event.target.checked)} />
+                {' '}{triggerToggleLabel}
+              </label>
+            </div>
             {preview.type === 'directory' ? <SettingsChangeWizard key={[preview.preview_id, frequency, String(autoTrigger)].join(':')}
               operation="enable_work_directory"
               targets={[{
@@ -409,7 +453,7 @@ function ScopedCollection() {
                     has_trigger_rule: autoTrigger,
                   },
                 }]}
-                entryLabel="collection.enable" onChanged={() => { clearPreview(); page(undefined); refresh(); }} />
+                entryLabel="collection.enable" onChanged={() => { resetCredential(); page(undefined); refresh(); }} />
               : <SettingsChangeWizard key={[preview.preview_id, frequency, String(autoTrigger)].join(':')} operation="enable_http_source"
                 targets={[{
                   target: preview.preview_id,
@@ -420,14 +464,16 @@ function ScopedCollection() {
                 }]}
                 entryLabel="collection.enable" onChanged={() => { clearPreview(); page(undefined); refresh(); }} />}
           </>}
-      </section>}
     </section>}
 
-    <section className="card">
+    <section className="card source-list">
       <h2>{t('collection.sources')}</h2>
       <button type="button" className="secondary" onClick={refresh}>{t('button.refreshStatus')}</button>
       {sources.error && <LocalizedError code={asClientError(sources.error).code} onRetry={refresh} />}
-      {sources.data?.data.items.length === 0 && <p>{t('collection.empty')}</p>}
+      {sources.isPending && <p role="status">{t('status.loading')}</p>}
+      {!sources.error && sources.data && sources.data.freshness !== 'fresh' &&
+        <p role="status">{t(sources.data.freshness === 'stale' ? 'status.stale' : 'status.unknown')}</p>}
+      {!sources.error && sources.data?.freshness === 'fresh' && !sources.data.data.items.length && <p>{t('collection.empty')}</p>}
       {sources.data?.data.items.length ? <ul>{sources.data.data.items.map((row) =>
         <li key={row.source_id}>
           <button type="button" onClick={() => selectSource(row.source_id)} aria-pressed={selectedId === row.source_id}>
