@@ -3,6 +3,7 @@ import { ClientError } from '../../api/client.js';
 import { asClientError, useScopedSnapshot, useService } from '../../api/query.js';
 import { LocalizedError } from '../../components/shared.js';
 import { MarkdownWorkspacePanel } from '../../components/MarkdownWorkspacePanel.js';
+import { EmptyState, ListStatus } from '../../components/EmptyState.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { EditDialog, parseEditTarget, type EditRequest } from '../edits/EditDialog.js';
 import { integer, may, parseList, record, string, T16Access } from '../edits/support.js';
@@ -39,24 +40,27 @@ function StandardView({ operations }: { operations: readonly string[] }) {
     setDraft({ operation: 'revise_standard', standard_id: standard.id, base_version: standard.current, draft_key: crypto.randomUUID() });
   }
   return <>
-    <section className="card">
-      {list.error && <LocalizedError code={asClientError(list.error).code} onRetry={() => { void list.refetch(); }} />}
-      {items?.length === 0 && <p>{t('empty.standards')}</p>}
-      {items && !hasActiveStandard && canEdit &&
+    <ListStatus query={list} />
+    {!list.error && list.data?.freshness === 'fresh' && !items?.length &&
+      <EmptyState icon="standards" title={t('empty.standards')} description={t(canEdit ? 'empty.standardsHint' : 'empty.readOnly')}>
+        {canEdit && <button type="button" className="primary" onClick={startCreate}>{t('edits.operation.create_standard')}</button>}
+      </EmptyState>}
+    {!!items?.length && <section className="card">
+      {!hasActiveStandard && canEdit &&
         <button type="button" onClick={startCreate}>
           {t('edits.operation.create_standard')}
         </button>}
-      {items && hasActiveStandard && canEdit &&
+      {hasActiveStandard && canEdit &&
         <button type="button" data-testid="create-additional-standard" onClick={startCreate}>
           {locale === 'zh' ? '新增标准' : 'New standard'}
         </button>}
-      {items && <ul>{items.map((item) => <li key={item.id}>
+      <ul className="record-list">{items.map((item) => <li key={item.id}>
         <button type="button" aria-pressed={selected === item.id} onClick={() => select(item.id)}>{item.id}</button>
         <p>{item.current === null ? t('standards.candidate') : <>{t(item.degraded ? 'standards.degraded' : 'standards.current')} {item.current}</>}</p>
         {item.current !== null && canEdit &&
           <button type="button" onClick={() => startRevision(item)}>{t('edits.operation.revise_standard')}</button>}
-      </li>)}</ul>}
-    </section>
+      </li>)}</ul>
+    </section>}
     {selected && <VersionComparison key={selected} id={selected} operations={operations} onAdopted={() => { void list.refetch(); }} />}
     {draft && <StandardDraft
       draft={draft}

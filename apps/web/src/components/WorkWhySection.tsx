@@ -6,26 +6,28 @@ import './workspace.css';
 
 const COPY = {
   zh: {
-    heading: '因果链路与模型花费 (/why)',
-    quotaTitle: '模型额度已用尽 (QUOTA_EXCEEDED)',
-    quotaDesc: '本次任务在调用外部大模型时收到额度不足响应。v2-lite 已移除执行前硬预算预留，可充值配额或切换备用模型/后端后重试。',
-    loading: '正在加载因果链路...',
-    empty: '暂无可展示的因果审计轨迹或模型花费明细。',
-    causalityTitle: '因果审计轨迹',
-    hubEventsTitle: '内核 Passes 因果事件',
-    spendTitle: '本次任务 Spend 统计',
+    heading: '执行记录与模型用量',
+    quotaTitle: '模型额度已用尽',
+    quotaDesc: '请检查模型服务的剩余额度，或在执行设置中切换模型后重试。',
+    loading: '正在加载执行记录…',
+    unavailable: '暂时无法读取执行记录。',
+    empty: '这项工作还没有执行记录或模型费用。',
+    causalityTitle: '查看执行步骤',
+    hubEventsTitle: '查看事件详情',
+    spendTitle: '本次用量',
     calls: '调用次数',
     tokens: '总 Tokens',
     cost: '费用 ($)',
   },
   en: {
-    heading: 'Causality Chain & Model Spend (/why)',
-    quotaTitle: 'Model Quota Exceeded (QUOTA_EXCEEDED)',
-    quotaDesc: 'Model execution hit an upstream quota limit. With pre-execution hard reservations removed, replenish quota or switch model/backend and retry.',
-    loading: 'Loading causal trace...',
-    empty: 'No causal trace or spend records recorded for this work item yet.',
-    causalityTitle: 'Causal Trace Entries',
-    hubEventsTitle: 'Engine Passes Events',
+    heading: 'Execution history and model usage',
+    quotaTitle: 'Model quota exceeded',
+    quotaDesc: 'Check your provider quota or switch models in execution settings before trying again.',
+    loading: 'Loading execution history…',
+    unavailable: 'Execution history is unavailable.',
+    empty: 'No execution history or model usage for this task yet.',
+    causalityTitle: 'View execution steps',
+    hubEventsTitle: 'View event details',
     spendTitle: 'Work Spend Summary',
     calls: 'Calls',
     tokens: 'Total Tokens',
@@ -38,7 +40,7 @@ function formatUsdMicros(micros: number): string {
 }
 
 export function WorkWhySection({ workId, initialWhy }: { workId: string; initialWhy?: WorkWhyDto }) {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const copy = COPY[locale];
   const service = useService() as { api?: ReturnType<typeof useService>['api'] } | null;
   const api = service?.api;
@@ -46,17 +48,21 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
 
   const [why, setWhy] = useState<WorkWhyDto | null>(initialWhy ?? null);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
 
   useEffect(() => {
     if (!api || typeof api.readWorkWhy !== 'function') return;
     let active = true;
+    setWhy(initialWhy ?? null);
+    setFailed(false);
     setLoading(true);
     void api.readWorkWhy(workId)
       .then((res) => {
         if (active) setWhy(res);
       })
       .catch(() => {
-        // Optional endpoint for environments running without embedded why data.
+        if (active) setFailed(true);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -64,7 +70,7 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
     return () => {
       active = false;
     };
-  }, [api, workId]);
+  }, [api, workId, initialWhy, attempt]);
 
   if (!hasApi && !initialWhy) return null;
 
@@ -75,8 +81,6 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
     || quotaSpend
     || (why?.spend.totals.quota_exceeded_calls ?? 0) > 0,
   );
-  const quotaDetail = quotaSpend?.error_message
-    ?? (typeof quotaEntry?.summary === 'string' ? quotaEntry.summary : null);
 
   return (
     <section className="card" data-testid="work-why-panel">
@@ -86,13 +90,15 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
         <div className="quota-alert" role="alert" data-testid="quota-exceeded-banner">
           <strong>{copy.quotaTitle}</strong>
           <p>{copy.quotaDesc}</p>
-          {quotaDetail && <p><code>{quotaDetail}</code></p>}
         </div>
       )}
 
-      {loading && <p>{copy.loading}</p>}
+      {loading && <p role="status">{copy.loading}</p>}
+      {failed && <div role="alert"><p>{copy.unavailable}</p>
+        <button type="button" onClick={() => retry((prior) => prior + 1)}>{t('button.retry')}</button>
+      </div>}
 
-      {!loading && (!why || (why.entries.length === 0 && why.hub_events.length === 0 && why.spend.totals.calls === 0)) && (
+      {!loading && why && why.entries.length === 0 && why.hub_events.length === 0 && why.spend.totals.calls === 0 && (
         <p>{copy.empty}</p>
       )}
 
@@ -106,8 +112,8 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
       )}
 
       {why && why.entries.length > 0 && (
-        <div>
-          <h4>{copy.causalityTitle}</h4>
+        <details>
+          <summary>{copy.causalityTitle}</summary>
           <ol>
             {why.entries.map((entry) => (
               <li key={entry.trace_id}>
@@ -117,12 +123,12 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
               </li>
             ))}
           </ol>
-        </div>
+        </details>
       )}
 
       {why && why.hub_events.length > 0 && (
-        <div>
-          <h4>{copy.hubEventsTitle}</h4>
+        <details>
+          <summary>{copy.hubEventsTitle}</summary>
           <ol>
             {why.hub_events.map((ev) => (
               <li key={`${ev.event_id}-${ev.hub_event}`}>
@@ -130,7 +136,7 @@ export function WorkWhySection({ workId, initialWhy }: { workId: string; initial
               </li>
             ))}
           </ol>
-        </div>
+        </details>
       )}
     </section>
   );

@@ -3,6 +3,7 @@ import { StatsPage } from '../features/stats/StatsPage.js';
 import { NotificationPanel } from '../features/system/NotificationPanel.js';
 import { SystemCategories } from '../features/system/SystemCategories.js';
 import { DiagnosticsPanel } from '../features/system/DiagnosticsPanel.js';
+import '../features/system/system.css';
 import { CollectionPage } from '../features/collection/CollectionPage.js';
 import { AccountPreferences } from '../features/settings/AccountPreferences.js';
 import { SettingsOverview } from '../features/settings/SettingsOverview.js';
@@ -95,20 +96,24 @@ function SystemPage() {
   const { t } = useLocale();
   const { health, healthStatus, projectionCurrent, verifiedAsOf } = useOutletContext<ShellHealthContext>();
   return <PageFrame item={navigation[5]}><Authenticated>
-    <section className="card">
+    <div className="system-view">
       {isDemo ? <p>{t('empty.demo')}</p> : <>
-        <StatusEvidence status={healthStatus} asOf={verifiedAsOf} current={projectionCurrent} />
-        {health.error && <LocalizedError code={asClientError(health.error).code} />}
-        <button type="button" className="primary" disabled={health.isFetching} onClick={() => { void health.refetch(); }}>
-          {t(health.isFetching ? 'status.refreshing' : 'button.refreshStatus')}
-        </button>
+        <section className="card" data-status={healthStatus}>
+          <div className="system-row">
+            <StatusEvidence status={healthStatus} asOf={verifiedAsOf} current={projectionCurrent} />
+            <button type="button" disabled={health.isFetching} onClick={() => { void health.refetch(); }}>
+              {t(health.isFetching ? 'status.refreshing' : 'button.refreshStatus')}
+            </button>
+          </div>
+          {health.error && <LocalizedError code={asClientError(health.error).code} />}
+        </section>
         <ChangeReceipt system />
         <SystemCategories />
         <NotificationPanel />
         <DiagnosticsPanel writeAttachment={(api, request, signal) =>
           api.writeAttachment('exportDiagnostics', {}, request, { signal })} />
       </>}
-    </section>
+    </div>
   </Authenticated></PageFrame>;
 }
 

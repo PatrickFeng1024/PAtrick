@@ -285,8 +285,8 @@ test('没有委托时，提出一个范围经过可信控制后才生效', async
   try {
     await page.goto('/delegations');
     await expect(page.getByText('还没有委托。')).toBeVisible();
-    await page.getByRole('button', { name: '提出一个范围' }).click({ timeout: 3_000 });
-    const dialog = page.getByRole('dialog', { name: '提出一个范围' });
+    await page.getByRole('button', { name: '新建委托' }).click({ timeout: 3_000 });
+    const dialog = page.getByRole('dialog', { name: '新建委托' });
     await dialog.getByLabel('委托类型').fill('t16-scope');
     await dialog.getByLabel('动作').fill('read');
     await dialog.getByLabel('资源').fill('source');

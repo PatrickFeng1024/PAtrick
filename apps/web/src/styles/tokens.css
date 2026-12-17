@@ -95,6 +95,12 @@ h2 { font-size: 23px; line-height: 30px; }
 .nav-link:hover, .nav-link[aria-current="page"] { background: var(--soft); color: var(--primary); }
 .nav-link[aria-current="page"] > span { font-weight: 600; }
 .settings-link { margin-block-start: auto; }
+[data-view=workbench] .desktop-sidebar { padding-block: 24px; }
+[data-view=workbench] .brand { gap: 8px 10px; margin-bottom: 8px; grid-template-rows: 42px auto; }
+[data-view=workbench] .brand .status-evidence { min-height: 44px; padding-left: 20px; }
+[data-view=workbench] .brand[data-status="status.running"] .status-pill::before { background: #148064; }
+[data-view=workbench] .chat-link { margin-bottom: 8px; }
+[data-view=workbench] .navigation { gap: 8px; }
 .icon { width: 20px; height: 20px; flex: 0 0 20px; }
 .locked-icon { background: currentColor; mask-repeat: no-repeat; mask-position: center; mask-size: contain; }
 .topbar {

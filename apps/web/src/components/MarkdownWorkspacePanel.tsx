@@ -28,7 +28,10 @@ type PanelError = { message: string; action?: 'refresh' | 'reload' };
 
 const COPY = {
   zh: {
-    heading: '统一 Markdown 原稿工作区',
+    heading: '本机原稿',
+    browse: '浏览所有分类',
+    noFiles: '此分类还没有原稿。新建一篇，或将 Markdown 文件放入工作区。',
+    noMatches: '没有匹配的原稿。试试其他关键词，或重置搜索。',
     subtitle: '原稿保存在本机，可随时用其他编辑器打开。',
     kinds: {
       all: '全部',
@@ -69,7 +72,10 @@ const COPY = {
     noService: '本地工作区服务尚未挂载。',
   },
   en: {
-    heading: 'Unified Markdown Workspace',
+    heading: 'Local documents',
+    browse: 'Browse all categories',
+    noFiles: 'No documents in this category yet. Create one or add Markdown files to your workspace.',
+    noMatches: 'No matching documents. Try a different search or reset it.',
     subtitle: 'These files stay on this computer. Open them in any Markdown editor.',
     kinds: {
       all: 'All',
@@ -147,6 +153,8 @@ export function MarkdownWorkspacePanel({
   const hasApi = Boolean(api && typeof api.listWorkspaceDocs === 'function');
 
   const [kindFilter, setKindFilter] = useState<KindFilter>(defaultKind);
+  const [browsing, setBrowsing] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [listing, setListing] = useState<WorkspaceDocListDto>();
   const workspaceDir = listing?.workspace_dir ?? '';
   const activeWorkspace = listing?.workspace_identity
@@ -369,6 +377,8 @@ export function MarkdownWorkspacePanel({
   const error = operationError ?? listError;
   const searchHits = searchResult && sameWorkspace(searchResult.workspace, activeWorkspace) && searchResult.kind === kindFilter
     ? searchResult.hits : null;
+  const compact = !!workspaceDir && listing?.docs.length === 0 && kindFilter === defaultKind
+    && !browsing && !searchHits && !searchText && !loading && !error && !editor;
   const displayedItems = searchHits
     ? searchHits.map((hit) => ({
       path: hit.path,
@@ -386,19 +396,19 @@ export function MarkdownWorkspacePanel({
     }));
 
   return (
-    <section className="card workspace-panel" data-testid="markdown-workspace-panel">
+    <section className="card workspace-panel" data-testid="markdown-workspace-panel" data-compact={compact}>
       <div className="workspace-toolbar">
         <div>
           <h2>{title ?? copy.heading}</h2>
           <p>{copy.subtitle}</p>
-          {workspaceDir && <p className="workspace-doc-meta"><code>{workspaceDir}</code></p>}
+          {workspaceDir && !compact && <p className="workspace-doc-meta"><code>{workspaceDir}</code></p>}
         </div>
         {hasApi && (
           <div className="actions">
-            <button type="button" disabled={documentBusy} onClick={() => void handleSync()}>{copy.syncBtn}</button>
+            {!compact && <button type="button" disabled={documentBusy} onClick={() => void handleSync()}>{copy.syncBtn}</button>}
             <button
               type="button"
-              className="primary"
+              className={compact ? 'secondary' : 'primary'}
               disabled={documentBusy || !activeWorkspace}
               onClick={() => {
                 if (!activeWorkspace) return;
@@ -417,7 +427,7 @@ export function MarkdownWorkspacePanel({
 
       {hasApi && (
         <>
-          <div className="workspace-tabs" role="group">
+          {!compact && <div className="workspace-tabs" role="group">
             {KINDS.map((kind) => (
               <button
                 key={kind}
@@ -427,19 +437,20 @@ export function MarkdownWorkspacePanel({
                 disabled={documentBusy}
                 onClick={() => {
                   setKindFilter(kind);
+                  setBrowsing(true);
                   setSearchResult(null);
                 }}
               >
                 {copy.kinds[kind]}
               </button>
             ))}
-          </div>
+          </div>}
 
-          <form className="workspace-toolbar" onSubmit={(e) => void handleSearch(e)}>
+          {!compact && <form className="workspace-toolbar" onSubmit={(e) => void handleSearch(e)}>
             <div className="workspace-search-form">
               <input
                 aria-label={copy.searchPlaceholder}
-                title={locale === 'zh' ? '使用本机 FTS5 索引检索原稿' : 'Search the local FTS5 index'}
+                ref={searchInput}
                 placeholder={copy.searchPlaceholder}
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
@@ -457,7 +468,7 @@ export function MarkdownWorkspacePanel({
                 </button>
               )}
             </div>
-          </form>
+          </form>}
 
           {newDoc && (
             <form className="workspace-new-form" onSubmit={(e) => void handleCreateDoc(e)}>
@@ -501,7 +512,14 @@ export function MarkdownWorkspacePanel({
           <div className="workspace-split">
             <div>
               {displayedItems.length === 0 ? (
-                workspaceDir && !loading && !error && <p className="workspace-empty">{copy.empty}</p>
+                workspaceDir && !loading && !error && <div className="workspace-empty">
+                  <p>{searchHits ? copy.noMatches : compact ? copy.noFiles : copy.empty}</p>
+                  {compact && <button type="button" disabled={documentBusy} onClick={() => {
+                    setBrowsing(true);
+                    setKindFilter('all');
+                    requestAnimationFrame(() => searchInput.current?.focus());
+                  }}>{copy.browse}</button>}
+                </div>
               ) : (
                 <ul className="workspace-doc-list">
                   {displayedItems.map((item) => (
@@ -531,7 +549,6 @@ export function MarkdownWorkspacePanel({
                 <div>
                   <div className="workspace-toolbar">
                     <code>{editor.doc.path}</code>
-                    <span className="workspace-doc-meta">sha256: {editor.doc.sha256.slice(0, 12)}</span>
                     <div className="actions">
                       <button type="button" onClick={() => setPreviewMode((p) => !p)}>
                         {previewMode ? copy.editMode : copy.previewMode}

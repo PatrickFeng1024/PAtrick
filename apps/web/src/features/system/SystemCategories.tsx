@@ -17,22 +17,25 @@ const CATEGORIES: Array<{ id: string; label: MessageKey; members: string[] }> = 
  * never disagree about what the service observed.
  */
 export function SystemCategories() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { records, busy, error, run } = useSettingsInspection();
 
   const byTarget = new Map((records ?? []).map((record) => [record.target, record.observed]));
 
   return <section className="card" data-testid="system-categories">
-    <h3>{t('system.categories')}</h3>
-    <button type="button" disabled={busy} onClick={() => { void run(); }}>
-      {t(busy ? 'status.refreshing' : 'settings.runChecks')}
-    </button>
+    <div className="system-row">
+      <div><h2>{t('system.categories')}</h2>
+        <p>{locale === 'zh' ? '检查当前主机和执行器。' : 'Check this computer and its execution tools.'}</p>
+      </div>
+      <button type="button" disabled={busy} onClick={() => { void run(); }}>
+        {t(busy ? 'status.refreshing' : 'settings.runChecks')}
+      </button>
+    </div>
     {error && <LocalizedError code={error} onRetry={() => { void run(); }} />}
     {records && <dl>
       {CATEGORIES.map((category) => <div key={category.id}>
         <dt>{t(category.label)}</dt>
-        <dd>{category.members.map((member) => byTarget.get(member)).filter((value): value is string => !!value)
-          .map((value) => <span key={value}>{value}</span>)}</dd>
+        <dd>{category.members.map((member) => byTarget.get(member)).filter(Boolean).join(' · ') || t('status.unknown')}</dd>
       </div>)}
     </dl>}
   </section>;

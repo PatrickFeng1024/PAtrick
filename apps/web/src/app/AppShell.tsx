@@ -130,7 +130,7 @@ function Sidebar({ health, status, asOf, hidden, onNavigate }: {
 }) {
   const { locale, t, reducedMotion } = useLocale();
   return <>
-    <div className="brand">
+    <div className="brand" data-status={status}>
       <ServiceLogo label={t('app.name')} health={health} reducedMotion={reducedMotion} pageVisible={!hidden} />
       <strong aria-hidden="true">PAtrick</strong>
       <StatusEvidence status={status} asOf={asOf} announce />

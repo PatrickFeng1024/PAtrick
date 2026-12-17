@@ -1,0 +1,22 @@
+[data-view=workbench] .system-view > .card { min-height: 124px; padding: 23px 25px; align-content: center; }
+.system-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; }
+.system-row > div { display: grid; gap: 10px; min-width: 0; }
+.system-row > button { min-width: 130px; font-size: 15px; font-weight: 520; }
+.system-row p, .system-row .muted { font-size: 15px; line-height: 24px; color: var(--secondary); }
+.system-row .status-pill { font-size: 20px; line-height: 30px; color: var(--text); font-weight: 600; }
+.system-row .status-pill::before { display: none; }
+[data-status="status.running"] .system-row .status-pill { color: #146448; }
+[data-status="status.offline"] .system-row .status-pill { color: #a33d4f; }
+.system-view dl {
+  border-top: 1px solid var(--border); margin: 0; padding-top: 16px; display: grid;
+  gap: 12px 20px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+.system-view dl > div { display: grid; gap: 4px; }
+.system-view section section dl { grid-template-columns: 1fr 1fr; margin: 12px 0; }
+.system-view dt { color: var(--secondary); font-size: 14px; }
+.system-view dd { margin: 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  [data-view=workbench] .system-view > .card { padding: 19px; }
+  .system-row { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .system-row > button { justify-self: start; }
+}

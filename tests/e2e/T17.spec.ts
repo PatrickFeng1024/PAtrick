@@ -64,24 +64,30 @@ test('account preferences read back after reload and a failed save keeps the loc
   try {
     await page.goto('/settings/preferences');
     const button = page.getByRole('button', { name: 'Save to account' });
-    await expect(button).toBeEnabled();
+    await expect(page.getByText('Saved to your account')).toBeVisible();
+    await expect(button).toBeDisabled();
     const pane = page.locator('main');
     await pane.getByRole('checkbox', { name: 'Reduce motion' }).check();
     // The notification choice and the quiet hours are saved with the account.
     await pane.getByRole('combobox', { name: 'Notifications' }).selectOption('all');
     await pane.getByRole('checkbox', { name: 'Quiet hours' }).check();
-    await pane.getByRole('textbox', { name: 'Start' }).fill('22:00');
-    await pane.getByRole('textbox', { name: 'End' }).fill('08:00');
+    await pane.getByLabel('Start', { exact: true }).fill('08:00');
+    await expect(pane.getByRole('alert')).toBeVisible();
+    await expect(button).toBeDisabled();
+    await pane.getByLabel('Start', { exact: true }).fill('22:00');
+    await pane.getByLabel('End', { exact: true }).fill('08:00');
+    await expect(button).toBeEnabled();
     const committed = page.waitForResponse((response) => response.url().endsWith('/api/v1/preferences') && response.request().method() === 'PATCH');
     await button.click();
     expect((await committed).status()).toBe(200);
     await expect(page.getByText('Saved to your account')).toBeVisible();
     await page.reload();
-    await expect(button).toBeEnabled();
+    await expect(page.getByText('Saved to your account')).toBeVisible();
+    await expect(button).toBeDisabled();
     await expect(pane.getByRole('checkbox', { name: 'Reduce motion' })).toBeChecked();
     await expect(pane.getByRole('combobox', { name: 'Notifications' })).toHaveValue('all');
-    await expect(pane.getByRole('textbox', { name: 'Start' })).toHaveValue('22:00');
-    await expect(pane.getByRole('textbox', { name: 'End' })).toHaveValue('08:00');
+    await expect(pane.getByLabel('Start', { exact: true })).toHaveValue('22:00');
+    await expect(pane.getByLabel('End', { exact: true })).toHaveValue('08:00');
     await page.route('**/api/v1/preferences', async (route) => {
       if (route.request().method() !== 'PATCH') return route.fallback();
       await route.fulfill({ status: 503, contentType: 'application/json',
@@ -101,9 +107,14 @@ test('settings offer six groups and distinguish unconfigured host actions from t
     await page.goto('/settings');
     await expect(page.locator('main nav a')).toHaveCount(6);
     await page.goto('/settings/materials');
-    await expect(page.getByText('Connect a Vault: Available')).toBeVisible();
+    const vault = page.getByRole('region', { name: 'Vault', exact: true });
+    await expect(vault.getByRole('button', { name: 'Connect Vault Directory' })).toBeDisabled();
+    await vault.getByLabel('Vault directory path').fill(fx.workDirectory);
+    await expect(vault.getByRole('button', { name: 'Connect Vault Directory' })).toBeEnabled();
     await page.goto('/settings/operation');
-    await expect(page.getByText('Check the host: Available')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Check the host' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Run checks' })).toBeEnabled();
+    await page.getByText('Other optional features').click();
     await expect(page.getByText('Repair a registered network target: Unavailable in this installation')).toBeVisible();
   } finally { await fx.close(); }
 });
@@ -112,6 +123,7 @@ test('the approved work directory is previewed on this device and registered thr
   const fx = await setup(page);
   try {
     await page.goto('/settings/collection');
+    await page.getByLabel('Show legacy source options').check();
     await page.getByLabel('Source type').selectOption('directory');
     await page.getByLabel('Folder path').fill(fx.workDirectory);
     await page.getByRole('button', { name: 'Preview source' }).click();
@@ -414,7 +426,8 @@ test('opening interaction settings does not revoke a session that cannot read ch
     });
     await page.goto('/settings/interaction');
     await expect(page.getByRole('region', { name: 'Feishu bot' })).toContainText('Feishu settings are unavailable with this permission.');
-    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('href', '/settings');
+    await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
     expect(channelRequests).toEqual([]);
   } finally { await fx.close(); }
 });
@@ -1170,6 +1183,7 @@ test('the settings home shows where each entry comes from', async ({ page }) => 
   const fx = await setup(page, true);
   try {
     await page.goto('/settings');
+    await page.getByText('Configuration sources and checks').click();
     const readiness = page.getByTestId('settings-readiness');
     await expect(readiness).toBeVisible({ timeout: 3000 });
     await expect(readiness).toContainText('Detected on this device');

@@ -152,7 +152,7 @@ async function flow(page: Page, locale: Locale, info: TestInfo, width: number, z
       expect(item.height).toBeGreaterThanOrEqual(44);
       expect(item.width).toBeGreaterThanOrEqual(44);
       if (index > 0 && index < sidebarPaths.length - 1) {
-        expect.soft(item.top - navigation[index - 1].bottom, 'sidebar link gap').toBe(10);
+        expect.soft(item.top - navigation[index - 1].bottom, 'TJ sidebar link gap').toBe(8);
       }
     }
     await expect(nav.getByRole('link', { name: t['nav.standards'] })).toHaveAttribute('aria-current', 'page');

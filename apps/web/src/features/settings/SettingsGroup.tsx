@@ -58,7 +58,8 @@ function ConnectivityTargets({ target, onChanged }: { target: SettingsTarget; on
 }
 
 export function SettingsGroup({ group }: { group: string }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
+  const [search] = useSearchParams();
   const settings = useScopedSnapshot('getSettings', {});
   const snapshot = settings.data;
   const current = snapshot?.data.groups.find((entry) => entry.id === group);
@@ -101,6 +102,8 @@ export function SettingsGroup({ group }: { group: string }) {
           {t(operationKeys[operation] ?? 'status.unknown')}: {t('settings.notConfigured')}
         </li>)}</ul>
       </details>}
+      {search.has('change') && <p className="muted">{t('settings.snapshotAsOf')}{' '}
+        <time dateTime={snapshot.as_of}>{formatDate(locale, snapshot.as_of)}</time></p>}
       <ChangeReceipt />
     </>}
   </>;

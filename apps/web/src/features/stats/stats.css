@@ -1,5 +1,36 @@
-.stats-view { display: grid; gap: 1.25rem; }
-.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1rem; }
-.stats-periods, .stats-work { flex-wrap: wrap; }
+.stats-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.stats-header, .stats-periods { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.stats-header { justify-content: space-between; }
+.stats-header p, .stats-coverage, .stats-view details { color: var(--secondary); font-size: 14px; }
+.stats-coverage { margin-top: -14px; }
+.stats-periods button { min-width: 104px; font-size: 15px; }
+.stats-periods button[aria-pressed=true] { background: var(--primary); color: white; border-color: var(--primary); }
+.stats-view h2 { font-size: 18px; line-height: 30px; margin: 0 0 16px; }
+.stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+[data-view=workbench] .card.stats-metric {
+  gap: 8px; margin: 0; min-height: 112px; padding: 15px 21px; align-content: center; font-size: 14px; color: var(--secondary);
+}
+.stats-metric h3 { font-size: 15px; font-weight: 500; line-height: 24px; }
+.stats-view a { text-decoration: none; }
+.stats-view a:hover { text-decoration: underline; }
+.stats-count { color: var(--text); font-size: 30px; line-height: 40px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stats-view .stats-work { margin: -8px 0; justify-content: start; gap: 8px 30px; font-size: 15px; }
 .stats-work a { display: inline-flex; min-height: 44px; align-items: center; }
-.stats-count { font-size: 2rem; font-variant-numeric: tabular-nums; }
+.stats-view summary { padding-block: 10px; min-height: 44px; }
+.stats-view details { margin-block: -10px; overflow-wrap: anywhere; }
+.stats-view .stats-usage { padding-top: 20px; border-top: 1px solid var(--border); }
+.stats-usage p { font-size: 15px; color: var(--secondary); margin-bottom: 12px; }
+.stats-history { overflow-x: auto; }
+@media (max-width: 700px) {
+  .stats-grid { gap: 10px; }
+  [data-view=workbench] .card.stats-metric { padding: 12px; align-content: start; }
+  .stats-periods { gap: 6px; width: 100%; }
+  .stats-periods button { min-width: 0; flex: 1; padding-inline: 4px; font-size: 14px; }
+  .stats-view .stats-work { gap: 12px; }
+}
+@media (max-width: 480px) {
+  .stats-grid { grid-template-columns: minmax(0, 1fr); gap: 0; border: 1px solid var(--border); border-radius: 16px; padding-inline: 16px; }
+  [data-view=workbench] .card.stats-metric { grid-template-columns: 1fr auto; min-height: 62px; padding: 10px 0; align-items: center; border: none; border-radius: 0; }
+  [data-view=workbench] .card.stats-metric + .stats-metric { border-top: 1px solid var(--border); }
+  .stats-count { font-size: 23px; }
+}

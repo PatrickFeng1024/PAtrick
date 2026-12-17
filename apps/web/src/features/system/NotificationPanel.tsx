@@ -38,7 +38,7 @@ export function NotificationPanel() {
 
 function ScopedNotifications() {
   const { api, scope, callerId } = useService();
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const strings = copy[locale];
   const counts = useScopedSnapshot('getNotificationSummary', {});
   const [preview, setPreview] = useState<WriteResponse<'previewNotification'>>();
@@ -78,21 +78,24 @@ function ScopedNotifications() {
   const hasItems = summary && statuses.some((status) => summary[status] > 0);
   const foundDigest = preview && kinds.some((kind) => preview.data[kind] > 0);
   return <section className="card" aria-label={strings.title}>
-    <h2>{strings.title}</h2>
-    <p>{strings.detail}</p>
-    {counts.isPending && <p role="status">{strings.loading}</p>}
+    <div className="system-row">
+      <div><h2>{strings.title}</h2>
+        <p role="status">{counts.isPending ? strings.loading : !summary ? strings.detail
+          : counts.data?.freshness !== 'fresh' ? t('status.stale') : hasItems ? strings.detail : strings.empty}</p>
+      </div>
+      <button type="button" disabled={counts.isFetching || pending} onClick={() => {
+        setPreview(undefined);
+        setError(undefined);
+        void counts.refetch();
+      }}>{strings.refresh}</button>
+    </div>
     {counts.error && <LocalizedError code={asClientError(counts.error).code} onRetry={() => { void counts.refetch(); }} />}
-    {summary && (hasItems ? <dl>
+    {summary && hasItems && <dl>
       {statuses.map((status) => <div key={status}><dt>{strings.statuses[status]}</dt><dd>{count.format(summary[status])}</dd></div>)}
-    </dl> : <p>{strings.empty}</p>)}
-    <button type="button" className="secondary" disabled={counts.isFetching || pending} onClick={() => {
-      setPreview(undefined);
-      setError(undefined);
-      void counts.refetch();
-    }}>{strings.refresh}</button>
-    <button type="button" className="secondary" disabled={pending} onClick={() => { void showPreview(); }}>
+    </dl>}
+    {(hasItems || pending || preview || error) && <button type="button" className="secondary" disabled={pending} onClick={() => { void showPreview(); }}>
       {pending ? strings.preparing : strings.preview}
-    </button>
+    </button>}
     {error && <LocalizedError code={error} />}
     {preview && <section aria-label={strings.previewTitle} aria-live="polite">
       <h3>{strings.previewTitle}</h3>
