@@ -1,5 +1,7 @@
 # PAtrick 设置与 GitHub 采集
 
+本文记录 v1.2 的交互与验收基线。v1.4 起，所有者在表单中选择频率与工作触发方式，点击「开始采集」后自动验证并登记。最新行为见[设置简化与委托恢复](PAtrick设置简化与委托恢复-产品设计.md)。
+
 2026-12-17 · [TJ 可交互原型](https://www.figma.com/design/deAGECaXnDbIK7BAlke3hg?node-id=17-232) · [技术设计](../plans/PAtrick设置与GitHub采集-技术设计.md)
 
 ## 用户目标

@@ -599,6 +599,8 @@ export const settingsValidationSchema = z.strictObject({
   base_revision: z.number().int().nonnegative(), device_id: z.string().min(1),
   identity_id: z.string().min(1), scope_hash: z.string().regex(/^[a-f0-9]{64}$/u),
   valid: z.boolean(), checked_at: z.iso.datetime(), expires_at: z.iso.datetime(),
+  reason: z.enum(['candidate_credential_unavailable', 'feishu_probe_failed', 'feishu_network', 'feishu_rate_limit',
+    'feishu_credentials', 'feishu_tenant', 'feishu_bot', 'feishu_probe_unavailable']).optional(),
 });
 export const settingsReceiptSchema = z.strictObject({
   change_id: z.string().min(1), validation_id: z.string().min(1), operation: z.string().min(1), target_id: z.string().min(1),

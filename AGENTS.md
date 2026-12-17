@@ -65,6 +65,7 @@ PAtrick 是一个本地优先、单进程运行的个人智能工作台（Node.j
    无 `.env` / API Key 亦可启动并顺延端口（`7777..7797`）。CLI 与菜单栏用 `/api/v1/setup/status?view=readiness` 判断首次引导，避免等待本机命令。`/setup` 使用表单视图，按需探测工具，测试并保存后进入 `/`，跳过进入 `/knowledge`。`/settings/execution` 可热切换。非核心集成后置到 `/settings/*`。
 9. **信任边界与密钥隔离不可妥协**：
    首页 `/` 为只读对话。飞书仅接收已验证的本人私聊，回复前重验绑定。GitHub 账号下的仓库发现与具体 PR 写入分别授权，禁止向整个账号广播。
+   本机飞书代理兼容仅允许 `open.feishu.cn` 全部解析到 `198.18.0.0/15` 的情形。不得放宽端点、证书、主机名或对端校验。接入应用不授予私聊身份。
    `local` 模式严格限定回环绑定并隔离 `/api/v1/setup/*`（强制 `requireSession` + `assertWriteOrigin`）；`hardened` 模式完整保留 Passkey/Origin 门禁；所有 API Key / PAT 必须经 [connector-credentials.ts](packages/host/src/connector-credentials.ts) 写入 `0600` 凭据文件（`conn_*`），绝不明文存入 SQLite 或回显给前端；不可信输入不得直接拼入 System Prompt 或开启 `shell: true`。
 10. **只读锁定资产与严苛静态门禁（提交前零回归）**：
     **绝不修改** `docs/designs/**`、[design-inputs.lock.json](design-inputs.lock.json)、`release-evidence/**`、[LICENSE](LICENSE)、[provider-https.ts](packages/integrations/feishu/provider-https.ts) 以及 [upstream.lock.json](upstream.lock.json) 的 `registered-mac` 路径；[README.md](README.md)/[README.zh-CN.md](README.zh-CN.md) 受 [T28.test.ts](tests/unit/T28.test.ts) 锁定，[navigation.ts](apps/web/src/app/navigation.ts) 受 `T14`/`T28` 锁定（8+6 项）；被 TS 测试引入的 `scripts/*.mjs` 须配 `.d.mts` 声明，代码须过 ESLint 10（注意 `no-useless-assignment`）与 `tsc --noEmit`。

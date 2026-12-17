@@ -12,7 +12,7 @@ type Binding = { revision: number; deviceId: string; identityId: string; scopeHa
 type BoundDraft = Binding & { hash: string };
 type Validation = {
   validation_id: string; draft_hash: string; base_revision: number; device_id: string;
-  identity_id: string; scope_hash: string; valid: boolean; checked_at: string; expires_at: string;
+  identity_id: string; scope_hash: string; valid: boolean; checked_at: string; expires_at: string; reason?: string;
 };
 type ProofRow = Omit<Validation, 'valid'> & {
   valid: number; account_id: string; caller_id: string; auth_epoch: number;
@@ -48,7 +48,7 @@ export class SettingsApplyBlocked extends Error {
 }
 export type SettingsHandler = {
   binding(principal: Principal, draft: SettingsDraft): Binding;
-  validate(principal: Principal, draft: SettingsDraft): Promise<{ valid: boolean }>;
+  validate(principal: Principal, draft: SettingsDraft): Promise<Pick<Validation, 'valid' | 'reason'>>;
   authorize(principal: Principal, draft: SettingsDraft, proof: Validation, controlReceiptId: string): void;
   apply(principal: Principal, draft: SettingsDraft, proof: Validation, beforeWrite: () => string,
     revalidateAuthorization?: () => string): Promise<Applied>;
@@ -219,7 +219,7 @@ export function createSettingsChanges(options: {
       const proof: Validation = { validation_id: `validation_${randomUUID()}`, draft_hash: checked.hash,
         base_revision: checked.revision, device_id: checked.deviceId, identity_id: checked.identityId,
         scope_hash: checked.scopeHash, valid: result.valid, checked_at: checkedAt.toISOString(),
-        expires_at: new Date(checkedAt.getTime() + ttlMs).toISOString() };
+        expires_at: new Date(checkedAt.getTime() + ttlMs).toISOString(), ...(result.reason && { reason: result.reason }) };
       if (!canApply({ ...proof, valid: true }, binding(principal, draft, handler), now())) stale();
       db.prepare(`INSERT INTO settings_validations (validation_id,account_id,caller_id,data_domain,operation,target_id,
         draft_hash,auth_epoch,base_revision,device_id,identity_id,scope_hash,valid,checked_at,expires_at)

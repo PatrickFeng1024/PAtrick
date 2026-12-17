@@ -8,7 +8,8 @@
 
 ```mermaid
 flowchart LR
-  Repo[指定仓库与路径] --> Registry[来源预览与去重] --> Work[工作与本人决策]
+  Repo[指定仓库与路径] --> Registry[来源检测与去重] --> Save[验证并登记新来源] --> Collect[后台采集]
+  Collect -->|启用自动启动工作| Work[工作与本人决策]
   Work -->|已授权| PR[当前仓库 PR]
   Work --> Notify[飞书决策与通知卡]
   DM[飞书本人私聊] --> Ask[咨询与本机调度]
@@ -22,7 +23,7 @@ flowchart LR
 1. `POST /api/v1/sources/credentials` 把令牌交给本机凭据库，页面立即清空令牌。`POST /api/v1/setup/github-repositories` 只接收 `owner`、`page` 及短期 `credential_ref`，拒绝 `conn_*` 与环境引用。只在 local 挂载，校验 Origin、本人会话、账户、域权限，返回 `no-store`。
 2. `githubRepositoryPage` 固定请求 `https://api.github.com/user/repos`，每页 100，按完整名称升序，拒绝跳转，超时十秒。只使用自己计算的下一页，不接收任意分页网址。正好 100 条时可能多读一个空页。按 `owner.login` 忽略大小写过滤，以仓库数字 ID 去重。输出仅有 `id`、`repo`、`branch`、`writable` 及 `next`。
 3. `GithubDeliverySettings` 选择后填入数字 ID 与默认分支。手工编辑即清除所选 ID，换仓不继承原有的规则集、应用和持久凭据。复用 `configure_github_delivery` 预检和提交时的身份验证，`delivery_targets` 仍以账户、域和提供商唯一。仓库列表属于发现结果，实际写入需另过审批和版本校验。
-4. 默认启用 GitHub 的输入表单。兼容选项只控制旧表单的展示，后台仍按历史来源频率执行。组织未批准的凭据无法枚举隐藏仓库。
+4. 采集表单默认选择 GitHub，可在同一列表切换 RSS、网页与本地目录。新增来源一次提交，既有来源仍按原频率执行。组织未批准的凭据无法枚举隐藏仓库。
 
 ## 飞书消息生命周期
 

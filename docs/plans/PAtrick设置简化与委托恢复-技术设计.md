@@ -6,7 +6,15 @@
 
 `useScopedSnapshot` 按权限域、操作、参数与访问代次缓存接口原始快照。消费端用 `select` 做自己的解析。飞书仅取 `operations`，委托还需要 `domains`。资料页要 `items`，知识页要数组。在查询函数里缓存解析结果会让后访问的页面读错结构。权限变更仍清空缓存。
 
-GitHub 预览串联 `putSourceCredential` 与 `detectSources`，沿用十分钟短期引用和登记确认。令牌只传凭据端点，不进入草稿、日志或浏览器存储。变更来源和卸载中止请求。只对可安全重试的 GitHub 读取处理瞬时断连，保留原超时上限，不重放写操作。
+## 一次提交接入
+
+新来源先调用 `detectSources` 检测读取范围。GitHub 先用 `putSourceCredential` 换取短期引用。重复来源提供「查看已有来源」入口，点击后打开详情，禁止重复登记。飞书用 `putFeishuCredentials` 换取短期引用，通过租户访问令牌 `tenant_access_token`、机器人信息和真实租户标识核验。密钥只传凭据端点，不进入草稿、日志或浏览器存储。
+
+`POST /api/v1/settings/validations` 的 `data.reason` 为可选枚举。凭据过期返回 `candidate_credential_unavailable`。`feishu_network`、`feishu_rate_limit`、`feishu_credentials`、`feishu_tenant`、`feishu_bot` 分别指向网络、限流、应用凭据、企业信息和机器人能力。未识别的失败统一返回 `feishu_probe_failed`。旧安装的 `{"valid":true,"reason":"feishu_probe_unavailable"}` 仅表示引用可用，新界面会停止接入，避免将未核验的配置显示为成功。
+
+限定新建操作的版本为零。复用服务端校验、近期认证、提案、确认回执、应用与结果查询，只有匹配本次操作的已验证回执可展示成功。离页或权限域变更中止请求，不重放写操作。新增来源由调度器认领首次采集，界面区分启动与采集结果。私聊身份验证、换密钥、解绑与现有来源变更仍独立授权。
+
+本机代理将 `open.feishu.cn` 解析到 `198.18.0.0/15`，原有地址筛选在 TLS 握手前拒绝。仅本机飞书原生传输对固定域名、全部命中该网段的解析启用兼容，拒绝混合地址。保留端点白名单、固定目标、Node.js 自带的根证书、SNI、主机名及对端端口校验，证书通过后才取用请求内容。测试覆盖混合 DNS、网络异常、错误凭据、缺权限与成功保存，错误仅返回白名单原因。
 
 ## 配置与交付
 

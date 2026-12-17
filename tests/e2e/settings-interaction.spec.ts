@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import en from '../../apps/web/src/i18n/en.json' with { type: 'json' };
 import { feishuSetupCopy } from '../../apps/web/src/features/settings/FeishuSetupCopy.js';
-import { applyFeishuChange, bot, feishuRegion, pairFeishu, stageFeishu, test, verifyFeishuMessage } from './settings-feishu-fixture.js';
+import { applyFeishuChange, bot, connectFeishu, feishuRegion, pairFeishu, test, verifyFeishuMessage } from './settings-feishu-fixture.js';
 
 const copy = feishuSetupCopy.en;
 test.use({ locale: 'en-US' });
@@ -13,10 +13,16 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
   const region = feishuRegion(page);
   const state = (text: string) => region.getByText(text, { exact: true });
 
-  await stageFeishu(page);
+  await region.getByLabel(copy.appId).fill(bot.appId);
+  await region.getByLabel(copy.secret, { exact: true }).fill('invalid-app-secret');
+  await region.getByRole('button', { name: copy.connect, exact: true }).click();
+  await expect(region.getByRole('alert')).toHaveText(copy.problems.feishu_credentials);
+  await expect(region.getByLabel(copy.secret, { exact: true })).toHaveValue('');
+  await expect(region.getByLabel(copy.appId)).toHaveValue(bot.appId);
   expect(service.db.prepare('SELECT COUNT(*) FROM channel_connections').pluck().get()).toBe(0);
   expect(service.fixture.credentialsUsed).toHaveLength(0);
-  await applyFeishuChange(page, en['settings.feishuConfigure'], bot.appId, true);
+  await connectFeishu(page);
+  expect(service.fixture.messages).toHaveLength(0);
   expect(service.db.prepare('SELECT app_id,tenant_key,credential_version,status FROM channel_connections').get())
     .toEqual({ app_id: bot.appId, tenant_key: bot.tenant, credential_version: 1, status: 'needs_binding' });
 
@@ -28,7 +34,7 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
   await expect(region.getByText(copy.setup, { exact: true })).toHaveCount(0);
   await verifyFeishuMessage(page, service);
 
-  await applyFeishuChange(page, en['settings.enableFeishu']);
+  await applyFeishuChange(page, en['settings.enableFeishu'], undefined, true);
   expect(service.db.prepare('SELECT status,transport_mode FROM channel_connections').get())
     .toEqual({ status: 'ready', transport_mode: 'active' });
   await expect.soft(state(copy.activeUnverified)).toBeVisible({ timeout: 2500 });
@@ -48,8 +54,7 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
 test('re-pairs a configured bot and restores the verified rotated connection after a process restart', async ({ page, service }) => {
   await page.goto(service.origin + '/settings/interaction');
   const region = feishuRegion(page);
-  await stageFeishu(page);
-  await applyFeishuChange(page, en['settings.feishuConfigure'], bot.appId);
+  await connectFeishu(page);
   await pairFeishu(page, service);
   await verifyFeishuMessage(page, service);
   await applyFeishuChange(page, en['settings.enableFeishu']);

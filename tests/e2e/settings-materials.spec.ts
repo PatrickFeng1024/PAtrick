@@ -92,10 +92,9 @@ test('a local Git checkout is registered through Work materials and still collec
     await expect(page).toHaveURL(/\/settings\/collection/);
     await expect(page.getByRole('combobox', { name: 'Source type' })).toHaveValue('directory');
     await page.getByRole('textbox', { name: 'Folder path' }).fill(checkout);
-    await page.getByRole('button', { name: 'Preview source' }).click();
-    const preview = page.getByRole('region', { name: 'Preview source' });
-    await expect(preview).toContainText(checkout);
-    await applyChange(page, preview);
+    await page.getByRole('button', { name: 'Start collection' }).click();
+    await expect(page.getByText('Source saved. Collection started.')).toContainText(checkout);
+    await expect(page.getByLabel('Registered target')).toHaveCount(0);
     const collected = (file: string) => readState(server.databasePath, 'SELECT locator FROM source_objects WHERE locator LIKE ?', '%' + file);
     await expect.poll(() => collected('brief.md')).toBeDefined();
 

@@ -30,6 +30,8 @@ sources:
   - apps/service/src/routes/workspace-settings.ts
   - apps/service/src/routes/settings.ts
   - apps/service/src/settings/builtin.ts
+  - apps/service/src/settings/changes.ts
+  - packages/integrations/feishu/live-adapter.ts
   - apps/service/src/settings/delivery.ts
   - apps/service/src/settings/network.ts
   - packages/integrations/sources/github.ts
@@ -39,6 +41,8 @@ tags: [service, hono, routes, api, sse]
 ---
 
 # 服务端路由与运行时装配
+
+首次飞书接入通过 `set_feishu_connection` 校验和应用。`probeFeishuApp` 获取租户访问令牌 `tenant_access_token`、真实租户标识和机器人身份，应用时复核后持久保存。设置核验响应可携带受限的 `reason`，区分网络、限流、应用凭据、企业信息权限和机器人能力。未装配实时核验器的旧环境仍支持待核验状态，新界面遇到 `feishu_probe_unavailable` 停止提交。此流程不绑定私聊身份，不发送卡片。
 
 `GET /api/v1/setup/status` 禁止缓存。无参数保留完整状态，`view=readiness` 仅返回是否需要配置和是否跳过，`view=form` 保留表单与集成摘要并省略命令探测。`PUT /api/v1/setup/ai` 也支持表单视图。连接测试缺密钥时通过 `invalid_config` 和 `reason=ai_key_required` 定位字段。
 

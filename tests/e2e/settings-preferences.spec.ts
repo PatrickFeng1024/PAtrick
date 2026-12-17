@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import en from '../../apps/web/src/i18n/en.json' with { type: 'json' };
 import zh from '../../apps/web/src/i18n/zh.json' with { type: 'json' };
-import { applyFeishuChange, bot, pairFeishu, stageFeishu, test, verifyFeishuMessage } from './settings-feishu-fixture.js';
+import { applyFeishuChange, bot, connectFeishu, pairFeishu, test, verifyFeishuMessage } from './settings-feishu-fixture.js';
 
 const preferencePath = '/settings/preferences';
 const preferenceApi = '/api/v1/preferences';
@@ -100,8 +100,7 @@ test('keeps another tab’s saved quiet hours when retrying a notification edit'
 
 test('applies notification subscription and overnight quiet hours to real Feishu delivery', async ({ page, service }) => {
   await page.goto(service.origin + '/settings/interaction');
-  await stageFeishu(page);
-  await applyFeishuChange(page, en['settings.feishuConfigure'], bot.appId);
+  await connectFeishu(page);
   await pairFeishu(page, service);
   await verifyFeishuMessage(page, service);
   await applyFeishuChange(page, en['settings.enableFeishu']);

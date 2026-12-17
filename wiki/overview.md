@@ -34,7 +34,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-[设置简化与委托恢复](../docs/requirements/PAtrick设置简化与委托恢复-产品设计.md)沿用六组导航。GitHub 令牌随预览提交，核对样本、设置频率并确认后登记。新资料库复用 Markdown 目录，已有独立库保持原路径。执行页自动检测 CLI。交付可按账号或指定仓库授权，合并每个 PR 都要确认。已停止的有效委托可重新启用，旧授权保持撤销。见[技术设计](../docs/plans/PAtrick设置简化与委托恢复-技术设计.md)和 [Web 工作台](modules/web-workbench.md)。
+[设置简化与委托恢复](../docs/requirements/PAtrick设置简化与委托恢复-产品设计.md)沿用六组导航。所有者点击「开始采集」或「接入飞书机器人」后自动验证并保存。本人私聊独立配对。新资料库复用 Markdown 目录，已有独立库保持原路径。执行页自动检测 CLI。交付可按账号或指定仓库授权，合并每个 PR 都要确认。已停止的有效委托可重新启用，旧授权保持撤销。见[技术设计](../docs/plans/PAtrick设置简化与委托恢复-技术设计.md)和 [Web 工作台](modules/web-workbench.md)。
 
 [业务页与空状态](../docs/requirements/PAtrick业务页与空状态-产品设计.md)区分已确认的空数据、无匹配、未加载和读取失败。只有本人能从工作或知识空页添加来源，本机原稿可独立创建。系统分开显示服务、检查、通知和诊断，统计将区间活动、当前积累与全期模型用量分开。
 

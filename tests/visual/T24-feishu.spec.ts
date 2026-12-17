@@ -35,7 +35,8 @@ async function state(page: Page, locale: Locale): Promise<Checkpoint> {
   if (route === '/settings' && await page.getByRole('link', { name: t['settings.interaction'], exact: true }).isVisible())
     return found('settings', t['settings.interaction']);
   expect(route).toBe('/settings/interaction');
-  if (!await region.locator('details').evaluate(el => el.hasAttribute('open'))) return found('feishu-home', await region.getByRole('status').innerText());
+  const status = region.getByText(copy.connection.not_configured, { exact: true });
+  if (await status.isVisible() && !await region.locator('input:focus').count()) return found('feishu-home', await status.innerText());
   if (await region.getByText(copy.test.previewed, { exact: true }).isVisible()) return found('feishu-preview', copy.test.previewed);
   if (await region.getByRole('button', { name: copy.preview }).isVisible()) return found('feishu-test', copy.preview);
   if (await region.getByRole('button', { name: copy.confirm }).isVisible()) return found('feishu-owner', copy.confirm);
@@ -56,8 +57,7 @@ function verify(edges: Edge[]) {
     const locked = audit.prototypeLinks.sample.filter(link => link.id === node);
     expect(locked, node + ' observed endpoints').toEqual([{ id: node, action, matched: true, from: edge.from.frame, to: edge.to.frame }]);
     expect([frames.get(edge.from.frame), frames.get(edge.to.frame)]).toEqual([from, to]);
-    const expectedClicks = locale === 'zh' && action === 'settings:group:interaction' ? 2 : 1;
-    expect(edge.clicks).toHaveLength(expectedClicks);
+    expect(edge.clicks).toHaveLength(1);
   }
 }
 
@@ -92,20 +92,13 @@ async function settingsNavigation(page: Page, locale: Locale, edges: Edge[], inf
       await expect(page.getByRole('link', { name: t['settings.interaction'], exact: true })).toBeVisible();
     }
     const from = await state(page, locale), start = writes.length;
-    if (locale === 'zh') {
-      await expect(page.getByRole('link', { name: t['settings.interaction'], exact: true })).toHaveCount(0);
-      await page.getByRole('navigation').getByRole('link', { name: t['nav.settings'], exact: true }).click();
-      await expect(page).toHaveURL('http://localhost/settings');
-      clicks.push(t['nav.settings']);
-    }
     await page.getByRole('link', { name: t['settings.interaction'], exact: true }).click();
     clicks.push(t['settings.interaction']);
     const region = bot(page, locale);
     await expect(region.getByText(copy.connection.not_configured, { exact: true })).toBeVisible();
     const home = await state(page, locale);
     edges.push({ locale, action: 'settings:group:interaction', from, to: home, clicks,
-      variance: locale === 'en' ? 'one-click navigation' : 'two clicks via Settings index' });
-    await region.getByText(copy.setup, { exact: true }).click();
+      variance: locale === 'en' ? 'one-click navigation' : 'direct navigation via settings tabs' });
     await expect(region.getByText(copy.secureUnavailable, { exact: true })).toBeVisible();
     await expect(region.getByLabel(copy.secret)).toHaveCount(0);
     const unavailable = await state(page, locale);
@@ -121,9 +114,9 @@ async function form(page: Page, origin: string, locale: Locale, edges: Edge[], i
   await withChannel(page, origin, false, async ({ db, requests }) => {
     const writes = startWrites(page);
     await page.goto(origin + '/settings/interaction');
-    await expect(region.getByRole('status')).toHaveText(copy.connection.not_configured);
+    await expect(region.getByText(copy.connection.not_configured, { exact: true })).toBeVisible();
     const from = await state(page, locale);
-    await region.getByText(copy.setup, { exact: true }).click();
+    await region.getByLabel(copy.appId).click();
     await expect(region.getByLabel(copy.secret)).toBeVisible();
     const guide = locale === 'en' ? 'Bot setup guide' : '机器人配置指引';
     await expect(region.getByRole('button', { name: guide, exact: true })).toHaveCount(0);
@@ -131,28 +124,18 @@ async function form(page: Page, origin: string, locale: Locale, edges: Edge[], i
     expect(await page.evaluate(() => location.protocol === 'https:' && isSecureContext)).toBe(true);
     expect(writes).toEqual([]);
     expect(db.prepare('SELECT count(*) FROM channel_connections').pluck().get()).toBe(0);
-    edges.push({ locale, action: 'v26:fs-connect', from, to: await state(page, locale), clicks: [copy.setup],
-      variance: 'one-click credential fields in a disclosure on Interaction' });
+    edges.push({ locale, action: 'v26:fs-connect', from, to: await state(page, locale), clicks: [copy.appId],
+      variance: 'credentials are already visible on Interaction, clicking the first field starts editing' });
     await region.getByLabel(copy.appId).fill(synthetic.app);
     await region.getByLabel(copy.secret).fill('synthetic-local-test-value');
-    await region.getByRole('button', { name: copy.stage }).click();
-    // The endpoint only holds the secret; the connection is configured by a
-    // trusted change.
-    await expect(region.getByRole('heading', { name: t['settings.feishuConfigure'] })).toBeVisible();
+    await region.getByRole('button', { name: copy.connect }).click();
+    await expect(region.getByText(copy.problems.feishu_probe_unavailable, { exact: true })).toBeVisible();
+    await expect(region.getByLabel(t['settings.selectTarget'])).toHaveCount(0);
     expect(db.prepare('SELECT count(*) FROM channel_connections').pluck().get()).toBe(0);
-    await region.getByLabel(t['settings.selectTarget']).selectOption({ label: synthetic.app });
-    await region.getByRole('button', { name: t['wizard.next'] }).click();
-    await expect(region.getByText(t['settings.validationPassed'], { exact: true })).toBeVisible();
-    await region.getByRole('button', { name: t['wizard.next'] }).click();
-    await region.getByRole('button', { name: t['settings.confirmApply'] }).click();
-    await expect(region.getByText(copy.nativeProbeRequired, { exact: true })).toBeVisible();
-    await expect(region.getByRole('button', { name: copy.pairingStart })).toBeDisabled();
-    const staged = db.prepare('SELECT app_id,status,transport_mode,reason_code FROM channel_connections').get();
-    expect(staged).toEqual({ app_id: synthetic.app, status: 'needs_binding', transport_mode: 'probe', reason_code: 'NATIVE_PROBE_REQUIRED' });
     expect(db.prepare('SELECT count(*) FROM channel_pairings').pluck().get()).toBe(0);
     expect(writes[0]).toEqual({ method: 'POST', path: prefix + '/credentials' });
-    expect(writes.some((write) => write.path === '/api/v1/settings/changes')).toBe(true);
-    await capture(info, locale + '-staged', { origin, staged, guideControlAbsent: guide, writes, requests });
+    expect(writes.some((write) => write.path === '/api/v1/settings/changes')).toBe(false);
+    await capture(info, locale + '-probe-unavailable', { origin, guideControlAbsent: guide, writes, requests });
   });
 }
 
@@ -162,8 +145,7 @@ async function pairing(page: Page, origin: string, locale: Locale, edges: Edge[]
   await withChannel(page, origin, true, async ({ db, requests, receive }) => {
     const writes = startWrites(page);
     await page.goto(origin + '/settings/interaction');
-    await expect(region.getByRole('status')).toHaveText(copy.connection.needs_binding);
-    await region.getByText(copy.setup, { exact: true }).click();
+    await expect(region.getByText(copy.connection.needs_binding, { exact: true })).toBeVisible();
     const create = await clickCommand(page, () => button(copy.pairingStart).click(), prefix + '/bindings');
     const code = region.locator('code');
     await expect(code).toBeVisible();
@@ -214,7 +196,6 @@ async function pairing(page: Page, origin: string, locale: Locale, edges: Edge[]
     edges.push({ locale, action: 'v26:fs-reject-owner', from: owner, to: await state(page, locale), clicks: [copy.reject],
       variance: 'keyboard rejection of a synthetic candidate and one-read replacement code' });
     await page.reload();
-    await region.getByText(copy.setup, { exact: true }).click();
     await expect(button(copy.pairingStart)).toBeEnabled();
     await expect(code).toHaveCount(0);
     await receive(replacementCode);
@@ -222,7 +203,7 @@ async function pairing(page: Page, origin: string, locale: Locale, edges: Edge[]
     await expect(button(copy.confirm)).toBeEnabled();
     const confirm = await clickCommand(page, () => button(copy.confirm).click(), prefix + '/bindings/' + id + '/confirm');
     expect(confirm.command.receipt_url).toBe(prefix + '/bindings/' + id);
-    await expect(region.getByRole('status')).toHaveText(copy.connection.needs_test);
+    await expect(region.getByText(copy.connection.needs_test, { exact: true })).toBeVisible();
     await expect(button(copy.preview)).toBeEnabled();
     const testStage = await state(page, locale);
     const binding = db.prepare('SELECT binding_id,pairing_id,owner_open_id,chat_id,app_id,tenant_key,data_domain FROM channel_bindings').get() as { binding_id: string };
@@ -252,7 +233,6 @@ async function pairing(page: Page, origin: string, locale: Locale, edges: Edge[]
     expect(response.ok()).toBe(true);
     const saved = channelTestSchema.parse((await response.json()).data);
     expect(saved).toMatchObject({ ...expected, test_id: row.test_id, app_id: synthetic.app, tenant_key: synthetic.tenant, data_domain: 'personal' });
-    await region.getByText(copy.setup, { exact: true }).click();
     await expect(region.getByText(copy.test.previewed, { exact: true })).toBeVisible();
     await expect(button(copy.send)).toBeDisabled();
     expect(db.prepare('SELECT status,transport_mode,owner_open_id FROM channel_connections').get())
@@ -274,7 +254,6 @@ async function staleRejection(page: Page, origin: string, locale: Locale) {
   const button = (name: string) => region.getByRole('button', { name, exact: true });
   await withChannel(page, origin, true, async ({ db, requests, receive }) => {
     await page.goto(origin + '/settings/interaction');
-    await region.getByText(copy.setup, { exact: true }).click();
     await button(copy.pairingStart).click();
     const code = region.locator('code');
     await expect(code).toBeVisible();
@@ -309,7 +288,6 @@ for (const locale of locales) {
       const button = (name: string) => region.getByRole('button', { name, exact: true });
       await withChannel(page, origin, true, async ({ db, requests }) => {
         await page.goto(origin + '/settings/interaction');
-        await region.getByText(copy.setup, { exact: true }).click();
         const start = button(copy.pairingStart);
         const code = region.locator('code');
         await button(copy.reject).click();
@@ -319,7 +297,6 @@ for (const locale of locales) {
         const lost = db.prepare('SELECT current_pairing_id FROM channel_connections').pluck().get();
         expect(db.prepare('SELECT status FROM channel_pairings ORDER BY rowid').pluck().all()).toEqual(['expired', 'open']);
         await page.reload();
-        await region.getByText(copy.setup, { exact: true }).click();
         await expect(start).toBeEnabled();
         await expect(code).toHaveCount(0);
         await expect(region.getByLabel(copy.secret)).toHaveCount(0);
@@ -364,7 +341,6 @@ test('the owner stages a new credential and rotates it through the trusted chang
     await inBrowser(browser, 'en', true, page => withChannel(page, origin, true, async fx => {
       await page.goto(origin + '/settings/interaction');
       const region = page.getByRole('region', { name: 'Feishu bot' });
-      await region.getByText(feishuSetupCopy.en.setup, { exact: true }).click();
       await expect(region.getByLabel('New app secret')).toBeVisible({ timeout: 10_000 });
       const before = fx.db.prepare('SELECT credential_ref, credential_version FROM channel_connections').get();
       await region.getByLabel('New app secret').fill('rotated-secret-only');

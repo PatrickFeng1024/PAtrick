@@ -8,6 +8,7 @@ import { useLocale } from '../../i18n/LocaleProvider.js';
 import { formatDate } from '../../i18n/locale.js';
 import { feishuSetupCopy } from './FeishuSetupCopy.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
+import { useConnectSettings } from './settingsChange.js';
 import { ClientError } from '../../api/client.js';
 import { SettingField } from './SettingField.js';
 
@@ -63,7 +64,8 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const lastChange = useRef(changeId);
   const copy = feishuSetupCopy[locale];
   const [rotation, setRotation] = useState<string>();
-  const [configuration, setConfiguration] = useState<{ credential_ref: string; app_id: string }>();
+  const connect = useConnectSettings();
+  const [connected, setConnected] = useState(false);
   const [secretGeneration, resetSecret] = useState(0);
   const titleId = useId();
   const connection = useScopedSnapshot('getFeishuChannel', {});
@@ -75,7 +77,9 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const testId = details?.current_test_id ?? '';
   const report = useScopedSnapshot('getFeishuTest', { id: testId }, { enabled: !!testId });
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<ClientError>();
+  const issue = failure?.reason && Object.hasOwn(copy.problems, failure.reason)
+    ? copy.problems[failure.reason as keyof typeof copy.problems] : undefined;
   const [pairCode, setPairCode] = useState<{ pairingId: string; code: string; duration: number }>();
   const lifetime = useRef<AbortController | null>(null);
   const action = useRef(false);
@@ -113,7 +117,7 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
       if (!signal.aborted) onChanged();
     }).catch(async (error: unknown) => {
       if (signal.aborted) return;
-      setFailure(asClientError(error).code);
+      setFailure(asClientError(error));
       await Promise.allSettled([connection.refetch(), pairing.refetch()]);
     }).finally(() => {
       action.current = false;
@@ -138,16 +142,17 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
     const appId = form.elements.namedItem('app_id');
     const secret = form.elements.namedItem('app_secret');
     if (!canConfigure || !(appId instanceof HTMLInputElement) || !(secret instanceof HTMLInputElement)) return;
-    const body = { app_id: appId.value.trim(), app_secret: secret.value };
+    const body = { app_id: appId.value.trim(), app_secret: secret.value.trim() };
     secret.value = '';
     resetSecret((generation) => generation + 1);
     act(async (signal) => {
       try {
-        // The endpoint only holds the secret. The connection itself is created
-        // by a trusted change, so the owner proves the exact configuration.
         const staged = await api.write('putFeishuCredentials', {}, body, { signal }) as { credential_ref?: string };
+        body.app_secret = '';
         if (!staged.credential_ref) throw new ClientError('INVALID_RESPONSE');
-        setConfiguration({ credential_ref: staged.credential_ref, app_id: body.app_id });
+        await connect({ operation: 'set_feishu_connection', target: body.app_id,
+          input: { credential_ref: staged.credential_ref, app_id: body.app_id } }, signal);
+        setConnected(true);
       } finally { body.app_secret = ''; }
     });
   }
@@ -212,24 +217,17 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
     {details?.destination && <p>{copy.identity}: {details.destination}</p>}
     {reportedError && <LocalizedError code={asClientError(reportedError).code} onRetry={() => act(async () => {})} />}
     <div className="feishu-fields">
-        {connection.data && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
-        {failure && <LocalizedError code={failure} />}
-        <button type="button" disabled={busy} onClick={() => act(async () => {})}>{copy.refresh}</button>
-        <h3>{copy.credentialsStage}</h3>
-        {localLoopbackNotice && <p>{locale === 'zh' ? '本机回环配置（Local loopback setup）' : 'Local loopback setup'}</p>}
-        {status === 'not_configured' && (canConfigure ? <form onSubmit={saveCredentials} autoComplete="off" onChange={() => setConfiguration(undefined)}>
-          <SettingField label={copy.appId} name="app_id" pattern="\S+" required maxLength={200} autoCapitalize="none" disabled={busy} />
-          <SettingField key={secretGeneration} label={copy.secret} name="app_secret" type="password" pattern="\S+"
+        {connection.data && status !== 'not_configured' && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
+        {connected && status === 'needs_binding' && !nativeProbeRequired && <p className="saved-check" role="status">✓ {copy.connected}</p>}
+        {status !== 'not_configured' && <button type="button" disabled={busy} onClick={() => act(async () => {})}>{copy.refresh}</button>}
+        {status === 'not_configured' && (canConfigure ? <form className="bot-connect" onSubmit={saveCredentials} autoComplete="off" onChange={() => setFailure(undefined)}>
+          <SettingField label={copy.appId} name="app_id" placeholder="cli_…" pattern="\s*\S+\s*" required maxLength={200} autoCapitalize="none" disabled={busy} />
+          <SettingField key={secretGeneration} label={copy.secret} name="app_secret" type="password" pattern="\s*\S+\s*"
             maxLength={1024} required autoComplete="new-password" disabled={busy} />
-          <button className="primary" type="submit" disabled={busy}>{copy.stage}</button>
+          {localLoopbackNotice && <p className="muted">{copy.hint}</p>}
+          <button className="primary" type="submit" disabled={busy}>{busy ? copy.connecting : copy.connect}</button>
         </form> : <p>{copy.secureUnavailable}</p>)}
-        {configuration && <SettingsChangeWizard operation="set_feishu_connection"
-          targets={[{ target: configuration.app_id, device: null, revision: 0,
-            input: { credential_ref: configuration.credential_ref, app_id: configuration.app_id } }]}
-          entryLabel="settings.feishuConfigure" onChanged={() => {
-            setConfiguration(undefined);
-            onChanged();
-          }} />}
+        {issue ? <p role="alert">{issue}</p> : failure && <LocalizedError code={failure.code} />}
         {nativeProbeRequired && <p>{copy.nativeProbeRequired}</p>}
         {status !== 'not_configured' && connection.data?.data.connection_id && <section>
           <h3>{copy.rotationStage}</h3>
@@ -290,7 +288,7 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
                   const hex = Array.from(new Uint8Array(sampleHash), (byte) => byte.toString(16).padStart(2, '0')).join('');
                   if (currentTest.preview_hash !== hex || currentTest.destination !== details.destination ||
                       currentTest.app_id !== details.app_id || currentTest.data_domain !== details.data_domain) {
-                    setFailure('CONFLICT');
+                    setFailure(new ClientError('CONFLICT'));
                     return;
                   }
                   await command('sendFeishuTest', signal, { test_id: currentTest.test_id,

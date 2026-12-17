@@ -1,5 +1,7 @@
 # 设置与 GitHub 采集技术设计
 
+本文记录 v1.2 的实现。v1.4 起，所有者新增来源时由前端串联检测、核验、授权、应用与回读。参见[一次提交接入](PAtrick设置简化与委托恢复-技术设计.md#一次提交接入)。
+
 2026-12-17 · [产品设计](../requirements/PAtrick设置与GitHub采集-产品设计.md) · [TJ 画板](https://www.figma.com/design/deAGECaXnDbIK7BAlke3hg?node-id=17-232)
 
 ## 状态与边界

@@ -119,9 +119,10 @@ function isLoopbackHostname(hostname: string): boolean {
   return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1';
 }
 
-function selectPublicIpv4(answers: string[]): string {
+export function selectFeishuIpv4(answers: string[], hostname: string, localProxyDns = false): string {
   if (!Array.isArray(answers) || answers.length === 0 || answers.length > 16) throw transportFailure();
-  // IPv4 only. Reject special-purpose / private / loopback / link-local / multicast ranges.
+  if (localProxyDns && hostname === 'open.feishu.cn'
+    && answers.every(address => isIPv4(address) && /^198\.1[89]\./u.test(address))) return answers[0]!;
   for (const candidate of answers) {
     if (!isIPv4(candidate)) throw transportFailure();
     const [first, second] = candidate.split('.').map(Number);
@@ -179,7 +180,7 @@ function closed(resource: ClientRequest | IncomingMessage | TLSSocket, fail: () 
  * Enforces TLS >= 1.2 with bundled Mozilla roots, strict HTTP parsing,
  * IPv4-only public unicast SSRF filtering, and bounded response buffering.
  */
-export function createNativeTransport(): FeishuProviderTransport {
+export function createNativeTransport({ localProxyDns = false } = {}): FeishuProviderTransport {
   return async (url, take, signal) => {
     if (signal.aborted) throw transportFailure();
     const target = parseNativeTarget(url);
@@ -203,7 +204,7 @@ export function createNativeTransport(): FeishuProviderTransport {
     try {
       const resolved = await dnsLookup(target.hostname, { family: 4, all: true, verbatim: true });
       if (failed) throw transportFailure();
-      const address = selectPublicIpv4(resolved.map((entry) => entry.address));
+      const address = selectFeishuIpv4(resolved.map((entry) => entry.address), target.hostname, localProxyDns);
       const dialOptions: ConnectionOptions & { family: 4 } = {
         host: address,
         family: 4,
@@ -457,6 +458,11 @@ async function sendJsonRequest(
   }
 }
 
+function checkProbeResponse(status: number, json: Record<string, unknown> | null) {
+  if (status === 429 || json?.code === 99991400 || json?.code === 99991401) throw new Error('FEISHU_RATE_LIMIT');
+  if (status >= 500 || !json || typeof json.code !== 'number') throw transportFailure();
+}
+
 async function fetchTenantAccessToken(
   transport: FeishuProviderTransport,
   apiOrigin: string,
@@ -473,6 +479,7 @@ async function fetchTenantAccessToken(
     undefined,
     signal,
   );
+  checkProbeResponse(status, json);
   if (status !== 200 || !json || json.code !== 0) {
     throw new Error('FEISHU_TENANT_TOKEN_FAILED');
   }
@@ -506,6 +513,7 @@ export async function probeFeishuApp(input: FeishuAppProbeInput): Promise<Feishu
 
     let tenantKey = '';
     let tenantName: string | null = null;
+    let tenantFailure: unknown;
     try {
       const tenantRes = await sendJsonRequest(
         transport,
@@ -515,6 +523,7 @@ export async function probeFeishuApp(input: FeishuAppProbeInput): Promise<Feishu
         token,
         signal,
       );
+      checkProbeResponse(tenantRes.status, tenantRes.json);
       if (tenantRes.status === 200 && tenantRes.json && tenantRes.json.code === 0) {
         const data = isRecord(tenantRes.json.data) ? tenantRes.json.data : null;
         const tenant = data && isRecord(data.tenant) ? data.tenant : data;
@@ -525,50 +534,26 @@ export async function probeFeishuApp(input: FeishuAppProbeInput): Promise<Feishu
           tenantName = tenant.name.trim();
         }
       }
-    } catch {
-      // Allow bot info fallback if tenant endpoint is unreachable or unavailable.
+    } catch (error) {
+      tenantFailure = error;
     }
 
     let botOpenId: string | null = null;
     let botName: string | null = null;
     let activateStatus: number | null = null;
-    try {
-      const botRes = await sendJsonRequest(
-        transport,
-        `${apiOrigin}/open-apis/bot/v3/info`,
-        'GET',
-        null,
-        token,
-        signal,
-      );
-      if (botRes.status === 200 && botRes.json && botRes.json.code === 0) {
-        const container = isRecord(botRes.json.bot)
-          ? botRes.json.bot
-          : isRecord(botRes.json.data) && isRecord(botRes.json.data.bot)
-            ? botRes.json.data.bot
-            : isRecord(botRes.json.data)
-              ? botRes.json.data
-              : null;
-        if (container) {
-          if (typeof container.open_id === 'string' && isIdentifier(container.open_id)) {
-            botOpenId = container.open_id.trim();
-          }
-          if (typeof container.app_name === 'string' && container.app_name.trim()) {
-            botName = container.app_name.trim();
-          }
-          if (typeof container.activate_status === 'number' && Number.isSafeInteger(container.activate_status)) {
-            activateStatus = container.activate_status;
-          }
-          if (!tenantKey && typeof container.tenant_key === 'string' && isIdentifier(container.tenant_key)) {
-            tenantKey = container.tenant_key.trim();
-          }
-        }
-      }
-    } catch {
-      // Bot info is supplementary once tenant_key is resolved.
-    }
+    const botRes = await sendJsonRequest(transport, `${apiOrigin}/open-apis/bot/v3/info`, 'GET', null, token, signal);
+    checkProbeResponse(botRes.status, botRes.json);
+    if (botRes.status !== 200 || botRes.json?.code !== 0) throw new Error('FEISHU_BOT_UNAVAILABLE');
+    const data = isRecord(botRes.json.data) ? botRes.json.data : botRes.json;
+    const bot = isRecord(botRes.json.bot) ? botRes.json.bot : isRecord(data.bot) ? data.bot : data;
+    if (!isIdentifier(bot.open_id)) throw new Error('FEISHU_BOT_UNAVAILABLE');
+    botOpenId = bot.open_id.trim();
+    if (typeof bot.app_name === 'string' && bot.app_name.trim()) botName = bot.app_name.trim();
+    if (typeof bot.activate_status === 'number' && Number.isSafeInteger(bot.activate_status)) activateStatus = bot.activate_status;
+    if (!tenantKey && isIdentifier(bot.tenant_key)) tenantKey = bot.tenant_key.trim();
 
     if (!tenantKey || tenantKey === 'pending-tenant') {
+      if (tenantFailure) throw tenantFailure;
       throw new Error('FEISHU_TENANT_KEY_MISSING');
     }
 

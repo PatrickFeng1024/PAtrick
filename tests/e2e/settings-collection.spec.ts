@@ -56,7 +56,9 @@ const test = base.extend<{ collection: CollectionFixture }>({
 const frequency = 'Collection frequency';
 const autoTrigger = 'Automatically start work on new or updated files';
 const githubTarget = (path: string) => `github://${collectionRepo}@${collectionBranch}/${path}`;
-const previewRegion = (page: Page) => page.getByRole('region', { name: 'Preview source' });
+const sourceForm = (page: Page) => page.locator('form.source-form');
+const startButton = (page: Page) => page.getByRole('button', { name: 'Start collection' });
+const success = (page: Page) => page.getByText('Source saved. Collection started.');
 const detailRegion = (page: Page) => page.getByRole('region', { name: 'Source details' });
 const sourceButton = (page: Page, target: string) => page.getByRole('button', { name: target, exact: true });
 
@@ -112,11 +114,11 @@ async function collect(page: Page, count: number) {
   await expect(detail.getByText(`Collection completed: ${count} item(s) updated`)).toBeVisible();
 }
 
-async function previewGithub(page: Page, token: string) {
+async function startGithub(page: Page, token: string) {
   const input = page.getByLabel('Access token');
   await input.fill(token);
   const saved = page.waitForResponse((response) => response.url().endsWith('/sources/credentials'));
-  await page.getByRole('button', { name: 'Preview source' }).click();
+  await startButton(page).click();
   const response = await saved;
   expect(response.status()).toBe(200);
   const result = await response.json() as { credential_ref: string };
@@ -138,7 +140,8 @@ async function openGithub(page: Page, repo: string, path: string) {
   await page.getByLabel('Repository', { exact: true }).fill(repo);
   await page.getByLabel('Branch').fill(collectionBranch);
   await page.getByLabel(/(?:folder|repository-relative) path/i).fill(path);
-  await expect(page.getByRole('button', { name: 'Preview source' })).toBeDisabled();
+  await expect(startButton(page)).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Preview source' })).toHaveCount(0);
 }
 
 async function manageSource(page: Page, desk: LocalServerHandle, target: string, nextFrequency: string, nextTrigger: boolean) {
@@ -173,46 +176,43 @@ test('GitHub field corrections prevent invalid requests and distinguish missing 
   collection.upstream.putFile('docs/guide.md', '# Guide\n');
   await page.goto(`${desk.url}/settings/collection`);
   await openGithub(page, `https://github.com/${collectionRepo}`, '/docs');
-  const preview = page.getByRole('button', { name: 'Preview source' });
+  const start = startButton(page);
   const path = page.getByLabel('Repository-relative path');
   const branch = page.getByLabel('Branch', { exact: true });
   await expect(path).toHaveAttribute('aria-invalid', 'true');
   await page.getByLabel('Access token').fill('bad token');
-  await expect(preview).toBeDisabled();
+  await expect(start).toBeDisabled();
   await page.getByLabel('Access token').fill(`  ${collectionToken}  `);
-  await expect(preview).toBeDisabled();
+  await expect(start).toBeDisabled();
   await page.getByRole('button', { name: 'Remove slash' }).click();
   await expect(path).toHaveValue('docs');
   await branch.fill('wrong..ref');
-  await expect(preview).toBeDisabled();
+  await expect(start).toBeDisabled();
   await branch.fill(collectionBranch);
   expect(collection.upstream.githubRequests).toEqual([]);
   await path.fill('missing');
-  await preview.click();
+  await start.click();
   await expect(page.locator('main').getByRole('alert')).toContainText('Path not found');
   await expect(path).toBeFocused();
+  expect(sourceConfig(desk, githubTarget('docs'))).toBeUndefined();
   await path.fill('docs');
-  await preview.click();
-  await expect(previewRegion(page)).toContainText('docs/guide.md');
-  await expect(previewRegion(page)).toBeFocused();
-  await expect(previewRegion(page).getByRole('link', { name: 'Back to settings' })).toHaveAttribute('href', '/settings');
-  await expect(page.getByRole('button', { name: 'Preview again' })).toBeEnabled();
-  await expect.poll(() => previewRegion(page).evaluate((panel) =>
-    panel.getBoundingClientRect().top - document.querySelector('.source-card')!.getBoundingClientRect().bottom
-  )).toBe(18);
+  await start.click();
+  await expect(success(page)).toContainText(githubTarget('docs'));
+  await expect(page.getByLabel('Registered target')).toHaveCount(0);
+  await expect(detailRegion(page)).toContainText(githubTarget('docs'));
   await page.setViewportSize({ width: 320, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.getByLabel('Access token').focus();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Preview again' })).toBeFocused();
+  await expect(sourceForm(page).getByLabel(frequency)).toBeFocused();
   await page.getByLabel('Access token').fill('new-token');
   await expect(page.getByLabel('Access token')).toBeFocused();
-  await expect(previewRegion(page)).toHaveCount(0);
-  await expect(preview).toBeEnabled();
-  expect(sourceConfig(desk, githubTarget('docs'))).toBeUndefined();
+  await expect(success(page)).toHaveCount(0);
+  await expect(start).toBeEnabled();
+  expect(sourceConfig(desk, githubTarget('docs'))).toMatchObject({ config_revision: 1 });
 });
 
-test('GitHub stages a token, previews and saves a path, then collects after a restart', async ({ page, collection }) => {
+test('GitHub verifies and saves a path in one click, then collects after a restart', async ({ page, collection }) => {
   let desk = await collection.start();
   const text = '# Scoped fixture guide\n';
   const blobPath = collection.upstream.putFile('docs/guide.md', text);
@@ -220,21 +220,20 @@ test('GitHub stages a token, previews and saves a path, then collects after a re
   const target = githubTarget('docs');
   await page.goto(`${desk.url}/settings/collection`);
   await openGithub(page, collectionRepo, './docs/');
-  await previewGithub(page, 'invalid-fixture-token');
+  await startGithub(page, 'invalid-fixture-token');
   await expect(page.locator('main').getByRole('alert')).toContainText('GitHub rejected this token');
   expect(sourceConfig(desk, target)).toBeUndefined();
 
-  const staged = await previewGithub(page, collectionToken);
-  const region = previewRegion(page);
-  await expect(region).toContainText('docs/guide.md');
-  await expect(region).not.toContainText('docs-private');
+  const region = sourceForm(page);
   expect(await region.getByLabel(frequency).locator('option').evaluateAll((items) => items.map((item) => item.getAttribute('value'))))
     .toEqual(['poll', '30m', '1h', '6h', '24h']);
   await region.getByLabel(frequency).selectOption('30m');
   await region.getByRole('checkbox', { name: autoTrigger }).check();
-  await apply(page, region, target);
+  const staged = await startGithub(page, collectionToken);
+  await expect(success(page)).toContainText(target);
+  await expect(page.getByRole('button', { name: 'Confirm and apply' })).toHaveCount(0);
   const saved = sourceConfig(desk, target);
-  await expect(page.getByRole('button', { name: 'Preview source' })).toBeDisabled();
+  await expect(startButton(page)).toBeDisabled();
   const tokenInput = page.getByLabel('Access token');
   await expect(tokenInput).toHaveValue('');
   await expect(tokenInput).toHaveAttribute('aria-invalid', 'false');
@@ -268,10 +267,8 @@ test('GitHub accepts a repository URL and saves an explicitly approved repositor
   collection.upstream.putFile('docs/guide.md', '# Nested\n');
   await page.goto(`${desk.url}/settings/collection`);
   await openGithub(page, `https://github.com/${collectionRepo}.git`, '.');
-  await previewGithub(page, collectionToken);
-  await expect(previewRegion(page)).toContainText('README.md');
-  await expect(previewRegion(page)).toContainText('docs/guide.md');
-  await apply(page, previewRegion(page), target);
+  await startGithub(page, collectionToken);
+  await expect(success(page)).toContainText(target);
   await page.reload();
   await sourceButton(page, target).click();
   await collect(page, 2);
@@ -281,18 +278,19 @@ test('GitHub accepts a repository URL and saves an explicitly approved repositor
   expect(admittedWork(desk)).toEqual({ n: 0 });
 });
 
-test('staging a replacement GitHub token invalidates the previous source preview', async ({ page, collection }) => {
+test('replacing a GitHub token clears prior success and cannot overwrite the saved source', async ({ page, collection }) => {
   const desk = await collection.start();
   collection.upstream.putFile('docs/guide.md', '# Verified\n');
   await page.goto(`${desk.url}/settings/collection`);
   await openGithub(page, collectionRepo, 'docs');
-  await previewGithub(page, collectionToken);
-  await expect(previewRegion(page)).toContainText('docs/guide.md');
+  await startGithub(page, collectionToken);
+  await expect(success(page)).toBeVisible();
+  const previous = sourceConfig(desk, githubTarget('docs'));
 
-  await previewGithub(page, 'invalid-replacement-token');
-  await expect(previewRegion(page)).toHaveCount(0);
+  await startGithub(page, 'invalid-replacement-token');
+  await expect(success(page)).toHaveCount(0);
   await expect(page.locator('main').getByRole('alert')).toBeVisible();
-  expect(sourceConfig(desk, githubTarget('docs'))).toBeUndefined();
+  expect(sourceConfig(desk, githubTarget('docs'))).toEqual(previous);
 });
 
 test('the unavailable GitHub credential provider prevents staging and creating a source', async ({ page, collection }) => {
@@ -301,12 +299,12 @@ test('the unavailable GitHub credential provider prevents staging and creating a
   await openGithub(page, collectionRepo, 'docs');
   await page.getByLabel('Access token').fill(collectionToken);
   const response = page.waitForResponse((reply) => reply.url().endsWith('/sources/credentials'));
-  await page.getByRole('button', { name: 'Preview source' }).click();
+  await startButton(page).click();
   const returned = await response;
   expect(returned.status()).toBe(503);
   expect(await returned.json()).toMatchObject({ code: 'UNAVAILABLE', params: { reason: 'credential_provider_not_configured' } });
   await expect(page.locator('main').getByRole('alert')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Preview source' })).toBeEnabled();
+  await expect(startButton(page)).toBeEnabled();
   expect(collection.upstream.githubRequests).toEqual([]);
   expect(sourceConfig(desk, githubTarget('docs'))).toBeUndefined();
 });
@@ -318,12 +316,10 @@ test('an approved local folder collects actual files and persists lifecycle chan
   await page.goto(`${desk.url}/settings/collection`);
   await page.getByLabel('Source type').selectOption('directory');
   await page.getByLabel('Folder path').fill(collection.folder);
-  await page.getByRole('button', { name: 'Preview source' }).click();
-  const region = previewRegion(page);
-  await expect(region).toContainText('note.md');
-  await expect(region.getByRole('checkbox', { name: autoTrigger })).toBeChecked();
-  const target = await region.locator('p code').first().innerText();
-  await apply(page, region, target);
+  await expect(sourceForm(page).getByRole('checkbox', { name: autoTrigger })).toBeChecked();
+  await startButton(page).click();
+  const target = await success(page).locator('code').innerText();
+  expect(target).toContain('source-files');
   await page.reload();
   await sourceButton(page, target).click();
   await expect(detailRegion(page)).toContainText('Directory reading is available.');
@@ -337,16 +333,15 @@ test('editing a saved source keeps a separate add-source frequency selection', a
   await page.goto(`${desk.url}/settings/collection`);
   const type = page.getByLabel('Source type');
   const url = page.getByLabel('Target URL');
-  const preview = page.getByRole('button', { name: 'Preview source' });
+  const start = startButton(page);
   await type.selectOption('webpage');
   await url.fill(collectionPageUrl);
-  await preview.click();
-  await apply(page, previewRegion(page), collectionPageUrl);
+  await start.click();
+  await expect(success(page)).toContainText(collectionPageUrl);
 
   await type.selectOption('rss');
   await url.fill(collectionFeedUrl);
-  await preview.click();
-  const newFrequency = previewRegion(page).getByLabel(frequency);
+  const newFrequency = sourceForm(page).getByLabel(frequency);
   await newFrequency.selectOption('6h');
   await sourceButton(page, collectionPageUrl).click();
   const detail = detailRegion(page);
@@ -358,7 +353,8 @@ test('editing a saved source keeps a separate add-source frequency selection', a
   await savedFrequency.selectOption('30m');
   await apply(page, detail, collectionPageUrl);
   await expect(newFrequency).toHaveValue('6h');
-  await apply(page, previewRegion(page), collectionFeedUrl);
+  await start.click();
+  await expect(success(page)).toContainText(collectionFeedUrl);
   expect(sourceConfig(desk, collectionPageUrl)).toMatchObject({ frequency: '30m' });
   expect(sourceConfig(desk, collectionFeedUrl)).toMatchObject({ frequency: '6h' });
 });
@@ -391,30 +387,30 @@ for (const [kind, target, modifyFrequency] of [
   ['rss', collectionFeedUrl, '1h'],
   ['webpage', collectionPageUrl, '30m'],
 ] as const) {
-  test(`${kind} previews, persists, collects changed content, and supports all lifecycle actions`, async ({ page, collection }) => {
+  test(`${kind} validates, persists, collects changed content, and supports all lifecycle actions`, async ({ page, collection }) => {
     const desk = await collection.start();
     await page.goto(`${desk.url}/settings/collection`);
     await page.getByLabel('Source type').selectOption(kind);
     const url = page.getByLabel('Target URL');
-    const preview = page.getByRole('button', { name: 'Preview source' });
+    const start = startButton(page);
     await url.fill('https://private.example.test/');
-    await preview.click();
+    await start.click();
     await expect(page.locator('main').getByRole('alert')).toBeVisible();
     expect(collection.upstream.httpRequests).toEqual([]);
     await url.fill(target);
-    await preview.click();
-    const region = previewRegion(page);
-    await expect(region).toContainText('Samples: 1');
-    await expect(region).toContainText('Exact URLs this source may read');
+    const region = sourceForm(page);
     await expect(region.getByRole('checkbox', { name: autoTrigger })).not.toBeChecked();
     await region.getByRole('checkbox', { name: autoTrigger }).check();
-    await apply(page, region, target);
+    await start.click();
+    await expect(success(page)).toContainText(target);
+    expect(sourceConfig(desk, target)).toMatchObject({ has_trigger_rule: 1, config_revision: 1 });
     await page.reload();
     await page.getByLabel('Source type').selectOption(kind);
     await url.fill(target);
-    await preview.click();
-    await expect(region.getByRole('button', { name: 'Show existing source' })).toBeVisible();
-    await region.getByRole('button', { name: 'Show existing source' }).click();
+    await start.click();
+    await page.getByRole('button', { name: 'Show existing source' }).click();
+    await expect(success(page)).toHaveCount(0);
+    expect(sourceConfig(desk, target)).toMatchObject({ has_trigger_rule: 1, config_revision: 1 });
     await collect(page, 0);
     const detail = detailRegion(page);
     await expect(detail).toContainText('First successful collection');
@@ -456,10 +452,9 @@ test('the background collector schedules each saved frequency from the workbench
   await page.goto(`${desk.url}/settings/collection`);
   await page.getByLabel('Source type').selectOption('webpage');
   await page.getByLabel('Target URL').fill(target);
-  await page.getByRole('button', { name: 'Preview source' }).click();
-  const region = previewRegion(page);
-  await expect(region.getByLabel(frequency)).toHaveValue('poll');
-  await apply(page, region, target);
+  await expect(sourceForm(page).getByLabel(frequency)).toHaveValue('poll');
+  await startButton(page).click();
+  await expect(success(page)).toContainText(target);
   await sourceButton(page, target).click();
 
   const detail = detailRegion(page);

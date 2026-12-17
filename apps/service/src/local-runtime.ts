@@ -179,7 +179,7 @@ export function createLocalRuntime(config: LocalRuntimeConfig): (resources: Loca
 
     if (config.feishu) {
       const feishuCredentials = config.feishu.credentials;
-      const transport = createNativeTransport();
+      const transport = createNativeTransport({ localProxyDns: true });
       contribution.feishuProbe = async ({ appId, appSecret }) => {
         const probed = await probeFeishuApp({ appId, appSecret, transport });
         return { tenant_key: probed.tenant_key };

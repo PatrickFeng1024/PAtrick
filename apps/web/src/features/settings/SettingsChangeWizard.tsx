@@ -2,16 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Json } from '@patrick/contracts/envelope';
-import { isRecentAuthError, type WriteResponse } from '../../api/client.js';
+import { isRecentAuthError } from '../../api/client.js';
 import { asClientError, useService } from '../../api/query.js';
 import { ConnectionWizard, LocalizedError } from '../../components/shared.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import { formatDate, type MessageKey } from '../../i18n/locale.js';
 import { safeEnvelope } from './envelope.js';
+import { applyChange, prepareChange, type Proof, type Proposal } from './settingsChange.js';
 
 type Target = { target: string; device: string | null; label?: string; status?: string; revision: number; input?: Json };
-type Proof = WriteResponse<'validateSettings'>['data'];
-type Proposal = WriteResponse<'prepareSettingsControl'>['data'] & { challengeId: string };
 type ReauthPhase = 'prepare' | 'confirm';
 type PasskeyError = Extract<MessageKey, 'session.passkeyUnavailable' | 'session.passkeySignInFailed'>;
 const steps = ['settings.stepTarget', 'settings.stepValidation', 'settings.stepConfirmation'] as const satisfies readonly MessageKey[];
@@ -92,12 +91,8 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
 
   async function prepareWithProof(activeProof: Proof | undefined, signal: AbortSignal): Promise<Proposal | undefined> {
     if (!activeProof?.valid || !draft) return undefined;
-    const auth = await api.write('createAuthChallenge', {}, { rp_id: window.location.hostname }, { signal }) as { challenge_id: string };
-    const payload = await safeEnvelope({ draft, validation_id: activeProof.validation_id, challenge_id: auth.challenge_id }, activeProof.base_revision);
-    const prepared = await api.write('prepareSettingsControl', {}, payload, { signal });
-    signal.throwIfAborted();
+    const nextProposal = await prepareChange(api, draft, activeProof, signal);
     finalIds.current = { confirm: crypto.randomUUID(), apply: crypto.randomUUID() };
-    const nextProposal: Proposal = { ...prepared.data, challengeId: auth.challenge_id };
     setProposal(nextProposal);
     setStep(2);
     return nextProposal;
@@ -110,26 +105,7 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
   async function confirmWith(activeProof: Proof | undefined, activeProposal: Proposal | undefined, signal: AbortSignal) {
     const ids = finalIds.current;
     if (!activeProposal || !activeProof || !draft || !ids) return;
-    const accepted = await api.command('confirmControlProposal', { id: activeProposal.proposal_id }, {
-      client_request_id: ids.confirm, expected_revision: activeProposal.base_revision,
-      payload: { proposal_hash: activeProposal.proposal_hash, challenge_id: activeProposal.challengeId },
-    }, { signal });
-    const confirmation = await api.read('getCommand', { id: accepted.command_id }, { signal });
-    const receiptId = confirmation.data && typeof confirmation.data === 'object' && 'control_receipt_id' in confirmation.data
-      ? confirmation.data.control_receipt_id : undefined;
-    if (typeof receiptId !== 'string') throw new Error('Malformed control receipt');
-    const changePayload = { draft, validation_id: activeProof.validation_id, control_receipt_id: receiptId };
-    let changeId: string;
-    if (recoveryChangeId) {
-      const recovered = await api.write('recoverSettingsChange', { id: recoveryChangeId },
-        await safeEnvelope(changePayload, activeProposal.object_revision, ids.apply), { signal });
-      changeId = recovered.data.receipt.change_id;
-    } else {
-      const change = await api.command('applySettingsChanges', {}, {
-        client_request_id: ids.apply, expected_revision: activeProposal.object_revision, payload: changePayload,
-      }, { signal });
-      changeId = change.command_id;
-    }
+    const changeId = await applyChange(api, draft, activeProof, activeProposal, ids, signal, recoveryChangeId);
     signal.throwIfAborted();
     setSearch((previous) => {
       const next = new URLSearchParams(previous);

@@ -80,13 +80,22 @@
 .settings-detail .actions > *, .settings-detail button { min-height: 44px; }
 .settings-detail .setting-help button { min-height: 18px; }
 .settings-detail .settings-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-.settings-detail .source-scope { grid-template-columns: 1fr 1.94fr; gap: 20px; }
+.settings-detail .source-scope { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .source-card, .source-list { position: relative; }
-.source-card .source-type, .source-list > button:first-of-type { position: absolute; top: 20px; right: 27px; }
-.settings-detail .source-card label.source-type { display: flex; align-items: center; color: var(--secondary); font-weight: 450; }
-.settings-detail .source-card .source-type select { width: auto; border: none; padding-inline: 4px; }
+.source-list > button:first-of-type { position: absolute; top: 20px; right: 27px; }
+.settings-detail .source-card label.source-type { align-content: start; }
+.settings-detail .source-card .source-type select { width: 100%; min-width: 0; }
 .settings-detail form.source-form { gap: 10px; }
 .settings-detail .source-card { gap: 18px; }
+.settings-detail .feishu-fields form.bot-connect { gap: 10px; }
+.settings-detail .feishu-fields .bot-connect > button.primary { justify-self: end; min-width: 148px; margin-top: 10px; }
+.settings-detail p.saved-check { font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.source-submit { display: grid; align-items: end; gap: 16px; }
+@media (min-width: 961px) {
+  .settings-detail form.source-form { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  .source-form > :is(.source-scope, .source-submit, .setting-field:has([name=token])) { grid-column: 1 / -1; }
+  .source-submit:has(.source-preview-options) { grid-template-columns: minmax(0, 1fr) auto; }
+}
 .settings-detail .github-delivery { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .github-delivery .delivery-summary { background: var(--soft); border-radius: 12px; padding: 16px; display: grid; gap: 8px; overflow-wrap: anywhere; }
 .github-delivery .delivery-summary button { justify-self: start; }
@@ -165,9 +174,8 @@
   .settings-page-title p { grid-column: 1 / -1; }
   .settings-detail .source-scope, .settings-detail .settings-pair, .settings-detail .setup-advanced-fields { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .settings-detail .card > a[href*="source=directory"] { position: static; }
-  .source-card .source-type, .source-list > button:first-of-type { position: static; justify-self: start; }
-  .source-card:has(.source-type option:only-child) .source-type { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .source-card:has(.source-type option:only-child) .source-type:focus-within { position: static; width: auto; height: auto; clip-path: none; }
+  .source-list > button:first-of-type { position: static; justify-self: start; }
+  .settings-detail .feishu-fields .bot-connect > button.primary { justify-self: stretch; }
   .source-actions { flex-direction: column; align-items: stretch; gap: 6px; }
   .source-preview-heading { flex-wrap: wrap; }
   .source-preview-options { grid-template-columns: minmax(0, 1fr); gap: 6px; }

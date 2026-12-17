@@ -19,6 +19,14 @@ export type FeishuLiveProbe = (input: Readonly<{
 }>) => Promise<Readonly<{ tenant_key: string }> | null>;
 
 const DEFAULT_FEISHU_CREDENTIAL_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+const probeFailures = new Map([
+  ['FEISHU_TRANSPORT', 'feishu_network'],
+  ['FEISHU_RATE_LIMIT', 'feishu_rate_limit'],
+  ['FEISHU_TENANT_TOKEN_FAILED', 'feishu_credentials'],
+  ['FEISHU_PROBE_INVALID_INPUT', 'feishu_credentials'],
+  ['FEISHU_TENANT_KEY_MISSING', 'feishu_tenant'],
+  ['FEISHU_BOT_UNAVAILABLE', 'feishu_bot'],
+]);
 
 type Input = { db: SqliteDatabase; credentials: CredentialStore; now: () => Date; hub: () => LocalHubPort; host?: string;
   localControlTrust?: boolean;
@@ -178,7 +186,7 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
   }
 
   async function probeFeishuCandidate(appId: string, credentialRef: string): Promise<
-    { ok: true; tenantKey: string | null } | { ok: false; reason: 'candidate_credential_unavailable' | 'feishu_probe_failed' }
+    { ok: true; tenantKey: string | null } | { ok: false; reason: string }
   > {
     if (!feishuCredentials) return { ok: false, reason: 'candidate_credential_unavailable' };
     const secretBytes = feishuCredentials.resolve(credentialRef);
@@ -192,8 +200,9 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
         return { ok: false, reason: 'feishu_probe_failed' };
       }
       return { ok: true, tenantKey };
-    } catch {
-      return { ok: false, reason: 'feishu_probe_failed' };
+    } catch (error) {
+      const reason = error instanceof Error ? probeFailures.get(error.message) : undefined;
+      return { ok: false, reason: reason ?? 'feishu_probe_failed' };
     } finally {
       secretBytes.fill(0);
     }
@@ -374,9 +383,9 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
     async validate(principal, draft) {
       const input = channelConfiguration(draft);
       const checked = await probeFeishuCandidate(input.app_id, input.credential_ref);
-      if (!checked.ok) return { valid: false };
+      if (!checked.ok) return { valid: false, reason: checked.reason };
       existingChannel(principal, draft);
-      return { valid: true };
+      return checked.tenantKey ? { valid: true } : { valid: true, reason: 'feishu_probe_unavailable' };
     },
     authorize,
     async apply(principal, draft, proof, beforeWrite) {
