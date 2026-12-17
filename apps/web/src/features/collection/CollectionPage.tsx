@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ClientError, scopedQueryKey, type ReadData, type WriteResponse } from '../../api/client.js';
 import { sameScope } from '../../api/events.js';
@@ -141,6 +141,7 @@ function ScopedCollection() {
   const [autoTrigger, setAutoTrigger] = useState(directory);
   const [editAutoTrigger, setEditAutoTrigger] = useState(false);
   const [preview, showPreview] = useState<Preview>();
+  const previewPanel = useRef<HTMLElement>(null);
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<ClientError>();
   const form = useRef<HTMLFormElement>(null);
@@ -188,6 +189,12 @@ function ScopedCollection() {
   useEffect(() => {
     if (problem?.[0] && !loading) form.current?.querySelector<HTMLInputElement>(`[name="${problem[0]}"]`)?.focus();
   }, [problem, loading]);
+
+  useEffect(() => {
+    if (!preview || !previewPanel.current) return;
+    previewPanel.current.focus({ preventScroll: true });
+    previewPanel.current.scrollIntoView({ block: 'nearest' });
+  }, [preview]);
 
   function resetCredential() {
     setCredential(undefined);
@@ -378,39 +385,47 @@ function ScopedCollection() {
           </label>
           <button className="primary" type="submit" disabled={loading || !effectiveTarget
             || (type === 'github' && (!githubReady || !credentialRef))}>
-            {t(loading ? 'status.refreshing' : 'collection.preview')}
+            {t(loading ? 'status.refreshing' : preview?.type === 'github' ? 'github.previewAgain' : 'collection.preview')}
           </button>
         </div>
       </form>
       {problem && !problem[0] && <p role="alert">{t(problem[1])}</p>}
       {failure && !problem && <LocalizedError code={failure.code} />}
-      {preview && <section className="receipt" aria-label={t('collection.preview')}>
-        <h3>{t('collection.preview')}</h3>
-        <p><code>{preview.target}</code></p>
-        <p>{t('settings.validationExpiry')}: {formatDate(locale, preview.expires_at)}</p>
+    </section>}
+    {canPreview && preview && <section className="card source-preview" aria-label={t('collection.preview')} ref={previewPanel} tabIndex={-1}>
+        <div className="source-preview-heading">
+          <div>
+            <h2>{t('collection.preview')}</h2>
+            <p>{preview.type === 'github' ? <>{githubRepo} · {githubBranch} / {githubPath}</> : <code>{preview.target}</code>}</p>
+          </div>
+          <Link className="secondary" to="/settings">{t('github.backSettings')}</Link>
+        </div>
+        <div className="source-preview-info">
+          <p>{t('collection.samples')}: {preview.samples.length}</p>
+          <p>{t('settings.validationExpiry')} <time dateTime={preview.expires_at}>{formatDate(locale, preview.expires_at)}</time></p>
+        </div>
+        {preview.samples.length > 0 && <ul className="source-samples">{preview.samples.map(({ locator, byteLength }) =>
+          <li key={locator}><code>{locator}</code><span>{new Intl.NumberFormat(locale).format(byteLength)} B</span></li>)}</ul>}
         {preview.type === 'directory' ? <p>{t('collection.directoryScope')}</p>
-          : preview.type === 'github' ? <p>{locale === 'zh'
-            ? '仅读取已批准仓库分支及路径范围内的对象；访问令牌不会写入数据库或回执。'
-            : 'Reads only objects inside the approved repository branch and path; the token is sealed outside SQLite.'}</p>
+          : preview.type === 'github' ? <p className="muted">{t('github.scopePreview')}</p>
           : <>
             <p>{t('collection.allowedScope')}</p>
             <ul>{preview.allowed_urls.map((url) => <li key={url}><code>{url}</code></li>)}</ul>
           </>}
-        <p>{t('collection.samples')}: {preview.samples.length}</p>
-        {preview.samples.length > 0 && <ul>{preview.samples.map(({ locator, byteLength }) =>
-          <li key={locator}><code>{locator}</code> · {byteLength} bytes</li>)}</ul>}
         {preview.duplicate_source_id
           ? <p>{t('collection.duplicate')} <button type="button" onClick={() => selectSource(preview.duplicate_source_id!)}>
             {t('collection.showExisting')}
           </button></p>
           : owner && <>
-            <label>{t('collection.frequency')}
-              <Frequency value={frequency} onChange={chooseFrequency} />
-            </label>
-            <label>
-              <input type="checkbox" checked={autoTrigger} onChange={(event) => setAutoTrigger(event.target.checked)} />
-              {' '}{triggerToggleLabel}
-            </label>
+            <div className="source-preview-options">
+              <label>{t('collection.frequency')}
+                <Frequency value={frequency} onChange={chooseFrequency} />
+              </label>
+              <label className="check-control">
+                <input type="checkbox" checked={autoTrigger} onChange={(event) => setAutoTrigger(event.target.checked)} />
+                {' '}{triggerToggleLabel}
+              </label>
+            </div>
             {preview.type === 'directory' ? <SettingsChangeWizard key={[preview.preview_id, frequency, String(autoTrigger)].join(':')}
               operation="enable_work_directory"
               targets={[{
@@ -438,7 +453,7 @@ function ScopedCollection() {
                     has_trigger_rule: autoTrigger,
                   },
                 }]}
-                entryLabel="collection.enable" onChanged={() => { clearPreview(); page(undefined); refresh(); }} />
+                entryLabel="collection.enable" onChanged={() => { resetCredential(); page(undefined); refresh(); }} />
               : <SettingsChangeWizard key={[preview.preview_id, frequency, String(autoTrigger)].join(':')} operation="enable_http_source"
                 targets={[{
                   target: preview.preview_id,
@@ -449,14 +464,16 @@ function ScopedCollection() {
                 }]}
                 entryLabel="collection.enable" onChanged={() => { clearPreview(); page(undefined); refresh(); }} />}
           </>}
-      </section>}
     </section>}
 
     <section className="card source-list">
       <h2>{t('collection.sources')}</h2>
       <button type="button" className="secondary" onClick={refresh}>{t('button.refreshStatus')}</button>
       {sources.error && <LocalizedError code={asClientError(sources.error).code} onRetry={refresh} />}
-      {sources.data?.data.items.length === 0 && <p>{t('collection.empty')}</p>}
+      {sources.isPending && <p role="status">{t('status.loading')}</p>}
+      {!sources.error && sources.data && sources.data.freshness !== 'fresh' &&
+        <p role="status">{t(sources.data.freshness === 'stale' ? 'status.stale' : 'status.unknown')}</p>}
+      {!sources.error && sources.data?.freshness === 'fresh' && !sources.data.data.items.length && <p>{t('collection.empty')}</p>}
       {sources.data?.data.items.length ? <ul>{sources.data.data.items.map((row) =>
         <li key={row.source_id}>
           <button type="button" onClick={() => selectSource(row.source_id)} aria-pressed={selectedId === row.source_id}>

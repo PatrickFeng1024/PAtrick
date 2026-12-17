@@ -225,6 +225,7 @@ export function SettingsChangeWizard({ operation, targets, entryLabel, onChanged
     {step > 0 && proof && <>
       <p>{t('settings.selectTarget')}: <code>{selected?.label ?? selected?.target}</code></p>
       <p>{t(proof.valid ? 'settings.validationPassed' : 'settings.validationFailed')}</p>
+      {!proof.valid && operation === 'enable_github_source' && <p role="alert">{t('github.revalidate')}</p>}
       <p>{t('settings.validationExpiry')}: {formatDate(locale, proof.expires_at)}</p>
     </>}
     {step === 2 && proposal && !reauthPhase && <>

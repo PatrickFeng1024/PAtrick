@@ -96,6 +96,20 @@
 .settings-detail .card > a[href*="source=directory"] { position: absolute; top: 42px; right: 27px; }
 .source-actions { color: var(--secondary); font-size: 14px; }
 .source-actions .primary { min-width: 132px; justify-content: center; }
+.settings-detail .source-preview { scroll-margin-block: 24px; animation: arrive .18s ease-out; }
+.source-preview-heading, .source-preview-info, .source-samples li {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 16px;
+}
+.source-preview-heading > div { display: grid; gap: 6px; min-width: 0; }
+.source-preview-heading .secondary { flex: none; justify-content: center; min-width: 112px; font-size: 14px; }
+.source-preview-heading p, .source-preview-info, .source-samples span { color: var(--secondary); font-size: 14px; }
+.source-preview-info { flex-wrap: wrap; }
+.source-samples { list-style: none; background: var(--side); margin: 0; border-radius: 12px; padding-inline: 16px; }
+.source-samples li { padding-block: 11px; font-size: 14px; }
+.source-samples li + li { border-top: 1px solid var(--border); }
+.source-samples code { overflow-wrap: anywhere; min-width: 0; }
+.source-samples span { flex: none; font-variant-numeric: tabular-nums; }
+.source-preview-options { display: grid; grid-template-columns: 1fr 1.94fr; align-items: end; gap: 20px; }
 .settings-detail .source-list { gap: 6px; padding-block: 21px; }
 .source-list > button:first-of-type { font-size: 14px; color: var(--primary); border-color: transparent; }
 .source-list > p { color: var(--secondary); }
@@ -136,6 +150,8 @@
   .source-card:has(.source-type option:only-child) .source-type { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .source-card:has(.source-type option:only-child) .source-type:focus-within { position: static; width: auto; height: auto; clip-path: none; }
   .source-actions { flex-direction: column; align-items: stretch; gap: 6px; }
+  .source-preview-heading { flex-wrap: wrap; }
+  .source-preview-options { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .setting-help { flex-wrap: wrap; }
   .setting-input button { min-width: 0; padding-inline: 10px; }
   .settings-detail .setting-help button { min-height: 32px; }

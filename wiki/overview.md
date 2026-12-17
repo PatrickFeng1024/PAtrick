@@ -32,7 +32,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-[设置与采集](../docs/requirements/PAtrick设置与GitHub采集-产品设计.md)用六项配置状态、分组导航和可修正的输入反馈串联本机配置。GitHub 采集按目标、暂存、远端预览与确认分步执行。组件与状态来源见 [Web 工作台](modules/web-workbench.md)。
+[设置与采集](../docs/requirements/PAtrick设置与GitHub采集-产品设计.md)用六项配置状态、分组导航和可修正的输入反馈串联本机配置。GitHub 采集先指定范围并暂存令牌，预览成功后在独立结果卡核对样本、设置频率并确认登记。组件与状态来源见 [Web 工作台](modules/web-workbench.md)。
 
 [业务页与空状态](../docs/requirements/PAtrick业务页与空状态-产品设计.md)区分已确认的空数据、无匹配、未加载和读取失败。只有本人能从工作或知识空页添加来源，本机原稿可独立创建。系统分开显示服务、检查、通知和诊断，统计将区间活动、当前积累与全期模型用量分开。
 

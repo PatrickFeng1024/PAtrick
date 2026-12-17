@@ -193,6 +193,17 @@ test('GitHub field corrections prevent invalid requests and distinguish missing 
   await path.fill('docs');
   await preview.click();
   await expect(previewRegion(page)).toContainText('docs/guide.md');
+  await expect(previewRegion(page)).toBeFocused();
+  await expect(previewRegion(page).getByRole('link', { name: 'Back to settings' })).toHaveAttribute('href', '/settings');
+  await expect(page.getByRole('button', { name: 'Preview again' })).toBeEnabled();
+  await expect.poll(() => previewRegion(page).evaluate((panel) =>
+    panel.getBoundingClientRect().top - document.querySelector('.source-card')!.getBoundingClientRect().bottom
+  )).toBe(18);
+  await page.setViewportSize({ width: 320, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByLabel('Show legacy source options').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Preview again' })).toBeFocused();
   await page.getByLabel('Access token').fill('new-token');
   await expect(previewRegion(page)).toHaveCount(0);
   await expect(preview).toBeDisabled();
@@ -224,6 +235,7 @@ test('GitHub stages a token, previews and saves a path, then collects after a re
   await region.getByRole('checkbox', { name: autoTrigger }).check();
   await apply(page, region, target);
   const saved = sourceConfig(desk, target);
+  await expect(page.getByRole('button', { name: 'Preview source' })).toBeDisabled();
   expect(saved).toMatchObject({ connector_type: 'github', status: 'enabled', config_revision: 1, frequency: '30m', has_trigger_rule: 1 });
   expect(saved?.credential_ref).toMatch(/^conn_/u);
   expect(saved?.credential_ref).not.toBe(staged);

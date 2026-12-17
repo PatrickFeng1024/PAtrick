@@ -55,12 +55,15 @@ sources:
   - apps/web/src/features/settings/FeishuSetup.tsx
   - apps/web/src/features/settings/GithubDeliverySettings.tsx
   - apps/web/src/features/collection/CollectionPage.tsx
+  - apps/web/src/features/settings/SettingsChangeWizard.tsx
 tags: [web, react, navigation, ui, i18n, onboarding]
 ---
 
 # Web 前端工作台与导航契约
 
 [设置首页](../../apps/web/src/features/settings/SettingsOverview.tsx)分别查询来源、工作区、执行就绪度、交付、飞书连接与传输、偏好。只读刷新按权限执行，未核验状态不推定为可用。子页共享返回链接和分组导航，使用 [SettingField](../../apps/web/src/features/settings/SettingField.tsx) 关联说明与错误。切换目标、替换令牌或暂存过期会清空旧预览。
+
+[采集](../../apps/web/src/features/collection/CollectionPage.tsx)预览成功后聚焦独立结果卡，展示范围、样本、有效期和采集频率。登记仍经[变更向导](../../apps/web/src/features/settings/SettingsChangeWizard.tsx)核验目标和确认。GitHub 登记成功后结束暂存提示。已登记来源列表仅在最新查询确认没有记录时展示空状态。
 
 引导、聊天、服务状态和标签页共用[内嵌 P 标志](../../apps/web/src/patrick.svg)，入口脚本注册图标，无额外资源请求。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
 

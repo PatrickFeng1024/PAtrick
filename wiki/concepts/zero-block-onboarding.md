@@ -4,6 +4,7 @@ category: concepts
 updated: 2026-12-17
 sources:
   - apps/web/src/features/settings/SettingsOverview.tsx
+  - apps/web/src/features/collection/CollectionPage.tsx
   - scripts/dev-local.mjs
   - scripts/patrick-cli.mjs
   - packages/storage/src/markdown-store.ts
@@ -26,7 +27,7 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 
 # 零阻断启动、Web 引导与热生效配置
 
-首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。
+首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。GitHub 预览成功仅表示目标可读，选择目标并确认登记后，来源才会进入采集流程。
 
 首屏与设置均默认折叠预设模型的高级参数，自定义端点直接展开。执行分组在总览读取 `?view=readiness`，以待连接或已配置表示当前选择，真实连通性由执行页的测试连接确认。
 
