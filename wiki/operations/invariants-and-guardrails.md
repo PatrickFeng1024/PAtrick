@@ -3,6 +3,8 @@ title: "工程不变量、锁定资产与编码红线"
 category: operations
 updated: 2026-12-17
 sources:
+  - packages/integrations/feishu/live-adapter.ts
+  - tests/unit/feishu-probe.test.ts
   - packages/storage/migrations/0037_delivery_access.sql
   - packages/contracts/src/resources.ts
   - apps/service/src/routes/http.ts
@@ -28,6 +30,8 @@ tags: [invariants, guardrails, nodejs26, typescript, eslint]
 以下准则由自动化契约与单元测试强力守护，修改任何代码前务必逐条核对。
 
 ## 1. 严禁修改的锁定资产与门禁文件
+
+飞书本机代理兼容限于 [live-adapter.ts](../../packages/integrations/feishu/live-adapter.ts) 的固定开放平台域名和纯代理解析结果。[飞书探测测试](../../tests/unit/feishu-probe.test.ts)保护混合地址拒绝与错误分类。不要更改锁定发送协议或关闭 TLS 验证。
 
 | 资产 / 文件 | 守护测试 / 检查 | 规则说明 |
 |---|---|---|

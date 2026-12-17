@@ -14,6 +14,8 @@ sources:
   - apps/service/src/feishu-chat.ts
   - packages/integrations/feishu/ws-receiver.ts
   - packages/integrations/feishu/live-adapter.ts
+  - apps/service/src/local-runtime.ts
+  - tests/unit/feishu-probe.test.ts
   - apps/service/src/auth.ts
   - apps/service/src/routes/setup.ts
   - apps/service/src/settings/builtin.ts
@@ -30,6 +32,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+本机运行时为飞书原生传输启用 `localProxyDns`。只有 `open.feishu.cn` 且所有 IPv4 答案均落在 `198.18.0.0/15` 时允许本机代理映射。混入公网、回环或私网地址时拒绝。固定目标 IP、端口 443、TLS 根证书和域名验证继续生效，校验对端后才能取用请求体。其他主机和默认传输不启用此例外。
 
 输入仓库令牌通过 `POST /api/v1/sources/credentials` 暂存十分钟。令牌前后空白会被去除，内部空白和控制字符在提交前被拒绝。预览错误只传受控原因，不能通过 GitHub 404 推断私有仓库是否存在。仅选择 `.` 可明确批准根目录，路径出错不能自动扩大范围。
 

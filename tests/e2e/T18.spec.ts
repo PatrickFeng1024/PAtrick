@@ -58,7 +58,7 @@ async function setup(page: Page) {
   } };
 }
 
-test('previews an approved feed, applies an exact confirmed configuration and shows separate first collection', async ({ page }) => {
+test('tests and saves an approved feed in one action and shows separate first collection', async ({ page }) => {
   const fx = await setup(page);
   try {
     await page.goto('/settings/collection');
@@ -66,27 +66,18 @@ test('previews an approved feed, applies an exact confirmed configuration and sh
     await expect(main.getByText('No sources are registered yet.')).toBeVisible();
     await main.getByLabel('Source type').selectOption('rss');
     const url = main.getByLabel('Target URL');
-    const preview = main.getByRole('button', { name: 'Preview source' });
+    const start = main.getByRole('button', { name: 'Start collection' });
     await url.fill('https://not-registered.example.test/');
-    await preview.click();
+    await start.click();
     await expect(main.getByRole('alert')).toBeVisible();
     expect(fx.visits).toEqual([]);
     await url.fill(approved);
-    await preview.click();
-    await expect(main.getByText('Samples: 1')).toBeVisible();
     expect(fx.db.prepare('SELECT COUNT(*) AS n FROM source_configs').get()).toEqual({ n: 0 });
     await main.getByLabel('Collection frequency').selectOption('1h');
-    await main.getByLabel('Registered target').selectOption({ label: approved });
-    const next = main.getByRole('button', { name: 'Continue' });
-    await next.click();
-    await expect(main.getByText('Validation passed')).toBeVisible();
-    await next.click();
-    const confirm = main.getByRole('button', { name: 'Confirm and apply' });
-    await expect(confirm).toBeVisible();
-    expect(fx.db.prepare('SELECT COUNT(*) AS n FROM source_configs').get()).toEqual({ n: 0 });
-    await confirm.click();
-    const receipt = main.getByTestId('settings-change-receipt');
-    await expect(receipt.getByText('Verified after applying')).toBeVisible();
+    await start.click();
+    await expect(main.getByText('Source saved. Collection started.')).toContainText(approved);
+    await expect(main.getByLabel('Registered target')).toHaveCount(0);
+    expect(fx.db.prepare('SELECT frequency FROM source_configs').all()).toEqual([{ frequency: '1h' }]);
     await main.getByRole('button', { name: approved }).click();
     const log = main.getByRole('region', { name: 'Source details' });
     await expect(log.getByText('Enable source', { exact: false })).toBeVisible();

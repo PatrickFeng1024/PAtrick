@@ -119,24 +119,16 @@ test('settings offer a Vault path on hosts without a workspace and omit unavaila
   } finally { await fx.close(); }
 });
 
-test('the approved work directory is previewed on this device and registered through the trusted change flow', async ({ page }) => {
+test('the approved work directory is verified and registered in a single action', async ({ page }) => {
   const fx = await setup(page);
   try {
     await page.goto('/settings/collection');
     await page.getByLabel('Source type').selectOption('directory');
     await page.getByLabel('Folder path').fill(fx.workDirectory);
-    await page.getByRole('button', { name: 'Preview source' }).click();
-    const preview = page.getByRole('region', { name: 'Preview source' });
-    await expect(preview).toContainText('work');
-    await expect(preview).toContainText('Samples:');
-    await page.getByLabel('Registered target').selectOption({ label: realpathSync(fx.workDirectory) });
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await expect(page.getByText('Validation passed')).toBeVisible();
-    await page.getByRole('button', { name: 'Continue' }).click();
-    const confirm = page.getByRole('button', { name: 'Confirm and apply' });
-    await expect(confirm).toBeVisible();
-    await confirm.click();
-    await expect(page.getByText('Verified after applying')).toBeVisible();
+    await page.getByRole('button', { name: 'Start collection' }).click();
+    await expect(page.getByText('Source saved. Collection started.')).toContainText(realpathSync(fx.workDirectory));
+    await expect(page.getByLabel('Registered target')).toHaveCount(0);
+    expect(fx.db.prepare("SELECT COUNT(*) FROM settings_changes WHERE operation='enable_work_directory'").pluck().get()).toBe(1);
     expect(fx.db.prepare("SELECT connector_type,status FROM source_configs WHERE connector_type='directory'").get())
       .toEqual({ connector_type: 'directory', status: 'enabled' });
     await page.goto('/settings/materials');

@@ -282,16 +282,18 @@ export async function applyFeishuChange(page: Page, title: string, target?: stri
   await expect(receipt.getByText(en['settings.recheckVerified'], { exact: true })).toBeVisible();
 }
 
-export async function stageFeishu(page: Page) {
+export async function connectFeishu(page: Page) {
   const region = feishuRegion(page);
   await expect(region.getByText(copy.connection.not_configured, { exact: true })).toBeVisible();
   await expect(region.getByLabel(copy.appId, { exact: true })).toBeVisible();
-  await region.getByLabel(copy.appId).fill(bot.appId);
+  await region.getByLabel(copy.appId).fill(` ${bot.appId} `);
   const input = region.getByLabel(copy.secret, { exact: true });
-  await input.fill(bot.firstSecret);
-  await region.getByRole('button', { name: copy.stage, exact: true }).click();
-  await expect(input).toHaveValue('');
-  await expect(region.getByRole('heading', { name: en['settings.feishuConfigure'] })).toBeVisible();
+  await input.fill(` ${bot.firstSecret} `);
+  await region.getByRole('button', { name: copy.connect, exact: true }).click();
+  await expect(region.getByText(copy.connected, { exact: false })).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await expect(region.getByRole('heading', { name: en['settings.feishuConfigure'] })).toHaveCount(0);
+  await expect(region.getByLabel(en['settings.selectTarget'])).toHaveCount(0);
 }
 
 export async function pairFeishu(page: Page, service: Awaited<ReturnType<typeof startInteractionPreferencesService>>, rejectCandidate = false) {

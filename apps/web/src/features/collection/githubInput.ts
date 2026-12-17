@@ -22,6 +22,7 @@ export function githubInput(input: { repo: string; branch: string; path: string 
 
 export const githubFailures = new Map<string, [string, MessageKey]>([
   ['github_expired', ['token', 'github.expired']], ['github_token', ['token', 'github.token']],
+  ['github_revalidate', ['', 'github.revalidate']],
   ['source_credential', ['token', 'github.expired']], ['github_collection', ['', 'github.collection']],
   ['github_access', ['token', 'github.access']], ['github_not_found', ['repo', 'github.notFound']],
   ['github_empty', ['branch', 'github.empty']], ['github_ref', ['branch', 'github.branchHint']],

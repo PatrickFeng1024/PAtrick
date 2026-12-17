@@ -60,6 +60,8 @@ sources:
   - apps/web/src/features/settings/GithubDeliverySettings.tsx
   - apps/web/src/features/collection/CollectionPage.tsx
   - apps/web/src/features/settings/SettingsChangeWizard.tsx
+  - apps/web/src/features/settings/settingsChange.tsx
+  - apps/web/src/features/settings/FeishuSetupCopy.ts
 tags: [web, react, navigation, ui, i18n, onboarding]
 ---
 
@@ -67,11 +69,13 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 
 [设置首页](../../apps/web/src/features/settings/SettingsOverview.tsx)分别查询来源、工作区、执行就绪度、交付、飞书通道配置与偏好。交互页再读取绑定及传输详情。只读刷新按权限执行，未核验状态不推定为可用。子页共享返回链接和分组导航，使用 [SettingField](../../apps/web/src/features/settings/SettingField.tsx) 关联说明与错误。切换目标、替换令牌或暂存过期会清空旧预览。
 
-[采集](../../apps/web/src/features/collection/CollectionPage.tsx)预览成功后聚焦独立结果卡，展示范围、样本、有效期和采集频率。登记仍经[变更向导](../../apps/web/src/features/settings/SettingsChangeWizard.tsx)核验目标和确认。GitHub 登记成功后结束暂存提示。已登记来源列表仅在最新查询确认没有记录时展示空状态。
+[采集](../../apps/web/src/features/collection/CollectionPage.tsx)将频率和自动启动工作开关放在「开始采集」前。所有者一次提交完成检测、授权、登记和回读，重复来源只提供查看入口。非所有者同时具备 `sources.read` 和 `sources.detect` 才能预览样本。自动调度产生独立的首次采集回执。已登记来源列表仅在最新查询确认没有记录时展示空状态。
+
+首次接入飞书和新增采集来源共用[设置变更](../../apps/web/src/features/settings/settingsChange.tsx)。只接受初始版本零，核对回执的范围、操作、目标与验证记录。需要近期认证时只重新准备提案。现有来源的暂停、修改、断开及机器人换密钥仍通过[变更向导](../../apps/web/src/features/settings/SettingsChangeWizard.tsx)核对。
 
 引导、聊天、服务状态和标签页共用[内嵌 P 标志](../../apps/web/src/patrick.svg)，入口脚本注册图标，无额外资源请求。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
 
-真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集直接列出 GitHub、RSS、网页和本地目录。预览操作自动提交 GitHub 令牌，登记工作目录可通过 `?source=directory` 直达。飞书配置直接展开，偏好保存使用带无障碍名称的绿色勾。检查执行器与主机的入口留在系统页，设置不再渲染不可用的操作。
+真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集直接列出 GitHub、RSS、网页和本地目录。开始采集时自动提交 GitHub 令牌，登记工作目录可通过 `?source=directory` 直达。飞书凭据直接展开，接入成功后提示本人私聊绑定。偏好保存使用带无障碍名称的绿色勾。检查执行器与主机的入口留在系统页，设置不再渲染不可用的操作。
 
 [委托控制](../../apps/web/src/features/delegation/ControlPreview.tsx)在确认前分别说明暂停、停止及恢复的影响。界面隐藏兼容协议的预算字段。重新启用已停止的委托要重新授权，原工作不会自动重启。
 

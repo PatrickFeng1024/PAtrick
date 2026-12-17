@@ -24,6 +24,9 @@ sources:
   - tests/unit/v2-lite-ui.test.tsx
   - tests/integration/local-bootstrap-auth.test.ts
   - tests/integration/feishu-live-channel.test.ts
+  - tests/unit/feishu-probe.test.ts
+  - tests/visual/T24-feishu.spec.ts
+  - tests/e2e/T18.spec.ts
   - tests/integration/setup-onboarding.test.ts
   - tests/e2e/settings-delivery.spec.ts
   - tests/e2e/settings-collection.spec.ts
@@ -56,7 +59,7 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 # 测试矩阵、发布证据与双平台 CI
 
-`settings-collection` 核对 GitHub 预览自动提交令牌、焦点、动效结束后 18 像素卡片间距、320 像素视口的宽度、键盘顺序及登记后令牌输入框重置。`settings-materials` 模拟系统选择器返回路径和取消，使用真实临时目录验证接通与索引。
+`settings-collection` 核对四类来源一次提交、重复保护、320 像素视口、键盘顺序及登记后令牌重置。`T18` 区分启动和首次采集成功。`settings-materials` 模拟系统选择器返回路径和取消，使用真实临时目录验证接通与索引。`feishu-probe` 验证代理地址边界和错误分类。`settings-interaction` 用隔离服务检查失败后修正、自动接入、独立私聊授权和重启。`T24-feishu` 覆盖双语导航和无实时核验器时拒绝保存。
 
 `settings-delivery`、`local-operation-settings` 和 `pr-delivery-local-pat` 验证分页多选、只允许合并的配置、重启和停用、提交变化、分支保护和重复确认。出站 GitHub 操作仅使用模拟服务。`T08` 核对委托恢复后旧授权仍然撤销。`settings-workbench` 覆盖同一会话跨页读取和停止后刷新浏览器，再明确确认恢复委托。
 

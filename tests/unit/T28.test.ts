@@ -248,7 +248,9 @@ it('ties the documented Settings limits to the current operation and UI entry po
   expect(collection).toContain('<option value="rss">');
   expect(collection).toContain('<option value="webpage">');
   expect(collection).toContain('<option value="github">');
-  expect(collection).toContain("operation=\"enable_github_source\"");
+  expect(collection).toContain("operation: githubScope ? 'enable_github_source'");
+  expect(collection).toContain('await connect({');
+  expect(collection).not.toContain('operation="enable_github_source"');
   const builtin = read('apps/service/src/settings/builtin.ts');
   expect(builtin).toContain('connect_vault: existingVault');
   expect(builtin).not.toContain('inspect_executor:');
