@@ -811,7 +811,7 @@ function blockedChange(error: unknown): never {
         'SOURCE_HISTORY_STALE', 'SOURCE_HISTORY_EVIDENCE_REQUIRED', 'SOURCE_HISTORY_BUDGET_EXCEEDED',
         'SOURCE_HISTORY_INVALID', 'SOURCE_TARGET_INVALID', 'DIRECTORY_READER_UNAVAILABLE',
         'SOURCE_TRIGGER_MANDATE_INVALID', 'CREDENTIAL_NOT_FOUND', 'GITHUB_CREDENTIAL_REQUIRED',
-        'GITHUB_CREDENTIAL_UNAVAILABLE'].includes(error.message))) {
+        'GITHUB_CREDENTIAL_UNAVAILABLE', 'GITHUB_PATH_MISSING'].includes(error.message))) {
     throw new SettingsApplyBlocked('source_binding_changed');
   }
   throw error;

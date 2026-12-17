@@ -285,7 +285,7 @@ for (const locale of ['en', 'zh'] as const) {
         async function refreshAt(at: string) {
           service.setProjection('fresh', at, overviewFacts);
           const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === healthPath);
-          await overview.getByRole('button', { name: copy.refresh }).click();
+          await page.getByRole('button', { name: copy.refresh }).click();
           const response = await refreshed;
           expect(response.status()).toBe(200);
           expect(await response.json()).toMatchObject({ as_of: at, freshness: 'fresh' });
@@ -437,12 +437,12 @@ test('settings overview does not turn an unobserved snapshot into checks or a kn
     await expect(overview).toContainText('No verified snapshot available');
     await expect(overview.locator('time')).toHaveCount(0);
     const checks = page.getByRole('button', { name: 'Run checks', exact: true });
-    await expect(checks).toBeDisabled();
-    await expect(checks).toHaveAccessibleDescription('Combined checks are not supported yet.');
-    await expect(page.locator('#settings-checks-unavailable')).toHaveText('Combined checks are not supported yet.');
+    await expect(checks).toHaveCount(0);
+    await overview.locator('summary').click();
+    await expect(overview.getByText('Current device: Unknown', { exact: false })).toBeVisible();
     const count = healthRequests.length;
     const refresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/system/health');
-    await overview.getByRole('button', { name: 'Refresh health snapshot' }).click();
+    await page.getByRole('button', { name: 'Refresh status' }).click();
     expect((await refresh).status()).toBe(200);
     expect(healthRequests.length).toBeGreaterThan(count);
     expect(healthRequests.every(method => method === 'GET')).toBe(true);
@@ -453,9 +453,8 @@ test('settings overview does not turn an unobserved snapshot into checks or a kn
     await expect(chinese).toContainText('当前设备：未知');
     await expect(chinese).toContainText('暂无可验证的快照');
     const chineseChecks = page.getByRole('button', { name: '运行检查', exact: true });
-    await expect(chineseChecks).toBeDisabled();
-    await expect(chineseChecks).toHaveAccessibleDescription('尚不支持统一检查。');
-    await expect(page.locator('#settings-checks-unavailable')).toHaveText('尚不支持统一检查。');
+    await expect(chineseChecks).toHaveCount(0);
+    await expect(chinese.getByText('当前设备：未知', { exact: false })).toBeVisible();
   } finally { await fx.close(); }
 });
 
@@ -464,11 +463,11 @@ const overviewCopy = {
   en: { region: 'Service projection snapshot', current: 'Service projection status: Current', unknown: 'Service projection status: Unknown',
     device: 'Current device: Unknown', at: 'Snapshot as of', last: 'Last verified snapshot', stale: 'The snapshot is stale.',
     offline: 'The connection is lost.', unavailable: 'The health snapshot is unavailable.', issue: 'Vault needs permission.', issueOther: 'Feishu connection needs attention.',
-    system: 'View in System', refresh: 'Refresh health snapshot', noSnapshot: 'No verified snapshot available' },
+    system: 'View in System', refresh: 'Refresh status', noSnapshot: 'No verified snapshot available' },
   zh: { region: '服务投影快照', current: '服务投影状态：最新', unknown: '服务投影状态：未知',
     device: '当前设备：未知', at: '快照时间', last: '上次可验证快照', stale: '快照已过期。',
     offline: '连接已断开。', unavailable: '健康快照暂不可用。', issue: '资料库需要权限。', issueOther: '飞书连接需要处理。',
-    system: '前往系统', refresh: '刷新健康快照', noSnapshot: '暂无可验证的快照' },
+    system: '前往系统', refresh: '刷新状态', noSnapshot: '暂无可验证的快照' },
 } as const;
 const overviewFacts = { connections: { vault: { status: 'needs_permission', revision: 1, epoch: 1 },
   feishu: { status: 'degraded', revision: 1, epoch: 1 } }, edits: { pending: 0, failed: 2 } };
@@ -503,7 +502,7 @@ for (const locale of ['en', 'zh'] as const) {
         const healthRoute = '**/api/v1/system/health?*';
         await page.route(healthRoute, route => route.abort('failed'));
         const failure = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === '/api/v1/system/health');
-        await overview.getByRole('button', { name: t.refresh }).click();
+        await page.getByRole('button', { name: t.refresh }).click();
         await failure;
         await expect(overview).toContainText(t.unknown);
         await expect(overview).toContainText(t.unavailable);
@@ -511,12 +510,12 @@ for (const locale of ['en', 'zh'] as const) {
         await expect(overview).toContainText(t.last);
         await page.unroute(healthRoute);
         const recovery = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/system/health');
-        await overview.getByRole('button', { name: t.refresh }).click();
+        await page.getByRole('button', { name: t.refresh }).click();
         expect((await recovery).status()).toBe(200);
         await expect(overview).toContainText(t.current);
         service.setProjection('stale', '2026-11-17T04:59:00.000Z', overviewFacts);
         const updated = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/system/health');
-        await overview.getByRole('button', { name: t.refresh }).click();
+        await page.getByRole('button', { name: t.refresh }).click();
         expect((await updated).status()).toBe(200);
         await expect(overview).toContainText(t.unknown);
         await expect(overview).toContainText(t.stale);
@@ -529,7 +528,7 @@ for (const locale of ['en', 'zh'] as const) {
         await expect(overview.locator('time')).toHaveAttribute('datetime', '2026-11-17T04:58:00.000Z');
         service.setProjection('fresh', '2026-11-17T05:00:00.000Z', overviewFacts);
         const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/system/health');
-        await overview.getByRole('button', { name: t.refresh }).click();
+        await page.getByRole('button', { name: t.refresh }).click();
         expect((await refreshed).status()).toBe(200);
         await expect(overview).toContainText(t.unknown);
         await expect(overview).toContainText(t.offline);

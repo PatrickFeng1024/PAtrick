@@ -10,6 +10,7 @@ import { FeishuSetup } from './FeishuSetup.js';
 import { GithubDeliverySettings } from './GithubDeliverySettings.js';
 import { SettingsChangeWizard } from './SettingsChangeWizard.js';
 import { useSettingsInspection } from './useSettingsInspection.js';
+import { SettingField } from './SettingField.js';
 
 const effectKeys: Record<string, MessageKey> = {
   connectivity_targets: 'settings.connectivityTargets',
@@ -30,6 +31,12 @@ const operationKeys: Record<string, MessageKey> = {
 
 type SettingsTarget = { target: string; device: string | null; label?: string; status?: string; revision: number; input?: Json };
 
+function validHost(host: string) {
+  if (host.length > 253 || !host.includes('.') || /^\d+\.\d+\.\d+\.\d+$/u.test(host)) return false;
+  return host.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu.test(part))
+    && URL.canParse(`https://${host}`) && new URL(`https://${host}`).hostname === host.toLowerCase();
+}
+
 function ConnectivityTargets({ target, onChanged }: { target: SettingsTarget; onChanged: () => void }) {
   const { t } = useLocale();
   const saved = target.input && typeof target.input === 'object' && !Array.isArray(target.input) ? target.input : {};
@@ -39,25 +46,30 @@ function ConnectivityTargets({ target, onChanged }: { target: SettingsTarget; on
   const [publicHost, setPublicHost] = useState(savedPublic);
   const edited = { ...target, label: `${intranet} / ${publicHost}`, input: { intranet_host: intranet, public_host: publicHost } };
   return <>
-    <label>{t('settings.intranetTarget')}
-      <input value={intranet} autoComplete="off" spellCheck={false} onChange={(event) => setIntranet(event.target.value)} />
-    </label>
-    <label>{t('settings.publicTarget')}
-      <input value={publicHost} autoComplete="off" spellCheck={false} onChange={(event) => setPublicHost(event.target.value)} />
-    </label>
-    <SettingsChangeWizard operation="set_connectivity_targets" targets={[edited]} entryLabel="settings.connectivityTargets" onChanged={onChanged} />
+    <div className="settings-pair">
+      <SettingField label={t('settings.intranetTarget')} value={intranet} required issue={validHost(intranet) ? undefined : t('field.host')}
+        onChange={(event) => setIntranet(event.target.value)} />
+      <SettingField label={t('settings.publicTarget')} value={publicHost} required issue={validHost(publicHost) ? undefined : t('field.host')}
+        onChange={(event) => setPublicHost(event.target.value)} />
+    </div>
+    {validHost(intranet) && validHost(publicHost) && <SettingsChangeWizard key={edited.label}
+      operation="set_connectivity_targets" targets={[edited]} entryLabel="settings.connectivityTargets" onChanged={onChanged} />}
   </>;
 }
 
 export function SettingsGroup({ group }: { group: string }) {
-  const { locale, t } = useLocale();
+  const { t } = useLocale();
   const settings = useScopedSnapshot('getSettings', {});
   const snapshot = settings.data;
   const current = snapshot?.data.groups.find((entry) => entry.id === group);
   const delivery = current?.operations.find((entry) => entry.operation === 'configure_github_delivery')?.targets[0];
   const disableDelivery = current?.operations.find((entry) => entry.operation === 'disable_github_delivery')?.targets[0];
   const { records, busy: checking, error: checkError, run: runChecks } = useSettingsInspection();
-  return <section className="card">
+  const additional = current?.operations.filter(({ operation }) => group !== 'materials'
+    && !['configure_github_delivery', 'disable_github_delivery', 'set_feishu_connection', 'rotate_feishu_credential'].includes(operation)) ?? [];
+  const unavailable = additional.filter((item) => !item.registered && group === 'operation');
+  const available = additional.filter((item) => item.registered && (item.kind === 'inspect' || item.targets.length));
+  return <>
     {settings.error && <LocalizedError code={asClientError(settings.error).code} onRetry={() => { void settings.refetch(); }} />}
     {!settings.error && !current && <p role="status">{t('status.unknown')}</p>}
     {snapshot && current && <>
@@ -65,27 +77,33 @@ export function SettingsGroup({ group }: { group: string }) {
       {group === 'interaction' && <FeishuSetup key={JSON.stringify(snapshot.scope)} onChanged={() => { void settings.refetch(); }} />}
       {delivery && <GithubDeliverySettings key={JSON.stringify([snapshot.scope, delivery.target, delivery.revision])}
         target={delivery} disableTarget={disableDelivery} onChanged={() => { void settings.refetch(); }} />}
-      <ul>
-        {current.operations.filter(({ operation }) => !['configure_github_delivery', 'disable_github_delivery'].includes(operation))
-          .map(({ operation, registered, kind, targets }) => <li key={operation}>
-          {t(operationKeys[operation] ?? 'status.unknown')}: {t(registered ? 'settings.registered' : 'settings.notConfigured')}
-          {operation === 'set_connectivity_targets' && registered && targets[0] &&
+      {!!available.length && <ul className="setting-operations">
+        {available.map(({ operation, kind, targets }) => <li className="card" key={operation}>
+          {kind === 'inspect' && <div>
+            <h2>{t(operationKeys[operation] ?? 'status.unknown')}</h2>
+            <p className="muted">{t('settings.checkHint')}</p>
+          </div>}
+          {operation === 'set_connectivity_targets' && targets[0] &&
             <ConnectivityTargets target={targets[0]} onChanged={() => { void settings.refetch(); }} />}
-          {group !== 'materials' && operation !== 'set_connectivity_targets' && registered && kind === 'change' && targets.length > 0 &&
+          {operation !== 'set_connectivity_targets' && kind === 'change' &&
             <SettingsChangeWizard operation={operation} targets={targets}
               entryLabel={operationKeys[operation] ?? 'status.unknown'} onChanged={() => { void settings.refetch(); }} />}
-          {registered && kind === 'inspect' && <button type="button" disabled={checking}
+          {kind === 'inspect' && <button type="button" disabled={checking}
             onClick={() => { void runChecks(); }}>{t(checking ? 'status.refreshing' : 'settings.runChecks')}</button>}
         </li>)}
-      </ul>
+      </ul>}
       {checkError && <LocalizedError code={checkError} onRetry={() => { void runChecks(); }} />}
       {records && <ul data-testid="settings-inspection-records">
         {records.map((record) => <li key={record.target}><code>{record.target}</code>: {record.observed}</li>)}
       </ul>}
-      <p>{t('settings.snapshotAsOf')}: <time dateTime={snapshot.as_of}>{formatDate(locale, snapshot.as_of)}</time></p>
+      {!!unavailable.length && <details className="optional-settings"><summary>{t('settings.other')}</summary>
+        <ul>{unavailable.map(({ operation }) => <li key={operation}>
+          {t(operationKeys[operation] ?? 'status.unknown')}: {t('settings.notConfigured')}
+        </li>)}</ul>
+      </details>}
       <ChangeReceipt />
     </>}
-  </section>;
+  </>;
 }
 
 function groupForChange(operation: string) {

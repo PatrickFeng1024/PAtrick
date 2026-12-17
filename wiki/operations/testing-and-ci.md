@@ -1,8 +1,11 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - tests/e2e/settings-layout.spec.ts
+  - tests/integration/collection-github.test.ts
+  - tests/visual/T24-settings-index.spec.ts
   - tests/benchmarks/setup.mjs
   - tests/unit/setup-ui.test.tsx
   - tests/unit/v2-lite-ui.test.tsx
@@ -39,6 +42,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+`settings-layout` 在 1280、768、390、320 四档宽度检查中英文设置首页和分组的导航、内容宽度与首卡位置。`PATRICK_LAYOUT_CAPTURE=1` 在测试输出目录保留对照截图。`collection-github` 通过隔离服务验证格式拒绝、读取范围、错误映射和凭证保密。`T24-settings-index` 另验缩放、键盘及受限会话。
 
 `T02` 从已写入排队任务和已认领任务的 `0035` 数据库升级到 `0036`，核对部分索引的范围、优先级和同优先级顺序，并验证任务重新入队。
 

@@ -14,11 +14,10 @@ import { stamp, withVault } from './T24-vault-fixture.js';
 import { bindUnreserved, withHealthService } from './T24-baseline-fixture.js';
 
 const sections = ['collection', 'materials', 'execution', 'operation', 'interaction', 'preferences'] as const;
-// Exclusive separator ends measured at x=1000 in both locked v2.6 Settings exports.
-const exportBottoms = [486, 585, 683, 782, 880, 978];
+const exportBottoms = [286, 370, 454, 538, 622, 706];
 const descriptions = {
-  en: [/sources/i, /Vault/i, /execution tools/i, /backup/i, /Feishu/i, /language/i],
-  zh: [/来源/, /资料库/, /执行器/, /备份/, /飞书/, /语言/],
+  en: [/sources/i, /Vault/i, /local tool/i, /destination/i, /Feishu/i, /language/i],
+  zh: [/来源/, /资料库/, /本机工具/, /交付仓库/, /飞书/, /语言/],
 };
 
 for (const locale of ['en', 'zh'] as const) {
@@ -37,9 +36,8 @@ for (const locale of ['en', 'zh'] as const) {
           await expect(overview).toBeVisible();
           await expect(overview).toContainText(locale === 'en' ? 'Current device: Unknown' : '当前设备：未知');
           const checks = page.getByRole('button', { name: locale === 'en' ? 'Run checks' : '运行检查', exact: true });
-          await expect(checks).toBeDisabled();
-          await expect(checks).toHaveAccessibleDescription(t['settings.overview.checksUnavailable']);
-          await expect(page.locator('#settings-checks-unavailable')).toBeVisible();
+          await expect(checks).toHaveCount(0);
+          await expect(page.locator('.setting-state')).toHaveCount(6);
           const nav = page.getByRole('navigation', { name: t['aria.settings'] });
           const links = nav.getByRole('link');
           await expect(links).toHaveCount(sections.length);
@@ -57,8 +55,9 @@ for (const locale of ['en', 'zh'] as const) {
           const bounds = await nav.boundingBox();
           expect(bounds).not.toBeNull();
           for (const [i, row] of rows.entries()) {
-            expect(Math.abs(row.left - bounds!.x), 'full-width Settings row left').toBeLessThanOrEqual(2);
-            expect(Math.abs(row.right - (bounds!.x + bounds!.width)), 'full-width Settings row right').toBeLessThanOrEqual(2);
+            const inset = viewport.width > 768 ? 24 : 15;
+            expect(Math.abs(row.left - bounds!.x - inset), 'Settings row left inset').toBeLessThanOrEqual(2);
+            expect(Math.abs(row.right - (bounds!.x + bounds!.width) + inset), 'Settings row right inset').toBeLessThanOrEqual(2);
             expect(row.left).toBeGreaterThanOrEqual(0);
             expect(row.right).toBeLessThanOrEqual(viewport.width);
             expect(row.bottom - row.top).toBeGreaterThanOrEqual(44);
@@ -72,24 +71,26 @@ for (const locale of ['en', 'zh'] as const) {
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
           await page.getByRole('button', { name: t['button.signOut'] }).focus();
-          const refresh = overview.getByRole('button', { name: locale === 'en' ? 'Refresh health snapshot' : '刷新健康快照' });
+          const refresh = page.getByRole('button', { name: t['button.refreshStatus'] });
           const system = overview.getByRole('link', { name: locale === 'en' ? 'View in System' : '前往系统' });
           await page.keyboard.press('Tab');
           await expect(refresh).toBeFocused();
-          await page.keyboard.press('Tab');
-          await expect(system).toBeFocused();
           for (const [i, section] of sections.entries()) {
             const link = nav.getByRole('link', { name: t[`settings.${section}`], exact: true });
             await expect(link).toHaveAttribute('href', '/settings/' + section);
             await expect(link).toHaveAccessibleDescription(descriptions[locale][i]);
             const descriptionId = await link.getAttribute('aria-describedby');
-            const description = link.locator('[id="' + descriptionId + '"]');
+            const description = link.locator('[id="' + descriptionId?.split(' ')[0] + '"]');
+            await expect(link.locator('.setting-state')).toBeVisible();
             await expect(description).toHaveText(descriptions[locale][i]);
             await expect(description).toBeVisible();
             await page.keyboard.press('Tab');
             await expect(link).toBeFocused();
             expect(await link.evaluate(el => el.matches(':focus-visible') && parseFloat(getComputedStyle(el).outlineWidth) >= 2)).toBe(true);
           }
+          await page.keyboard.press('Tab');
+          await expect(system).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Enter');
           await expect(page).toHaveURL('http://localhost/settings/preferences');
           await expect(page.getByRole('heading', { level: 1, name: t['settings.preferences'] })).toBeVisible();
@@ -113,7 +114,7 @@ for (const locale of ['en', 'zh'] as const) {
         page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/v1/')) api.push(request.url()); });
         await page.goto(`http://127.0.0.1:${port}/settings`);
         await expect(page.locator('.demo-banner')).toBeVisible();
-        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(245, 250, 252)');
+        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await expect(page.getByRole('heading', { level: 1, name: messages[locale]['nav.settings'], exact: true })).toHaveCount(1);
         await expect(page.getByRole('combobox', { name: messages[locale]['language.label'] })).toBeVisible();
         await expect(page.getByRole('button', { name: messages[locale]['button.consult'] })).toBeVisible();
@@ -122,11 +123,8 @@ for (const locale of ['en', 'zh'] as const) {
         await expect(overview).toContainText(locale === 'en' ? 'Service projection status: Unknown' : '服务投影状态：未知');
         await expect(overview.locator('time')).toHaveCount(0);
         const checks = page.getByRole('button', { name: locale === 'en' ? 'Run checks' : '运行检查', exact: true });
-        await expect(checks).toBeDisabled();
-        await expect(checks).toHaveAccessibleDescription(messages[locale]['settings.overview.checksUnavailable']);
-        await expect(page.locator('#settings-checks-unavailable')).toBeVisible();
-        await expect(page.locator('#settings-checks-unavailable')).toHaveCount(1);
-        await expect(overview.getByRole('button', { name: locale === 'en' ? 'Refresh health snapshot' : '刷新健康快照' })).toBeDisabled();
+        await expect(checks).toHaveCount(0);
+        await expect(page.getByRole('button', { name: messages[locale]['button.refreshStatus'] })).toHaveCount(0);
         await expect(page.getByRole('navigation', { name: messages[locale]['aria.settings'] }).getByRole('link')).toHaveCount(6);
         expect(api).toEqual([]);
       } finally {
@@ -162,10 +160,8 @@ for (const locale of ['en', 'zh'] as const) {
             const overview = page.getByRole('region', { name: locale === 'en' ? 'Service projection snapshot' : '服务投影快照' });
             await expect(overview).toBeVisible();
             const checks = page.getByRole('button', { name: messages[locale]['settings.overview.checks'], exact: true });
-            await expect(checks).toBeDisabled();
-            await expect(checks).toHaveAccessibleDescription(messages[locale]['settings.overview.checksUnavailable']);
-            await checks.scrollIntoViewIfNeeded();
-            await expect(checks).toBeInViewport();
+            await expect(checks).toHaveCount(0);
+            await expect(page.locator('.setting-state')).toHaveCount(6);
             const nav = page.getByRole('navigation', { name: messages[locale]['aria.settings'] });
             const links = nav.getByRole('link');
             await expect(links).toHaveCount(6);
@@ -179,7 +175,7 @@ for (const locale of ['en', 'zh'] as const) {
             const language = page.getByRole('combobox', { name: t['language.label'] });
             const consult = page.getByRole('button', { name: t['button.consult'] });
             const signOut = page.getByRole('button', { name: t['button.signOut'] });
-            const refresh = overview.getByRole('button', { name: t['settings.overview.refresh'] });
+            const refresh = page.getByRole('button', { name: t['button.refreshStatus'] });
             const system = overview.getByRole('link', { name: t['settings.overview.system'] });
             await page.keyboard.press('Tab');
             await expect(skip).toBeFocused();
@@ -199,29 +195,28 @@ for (const locale of ['en', 'zh'] as const) {
             await expect(signOut).toBeFocused();
             await page.keyboard.press('Tab');
             await expect(refresh).toBeFocused();
-            await expect(checks).not.toBeFocused();
             await expect(refresh).toBeInViewport();
-            await page.keyboard.press('Tab');
-            await expect(system).toBeFocused();
-            await expect(system).toBeInViewport();
             for (const link of await links.all()) {
               await page.keyboard.press('Tab');
               await expect(link).toBeFocused();
               await expect(link).toBeInViewport();
               expect(await link.evaluate(el => el.matches(':focus-visible'))).toBe(true);
             }
+            await page.keyboard.press('Tab');
+            await expect(system).toBeFocused();
+            await expect(system).toBeInViewport();
             for (const link of await links.all()) {
               await link.focus();
               await expect(link).toBeFocused();
               await expect(link).toBeInViewport();
               expect(await link.evaluate(el => el.matches(':focus-visible'))).toBe(true);
             }
-            await overview.getByRole('button', { name: locale === 'en' ? 'Refresh health snapshot' : '刷新健康快照' }).focus();
-            await expect(overview.getByRole('button', { name: locale === 'en' ? 'Refresh health snapshot' : '刷新健康快照' })).toBeInViewport();
+            await refresh.focus();
+            await expect(refresh).toBeInViewport();
             await info.attach('settings-zoom', { body: JSON.stringify(env), contentType: 'application/json' });
             await page.screenshot({ path: info.outputPath('zoom.png') });
-            await page.locator('#settings-checks-unavailable').evaluate(el => { el.textContent = (el.textContent + ' ').repeat(5); });
-            const longReason = page.locator('#settings-checks-unavailable');
+            const longReason = page.locator('.settings-row-copy > span').first();
+            await longReason.evaluate(el => { el.textContent = (el.textContent + ' ').repeat(5); });
             await longReason.scrollIntoViewIfNeeded();
             await expect(longReason).toBeInViewport();
             const stress = await longReason.evaluate(el => {
@@ -253,7 +248,7 @@ const layoutFacts = { connections: { vault: { status: 'needs_permission', revisi
 for (const locale of ['en', 'zh'] as const) {
   test.describe(locale + ' live Settings heading layout', () => {
     test.use({ locale: locale === 'en' ? 'en-US' : 'zh-CN' });
-    test('places the single disabled checks action at the locked desktop bounds', async ({ page }, info) => {
+    test('places the status refresh action at the TJ settings header bounds', async ({ page }, info) => {
       await page.setViewportSize(rendering.viewports.desktop);
       await page.clock.setFixedTime(new Date(stamp));
       await page.context().route('**/*', route => new URL(route.request().url()).origin === 'http://localhost'
@@ -266,13 +261,10 @@ for (const locale of ['en', 'zh'] as const) {
         await expect(overview).toContainText(t['settings.overview.vaultPermission']);
         await expect(overview.locator('time')).toHaveAttribute('datetime', environment.healthAsOf);
         await expect(overview).toContainText(t['settings.overview.device']);
-        const button = page.getByRole('button', { name: t['settings.overview.checks'], exact: true });
+        const button = page.getByRole('button', { name: t['button.refreshStatus'], exact: true });
         await expect(button).toHaveCount(1);
-        await expect(button).toBeDisabled();
-        await expect(button).toHaveAttribute('aria-describedby', 'settings-checks-unavailable');
-        await expect(button).toHaveAccessibleDescription(t['settings.overview.checksUnavailable']);
-        await expect(page.locator('#settings-checks-unavailable')).toBeVisible();
-        await expect(overview.getByRole('button', { name: t['settings.overview.refresh'] })).toBeVisible();
+        await expect(button).toBeEnabled();
+        await expect(page.locator('.setting-state')).toHaveCount(6);
         await expect(overview.getByRole('link', { name: t['settings.overview.system'] })).toHaveAttribute('href', '/system');
         await page.evaluate(async () => {
           await document.fonts.ready;
@@ -290,8 +282,8 @@ for (const locale of ['en', 'zh'] as const) {
             return { x, y, width, height, top, right, bottom, left };
           });
           return { fonts: document.fonts.status, title: rectangle('.page-title h1'),
-            subtitle: rectangle('.page-title > p'), button: rectangle('.settings-checks-action > button'),
-            overview: rectangle('.settings-overview'), rows };
+            subtitle: rectangle('.page-title > p'), button: rectangle('.settings-page-title > button'),
+            overview: rectangle('.settings-health'), rows };
         });
         expect(rects.fonts).toBe('loaded');
         expect(rects.rows).toHaveLength(6);
@@ -299,13 +291,13 @@ for (const locale of ['en', 'zh'] as const) {
         const titleBox = await title.boundingBox();
         expect(buttonBox).not.toBeNull();
         expect(titleBox).not.toBeNull();
-        const reference = environment.frames[locale].figmaEdges;
+        const reference = { top: 117, right: (rendering.viewports.desktop.width + 232 + 864) / 2, bottom: 161 };
         const actual = { left: buttonBox!.x, top: buttonBox!.y,
           right: buttonBox!.x + buttonBox!.width, bottom: buttonBox!.y + buttonBox!.height, titleTop: titleBox!.y };
         writeFileSync(info.outputPath('heading-layout.json'), JSON.stringify({ actual, reference, rects }, null, 2));
         expect.soft(await button.evaluate(el => !!el.closest('.page-title')), 'button belongs to page title').toBe(true);
-        for (const [side, expected] of Object.entries({ left: reference.runChecksLeft, top: reference.runChecksTop,
-          right: reference.runChecksRight, bottom: reference.runChecksBottom })) {
+        expect(buttonBox!.width).toBeGreaterThanOrEqual(112);
+        for (const [side, expected] of Object.entries(reference)) {
           expect.soft(Math.abs(actual[side as 'left' | 'top' | 'right' | 'bottom'] - expected), side + ' locked button edge')
             .toBeLessThanOrEqual(environment.limits.edgePx);
         }
@@ -313,12 +305,12 @@ for (const locale of ['en', 'zh'] as const) {
       }, { freshness: 'fresh', at: environment.healthAsOf, facts: layoutFacts });
     });
 
-    test('topbar tint is limited to the Settings home route', async ({ page }) => {
+    test('topbar surface is consistent across Settings and System', async ({ page }) => {
       await withHealthService(page, async () => {
         await page.goto('/settings');
-        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(245, 250, 252)');
+        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await page.goto('/settings/');
-        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(245, 250, 252)');
+        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await page.goto('/settings/materials');
         await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await page.goto('/system');
@@ -338,7 +330,7 @@ for (const locale of ['en', 'zh'] as const) {
           const navigation = page.goto('/settings');
           await held.ready;
           await navigation;
-          await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(245, 250, 252)');
+          await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
           await expect(page.getByRole('heading', { level: 1, name: t['nav.settings'], exact: true })).toHaveCount(1);
           const pending = await page.evaluate(() => ({ htmlLang: document.documentElement.lang,
             mainLang: document.querySelector<HTMLElement>('main')?.lang, mainText: document.querySelector<HTMLElement>('main')?.innerText }));
@@ -364,14 +356,11 @@ for (const locale of ['en', 'zh'] as const) {
           expect(completed.some(request => request.method === 'GET' && request.status === 200 && request.hasCookie && !request.hasAuthorization)).toBe(true);
           writeFileSync(info.outputPath('released-session.json'), JSON.stringify({ completed, browserReplies }, null, 2));
           await expect(checking).toHaveCount(0);
-          await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(245, 250, 252)');
+          await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
           await expect(page.getByRole('button', { name: t['button.signOut'] })).toBeVisible();
           const checks = page.getByRole('button', { name: t['settings.overview.checks'], exact: true });
-          await expect(checks).toHaveCount(1);
-          await expect(checks).toBeDisabled();
-          await expect(checks).toHaveAccessibleDescription(t['settings.overview.checksUnavailable']);
-          await expect(page.locator('#settings-checks-unavailable')).toHaveCount(1);
-          await expect(page.locator('#settings-checks-unavailable')).toBeVisible();
+          await expect(checks).toHaveCount(0);
+          await expect(page.getByRole('button', { name: t['button.refreshStatus'] })).toBeEnabled();
         } finally { held.release(); }
       });
     });
@@ -384,7 +373,7 @@ for (const locale of ['en', 'zh'] as const) {
         await page.goto('/settings');
         expect((await response).status()).toBe(401);
         expect(service.requests.some(request => request.path === '/api/v1/session' && request.status === 401 && !request.hasCookie)).toBe(true);
-        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(245, 250, 252)');
+        await expect(page.locator('.topbar')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await expect(page.getByRole('heading', { level: 1, name: t['nav.settings'], exact: true })).toHaveCount(1);
         const prompt = page.locator('main').getByText(t['session.required'], { exact: true });
         await expect(prompt).toHaveCount(1);
@@ -406,18 +395,18 @@ for (const locale of ['en', 'zh'] as const) {
           const t = messages[locale];
           const overview = page.getByRole('region', { name: t['settings.overview.title'] });
           await expect(overview).toContainText(t['settings.overview.vaultPermission']);
-          const action = page.getByRole('button', { name: t['settings.overview.checks'], exact: true });
-          await expect(action).toBeDisabled();
+          const action = page.getByRole('button', { name: t['button.refreshStatus'], exact: true });
+          await expect(action).toBeEnabled();
           await page.evaluate(() => {
-            const reason = document.getElementById('settings-checks-unavailable');
-            const scope = document.querySelector('.settings-overview-scope');
+            const reason = document.querySelector('.page-title p');
+            const scope = document.querySelector('.settings-row-copy > span');
             if (!reason || !scope) throw new Error('Missing explanatory text');
             reason.textContent = (reason.textContent + ' ').repeat(5);
             scope.textContent = (scope.textContent + ' ').repeat(4);
           });
           const layout = await page.evaluate(() => {
-            const names = ['main h1', 'button[aria-describedby="settings-checks-unavailable"]', '#settings-checks-unavailable',
-              '.settings-overview h2', '.settings-overview-scope', '.settings-overview-actions button', '.settings-overview-actions a'];
+            const names = ['main h1', '.settings-page-title button', '.page-title p',
+              '.settings-row-copy strong', '.settings-row-copy > span', '.setting-state', '.settings-health a'];
             const rectangles = names.map(name => {
               const el = document.querySelector<HTMLElement>(name);
               if (!el) throw new Error('Missing ' + name);
@@ -439,7 +428,7 @@ for (const locale of ['en', 'zh'] as const) {
           for (const [a, b] of [[0, 1], [0, 2], [1, 2], [2, 3], [2, 5], [2, 6], [4, 5], [4, 6]] as const) {
             expect(overlaps(layout.rectangles[a], layout.rectangles[b]), layout.rectangles[a].name + ' overlaps ' + layout.rectangles[b].name).toBe(false);
           }
-          await expect(overview.getByRole('button', { name: t['settings.overview.refresh'] })).toBeVisible();
+          await expect(action).toBeVisible();
           await expect(overview.getByRole('link', { name: t['settings.overview.system'] })).toBeVisible();
         }, { freshness: 'fresh', at: environment.healthAsOf, facts: layoutFacts });
       });

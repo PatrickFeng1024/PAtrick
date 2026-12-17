@@ -62,6 +62,9 @@ export function createGithubApi(options: GithubApiOptions = {}): GithubApiPort {
         },
         signal: controller.signal,
       });
+      if (response.status === 403 && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))) {
+        throw new Error('GITHUB_API_STATUS_429');
+      }
       if (!response.ok) throw new Error(`GITHUB_API_STATUS_${response.status}`);
       const text = await response.text();
       if (text.length > maxBlobBytes * 4) throw new Error('GITHUB_RESPONSE_TOO_LARGE');

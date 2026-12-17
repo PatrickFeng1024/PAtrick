@@ -101,7 +101,6 @@ h2 { font-size: 23px; line-height: 30px; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px;
   padding: 8px 32px; border-bottom: 1px solid var(--border); background: var(--surface);
 }
-.topbar--settings-index { background: var(--background); }
 .topbar-actions button, .topbar-actions select { background: transparent; border-color: transparent; font-size: 14px; color: var(--secondary); }
 .topbar-actions select { max-width: 10rem; }
 .topbar-actions button:hover, .topbar-actions select:hover { background: var(--soft); color: var(--primary); }
@@ -132,47 +131,6 @@ button.primary:not(:disabled):hover { color: white; background: var(--primary-ho
 .status-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .status-pill { display: inline-flex; align-items: center; gap: 8px; }
 .status-pill::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
-.settings-overview {
-  display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 24px;
-  padding-block: 12px; border-block: 1px solid var(--border);
-}
-.settings-overview-copy { display: grid; align-content: start; gap: 2px; overflow-wrap: anywhere; }
-.settings-overview-copy h2 { margin: 0; }
-.settings-overview-copy > p { line-height: 22px; }
-.settings-overview-scope, .settings-overview-evidence, .settings-checks-action p {
-  color: var(--secondary); font-size: 15px; line-height: 22px;
-}
-.settings-overview-evidence { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.settings-overview-actions { display: grid; grid-template-columns: auto auto; align-content: start; align-items: center; justify-items: start; gap: 4px 8px; }
-.settings-overview-actions a { min-height: 44px; display: inline-flex; align-items: center; }
-.settings-checks-action { display: grid; justify-items: start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-.settings-checks-action > button { min-height: 47px; }
-.settings-grid { display: grid; }
-.settings-row {
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 24px; align-items: center;
-  min-height: 98.4px; padding: 16px; border-block-end: 1px solid var(--border);
-  text-decoration: none; color: var(--text);
-}
-.settings-row .icon { width: 17px; height: 17px; color: var(--primary); }
-.settings-row-copy { display: grid; gap: 4px; overflow-wrap: anywhere; }
-.settings-row-copy strong { font-size: 18px; line-height: 26px; font-weight: 600; }
-.settings-row-copy > span { font-size: 15px; line-height: 24px; color: var(--secondary); }
-.settings-row:hover, .settings-row:focus-visible { background: var(--soft); }
-@media (min-width: 68.01rem) {
-  .page:has(> .settings-grid) { width: min(100%, 1212px); padding-inline: 46px; padding-block-start: 40px; }
-  .page:has(> .settings-grid) > .page-title { margin-block-end: 31px; }
-  .settings-page-title { grid-template-columns: minmax(0, 1fr) max-content; grid-template-areas: 'title action' 'summary action'; column-gap: 24px; }
-  .settings-page-title > h1 { grid-area: title; }
-  .settings-page-title > p { grid-area: summary; }
-  .settings-page-title > .settings-checks-action { grid-area: action; justify-items: end; text-align: end; max-width: 21rem; }
-  .settings-overview { min-height: 153px; }
-  .settings-overview + .settings-grid { margin-block-start: 27px; }
-}
-@media (max-width: 48rem) {
-  .settings-overview { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .settings-overview-actions { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
-  .settings-row { min-height: 76px; padding-inline: 8px; gap: 12px; }
-}
 .language-select { display: inline-grid; gap: 4px; justify-items: start; }
 .check-control { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
 .check-control input { width: 20px; height: 20px; accent-color: var(--primary); }

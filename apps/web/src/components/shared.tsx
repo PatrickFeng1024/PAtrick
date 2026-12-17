@@ -78,9 +78,15 @@ export function ConnectionWizard({ steps, current, canContinue, children, onStep
   steps: readonly MessageKey[]; current: number; canContinue: boolean; children: ReactNode; onStep: (index: number) => void;
 }) {
   const { t } = useLocale();
+  const active = useRef<HTMLLIElement>(null);
+  const previous = useRef(current);
+  useEffect(() => {
+    if (previous.current !== current) active.current?.focus();
+    previous.current = current;
+  }, [current]);
   return <section className="card">
     <ol className="wizard-steps">{steps.map((step, index) =>
-      <li key={step} aria-current={index === current ? 'step' : undefined}>{t(step)}</li>)}</ol>
+      <li key={step} ref={index === current ? active : null} tabIndex={-1} aria-current={index === current ? 'step' : undefined}>{t(step)}</li>)}</ol>
     {children}
     <footer className="actions">
       <button type="button" disabled={current <= 0} onClick={() => onStep(current - 1)}>{t('wizard.previous')}</button>

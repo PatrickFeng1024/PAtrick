@@ -1,8 +1,10 @@
 ---
 title: "PAtrick 架构全景与阅读指南"
 category: overview
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - docs/requirements/PAtrick设置与GitHub采集-产品设计.md
+  - docs/plans/PAtrick设置与GitHub采集-技术设计.md
   - docs/requirements/PAtrick工作台与首次体验-产品设计.md
   - docs/plans/PAtrick工作台与首次体验-技术设计.md
   - docs/requirements/PAtrick三路输入与交付-产品设计.md
@@ -27,6 +29,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[设置与采集](../docs/requirements/PAtrick设置与GitHub采集-产品设计.md)用六项配置状态、分组导航和可修正的输入反馈串联本机配置。GitHub 采集按目标、暂存、远端预览与确认分步执行。组件与状态来源见 [Web 工作台](modules/web-workbench.md)。
 
 [工作台与首次体验](../docs/requirements/PAtrick工作台与首次体验-产品设计.md)在 TJ 原型中展示首次连接、跳过、对话和交付。启动器使用轻量状态选择页面，[技术设计](../docs/plans/PAtrick工作台与首次体验-技术设计.md)记录了三种查询及复测方法。
 

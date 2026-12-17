@@ -91,6 +91,16 @@ const feishuTestSendPayload = z.strictObject({
 });
 const scopedIdSchema = idSchema.extend(domainSchema.shape);
 const learningPageQuery = pageQuerySchema.extend(domainSchema.shape);
+export function validGithubRepo(repo: string): boolean {
+  return /^[\w.-]+\/[\w.-]+$/u.test(repo) && repo.split('/').every((part) => part !== '.' && part !== '..');
+}
+
+export function validGithubBranch(branch: string): boolean {
+  return !!branch && branch !== 'HEAD' && branch !== '@' && !branch.startsWith('-') && !branch.endsWith('.')
+    && !branch.includes('..') && !branch.includes('@{') && !/[\s~^:?*[\\\p{Cc}]/u.test(branch)
+    && branch.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
 export const detectSourcePayload = z.strictObject({
   type: z.enum(['rss', 'webpage', 'github', 'directory']),
   target: z.string().min(1).max(2048),

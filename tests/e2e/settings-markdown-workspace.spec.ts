@@ -41,7 +41,8 @@ test('skip setup, switch Markdown roots, search and write, then restart and rest
   await expect(directory).toHaveValue(defaultDir);
   await expect(restore).toBeDisabled();
   await directory.fill('relative-notes');
-  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(directory).toHaveAttribute('aria-invalid', 'true');
   await expect(settings.getByRole('alert')).toContainText('Enter the absolute path');
   await expect(directory).toHaveValue('relative-notes');
   await directory.fill(desk.dataDir);

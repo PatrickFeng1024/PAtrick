@@ -10,6 +10,7 @@ import type {
 } from '../api/client.js';
 import { useService } from '../api/query.js';
 import { useLocale } from '../i18n/LocaleProvider.js';
+import { SettingField } from '../features/settings/SettingField.js';
 import './setup.css';
 
 export interface AiSetupCardProps {
@@ -40,8 +41,8 @@ const COPY = {
   zh: {
     onboardingTitle: '连接你的 AI',
     onboardingDesc: '选一种连接方式。也可以先使用本地工作区，稍后再设置。',
-    settingsTitle: 'AI 执行模型与后端配置（热生效）',
-    settingsDesc: '在这里换一家 AI 服务、更新密钥，或使用电脑上已安装的 AI 工具。修改后不用重启。',
+    settingsTitle: '连接你的 AI',
+    settingsDesc: '选择一种连接方式，随时可以更换。',
     detectedEnvTitle: '已在本机环境探测到可用模型配置',
     adoptEnvBtn: '一键沿用环境配置',
     modeApi: 'API 模型预设 / 自定义端点',
@@ -70,7 +71,7 @@ const COPY = {
     savedOk: '已保存并热生效到运行时（无需重启服务）。',
     statusActiveWeb: '当前生效来源：Web 工作台保存（0600 隔离存储）',
     statusActiveEnv: '当前生效来源：本机环境变量',
-    statusNone: '当前尚未配置 AI 后端（仅影响模型调用，工作区完全可用）',
+    statusNone: '尚未连接，仍可使用本机工作区。',
     cliInstalled: '已安装',
     cliMissing: '未检测到',
     cliReady: 'CLI 可执行',
@@ -88,8 +89,8 @@ const COPY = {
   en: {
     onboardingTitle: 'Connect your AI',
     onboardingDesc: 'Choose a connection or start with your local workspace and set up AI later.',
-    settingsTitle: 'AI Model & Execution Backend (Hot-Reload)',
-    settingsDesc: 'Switch AI providers, update your key, or use an AI tool already installed on your computer. No restart needed.',
+    settingsTitle: 'Connect your AI',
+    settingsDesc: 'Choose a connection. You can change it at any time.',
     detectedEnvTitle: 'Existing AI configuration detected in your local environment',
     adoptEnvBtn: 'Use Detected Config',
     modeApi: 'API Provider / Custom Endpoint',
@@ -152,7 +153,7 @@ export async function runTestAndSaveAi({
 }
 
 export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: AiSetupCardProps) {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const copy = COPY[locale];
   const service = useService() as { api?: ReturnType<typeof useService>['api'] } | null;
   const api = service?.api;
@@ -172,7 +173,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
     return backend && backend !== 'pi' && backend !== 'http-llm' ? 'cli' : 'api';
   });
   const [presetId, setPresetId] = useState<string>(() => initialStatus?.ai.preset_id ?? 'openai');
-  const [advancedOpen, setAdvancedOpen] = useState(() => mode === 'settings' || presetId === 'custom');
+  const [advancedOpen, setAdvancedOpen] = useState(() => presetId === 'custom');
   const [backendKind, setBackendKind] = useState<SetupAiBackendKindDto>(() => initialStatus?.ai.backend ?? 'pi');
   const [provider, setProvider] = useState(() => initialStatus?.ai.provider ?? 'openai');
   const [modelId, setModelId] = useState(() => initialStatus?.ai.model_id ?? 'gpt-4o-mini');
@@ -244,8 +245,8 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
   }, [api, probeTools, chinese]);
 
   useEffect(() => {
-    setAdvancedOpen(mode === 'settings' || presetId === 'custom');
-  }, [mode, presetId, tab]);
+    setAdvancedOpen(presetId === 'custom');
+  }, [presetId, tab]);
 
   function clearFeedback() {
     setTestResult(null);
@@ -259,7 +260,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
     setApiKey('');
     setTab('api');
     setPresetId(preset.id);
-    setAdvancedOpen(mode === 'settings' || preset.id === 'custom');
+    setAdvancedOpen(preset.id === 'custom');
     setBackendKind(preset.backend);
     setProvider(preset.provider);
     setBaseUrl(preset.base_url);
@@ -267,17 +268,20 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
     setProtocol(preset.protocol);
   }
 
+  function parseArguments(text: string) {
+    if (!text.startsWith('[')) return text ? text.split(/\s+/) : [];
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (Array.isArray(parsed) && parsed.every((value) => typeof value === 'string')) return parsed as string[];
+    } catch { return null; }
+    return null;
+  }
+
   function buildPayload(): SetupSaveAiInputDto {
     if (tab === 'cli') {
       const cliKind = backendKind === 'pi' || backendKind === 'http-llm' ? 'pi-rpc' : backendKind;
-      const text = argsText.trim();
-      let args = text ? text.split(/\s+/) : [];
-      if (text.startsWith('[')) {
-        let parsed: unknown;
-        try { parsed = JSON.parse(text); } catch { throw new Error(copy.invalidArgs); }
-        if (!Array.isArray(parsed) || !parsed.every((value) => typeof value === 'string')) throw new Error(copy.invalidArgs);
-        args = parsed;
-      }
+      const args = parseArguments(argsText.trim());
+      if (!args) throw new Error(copy.invalidArgs);
       return {
         backend: cliKind,
         command: command.trim() || (cliKind === 'pi-rpc' ? 'pi' : cliKind === 'acp' ? null : cliKind),
@@ -382,6 +386,11 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
   const sameEndpoint = !!status?.ai.has_api_key && baseUrl.trim() === status.ai.base_url;
   const missingKey = testResult?.reason === 'ai_key_required';
   const keyIssue = testResult?.status === 'invalid_key' || missingKey;
+  const malformedKey = /\s/u.test(apiKey.trim());
+  const validUrl = !baseUrl || (/^https?:\/\/\S+$/iu.test(baseUrl) && URL.canParse(baseUrl)
+    && !new URL(baseUrl).username && !new URL(baseUrl).password);
+  const invalidInput = tab === 'api' ? malformedKey || !validUrl || !modelId.trim()
+    : (backendKind === 'acp' && !command.trim()) || !parseArguments(argsText.trim());
   const blocked = testing || busy !== null;
   const help = testResult && !testResult.ok ? (
     tab === 'cli' ? (chinese ? '请检查命令路径、可执行权限和本机登录状态。' : 'Check the executable path, permissions and local sign-in.')
@@ -507,7 +516,7 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
               <input
                 ref={keyInput}
                 id={keyId}
-                aria-invalid={!!keyIssue}
+                aria-invalid={!!keyIssue || malformedKey}
                 aria-describedby={`${keyId}-hint`}
                 type="password"
                 autoComplete="new-password"
@@ -518,7 +527,9 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
               {keyIssue ? <small id={`${keyId}-hint`} role="alert" data-testid="setup-test-result">
                 {missingKey ? (chinese ? '请先填写服务商提供的密钥。' : 'Enter your provider’s API key.')
                   : `${copy.testStatusLabels.invalid_key} · ${help}`}
-              </small> : <small id={`${keyId}-hint`}>{presetId === 'custom'
+              </small> : <small id={`${keyId}-hint`}>{malformedKey ? t('field.secret') : apiKey.trim()
+                ? (chinese ? '已填写。测试连接可验证密钥。' : 'Key entered. Test the connection to verify it.')
+                : presetId === 'custom'
                 ? (chinese ? '先填写服务地址和模型名称。连接本机服务时可留空密钥。' : 'Set the URL and model first. Local services can run without a key.')
                 : chinese ? '密钥仅保存在这台电脑上。' : 'Your key is stored only on this computer.'}</small>}
             </div>
@@ -556,27 +567,13 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
                   </select>
                 </label>
 
-                <label>
-                  {copy.baseUrlLabel}
-                  <input
-                    type="url"
-                    value={baseUrl}
-                    onChange={(event) => { setBaseUrl(event.target.value); setApiKey(''); }}
-                    placeholder="https://api.openai.com/v1"
-                    spellCheck={false}
-                  />
-                </label>
-
-                <label>
-                  {copy.modelIdLabel}
-                  <input
-                    value={modelId}
-                    onChange={(e) => setModelId(e.target.value)}
-                    placeholder="gpt-4o-mini"
-                    required
-                    spellCheck={false}
-                  />
-                </label>
+                <SettingField label={copy.baseUrlLabel} type="url" value={baseUrl}
+                  issue={validUrl ? undefined : t('field.url')}
+                  onChange={(event) => { setBaseUrl(event.target.value); setApiKey(''); }}
+                  placeholder="https://api.openai.com/v1" />
+                <SettingField label={copy.modelIdLabel} value={modelId} required
+                  issue={modelId.trim() ? undefined : t('field.required')}
+                  onChange={(event) => setModelId(event.target.value)} placeholder="gpt-4o-mini" />
               </div>
             </details>
           </>
@@ -617,26 +614,15 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
               </div>
             )}
 
-            <label>
-              {copy.commandLabel}
-              <input
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-                placeholder="pi"
-                spellCheck={false}
-              />
-            </label>
+            <SettingField label={copy.commandLabel} value={command} required={backendKind === 'acp'}
+              remote={backendKind === 'acp' && !command.trim() ? (chinese ? '请填写 ACP 可执行命令。' : 'Enter the ACP executable command.') : undefined}
+              issue={command.trim() ? undefined : t('field.required')} placeholder="pi"
+              onChange={(event) => setCommand(event.target.value)} />
 
             {(backendKind === 'acp' || backendKind === 'pi-rpc') && (
-              <label>
-                {copy.argsLabel}
-                <input
-                  value={argsText}
-                  onChange={(e) => setArgsText(e.target.value)}
-                  placeholder="--model ..."
-                  spellCheck={false}
-                />
-              </label>
+              <SettingField label={copy.argsLabel} value={argsText} placeholder="--model ..."
+                issue={parseArguments(argsText.trim()) ? undefined : copy.invalidArgs}
+                onChange={(event) => setArgsText(event.target.value)} />
             )}
           </>
         )}
@@ -670,14 +656,14 @@ export function AiSetupCard({ mode, initialStatus, onCompleted, onDismissed }: A
             data-testid="setup-test-and-start-btn"
             aria-busy={testing || busy === 'save'}
             type="submit"
-            disabled={blocked || !hasApi || typeof api?.testSetupAi !== 'function'}
+            disabled={blocked || invalidInput || !hasApi || typeof api?.testSetupAi !== 'function'}
           >
             {testing ? copy.testingBtn : busy === 'save' ? copy.savingBtn : copy.testAndStart}
           </button>
-          {!onboarding && <button type="button" disabled={blocked || !hasApi} onClick={() => void handleTest(false)}>
+          {!onboarding && <button type="button" disabled={blocked || invalidInput || !hasApi} onClick={() => void handleTest(false)}>
             {testing ? copy.testingBtn : copy.testBtn}
           </button>}
-          {!onboarding && <button type="submit" value="save-only" disabled={blocked || !hasApi}>
+          {!onboarding && <button type="submit" value="save-only" disabled={blocked || invalidInput || !hasApi}>
             {busy === 'save' ? copy.savingBtn : copy.saveBtn}
           </button>}
           {mode === 'onboarding' && (

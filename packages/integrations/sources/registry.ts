@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { posix, resolve, sep } from 'node:path';
 import { canonicalPayload } from '@patrick/contracts';
+import { validGithubBranch, validGithubRepo } from '@patrick/contracts/resources';
 import { appendDomainEvent, assertRecoveryWriteAllowed, withImmediateTransaction, type BlobStore, type SqliteDatabase } from '@patrick/storage';
 import { listDirectory, listSamples, readDirectoryFile, readDirectoryObject, samplePath, stabilityDecision, type StabilitySample } from './directory.js';
 import { assertDirectoryReaderAvailable } from './directory-capability.js';
@@ -419,7 +420,9 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     if (draft.repo) assertNoCredential(draft.repo);
     if (draft.branch) assertNoCredential(draft.branch);
     if (draft.path) assertNoCredential(draft.path);
-    if (!draft.repo || !/^[\w.-]+\/[\w.-]+$/.test(draft.repo) || !draft.branch || !draft.path) throw new Error('SOURCE_TARGET_INVALID');
+    if (!draft.repo || !validGithubRepo(draft.repo) || !draft.branch || !validGithubBranch(draft.branch) || !draft.path) {
+      throw new Error('SOURCE_TARGET_INVALID');
+    }
     const path = draft.path === '.' ? '.' : normalizeGithubPath(draft.path);
     const branch = normalizeGithubPath(draft.branch);
     if (!path || !branch) throw new Error('SOURCE_TARGET_INVALID');
@@ -548,7 +551,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     if (!api) throw new Error('GITHUB_API_REQUIRED');
     const entries = await api.listTree({ repo: scope.repo, branch: scope.branch, token });
     const matches = entries.filter((entry) => approvedGithubPath(scope, { ...scope, path: entry.path }) !== null);
-    if (scope.path !== '.' && matches.length === 0) throw new Error('SOURCE_TARGET_INVALID');
+    if (scope.path !== '.' && matches.length === 0) throw new Error('GITHUB_PATH_MISSING');
     return matches;
   }
 

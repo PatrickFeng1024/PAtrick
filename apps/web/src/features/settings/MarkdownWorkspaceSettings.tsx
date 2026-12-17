@@ -4,6 +4,7 @@ import { scopedQueryKey, type ClientError, type WorkspaceSettingsDto } from '../
 import { asClientError, useService } from '../../api/query.js';
 import { useLocale } from '../../i18n/LocaleProvider.js';
 import '../../components/setup.css';
+import { absolutePath, SettingField } from './SettingField.js';
 
 const COPY = {
   zh: {
@@ -98,7 +99,7 @@ export function MarkdownWorkspaceSettings() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (directory.trim()) void save(directory);
+    if (absolutePath(directory)) void save(directory);
   }
 
   if (!scope || settings === null || (!settings && !workspace.isError)) return null;
@@ -113,21 +114,16 @@ export function MarkdownWorkspaceSettings() {
       <p>{copy.current} <code>{settings.directory}</code></p>
       <p role="status">{settings.available ? copy.available : copy.unavailable}</p>
       {settings.editable ? <form className="setup-form-grid" onSubmit={submit}>
-        <p className="muted">{copy.help}</p>
-        <label>
-          {copy.path}
-          <input type="text" value={directory} required disabled={busy} autoComplete="off" spellCheck={false}
-            aria-invalid={invalidDirectory} onChange={(event) => {
-              setDraft(event.target.value);
-              setSaveError(undefined);
-              setFeedback(undefined);
-            }} />
-        </label>
-        {saveError && <p className="setup-test-result setup-test-error" role="alert">
-          {saveErrorMessage}
-        </p>}
+        <SettingField label={copy.path} value={directory} required disabled={busy}
+          remote={saveError ? saveErrorMessage : !absolutePath(directory) ? copy.invalid : undefined}
+          hint={copy.help} success={draft === null ? copy.help : undefined}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setSaveError(undefined);
+            setFeedback(undefined);
+          }} />
         <div className="actions">
-          <button type="submit" className="primary" disabled={busy || !directory.trim() || directory === settings.directory}>
+          <button type="submit" className="primary" disabled={busy || !absolutePath(directory) || directory === settings.directory}>
             {busy ? copy.saving : copy.save}
           </button>
           <button type="button" disabled={busy || settings.configured_directory === null}

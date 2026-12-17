@@ -1,8 +1,11 @@
 ---
 title: "服务端路由与运行时装配"
 category: modules
-updated: 2026-12-16
+updated: 2026-12-17
 sources:
+  - apps/service/src/routes/sources.ts
+  - apps/service/src/settings/sources.ts
+  - packages/contracts/src/resources.ts
   - tests/integration/setup-onboarding.test.ts
   - docs/plans/PAtrick工作台与首次体验-技术设计.md
   - apps/service/src/feishu-chat.ts
@@ -66,6 +69,8 @@ tags: [service, hono, routes, api, sse]
 | **系统、设置、通知与推送** | [events.ts](../../apps/service/src/routes/events.ts)、[settings.ts](../../apps/service/src/routes/settings.ts)、[preferences.ts](../../apps/service/src/routes/preferences.ts)、[stats.ts](../../apps/service/src/routes/stats.ts)、[diagnostics.ts](../../apps/service/src/routes/diagnostics.ts)、[notifications.ts](../../apps/service/src/routes/notifications.ts)、[delegations.ts](../../apps/service/src/routes/delegations.ts)、[feishu.ts](../../apps/service/src/routes/feishu.ts)、[http.ts](../../apps/service/src/routes/http.ts) | 同源 SSE 事件流（`projection.updated`）、可信变更设置、飞书适配与健康诊断 |
 
 GitHub 来源预览和采集共享固定的 GitHub REST 入口，分别编码仓库所有者和名称，读取已批准分支及目录范围内的对象。Vault 接通及换址复用设置核验、控制提案与变更回执，返回已登记设备映射。
+
+`POST /api/v1/sources/detect` 通过 `params.reason` 区分 `github_target`（本地格式）、`github_path`（已读取树但路径无匹配）、`github_not_found`（仓库或分支不可见）、令牌及权限问题。限流使用 429，外部服务不可达使用 503。客户端与集成层复用仓库名和分支校验。
 
 GitHub PR 交付在生效前核验凭据和基准分支。普通本机的主机检查可读取已保存的内外网主机，发起无凭据并禁止重定向的 HTTPS HEAD 检查。网络修复、受控备份与恢复仍依赖设备登记。
 

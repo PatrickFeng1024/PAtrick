@@ -11,6 +11,7 @@ import '@fontsource/noto-sans-sc/400.css';
 import '@fontsource/noto-sans-sc/600.css';
 import './styles/tokens.css';
 import './styles/channels.css';
+import './styles/settings.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('App root is missing');
