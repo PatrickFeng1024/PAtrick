@@ -1,8 +1,9 @@
 ---
 title: "Monorepo 工作区与包依赖拓扑"
 category: modules
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - packages/integrations/sources/suggestions.ts
   - packages/storage/migrations/manifest.json
   - desktop/macos/PAtrickMenuBar.swift
   - scripts/patrick-cli.mjs
@@ -67,7 +68,7 @@ flowchart BT
 | `@patrick/domain` | [packages/domain](../../packages/domain) | `@patrick/contracts`, `@patrick/storage` | 领域规则（预算、咨询、委托、交付基准、标准采纳、通知、工单控制与续接） |
 | `@patrick/executor` | [packages/executor](../../packages/executor) | 无 | AI 后端适配（`pi-agent`, `acp-rpc`, `http-llm`, `local-cli`）、`git worktree`、`quota.ts` 配额分类、进程树清理、MCP Bridge |
 | `@patrick/host` | [packages/host](../../packages/host) | 无 | 宿主机凭据存储 (`0600`)、网络探测/VPN 策略解析与恢复辅助 |
-| `@patrick/integrations` | [packages/integrations](../../packages/integrations) | `@patrick/contracts`, `@patrick/domain`, `@patrick/storage` | 外部连接器：Autoloop 端口/路由、Feishu HTTP/WS、Github PR/来源、网页/RSS/目录采集及旧版 Vault 兼容连接 |
+| `@patrick/integrations` | [packages/integrations](../../packages/integrations) | `@patrick/contracts`, `@patrick/domain`, `@patrick/storage` | 外部连接器：Autoloop 端口/路由、Feishu HTTP/WS、Github PR/来源、本地目录采集与建议分析及旧版 Vault 兼容连接 |
 | `@patrick/service` | [apps/service](../../apps/service) | 除 `web` 外全部服务侧包 | Hono HTTP + SSE 服务端、`Passes` 内嵌引擎、动态安装引导、本地守护组装 |
 | `@patrick/web` | [apps/web](../../apps/web) | `@patrick/contracts` | React + Vite 前端工作台与 `/setup` 引导 |
 

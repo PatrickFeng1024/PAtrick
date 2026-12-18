@@ -49,7 +49,7 @@ async function readQuestion(c: Context, ready: Ready): Promise<Response> {
     difference: difference ?? null,
     missing: missing ?? [],
   }));
-  const context = db.prepare(`SELECT title, summary, recommendation, basis_summary, source_locator
+  const context = db.prepare(`SELECT title, summary, recommendation, recommended_option_id, basis_summary, source_locator
     FROM question_context WHERE question_id = ? AND question_version = ?`).get(
     row.question_id,
     row.question_version,
@@ -57,6 +57,7 @@ async function readQuestion(c: Context, ready: Ready): Promise<Response> {
     title: string | null;
     summary: string | null;
     recommendation: string | null;
+    recommended_option_id: string | null;
     basis_summary: string | null;
     source_locator: string | null;
   } | undefined;
@@ -65,6 +66,7 @@ async function readQuestion(c: Context, ready: Ready): Promise<Response> {
       ...(context.title !== null ? { title: context.title } : {}),
       ...(context.summary !== null ? { summary: context.summary } : {}),
       ...(context.recommendation !== null ? { recommendation: context.recommendation } : {}),
+      ...(context.recommended_option_id ? { recommended_option_id: context.recommended_option_id } : {}),
       ...(context.basis_summary !== null ? { basis_summary: context.basis_summary } : {}),
       ...(context.source_locator !== null ? { source_locator: context.source_locator } : {}),
     }

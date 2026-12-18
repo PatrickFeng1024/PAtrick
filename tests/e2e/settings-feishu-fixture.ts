@@ -37,6 +37,7 @@ async function startProvider() {
   const messages: Array<{ id: string; receive_id: string; msg_type: string; content: string; uuid: string }> = [];
   const webSocketConnections: Array<{ appId: string | null; tenantKey: string | null }> = [];
   const sockets = new Set<Duplex>();
+  let nextFailure: 'denied' | 'disconnect' | undefined;
   const bearer = 't_settings_fixture';
   const json = (response: ServerResponse, body: unknown, status = 200) => {
     response.writeHead(status, { 'content-type': 'application/json' });
@@ -44,20 +45,18 @@ async function startProvider() {
   };
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-    const isOauth = path === '/oauth/v3/token';
     const isTenantToken = path === '/open-apis/auth/v3/tenant_access_token/internal';
-    if (request.method === 'POST' && (isOauth || isTenantToken)) {
+    if (request.method === 'POST' && isTenantToken) {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, string>;
-      const app = isOauth ? body.client_id : body.app_id;
-      const secret = isOauth ? body.client_secret : body.app_secret;
+      const app = body.app_id;
+      const secret = body.app_secret;
       if (app !== bot.appId || (secret !== bot.firstSecret && secret !== bot.nextSecret)) {
         return json(response, { code: 10003 });
       }
       credentialsUsed.push(secret);
-      return json(response, isOauth ? { code: 0, token_type: 'Bearer', access_token: bearer, expires_in: 3600 }
-        : { code: 0, tenant_access_token: bearer, expire: 3600 });
+      return json(response, { code: 0, tenant_access_token: bearer, expire: 3600 });
     }
     if (request.headers.authorization !== `Bearer ${bearer}`) return json(response, { code: 1 }, 401);
     if (request.method === 'GET' && path === '/open-apis/tenant/v2/tenant/query') {
@@ -70,8 +69,15 @@ async function startProvider() {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const message = JSON.parse(Buffer.concat(chunks).toString()) as Omit<(typeof messages)[number], 'id'>;
+      const failure = nextFailure;
+      nextFailure = undefined;
+      if (failure === 'denied') return json(response, { code: 99991672 }, 400);
       const id = `om_settings_${messages.length + 1}`;
       messages.push({ ...message, id });
+      if (failure === 'disconnect') {
+        response.destroy();
+        return;
+      }
       return json(response, { code: 0, data: { message_id: id, chat_id: bot.chat,
         sender: { id: bot.appId, id_type: 'app_id', sender_type: 'app', tenant_key: bot.tenant } } });
     }
@@ -107,6 +113,7 @@ async function startProvider() {
   const origin = `http://127.0.0.1:${address.port}`;
   return {
     origin, credentialsUsed, messages, webSocketConnections, transport: createLoopbackFeishuTransport(origin),
+    failNextSend(failure: 'denied' | 'disconnect') { nextFailure = failure; },
     async close() {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -173,6 +180,11 @@ async function startInteractionPreferencesService() {
     const fixture = provider = await startProvider();
     const { transport } = fixture;
     const credentials = createCredentialStore(join(dataDir, 'credentials', 'feishu'), now);
+    let listening = false;
+    const feishuReceiver = {
+      wake() { listening = false; },
+      state: () => listening ? 'connected' as const : 'connecting' as const,
+    };
     let resources: LocalRuntimeResources | undefined;
     const service = server = await startLocalServer({
       env: {}, host: '127.0.0.1', port: 0, dataDir, webDistDir, feishu: false, hub: 'disabled', setup: { cliProbes: () => [] },
@@ -181,7 +193,7 @@ async function startInteractionPreferencesService() {
         feishuProbe: ({ appId, appSecret }) => probeFeishuApp({ appId, appSecret, transport }),
         localRuntime: (runtime) => {
           resources = runtime;
-          return { feishuTestOutbound: createLiveFeishuTestOutbound({ db: runtime.db, credentials, transport }) };
+          return { feishuReceiver, feishuTestOutbound: createLiveFeishuTestOutbound({ db: runtime.db, credentials, transport }) };
         },
       },
     });
@@ -235,7 +247,7 @@ async function startInteractionPreferencesService() {
       });
       return readRestartAddress(restartWorker);
     }
-    return { origin: service.origin, db, fixture, receive, dispatchDelivery, restart, close };
+    return { origin: service.origin, db, fixture, receive, dispatchDelivery, restart, close, connected() { listening = true; } };
   } catch (error) {
     await close();
     throw error;
@@ -301,23 +313,32 @@ export async function pairFeishu(page: Page, service: Awaited<ReturnType<typeof 
   const button = (name: string) => region.getByRole('button', { name, exact: true });
   await button(copy.pairingStart).click();
   const code = region.locator('p').filter({ hasText: copy.pairingSend }).locator('code');
+  await expect(region.getByText(copy.opening)).toBeVisible();
+  await expect(code).toHaveCount(0);
+  service.connected();
   await expect(code).toHaveText(/^[A-Za-z0-9_-]{24}$/u);
+  await expect(region.getByText(copy.waiting)).toBeVisible();
   const original = await code.innerText();
   if (rejectCandidate) {
     const differentOwner = 'ou_settings_wrong_person';
     expect(await service.receive(original, differentOwner)).toMatchObject({ handled: true, action: 'pairing_candidate' });
-    await button(copy.refresh).click();
     await expect(region.getByText(differentOwner, { exact: false })).toBeVisible();
     await button(copy.reject).click();
+    await expect(region.getByText(copy.opening)).toBeVisible();
+    service.connected();
     await expect(code).toHaveText(/^[A-Za-z0-9_-]{24}$/u);
     expect(await code.innerText()).not.toBe(original);
     expect(service.db.prepare("SELECT status FROM channel_pairings ORDER BY rowid LIMIT 1").pluck().get()).toBe('expired');
   }
   expect(await service.receive(await code.innerText())).toMatchObject({ handled: true, action: 'pairing_candidate' });
-  await button(copy.refresh).click();
   await expect(region.getByText(bot.owner, { exact: false })).toBeVisible();
+  await expect(region.getByText(copy.received, { exact: false })).toBeVisible();
+  await expect(code).toHaveCount(0);
   await button(copy.confirm).click();
   await expect(region.getByText(copy.connection.needs_test, { exact: true })).toBeVisible();
+  await expect(region.getByText(copy.test.previewed)).toBeVisible();
+  await expect(region.getByText(copy.rebindWarning)).toBeHidden();
+  await expect(region.getByLabel(copy.rotationSecret)).toBeHidden();
 }
 
 export async function verifyFeishuMessage(page: Page, service: Awaited<ReturnType<typeof startInteractionPreferencesService>>,
@@ -325,20 +346,22 @@ export async function verifyFeishuMessage(page: Page, service: Awaited<ReturnTyp
   const region = feishuRegion(page);
   const button = (name: string) => region.getByRole('button', { name, exact: true });
   const sentBefore = service.fixture.messages.length;
-  await button(copy.preview).click();
   await expect(region.getByText(copy.test.previewed, { exact: true })).toBeVisible();
   await expect(region.getByText(bot.sample, { exact: true })).toBeVisible();
   expect(service.fixture.messages).toHaveLength(sentBefore);
   await button(copy.send).click();
   await expect(region.getByText(copy.test.sent, { exact: true })).toBeVisible();
+  await expect(region.getByText(copy.reply)).toBeVisible();
   expect(service.fixture.credentialsUsed.at(-1)).toBe(expectedSecret);
   expect(service.fixture.messages).toHaveLength(sentBefore + 1);
   const sent = service.fixture.messages[sentBefore];
   expect(sent).toMatchObject({ receive_id: bot.owner, msg_type: 'text', content: JSON.stringify({ text: bot.sample }) });
+  await expect(region.getByText(sent.id, { exact: true })).toBeHidden();
+  await region.getByText(copy.messageId, { exact: true }).click();
   await expect(region.getByText(sent.id, { exact: true })).toBeVisible();
   expect(await service.receive('Observed receipt from fixture', bot.owner, sent.id)).toMatchObject({ handled: true, action: 'test_verified' });
-  await button(copy.refresh).click();
   await expect(region.getByText(copy.test.verified, { exact: true })).toBeVisible();
+  await expect(region.getByText(copy.enableNext)).toBeVisible();
   expect(service.db.prepare('SELECT status,message_id,inbound_evidence FROM channel_tests WHERE test_id=?').get(sent.uuid))
     .toEqual({ status: 'verified', message_id: sent.id, inbound_evidence: expect.stringMatching(/^feishu:dm:/u) });
 }

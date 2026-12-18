@@ -11,6 +11,7 @@ import {
 } from '../../domain/src/answer-gate.js';
 import { encodeHubAnswer } from '../autoloop/answers.js';
 import {
+  awaitsPairingTenant,
   closeSupervisedSocket,
   createFeishuChannel,
   feishuConnectionId,
@@ -163,6 +164,7 @@ export type FeishuWsReceiver = Readonly<{
   stop: () => void;
   join: () => Promise<void>;
   status: () => 'idle' | 'running' | 'stopped';
+  socketState: () => string;
   readonly active: number;
   readonly errors: readonly { code: string }[];
   dispatchMessage: (event: FeishuMessageReceiveEvent) => Promise<FeishuInboundResult>;
@@ -214,6 +216,7 @@ type LarkSdkModule = {
     appId: string;
     appSecret: string;
     autoReconnect?: boolean;
+    loggerLevel?: number;
     domain?: string;
   }) => SdkWsClient;
   EventDispatcher?: new (params: Record<string, unknown>) => SdkEventDispatcher;
@@ -285,17 +288,11 @@ function recordInboundMessage(db: SqliteDatabase, appId: string, messageId: stri
   }
 }
 
-/**
- * Default long-connection client factory backed by an optional dynamic import of
- * `@larksuiteoapi/node-sdk`. Fails gracefully with `FEISHU_WS_SDK_UNAVAILABLE`
- * only if started without the optional SDK installed.
- */
 export function createSdkFeishuWsClientFactory(options: { domain?: string } = {}): FeishuWsClientFactory {
   return async ({ appId, appSecret, signal }) => {
     let sdk: LarkSdkModule;
     try {
-      const moduleName = '@larksuiteoapi/node-sdk';
-      sdk = (await import(moduleName)) as LarkSdkModule;
+      sdk = (await import('@larksuiteoapi/node-sdk')) as unknown as LarkSdkModule;
     } catch {
       try {
         const [{ existsSync }, { createRequire }, { homedir }, { join, resolve }] = await Promise.all([
@@ -324,19 +321,21 @@ export function createSdkFeishuWsClientFactory(options: { domain?: string } = {}
       appId,
       appSecret,
       autoReconnect: true,
+      loggerLevel: 0,
       ...(options.domain ? { domain: options.domain } : {}),
     });
     let closed = false;
     const close = () => {
       if (closed) return;
       closed = true;
+      signal.removeEventListener('abort', close);
       try { client.close({ force: true }); } catch { /* ignore teardown errors */ }
     };
     signal.addEventListener('abort', close, { once: true });
     return {
       async start(handlers) {
         if (closed || signal.aborted) return;
-        const dispatcher = new EventDispatcherCtor({}).register({
+        const dispatcher = new EventDispatcherCtor({ loggerLevel: 1, logger: { error() {} } }).register({
           'im.message.receive_v1': async (data: unknown) => {
             await handlers.onMessageReceive((isRecord(data) ? data : {}) as FeishuMessageReceiveEvent);
           },
@@ -349,7 +348,7 @@ export function createSdkFeishuWsClientFactory(options: { domain?: string } = {}
       },
       close,
       status() {
-        return client.getConnectionStatus?.().state ?? (closed ? 'closed' : 'connected');
+        return closed ? 'closed' : client.getConnectionStatus?.().state ?? 'connected';
       },
     };
   };
@@ -461,7 +460,8 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
   const pending = new Set<Promise<unknown>>();
   const errors: Array<{ code: string }> = [];
   let currentStatus: 'idle' | 'running' | 'stopped' = 'idle';
-  let activeKey: { appId: string; tenantKey: string } | null = null;
+  let activeKey: { appId: string; tenantKey: string; credentialRef: string; socket: SupervisedSocketHandle } | null = null;
+  const socketState = () => activeKey?.socket.status?.() ?? currentStatus;
 
   function recordError(code: string, error?: unknown): void {
     if (errors.length < 16) errors.push({ code });
@@ -494,7 +494,7 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
       FROM channel_connections WHERE data_domain = ? ORDER BY updated_at DESC LIMIT 1`).get(domain) as ConnectionRow | undefined;
   }
 
-  async function processMessageReceive(event: FeishuMessageReceiveEvent): Promise<FeishuInboundResult> {
+  async function processMessageReceive(event: FeishuMessageReceiveEvent, socket?: ConnectionRow): Promise<FeishuInboundResult> {
     if (signal.aborted) return { handled: false, reason: 'stopped' };
     const body = event.event ?? event;
     const sender = body.sender;
@@ -529,11 +529,23 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
     });
 
     if (connection.status === 'needs_binding' && connection.transport_mode === 'probe') {
-      if (connection.tenant_key === 'pending-tenant' || connection.reason_code === 'NATIVE_PROBE_REQUIRED') {
+      const deferred = awaitsPairingTenant(connection);
+      if (deferred) {
+        const appId = event.header?.app_id ?? event.app_id;
+        const tenant = event.header?.tenant_key ?? event.tenant_key;
+        if (!socket || socket.connection_id !== connection.connection_id || socket.app_id !== connection.app_id ||
+            socket.credential_ref !== connection.credential_ref || appId !== connection.app_id || !tenant ||
+            (event.app_id && event.app_id !== appId) || (event.tenant_key && event.tenant_key !== tenant) ||
+            sender.tenant_key !== tenant || sender.sender_type !== 'user' || message.chat_type !== 'p2p' ||
+            message.message_type !== 'text' || !messageId || !openId || !chatId) {
+          return { handled: false, reason: 'tenant_mismatch' };
+        }
+      } else if (connection.tenant_key === 'pending-tenant' || connection.reason_code === 'NATIVE_PROBE_REQUIRED') {
         return { handled: false, reason: 'native_probe_required' };
       }
       try {
-        await channel.receivePairingMessage({ code: text, open_id: openId, chat_id: chatId });
+        await channel.receivePairingMessage({ code: text, open_id: openId, chat_id: chatId,
+          ...(deferred ? { provider: { appId: connection.app_id, tenantKey, credentialRef: connection.credential_ref } } : {}) });
         recordInboundMessage(db, connection.app_id, messageId || eventId, connection.connection_id, now().toISOString());
         return { handled: true, action: 'pairing_candidate', connection_id: connection.connection_id };
       } catch (error) {
@@ -559,25 +571,23 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
       const test = db.prepare('SELECT test_id, status, message_id FROM channel_tests WHERE test_id = ?').get(
         connection.current_test_id,
       ) as TestRow | undefined;
-      if (!test || (test.status !== 'sent' && test.status !== 'sending')) {
+      if (!test || test.status !== 'sent' || !test.message_id) {
         return { handled: false, reason: 'test_not_awaiting_callback' };
       }
-      if (parentId && test.message_id && parentId !== test.message_id && !text.includes(test.test_id)) {
+      if (parentId && parentId !== test.message_id) {
         return { handled: false, reason: 'test_reply_mismatch' };
       }
-      const resolvedMessageId = test.message_id ?? parentId ?? messageId;
-      if (!resolvedMessageId) {
+      if (!messageId) {
         return { handled: false, reason: 'test_message_id_missing' };
       }
-      const evidenceId = messageId || eventId || 'dm';
-      const inboundEvidence = `feishu:dm:${evidenceId}:${sha256(text).slice(0, 16)}`;
+      const inboundEvidence = `feishu:dm:${messageId}:${sha256(text).slice(0, 16)}`;
       try {
         await channel.recordTestCallback({
           test_id: test.test_id,
-          message_id: resolvedMessageId,
+          message_id: test.message_id,
           inbound_evidence: inboundEvidence,
         });
-        recordInboundMessage(db, connection.app_id, messageId || eventId, connection.connection_id, now().toISOString());
+        recordInboundMessage(db, connection.app_id, messageId, connection.connection_id, now().toISOString());
         return { handled: true, action: 'test_verified', connection_id: connection.connection_id, test_id: test.test_id };
       } catch (error) {
         if (error instanceof Error && ['BINDING_STALE', 'NOT_FOUND', 'RECOVERY_WRITE_BLOCKED'].includes(error.message)) {
@@ -769,28 +779,37 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
     return { handled: true, action: 'card_answer', receipt, toast };
   }
 
-  const handlers: FeishuWsEventHandlers = {
-    onMessageReceive: (event) => track(processMessageReceive(event)),
-    onCardAction: (event) => track(processCardAction(event)),
-  };
+  function canListen(connection: ConnectionRow): boolean {
+    if (!awaitsPairingTenant(connection)) {
+      return connection.tenant_key !== 'pending-tenant' && connection.reason_code !== 'NATIVE_PROBE_REQUIRED';
+    }
+    return !!db.prepare(`SELECT 1 FROM channel_pairings p JOIN channel_connections c
+      ON c.current_pairing_id=p.pairing_id AND c.connection_id=p.connection_id
+      WHERE c.connection_id=? AND p.status='open' AND p.expires_at>?`).get(connection.connection_id, now().toISOString());
+  }
 
   async function start(): Promise<FeishuWsStartResult> {
     if (signal.aborted || currentStatus === 'stopped') {
       return { started: false, reason: 'stopped' };
     }
-    if (currentStatus === 'running' && activeKey) {
-      return {
-        started: true,
-        socketId: `${activeKey.appId}/${activeKey.tenantKey}`,
-        appId: activeKey.appId,
-        tenantKey: activeKey.tenantKey,
-      };
-    }
     const connection = loadConnection();
-    if (!connection || connection.status === 'not_configured' || connection.status === 'disabled') {
+    const configured = connection && connection.status !== 'not_configured' && connection.status !== 'disabled';
+    const eligible = configured && canListen(connection);
+    if (currentStatus === 'running' && activeKey) {
+      if (eligible && connection.app_id === activeKey.appId && connection.credential_ref === activeKey.credentialRef &&
+          !['failed', 'closed'].includes(socketState())) {
+        return { started: true, socketId: activeKey.socket.id, appId: activeKey.appId, tenantKey: activeKey.tenantKey };
+      }
+      const prior = activeKey;
+      activeKey = null;
+      currentStatus = 'idle';
+      await closeSupervisedSocket(prior.appId, prior.tenantKey);
+      if (signal.aborted) return { started: false, reason: 'stopped' };
+    }
+    if (!configured) {
       return { started: false, reason: 'not_configured' };
     }
-    if (connection.tenant_key === 'pending-tenant' || connection.reason_code === 'NATIVE_PROBE_REQUIRED') {
+    if (!eligible) {
       return { started: false, reason: 'native_probe_required' };
     }
     if (!credentials) {
@@ -810,6 +829,10 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
         tenantKey: connection.tenant_key,
         signal,
       });
+      if (signal.aborted) {
+        await clientHandle.close();
+        return { started: false, reason: 'stopped' };
+      }
       const supervised = openSupervisedSocket<SupervisedSocketHandle & { client?: FeishuWsClientHandle }>(
         connection.app_id,
         connection.tenant_key,
@@ -823,9 +846,13 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
       if (supervised.client !== clientHandle) {
         await clientHandle.close();
       } else {
-        activeKey = { appId: connection.app_id, tenantKey: connection.tenant_key };
-        await clientHandle.start(handlers);
+        activeKey = { appId: connection.app_id, tenantKey: connection.tenant_key, credentialRef: connection.credential_ref, socket: supervised };
+        await clientHandle.start({
+          onMessageReceive: event => track(processMessageReceive(event, connection)),
+          onCardAction: event => track(processCardAction(event)),
+        });
       }
+      if (signal.aborted) return { started: false, reason: 'stopped' };
       currentStatus = 'running';
       return {
         started: true,
@@ -870,6 +897,7 @@ export function createFeishuWsReceiver(options: FeishuWsReceiverOptions): Feishu
     stop,
     join,
     status: () => currentStatus,
+    socketState,
     get active() { return pending.size; },
     get errors() { return errors; },
     dispatchMessage: (event) => track(processMessageReceive(event)),

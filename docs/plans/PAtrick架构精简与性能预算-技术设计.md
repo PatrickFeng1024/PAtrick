@@ -119,7 +119,7 @@ node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs
 | 次序 | 交付与依赖 | 失败判据和回退 |
 | --- | --- | --- |
 | 1 · 已落地 | [调度仿真](../../tests/unit/local-engine-sim.test.ts)、[原稿用例](../../tests/unit/markdown-store.test.ts)、[工作区 HTTP](../../tests/integration/workspace-docs.test.ts) 验证队列、重复行、两万行、目录替换与增量搜索。[T02](../../tests/integration/T02.test.ts) 验证 `0035` 有存量任务时的升级 | 准备升级前备份。优先撤回有问题的业务逻辑，保留 `0036` 历史。如确需运行旧包，先停止写入并核对后续回执，使用匹配的备份。旧清单直接读取已升级库会触发 `SCHEMA_HISTORY_MISMATCH` |
-| 2 · 部分落地 | 已归并配置读取、执行和消息回执。用 [Web 响应测试](../../tests/unit/web-api-responses.test.ts) 复核作用域与格式，用[来源事务测试](../../tests/integration/T18-registry.test.ts) 复核授权变化。旧来源仍可用 | 旧工作丢失、凭据跨域、重复 PR 时暂停外发并保留回执，通过旧适配器恢复只读查询 |
+| 2 · 部分落地 | 已归并配置读取、执行和消息回执。用 [Web 响应测试](../../tests/unit/web-api-responses.test.ts) 复核作用域与格式，用[来源事务测试](../../tests/integration/T18-suggestions.test.ts) 复核修订与授权变化。仅本人确认的事项可以创建工作 | 旧工作丢失、凭据跨域、重复 PR 时暂停外发并保留回执，通过旧适配器恢复只读查询 |
 | 3 · 待验证 | 以监听路径为提示合并增量变更，未知文件名、目录替换、漏事件仍走校验扫描。比较 2 千与 2 万篇、同大小覆盖、失联后返回 | 漏检一次即保留全扫。按目录身份隔离，禁止跨目录复用哈希 |
 | 4 · 待验证 | 安装和恢复脚本先在 macOS、Linux 比对同一产物清单、启动和恢复证据，再移除重复代码 | 发布证明或旧数据兼容失败时保留旧工具，重估行数预算 |
 

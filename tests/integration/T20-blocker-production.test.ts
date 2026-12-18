@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,6 +50,7 @@ async function scene() {
     type: 'directory', target: sourceRoot, hasTriggerRule: true, excludes: [], frequency: 'poll', history: 'none',
   });
   await sources.collectSource(source.sourceId, source.configRevision);
+  approveFixture(db, source.sourceId);
   const { event_id: workId } = db.prepare("SELECT event_id FROM outbox WHERE destination='source-work'").get() as { event_id: string };
   const delegation = createDelegationApi(db, principal, { domain, now });
   await createStandardsApi(db, principal, { domain, now }).seedProductDataset();

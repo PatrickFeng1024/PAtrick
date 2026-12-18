@@ -55,7 +55,6 @@ type SourceRow = {
   source_id: string;
   account_id: string;
   data_domain: string;
-  has_trigger_rule: number;
   enabled: number;
   status: string;
 };
@@ -90,7 +89,7 @@ function loadEvent(db: SqliteDatabase, eventId: string): SourceEvent | undefined
 }
 
 function loadSource(db: SqliteDatabase, sourceId: string): SourceRow | undefined {
-  return db.prepare(`SELECT source_id, account_id, data_domain, has_trigger_rule, enabled, status
+  return db.prepare(`SELECT source_id, account_id, data_domain, enabled, status
     FROM source_configs WHERE source_id = ?`).get(sourceId) as SourceRow | undefined;
 }
 
@@ -190,7 +189,9 @@ function prepareWork(db: SqliteDatabase, eventId: string, now: string): Prepared
   const source = loadSource(db, sourceId);
   if (!source) return { ok: false, reason: 'SOURCE_MISSING' };
   if (source.enabled !== 1 || source.status !== 'enabled') return { ok: false, reason: 'SOURCE_NOT_ENABLED' };
-  if (source.has_trigger_rule !== 1) return { ok: false, reason: 'TRIGGER_RULE_MISSING' };
+  if (source.account_id !== event.account_id || source.data_domain !== event.data_domain ||
+    !db.prepare(`SELECT 1 FROM source_suggestions WHERE source_id=? AND object_id=? AND revision_id=? AND status='approved'`)
+      .get(sourceId, objectId, revisionId)) return { ok: false, reason: 'CONFIRMATION_REQUIRED' };
   const mandate = loadMandate(db, source);
   if (!mandate) return { ok: false, reason: 'NO_ACTIVE_MANDATE' };
 
@@ -282,6 +283,7 @@ export async function dispatchSourceWork(
   const pending = db.prepare(`SELECT o.event_id FROM outbox o
     JOIN domain_events e ON e.event_id = o.event_id
     WHERE o.destination = 'source-work' AND o.result IS NULL
+      AND EXISTS(SELECT 1 FROM source_suggestions s WHERE s.revision_id=json_extract(e.payload,'$.revisionId') AND s.status='approved')
     ORDER BY e.seq LIMIT ?`).all(limit) as Array<{ event_id: string }>;
 
   for (const { event_id: eventId } of pending) {

@@ -35,6 +35,7 @@ export type FeishuProviderTransport = (
 export type FeishuAppProbeInput = Readonly<{
   appId: string;
   appSecret: string;
+  allowPairingTenant?: boolean;
   transport?: FeishuProviderTransport;
   baseUrl?: string;
   signal?: AbortSignal;
@@ -43,6 +44,7 @@ export type FeishuAppProbeInput = Readonly<{
 export type FeishuAppProbeResult = Readonly<{
   app_id: string;
   tenant_key: string;
+  tenant_from_pairing?: true;
   tenant_name: string | null;
   bot_open_id: string | null;
   bot_name: string | null;
@@ -514,6 +516,7 @@ export async function probeFeishuApp(input: FeishuAppProbeInput): Promise<Feishu
     let tenantKey = '';
     let tenantName: string | null = null;
     let tenantFailure: unknown;
+    let scopeDenied = false;
     try {
       const tenantRes = await sendJsonRequest(
         transport,
@@ -524,6 +527,7 @@ export async function probeFeishuApp(input: FeishuAppProbeInput): Promise<Feishu
         signal,
       );
       checkProbeResponse(tenantRes.status, tenantRes.json);
+      scopeDenied = tenantRes.json?.code === 99991672 && [400, 403].includes(tenantRes.status);
       if (tenantRes.status === 200 && tenantRes.json && tenantRes.json.code === 0) {
         const data = isRecord(tenantRes.json.data) ? tenantRes.json.data : null;
         const tenant = data && isRecord(data.tenant) ? data.tenant : data;
@@ -552,14 +556,16 @@ export async function probeFeishuApp(input: FeishuAppProbeInput): Promise<Feishu
     if (typeof bot.activate_status === 'number' && Number.isSafeInteger(bot.activate_status)) activateStatus = bot.activate_status;
     if (!tenantKey && isIdentifier(bot.tenant_key)) tenantKey = bot.tenant_key.trim();
 
-    if (!tenantKey || tenantKey === 'pending-tenant') {
+    const pairingTenant = !tenantKey && scopeDenied && input.allowPairingTenant === true;
+    if (!pairingTenant && (!tenantKey || tenantKey === 'pending-tenant')) {
       if (tenantFailure) throw tenantFailure;
       throw new Error('FEISHU_TENANT_KEY_MISSING');
     }
 
     return Object.freeze({
       app_id: appId,
-      tenant_key: tenantKey,
+      tenant_key: pairingTenant ? 'pending-tenant' : tenantKey,
+      ...(pairingTenant ? { tenant_from_pairing: true as const } : {}),
       tenant_name: tenantName,
       bot_open_id: botOpenId,
       bot_name: botName,
@@ -580,7 +586,7 @@ export function createLiveFeishuTestOutbound(options: LiveFeishuTestOutboundOpti
   return Object.freeze({
     async sendTest(test, signal, beforeSend) {
       const secret = credentials.resolve(test.credential_ref);
-      if (!secret) return { state: 'unknown' } as const;
+      if (!secret) return { state: 'expired', reason_code: 'FEISHU_TEST_AUTH' } as const;
       try {
         const binding = db.prepare(`SELECT chat_id FROM channel_bindings
           WHERE binding_id = ? AND connection_id = ? AND account_id = ? AND data_domain = ?`).get(
@@ -599,6 +605,7 @@ export function createLiveFeishuTestOutbound(options: LiveFeishuTestOutboundOpti
           }
         };
         return await attemptFeishuConnectionTest({
+          auth: 'tenant',
           appId: test.app_id,
           secret,
           openId: test.destination,

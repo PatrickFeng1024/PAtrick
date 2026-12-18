@@ -126,5 +126,9 @@
   {
     "file": "0037_delivery_access.sql",
     "sha256": "d07cdd2ca08e851be72fc86d62b76a0ae025f96de30b6c8016649e1adcb222e2"
+  },
+  {
+    "file": "0038_source_suggestions.sql",
+    "sha256": "fb1edb572e6bd070cbc58e38476b6e5f2c45e3eedccca22930e967d0e091354d"
   }
 ]

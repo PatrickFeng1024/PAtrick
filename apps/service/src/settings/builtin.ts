@@ -16,7 +16,7 @@ import { SettingsApplyBlocked, type SettingsDraft, type SettingsHandler } from '
 export type FeishuLiveProbe = (input: Readonly<{
   appId: string;
   appSecret: string;
-}>) => Promise<Readonly<{ tenant_key: string }> | null>;
+}>) => Promise<Readonly<{ tenant_key: string; tenant_from_pairing?: true; bot_open_id?: string | null }> | null>;
 
 const DEFAULT_FEISHU_CREDENTIAL_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const probeFailures = new Map([
@@ -185,7 +185,7 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
     return true;
   }
 
-  async function probeFeishuCandidate(appId: string, credentialRef: string): Promise<
+  async function probeFeishuCandidate(appId: string, credentialRef: string, firstConnection = false): Promise<
     { ok: true; tenantKey: string | null } | { ok: false; reason: string }
   > {
     if (!feishuCredentials) return { ok: false, reason: 'candidate_credential_unavailable' };
@@ -196,6 +196,8 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
       const appSecret = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(secretBytes);
       const probed = await feishuProbe({ appId, appSecret });
       const tenantKey = typeof probed?.tenant_key === 'string' ? probed.tenant_key.trim() : '';
+      if (firstConnection && options.localControlTrust && probed?.tenant_from_pairing && probed.bot_open_id &&
+          tenantKey === 'pending-tenant') return { ok: true, tenantKey };
       if (!tenantKey || tenantKey === 'pending-tenant') {
         return { ok: false, reason: 'feishu_probe_failed' };
       }
@@ -382,7 +384,7 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
     },
     async validate(principal, draft) {
       const input = channelConfiguration(draft);
-      const checked = await probeFeishuCandidate(input.app_id, input.credential_ref);
+      const checked = await probeFeishuCandidate(input.app_id, input.credential_ref, !existingChannel(principal, draft));
       if (!checked.ok) return { valid: false, reason: checked.reason };
       existingChannel(principal, draft);
       return checked.tenantKey ? { valid: true } : { valid: true, reason: 'feishu_probe_unavailable' };
@@ -392,7 +394,7 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
       const input = channelConfiguration(draft);
       const row = existingChannel(principal, draft);
       if ((row?.config_revision ?? 0) !== proof.base_revision) throw new SettingsApplyBlocked('confirmation_changed');
-      const probed = await probeFeishuCandidate(input.app_id, input.credential_ref);
+      const probed = await probeFeishuCandidate(input.app_id, input.credential_ref, !row);
       if (!probed.ok) throw new SettingsApplyBlocked(probed.reason);
       const stamped = beforeWrite();
       const current = existingChannel(principal, draft);
@@ -401,7 +403,7 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
       if (!current) {
         const connectionId = feishuConnectionId(principal.account_id);
         const tenantKey = probed.tenantKey ?? 'pending-tenant';
-        const reasonCode = feishuProbe ? null : 'NATIVE_PROBE_REQUIRED';
+        const reasonCode = !feishuProbe ? 'NATIVE_PROBE_REQUIRED' : tenantKey === 'pending-tenant' ? 'TENANT_FROM_PAIRING' : null;
         db.prepare(`INSERT INTO channel_connections (
           connection_id, account_id, data_domain, app_id, tenant_key, credential_ref, credential_version,
           config_revision, channel_incarnation, connection_epoch, binding_revision, current_pairing_id, current_test_id,
@@ -435,7 +437,8 @@ export function builtinSettingsHandlers(options: Input): Record<string, Settings
       const input = channelConfiguration(draft);
       const row = existingChannel(principal, draft);
       const credentialVerified = feishuProbe
-        ? !!row && row.tenant_key !== 'pending-tenant' && row.reason_code !== 'NATIVE_PROBE_REQUIRED'
+        ? !!row && (row.tenant_key === 'pending-tenant' ? options.localControlTrust === true && row.reason_code === 'TENANT_FROM_PAIRING'
+          : row.reason_code !== 'NATIVE_PROBE_REQUIRED')
           && hasFeishuSecret(row.credential_ref)
         : row?.credential_ref === input.credential_ref;
       const verified = !!row && row.config_revision === applied.revision && row.status === 'needs_binding'

@@ -35,7 +35,7 @@ const questionOptions: QuestionOption[] = [
     collection_id: null, expected_material: null },
 ];
 
-export async function t15Fixture(options: { paidConsultation?: boolean } = {}) {
+export async function t15Fixture(options: { paidConsultation?: boolean; batch?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'patrick-t15-'));
   const databasePath = join(dir, 'patrick.sqlite');
   const db = openDatabase(databasePath);
@@ -57,8 +57,26 @@ export async function t15Fixture(options: { paidConsultation?: boolean } = {}) {
   const answerGate = createAnswerGate(db, { domain: 'personal', now, hub, encode: encodeHubAnswer });
   const question = await answerGate.bindQuestion(owner, { work_id: 'W-017', generation: 1, question_id: 'Q-017',
     question_version: 1, proposal_revision: 1, hub_card_id: 17, options: questionOptions, custom_allowed: true, custom_rules: [] });
+  if (options.batch) {
+    for (let index = 18; index <= 28; index++) {
+      const workId = `W-0${index}`;
+      const questionId = `Q-0${index}`;
+      await delegation.openWork({ work_id: workId, generation: 1, mandate_id: 't15-mandate',
+        phase: 'judgment', next_action: 'judge', budget_micros: 1000 });
+      await createStandardsApi(db, owner, { domain: 'personal', now }).freezeJudgmentBasis(workId, 1);
+      await answerGate.bindQuestion(owner, { work_id: workId, generation: 1, question_id: questionId,
+        question_version: 1, proposal_revision: 1, hub_card_id: index, options: index === 19 ? [] : questionOptions,
+        custom_allowed: true, custom_rules: [] });
+      db.prepare(`INSERT INTO question_context
+        (question_id,question_version,title,summary,recommendation,basis_summary,source_locator,created_at,recommended_option_id)
+        VALUES (?,1,?,?,?,?,?,?,?)`).run(questionId, `核对第 ${index} 份发布计划`, '检查上线准备情况。',
+        '先收集回滚依据', '尚未验证回滚路径。', `发布计划-${index}.md`, now().toISOString(), index === 19 ? null : 'approved-choice');
+    }
+  }
   const paid = options.paidConsultation ? paidConsultationFixture(abort.signal) : undefined;
   const app = createApp({ databasePath, credentialDirectory, now, consultationWorker: paid?.worker,
+    workStopSupervisor: options.batch ? { signal: abort.signal, reconcile: async () =>
+      ({ process_tree_stopped: true, effects_reconciled: true }) } : undefined,
     productViewHub: { signal: abort.signal, hub: { async state() {
       const answered = (await hub.read('Q-017'))?.state === 'answered';
       return { seq: answered ? 2 : 1, hasMore: false, nextBefore: null, runs: [], lines: [],

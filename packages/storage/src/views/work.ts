@@ -6,6 +6,9 @@ import { healthSummary, type HealthSnapshot, type ProjectionHealthFacts } from '
 
 export type WorkState = 'researching' | 'awaiting_answer' | 'verifying' | 'paused' | 'blocked' | 'delivered';
 export type WorkFact = {
+  source_locator?: string;
+  stopped?: boolean;
+  stopping?: boolean;
   work_id: string;
   generation: number;
   updated_at: string;
@@ -35,7 +38,7 @@ const epochStart = '1970-01-01T00:00:00.000Z';
 const initial: Checkpoint = { epoch: 1, hub_seq: 0, domain_seq: 0, notification_seq: 0, notification_floor: 0,
   observed_at: epochStart, trusted_as_of: null, freshness: 'unknown', health_payload: null };
 const clauses = {
-  open: "AND state <> 'delivered'", awaiting_answer: "AND state = 'awaiting_answer'",
+  open: "AND state <> 'delivered' AND json_extract(payload,'$.stopped') IS NOT 1", awaiting_answer: "AND state = 'awaiting_answer'",
   blocked: "AND state IN ('paused','blocked')", delivered: "AND state = 'delivered'", all: '',
 } as const;
 
@@ -85,6 +88,7 @@ export function createWorkProjection(db: SqliteDatabase, codec: ReturnType<typeo
         seen.add(fact.work_id);
         const current = old.get(fact.work_id);
         const payload = JSON.stringify({ work_id: fact.work_id, generation: fact.generation,
+          source_locator: fact.source_locator, stopped: fact.stopped, stopping: fact.stopping,
           updated_at: fact.updated_at, state: fact.state, attempt_ids: [...new Set(fact.attempt_ids)].sort((a, b) => a - b),
           question_id: fact.question_id, delivery_id: fact.delivery_id });
         if (current?.visible && current.payload === payload) continue;
@@ -164,7 +168,7 @@ export function createWorkProjection(db: SqliteDatabase, codec: ReturnType<typeo
           ${page ? 'AND (updated_at < ? OR (updated_at = ? AND work_id > ?))' : ''}
           ORDER BY updated_at DESC, work_id LIMIT ?`).all(scope.accountId, scope.dataDomain,
             ...(page ? [page.sortKey, page.sortKey, page.workId] : []), limit + 1) as (WorkRow & { updated_at: string })[];
-        const counts = db.prepare(`SELECT COUNT(*) FILTER (WHERE state <> 'delivered') AS open,
+        const counts = db.prepare(`SELECT COUNT(*) FILTER (WHERE state <> 'delivered' AND json_extract(payload,'$.stopped') IS NOT 1) AS open,
           COUNT(*) FILTER (WHERE state = 'awaiting_answer') AS awaiting_answer,
           COUNT(*) FILTER (WHERE state IN ('paused','blocked')) AS blocked
           FROM product_work_views WHERE account_id=? AND data_domain=? AND visible=1`).get(scope.accountId, scope.dataDomain) as WorkCounts;

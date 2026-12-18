@@ -48,3 +48,23 @@ test('Feishu rejects bad credentials, throttling and transport failures with dis
   await expect(probe(token, new Error('FEISHU_TRANSPORT'), bot)).rejects.toThrow('FEISHU_TRANSPORT');
   await expect(probe(token, tenant, new Error('FEISHU_TRANSPORT'))).rejects.toThrow('FEISHU_TRANSPORT');
 });
+
+test('only an explicit tenant scope denial with a verified bot admits delayed tenant verification', async () => {
+  function localProbe(tenantReply: object, botReply: object = bot) {
+    const replies = [token, tenantReply, botReply];
+    return probeFeishuApp({
+      appId: 'cli_probe', appSecret: 'test-only', allowPairingTenant: true,
+      transport: async (url, take) => {
+        take(url);
+        const reply = replies.shift();
+        return { status: reply === tenantReply ? 400 : 200, headers: [], body: Buffer.from(JSON.stringify(reply)) };
+      },
+    });
+  }
+  await expect(localProbe({ code: 99991672 })).resolves.toMatchObject({
+    tenant_key: 'pending-tenant', bot_open_id: 'ou_bot', tenant_from_pairing: true,
+  });
+  await expect(localProbe({ code: 99991672 }, { code: 0, bot: {} })).rejects.toThrow('FEISHU_BOT_UNAVAILABLE');
+  await expect(localProbe({ code: 0 })).rejects.toThrow('FEISHU_TENANT_KEY_MISSING');
+  await expect(localProbe({ code: 99991400 })).rejects.toThrow('FEISHU_RATE_LIMIT');
+});

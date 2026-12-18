@@ -37,6 +37,51 @@ function deferred() {
 }
 afterEach(() => { vi.useRealTimers(); });
 
+const tenantUrl = 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal';
+const tenantToken = { code: 0, tenant_access_token: 'fixture.bot', expire: 7200 };
+test.each([
+  ['refused token', json({ code: 10003 }), 'FEISHU_TEST_AUTH'],
+  ['OAuth response', json(token), 'FEISHU_TEST_AUTH'],
+  ['expired token', json({ ...tenantToken, expire: 0 }), 'FEISHU_TEST_AUTH'],
+  ['rate limit', json({ code: 99991400 }, 429), 'FEISHU_TEST_LIMIT'],
+  ['unreachable service', json({}, 503), 'FEISHU_TEST_CONNECTION'],
+] as const)('stops the bot test before message handoff on %s', async (_label, reply, reason_code) => {
+  const transport = vi.fn<Transport>(async (url, take) => {
+    if (!take(url)) throw new Error('unexpected denial');
+    return reply;
+  });
+  const result = await attemptFeishuConnectionTest({ ...input(), auth: 'tenant' }, transport);
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([tenantUrl]);
+  expect(result).toEqual({ state: 'expired', reason_code });
+  expect(reply.body.every((byte) => byte === 0)).toBe(true);
+});
+
+test.each([
+  ['success', json(receipt), sent],
+  ['permission', json({ code: 99991672 }, 400), { state: 'expired', reason_code: 'FEISHU_TEST_PERMISSION' }],
+  ['rate limit', json({ code: 99991401 }), { state: 'expired', reason_code: 'FEISHU_TEST_LIMIT' }],
+  ['rejection', json({ code: 230013 }, 400), { state: 'expired', reason_code: 'FEISHU_TEST_REJECTED' }],
+  ['ambiguous receipt', json({ code: 1, data: receipt.data }), unknown],
+  ['no receipt', json({ code: 0, data: {} }), unknown],
+  ['provider outage', json({ code: 1 }, 500), unknown],
+  ['disconnect after handoff', null, unknown],
+] as const)('classifies bot %s without repeating the message', async (_label, reply, expected) => {
+  const requests: unknown[] = [];
+  const result = await attemptFeishuConnectionTest({ ...input(), auth: 'tenant' }, async (url, take) => {
+    const wire = take(url);
+    if (!wire) throw new Error('unexpected denial');
+    requests.push([url, wire.headers.authorization, JSON.parse(Buffer.from(wire.body).toString())]);
+    if (url === tenantUrl) return json(tenantToken);
+    if (!reply) throw new Error('transport lost');
+    return reply;
+  });
+  expect(requests).toEqual([
+    [tenantUrl, undefined, { app_id: 'cli_fixture', app_secret: 'fixture secret' }],
+    [message, 'Bearer fixture.bot', expect.objectContaining({ receive_id: 'ou_fixture', uuid: 'test_123456789abc' })],
+  ]);
+  expect(result).toEqual(expected);
+});
+
 test('hands off exactly two fixed POSTs, keeps the bearer on the message endpoint and matches the T10 preview', async () => {
   const requests: unknown[] = [];
   let hash: string | undefined;

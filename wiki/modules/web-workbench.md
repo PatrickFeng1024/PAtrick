@@ -1,8 +1,14 @@
 ---
 title: "Web 前端工作台与导航契约"
 category: modules
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - apps/web/src/api/command-journal.ts
+  - apps/web/src/features/decisions/useDecisionText.tsx
+  - apps/web/src/features/work/WorkList.tsx
+  - apps/web/src/features/work/batch.tsx
+  - apps/web/src/features/decisions/decisionText.ts
+  - apps/web/src/features/collection/SourceSuggestions.tsx
   - apps/web/src/features/settings/ChooseDirectory.tsx
   - apps/web/src/features/delegation/ControlPreview.tsx
   - apps/web/src/features/delegation/DelegationCreate.tsx
@@ -67,19 +73,27 @@ tags: [web, react, navigation, ui, i18n, onboarding]
 
 # Web 前端工作台与导航契约
 
+中文界面将执行动作映射为中文。旧版英文判断仅在浏览器已有可用英中翻译模型时做本地翻译，不主动下载或向外部翻译服务发送内容。文件名和输入原文保持不变。
+
+任务和决策共用[分页列表](../../apps/web/src/features/work/WorkList.tsx)。每页 10 项，切换页保留选择。全选全部按游标查询。批量预览最多四路并发，按任务、代次、修订、问题和权限复查。批量答复的暂存记录不追加到当前分页。后台正在处理的停止回执只读复查一次，分开显示已核验、正在停止、待核对和未执行。旧卡片不伪造选项，允许自定义时用重新研判或澄清补齐。外文原始依据保留在折叠区。
+
 [设置首页](../../apps/web/src/features/settings/SettingsOverview.tsx)分别查询来源、工作区、执行就绪度、交付、飞书通道配置与偏好。交互页再读取绑定及传输详情。只读刷新按权限执行，未核验状态不推定为可用。子页共享返回链接和分组导航，使用 [SettingField](../../apps/web/src/features/settings/SettingField.tsx) 关联说明与错误。切换目标、替换令牌或暂存过期会清空旧预览。
 
-[采集](../../apps/web/src/features/collection/CollectionPage.tsx)将频率和自动启动工作开关放在「开始采集」前。所有者一次提交完成检测、授权、登记和回读，重复来源只提供查看入口。非所有者同时具备 `sources.read` 和 `sources.detect` 才能预览样本。自动调度产生独立的首次采集回执。已登记来源列表仅在最新查询确认没有记录时展示空状态。
+[采集](../../apps/web/src/features/collection/CollectionPage.tsx)将采集频率放在「开始采集」前。所有者一次提交完成检测、授权、登记和回读，重复来源只提供查看入口。非所有者同时具备 `sources.read` 和 `sources.detect` 才能预览样本。自动调度产生独立的首次采集回执。已登记来源列表仅在最新查询确认没有记录时展示空状态。
 
 首次接入飞书和新增采集来源共用[设置变更](../../apps/web/src/features/settings/settingsChange.tsx)。只接受初始版本零，核对回执的范围、操作、目标与验证记录。需要近期认证时只重新准备提案。现有来源的暂停、修改、断开及机器人换密钥仍通过[变更向导](../../apps/web/src/features/settings/SettingsChangeWizard.tsx)核对。
 
 引导、聊天、服务状态和标签页共用[内嵌 P 标志](../../apps/web/src/patrick.svg)，入口脚本注册图标，无额外资源请求。配置采用单栏，保存成功聚焦对话框，跳过进入本机知识工作区。知识页将可引用证据与本机原稿分开检索。系统和账户的减少动效偏好都能关闭动画。见[产品设计与 TJ 原型](../../docs/requirements/PAtrick工作台与首次体验-产品设计.md)。
 
-真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集直接列出 GitHub、RSS、网页和本地目录。开始采集时自动提交 GitHub 令牌，登记工作目录可通过 `?source=directory` 直达。飞书凭据直接展开，接入成功后提示本人私聊绑定。偏好保存使用带无障碍名称的绿色勾。检查执行器与主机的入口留在系统页，设置不再渲染不可用的操作。
+真实首页 `/` 是常驻对话，独立于原有八项导航。复用命令回执与取消权限，最多向下一轮携带三轮内容。新对话清空页面上下文。采集仅提供 GitHub 和本地目录。采集与决策页都能选择建议或全部忽略。开始采集时自动提交 GitHub 令牌，登记工作目录可通过 `?source=directory` 直达。飞书按当前步骤展示操作，启用后折叠管理详情。偏好保存使用带无障碍名称的绿色勾。检查执行器与主机的入口留在系统页，设置不再渲染不可用的操作。
 
 [委托控制](../../apps/web/src/features/delegation/ControlPreview.tsx)在确认前分别说明暂停、停止及恢复的影响。界面隐藏兼容协议的预算字段。重新启用已停止的委托要重新授权，原工作不会自动重启。
 
 `@patrick/web` 基于 React、React Router、TanStack Query 与 Vite 构建，支持实时服务（Loopback 回环 Origin 校验）和离线演示两种运行模式。
+
+本机飞书配对等待接收器在线后才展示配对码。交互页可见且正在等待配对或测试回信时，每 1.5 秒读取状态。切回页面立即读取，收到候选身份后隐藏配对码并要求本人确认，测试回信通过后重新读取可用设置操作。当前步骤排在更换账号、轮换凭据之前。更换账号展开后明确说明当前私聊身份和测试结果将失效。
+
+私聊测试区按鉴权、网络、发信权限、限流和拒绝原因给出下一步。没有送达回执时引导所有者在飞书核对，再点击「我已核对，重新预览」。重新预览不发信，必须再次确认发送，已有绑定保持不变。启用后仅在当前配置与测试、应用、本人和资料范围一致，且回执和回信证据齐全时显示收发测试已通过。这一结果描述已经完成的测试。
 
 ## 1. 受测试保护的导航 8+6 契约（`navigation.ts`）
 

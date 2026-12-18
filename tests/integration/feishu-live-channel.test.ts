@@ -15,7 +15,10 @@ import { issueCallerSession, mountAuthRoutes, runWithAuth, validateBrowserAuthor
 import { mountControlRoutes } from '../../apps/service/src/control.js';
 import { createTaskLifetime } from '../../apps/service/src/lifecycle.js';
 import { createFeishuChat } from '../../apps/service/src/feishu-chat.js';
-import { createConsultationApi } from '../../packages/domain/src/consultations.js';
+import { createFeishuReceiverWorker } from '../../apps/service/src/local-runtime.js';
+import { admittedConsultation, createConsultationApi } from '../../packages/domain/src/consultations.js';
+import { createDelegationApi } from '../../packages/domain/src/delegation.js';
+import { createBudgetApi } from '../../packages/domain/src/budget.js';
 import { mountFeishuRoutes } from '../../apps/service/src/routes/feishu.js';
 import { mountSettingsRoutes } from '../../apps/service/src/routes/settings.js';
 import { builtinSettingsHandlers } from '../../apps/service/src/settings/builtin.js';
@@ -513,7 +516,7 @@ test('unconfigured Feishu stays optional with zero errors across routes, receive
   }
 });
 
-test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interactive card -> owner AnswerGate answer.verified', async () => {
+test.each([false, true])('live Feishu probe, pair, test, enable and owner answer with delayed tenant verification %s', async (deferTenant) => {
   const root = mkdtempSync(join(tmpdir(), 'patrick-feishu-live-e2e-'));
   const db = openDatabase(join(root, 'local.sqlite'));
   const hub = createLocalHubPort(join(root, 'hub.sqlite'));
@@ -532,9 +535,11 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     chatId: 'oc_chat_live',
   });
   const transport = createLoopbackFeishuTransport(mock.baseUrl);
+  let denyTenantLookup = deferTenant;
   const localOrigin = 'http://127.0.0.1:7777';
   const authority = validateBrowserAuthority({ origin: localOrigin, rpId: '127.0.0.1' }, true, true);
   let receiver: ReturnType<typeof createFeishuWsReceiver> | undefined;
+  let worker: ReturnType<typeof createFeishuReceiverWorker> | undefined;
 
   try {
     db.prepare("INSERT INTO accounts VALUES ('owner', 1, 1, ?)").run(STAMP);
@@ -568,6 +573,7 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
       feishuCredentials,
       feishuTestOutbound,
       feishuOutboundLifetime: lifetime,
+      feishuReceiver: worker,
     }));
     const engine = createSettingsChanges({
       db,
@@ -580,7 +586,15 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
         now,
         hub: () => hub,
         feishuCredentials,
-        feishuProbe: ({ appId, appSecret }) => probeFeishuApp({ appId, appSecret, transport }),
+        localControlTrust: true,
+        feishuProbe: ({ appId, appSecret }) => probeFeishuApp({
+          appId, appSecret, allowPairingTenant: true,
+          transport: async (url, take, signal) => {
+            if (!denyTenantLookup || !url.endsWith('/tenant/v2/tenant/query')) return transport(url, take, signal);
+            take(url);
+            return { status: 400, headers: [], body: Buffer.from(JSON.stringify({ code: 99991672 })) };
+          },
+        }),
       }),
     });
     mountSettingsRoutes(app, () => ({ db, now, credentials, engine }));
@@ -670,8 +684,8 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     expect(connAfterConfig).toMatchObject({
       connection_id: feishuConnectionId('owner'),
       app_id: 'cli_live_app',
-      tenant_key: 'tenant_live_001',
-      reason_code: null,
+      tenant_key: deferTenant ? 'pending-tenant' : 'tenant_live_001',
+      reason_code: deferTenant ? 'TENANT_FROM_PAIRING' : null,
       status: 'needs_binding',
       transport_mode: 'probe',
     });
@@ -686,24 +700,22 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     db.prepare('UPDATE sessions SET authenticated_at = ?').run(now().toISOString());
 
     // 4. Start supervised WebSocket receiver over loopback WS.
-    const chat = createFeishuChat(db, 'owner', 'personal', now, reference => feishuCredentials.resolve(reference) !== null);
-    receiver = createFeishuWsReceiver({
+    let modelReady = true;
+    const chat = createFeishuChat(db, 'owner', 'personal', now, reference => feishuCredentials.resolve(reference) !== null, () => modelReady);
+    const receiverOptions = {
       onText: chat.receive,
       db,
       credentials: feishuCredentials,
       hub,
-      domain: 'personal',
+      domain: 'personal' as const,
       accountId: 'owner',
       now,
       clientFactory: createLoopbackWsClientFactory(mock.wsUrl),
-    });
-    const startedWs = await receiver.start();
-    expect(startedWs).toEqual({
-      started: true,
-      socketId: 'cli_live_app/tenant_live_001',
-      appId: 'cli_live_app',
-      tenantKey: 'tenant_live_001',
-    });
+    };
+    receiver = createFeishuWsReceiver(receiverOptions);
+    worker = createFeishuReceiverWorker(receiverOptions);
+    worker.start();
+    if (deferTenant) await expect.poll(() => worker?.state()).toBe('unavailable');
 
     // 5. Generate pairing code and deliver DM pairing message via live WebSocket.
     const pairingStart = await apiCommand('/api/v1/channels/feishu/bindings', 'start-pair-live', {});
@@ -713,9 +725,11 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
       data: { pairing_id: string; code: string | null };
     };
     expect(pairingDetail.code).toMatch(/^[A-Za-z0-9_-]{24}$/u);
-
-    const pairingAck = await mock.pushWsEvent('im.message.receive_v1', {
-      header: { event_id: 'ev_pair_001', event_type: 'im.message.receive_v1', tenant_key: 'tenant_live_001' },
+    await expect.poll(() => worker?.state(), { timeout: 2500 }).toBe('connected');
+    expect(await (await apiRequest('/api/v1/channels/feishu/bindings/current')).json())
+      .toMatchObject({ data: { receiver_state: 'connected', code: null } });
+    const pairEvent = {
+      header: { event_id: 'ev_pair_001', event_type: 'im.message.receive_v1', tenant_key: 'tenant_live_001', app_id: 'cli_live_app' },
       event: {
         sender: { sender_id: { open_id: 'ou_owner_live' }, sender_type: 'user', tenant_key: 'tenant_live_001' },
         message: {
@@ -726,7 +740,22 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
           content: JSON.stringify({ text: pairingDetail.code }),
         },
       },
-    });
+    };
+    if (deferTenant) {
+      expect(await receiver.dispatchMessage(pairEvent)).toMatchObject({ handled: false });
+      for (const changed of [{ app_id: 'cli_unrelated' }, { tenant_key: 'different' }, { tenant_key: '' }]) {
+        expect(await mock.pushWsEvent('im.message.receive_v1', { ...pairEvent, header: { ...pairEvent.header, ...changed } }))
+          .toMatchObject({ handled: false });
+      }
+      expect(await mock.pushWsEvent('im.message.receive_v1', { ...pairEvent, event: { ...pairEvent.event,
+        message: { ...pairEvent.event.message, content: JSON.stringify({ text: 'invalid' }) } } })).toMatchObject({ handled: false });
+      expect(db.prepare('SELECT tenant_key FROM channel_connections').get()).toEqual({ tenant_key: 'pending-tenant' });
+    }
+    const pairingAck = await mock.pushWsEvent('im.message.receive_v1',
+      deferTenant ? { ...pairEvent.header, ...pairEvent.event } : pairEvent);
+    expect(db.prepare('SELECT tenant_key,reason_code FROM channel_connections').get())
+      .toEqual({ tenant_key: 'tenant_live_001', reason_code: null });
+    denyTenantLookup = false;
     expect(pairingAck).toEqual({
       handled: true,
       action: 'pairing_candidate',
@@ -752,12 +781,15 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
       data: { test_id: string; preview_hash: string; destination: string };
     };
 
+    const previousAuthCount = mock.oauthRequests.length;
     const sendTestRes = await apiCommand(`${testUrl}/send`, 'send-test-live', {
       test_id: testPreview.test_id,
       preview_hash: testPreview.preview_hash,
       destination: testPreview.destination,
     });
     expect(sendTestRes.status).toBe(202);
+    expect(mock.oauthRequests.slice(previousAuthCount).map((request) => request.path))
+      .toEqual(['/open-apis/auth/v3/tenant_access_token/internal']);
     const { data: sentTest } = await (await apiRequest(testUrl)).json() as {
       data: { status: string; message_id: string | null };
     };
@@ -1019,12 +1051,43 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     expect(response).toMatchObject({ msg_type: 'interactive', receive_id: 'ou_owner_live' });
     expect(JSON.parse(response.content).elements[0].text).toEqual({ tag: 'plain_text', content: text });
     expect(db.prepare('SELECT state FROM feishu_chat_replies').get()).toEqual({ state: 'sent' });
+    const failed = await dm({ message_id: 'om_dm_uncertain' });
+    if (!failed.handled || failed.action !== 'consultation') throw new Error('missing consultation');
+    const requestId = failed.request_id;
+    db.prepare("UPDATE outbox SET result='accepted' WHERE event_id=?").run(`consultation.requested:${requestId}`);
+    db.prepare(`INSERT INTO hub_events (event_id,root,cause,generation,hops,kind,request_id,stage_key,hub_event,created_at)
+      VALUES (?,?,?,1,0,'consultation.requested',?,'consult',19012,?)`)
+      .run(`consultation.requested:${requestId}`, requestId, requestId, requestId, now().toISOString());
+    const { principal, domain } = admittedConsultation(db, requestId, now().toISOString())!;
+    const grant = await createDelegationApi(db, principal, { now, domain }).authorizeConsultation(requestId, `attempt:${requestId}`);
+    const callId = `consultation:${requestId}`;
+    const budget = createBudgetApi(db, principal, { now });
+    const reserved = await budget.reserveCall({ businessId: callId, callId, grantId: grant.grant_id,
+      attemptId: grant.attempt_id, routeId: 'local-test', amountMicros: 1 });
+    await chat.dispatch(notificationPort, AbortSignal.timeout(5000));
+    expect(mock.sentMessages.size).toBe(previousCount + 1);
+    db.prepare("UPDATE budget_reservations SET status='uncertain',dispatched_at=? WHERE reservation_id=?")
+      .run(now().toISOString(), reserved.reservation_id);
+    db.prepare("INSERT INTO spend_logs (consultation_id,backend,status,created_at) VALUES (?,'pi-agent','quota_exceeded',?)")
+      .run(requestId, now().toISOString());
+    await chat.dispatch(notificationPort, AbortSignal.timeout(5000));
+    await chat.dispatch(notificationPort, AbortSignal.timeout(5000));
+    expect(mock.sentMessages.size).toBe(previousCount + 2);
+    expect(Array.from(mock.sentMessages.values()).at(-1)!.content).toContain('可用额度不足');
+    expect(db.prepare('SELECT status FROM budget_reservations WHERE reservation_id=?').pluck().get(reserved.reservation_id)).toBe('uncertain');
+    modelReady = false;
+    const missing = await dm({ message_id: 'om_dm_not_configured' });
+    if (!missing.handled || missing.action !== 'consultation') throw new Error('missing consultation');
+    await chat.dispatch(notificationPort, AbortSignal.timeout(5000));
+    expect(Array.from(mock.sentMessages.values()).at(-1)!.content).toContain('配置可用模型');
+    expect(db.prepare('SELECT status FROM consultations WHERE request_id=?').pluck().get(missing.request_id)).toBe('cancelled');
+    modelReady = true;
     const pending = await dm({ message_id: 'om_dm_2' });
     if (!pending.handled || pending.action !== 'consultation') throw new Error('missing consultation');
     await createConsultationApi(db, { now }).completeConsultation(pending.request_id, 0, { text });
     db.prepare("UPDATE caller_scopes SET revoked_at=? WHERE caller_id='feishu'").run(now().toISOString());
     await chat.dispatch(notificationPort, AbortSignal.timeout(5000));
-    expect(mock.sentMessages.size).toBe(previousCount + 1);
+    expect(mock.sentMessages.size).toBe(previousCount + 3);
     expect(db.prepare('SELECT state FROM feishu_chat_replies WHERE request_id=?').get(pending.request_id)).toEqual({ state: 'stale' });
 
     // 11. Unauthorized operator clicking the interactive card MUST be rejected & audited.
@@ -1115,6 +1178,8 @@ test('end-to-end live Feishu channel: probe -> pair -> test -> enable -> interac
     });
     expect(Buffer.from(feishuCredentials.resolve(afterRotate.credential_ref)!).toString('utf8')).toBe('live-secret-v2');
   } finally {
+    worker?.stop();
+    await worker?.join();
     receiver?.stop();
     await receiver?.join();
     await closeSupervisedSocket('cli_live_app', 'tenant_live_001');

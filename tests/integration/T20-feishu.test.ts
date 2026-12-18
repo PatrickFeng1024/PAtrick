@@ -219,6 +219,7 @@ test('an admitted T20 test sends the fixed T10 preview once and replays the orig
     expect(await (await f.request(url)).json()).toMatchObject({
       data: { status: 'sent', message_id: 'om_fixture', inbound_evidence: null },
     });
+    expect((await f.command(tests, 'replace-sent', { destination: payload.destination, replace_unknown_test_id: payload.test_id })).status).toBe(409);
     expect(await (await f.request('/api/v1/channels/feishu')).json()).toMatchObject({
       data: { status: 'needs_test', transport_mode: 'probe' },
     });
@@ -256,12 +257,27 @@ test('a concurrent replay and an uncertain provider outcome cannot send a replac
     const replay = await f.command(alias, 'send-in-flight', payload);
     expect(replay.status).toBe(202);
     expect((await f.command(alias, 'second-command', payload)).status).toBe(409);
+    const replacement = { destination: payload.destination, replace_unknown_test_id: payload.test_id };
+    expect((await f.command(tests, 'replace-sending', replacement)).status).toBe(409);
     rejectResult(new Error('fixture connection lost without a provider receipt'));
     const accepted = await original;
     expect(accepted.status).toBe(202);
     expect(await accepted.json()).toEqual(await replay.json());
     expect(await (await f.request(url)).json()).toMatchObject({ data: { status: 'unknown', message_id: null, inbound_evidence: null } });
     expect((await f.command(tests, 'replacement-preview', { destination: payload.destination })).status).toBe(409);
+    expect((await f.command(tests, 'wrong-id', { ...replacement, replace_unknown_test_id: 'test_123456789abc' })).status).toBe(409);
+    expect((await f.command(tests, 'wrong-recipient', { ...replacement, destination: 'ou_other' })).status).toBe(409);
+    const next = await f.command(tests, 'reviewed-outcome', replacement);
+    expect(next.status).toBe(202);
+    const receipt = await next.json() as { receipt_url: string };
+    expect(receipt.receipt_url).not.toBe(url);
+    expect(await (await f.command(tests, 'reviewed-outcome', replacement)).json()).toEqual(receipt);
+    expect((await f.command(tests, 'stale-review', replacement)).status).toBe(409);
+    expect((await f.command(alias, 'old-preview', payload)).status).toBe(409);
+    expect(await (await f.request(url)).json()).toMatchObject({ data: { status: 'expired' } });
+    expect(await (await f.request(receipt.receipt_url)).json()).toMatchObject({
+      data: { status: 'previewed', destination: payload.destination, message_id: null },
+    });
     expect(sendTest).toHaveBeenCalledTimes(1);
   } finally { await f.dispose(); }
 });

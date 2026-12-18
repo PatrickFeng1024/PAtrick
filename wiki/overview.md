@@ -1,8 +1,10 @@
 ---
 title: "PAtrick 架构全景与阅读指南"
 category: overview
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - docs/requirements/PAtrick采集建议与批量决策-产品设计.md
+  - docs/plans/PAtrick采集建议与批量决策-技术设计.md
   - docs/requirements/PAtrick设置简化与委托恢复-产品设计.md
   - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
   - docs/requirements/PAtrick业务页与空状态-产品设计.md
@@ -33,6 +35,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[采集建议与批量决策](../docs/requirements/PAtrick采集建议与批量决策-产品设计.md)把来源登记与任务授权分开。GitHub 和目录先在本机提取建议，所有者勾选并确认后才启动工作。飞书私聊复用咨询队列，任务与决策分页展示。
 
 [设置简化与委托恢复](../docs/requirements/PAtrick设置简化与委托恢复-产品设计.md)沿用六组导航。所有者点击「开始采集」或「接入飞书机器人」后自动验证并保存。本人私聊独立配对。新资料库复用 Markdown 目录，已有独立库保持原路径。执行页自动检测 CLI。交付可按账号或指定仓库授权，合并每个 PR 都要确认。已停止的有效委托可重新启用，旧授权保持撤销。见[技术设计](../docs/plans/PAtrick设置简化与委托恢复-技术设计.md)和 [Web 工作台](modules/web-workbench.md)。
 
@@ -76,7 +80,7 @@ flowchart TB
 
     subgraph Storage["单库与文件真源 (@patrick/storage + @patrick/host)"]
         NodeSqlite["node-sqlite.ts (内置 node:sqlite + FTS5 trigram + WAL + SAVEPOINT)"]
-        Migrations["migrations/0002..0037 (manifest.json SHA-256 锁定)"]
+        Migrations["migrations/0002..0038 (manifest.json SHA-256 锁定)"]
         MdStore["markdown-store.ts (活动目录 .md 原稿 + SHA-256 冲突锁 + LCS 3-Way Diff)"]
         CredStore["ConnectorCredentialStore (0600 凭据文件, 与 SQLite 隔离)"]
     end
@@ -137,7 +141,7 @@ flowchart TB
 
 ### 代码模块（Modules）
 - [Monorepo 工作区与包依赖拓扑](./modules/monorepo-packages.md) — 8 个 npm workspace 包及周边目录职责边界
-- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0037` 迁移锁机制
+- [SQLite 存储、node:sqlite 与迁移体系](./modules/storage-and-migrations.md) — `node:sqlite` 适配、`DQS=0` 单引号规则与 `0002`–`0038` 迁移锁机制
 - [服务端路由与运行时装配](./modules/service-http-api.md) — `server.ts` / `factory.ts` / `local-runtime.ts` 与全部 HTTP/SSE 路由清单
 - [Web 前端工作台与导航契约](./modules/web-workbench.md) — React + Vite 页面结构、`navigation.ts` 8+6 契约与双语体系
 - [一键安装、CLI 与 macOS 菜单栏启动器](./modules/installer-cli-and-macos-app.md) — `install.sh`、`patrick` CLI 与 `PAtrickMenuBar.swift`

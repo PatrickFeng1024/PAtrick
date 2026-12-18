@@ -181,14 +181,13 @@ export function createLocalRuntime(config: LocalRuntimeConfig): (resources: Loca
       const feishuCredentials = config.feishu.credentials;
       const transport = createNativeTransport({ localProxyDns: true });
       contribution.feishuProbe = async ({ appId, appSecret }) => {
-        const probed = await probeFeishuApp({ appId, appSecret, transport });
-        return { tenant_key: probed.tenant_key };
+        return probeFeishuApp({ appId, appSecret, transport, allowPairingTenant: true });
       };
       const outbound: FeishuTestOutbound = createLiveFeishuTestOutbound({ db, credentials: feishuCredentials, transport });
       contribution.feishuTestOutbound = outbound;
       if (hub) {
         const credentialUsable = (reference: string) => feishuCredentials.resolve(reference) !== null;
-        const chat = createFeishuChat(db, accountId, domain, now, credentialUsable);
+        const chat = createFeishuChat(db, accountId, domain, now, credentialUsable, () => !!dynamicConsultationMode());
         workers.push(createNotificationMaintenance(db, now, {
           dispatchReply: chat.dispatch,
           hub: hub.notificationClient,
@@ -201,10 +200,12 @@ export function createLocalRuntime(config: LocalRuntimeConfig): (resources: Loca
           signal,
           onError: reportError,
         }));
-        workers.push(createFeishuReceiverWorker({
+        const receiver = createFeishuReceiverWorker({
           onText: chat.receive,
           db, credentials: feishuCredentials, hub: answerHub, domain, accountId, now, signal, onError: reportError,
-        }));
+        });
+        contribution.feishuReceiver = receiver;
+        workers.push(receiver);
       }
     }
 
@@ -213,29 +214,45 @@ export function createLocalRuntime(config: LocalRuntimeConfig): (resources: Loca
 }
 
 /** Starts the Feishu long connection when a bound connection exists, and retries while none does. */
-function createFeishuReceiverWorker(options: Parameters<typeof createFeishuWsReceiver>[0] & { retryMs?: number }) {
+export function createFeishuReceiverWorker(options: Parameters<typeof createFeishuWsReceiver>[0] & { retryMs?: number }) {
   const receiver = createFeishuWsReceiver(options);
   const retryMs = options.retryMs ?? 30_000;
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
   let running: Promise<void> | undefined;
+  let requested = false;
+  let unavailable = false;
   function attempt() {
     if (stopped) return;
+    if (running) {
+      requested = true;
+      return;
+    }
+    clearTimeout(timer);
+    unavailable = false;
     running = receiver.start().then((result) => {
-      if (!result.started && !stopped) {
-        timer = setTimeout(attempt, retryMs);
-        timer.unref();
-      }
-    }, (error: unknown) => {
-      options.onError?.(error);
+      unavailable = !result.started;
+    }, () => {
+      unavailable = true;
+    }).finally(() => {
+      running = undefined;
       if (!stopped) {
-        timer = setTimeout(attempt, retryMs);
+        timer = setTimeout(attempt, requested ? 0 : retryMs);
+        requested = false;
         timer.unref();
       }
     });
   }
   return {
-    start() { attempt(); },
+    start: attempt,
+    wake: attempt,
+    state() {
+      const socket = receiver.socketState();
+      if (stopped || unavailable || socket === 'failed' || socket === 'closed') return 'unavailable' as const;
+      if (socket === 'connected' || socket === 'running') return 'connected' as const;
+      if (socket === 'reconnecting') return 'retrying' as const;
+      return 'connecting' as const;
+    },
     stop() { stopped = true; clearTimeout(timer); receiver.stop(); },
     async join() { await running; await receiver.join(); },
     get errors() { return receiver.errors; },

@@ -1,8 +1,9 @@
 ---
 title: "双模 AI 执行底座与配额直报"
 category: concepts
-updated: 2026-12-16
+updated: 2026-12-18
 sources:
+  - apps/service/src/feishu-chat.ts
   - apps/service/src/local-execution.ts
   - apps/service/src/local-runtime.ts
   - packages/executor/src/backends/pi-agent.ts
@@ -20,6 +21,8 @@ tags: [executor, pi-agent, acp, pi-rpc, quota, worktree]
 ---
 
 # 双模 AI 执行底座与配额直报
+
+判断和交付计划只覆盖本次选中的事项。模型返回两个不同选项与明确的推荐编号，缺项时提供重新研判或暂缓。`no credits remaining` 等额度反馈归为 `QUOTA_EXCEEDED`。私聊可用该状态提示更换模型或补充额度，未确认的账务不自动重试。
 
 工作与咨询通过 [local-setup.ts](../../apps/service/src/local-setup.ts) 读取当前配置。[local-execution.ts](../../apps/service/src/local-execution.ts) 统一后端类型、就绪检查、调用参数、用量记录和配额错误。每次调用按工作或咨询单独记账，取消信号随调用传递。
 

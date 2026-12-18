@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
-import { routes, type Json } from '@patrick/contracts';
+import { feishuTestFailureSchema, routes, type Json } from '@patrick/contracts';
 import type { CredentialStore } from '@patrick/host';
 import { commandFingerprint, recordCommand, withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
 import { encodeHubAnswer, type LocalHubPort } from '@patrick/integrations/autoloop/answers';
 import { channelPermit, createAnswerGate, type AnswerPayload } from '../../../../packages/domain/src/answer-gate.js';
-import { createFeishuChannel, feishuConnectionId, type EnableProof } from '../../../../packages/integrations/feishu/connection.js';
+import { awaitsPairingTenant, createFeishuChannel, feishuConnectionId, type EnableProof } from '../../../../packages/integrations/feishu/connection.js';
 import { claimFeishuOutboundTest, dispatchClaimedFeishuTest, type FeishuOutboundLifetime, type FeishuTestOutbound } from '../../../../packages/integrations/feishu/outbound.js';
 import { assertDomainPermission, authContext, browserAuthority, domainsWithPermission, requireSession, snapshot, type Principal } from '../auth.js';
 import { ApiError } from '../errors.js';
@@ -13,9 +13,15 @@ import { assertBusinessWrite } from '../recovery-runtime.js';
 import { registerSettingsOperation, runSettingsOperation, runSettingsOperationNow } from '../settings/registry.js';
 import { assertPayloadHash, assertWriteOrigin, handle, readJson, requirePermission, routeId } from './http.js';
 
+export type FeishuPairingReceiver = {
+  wake(): void;
+  state(): 'connecting' | 'connected' | 'retrying' | 'unavailable';
+};
+
 type Ready = () => {
   db: SqliteDatabase; now: () => Date; hub: LocalHubPort; feishuCredentials?: CredentialStore; feishuTestOutbound?: FeishuTestOutbound;
   feishuOutboundLifetime?: FeishuOutboundLifetime;
+  feishuReceiver?: FeishuPairingReceiver;
 };
 type PairingCodes = Map<string, { code: string; expires_at: string; connection_id: string }>;
 function secureSetupOrigin(): string {
@@ -146,13 +152,17 @@ async function createBinding(c: Context, ready: Ready, codes: PairingCodes,
   let transient: { pairing_id: string; code: string; expires_at: string; connection_id: string } | undefined;
   const response = await command(c, ready, operation, routeRequest(operation), 'channels/feishu/bindings', (resources, principal, payload) => {
     const row = assertProbe(resources.db, principal, 'needs_binding');
-    assertPairingProbe(row);
+    if (!awaitsPairingTenant(row)) assertPairingProbe(row);
     const rejected = operation === 'rejectFeishuBinding' ? { principal, pairingId: (payload as { pairing_id: string }).pairing_id } : undefined;
     const pairing = pairingOutcome(() => feishu(resources, principal).createPairing(rejected));
     transient = { ...pairing, connection_id: row.connection_id };
     return pairing.pairing_id;
   }, { atomic: true });
-  if (transient) publishPairingCode(ready(), codes, transient);
+  if (transient) {
+    const resources = ready();
+    publishPairingCode(resources, codes, transient);
+    resources.feishuReceiver?.wake();
+  }
   return response;
 }
 
@@ -193,7 +203,7 @@ async function confirmBinding(c: Context, ready: Ready): Promise<Response> {
 async function readBinding(c: Context, ready: Ready, codes: PairingCodes): Promise<Response> {
   const principal = await requireSession(c.req.raw);
   const requested = routeId(c.req.param('id'));
-  const { db, now, feishuCredentials, feishuTestOutbound, feishuOutboundLifetime } = ready();
+  const { db, now, feishuCredentials, feishuTestOutbound, feishuOutboundLifetime, feishuReceiver } = ready();
   const domain = readChannelDomain(db, principal);
   const connection = db.prepare(`SELECT connection_id, app_id, current_test_id, current_pairing_id, owner_open_id,
       tenant_key, reason_code, status, transport_mode
@@ -216,7 +226,7 @@ async function readBinding(c: Context, ready: Ready, codes: PairingCodes): Promi
     (!isCurrent || pairing.status === 'expired' || pairing.expires_at <= stamped.toISOString());
   const secureView = isAllowedSetupOrigin(c.req.raw, false);
   const pairingAvailable = owner && secureView && connection?.status === 'needs_binding' &&
-    connection.transport_mode === 'probe' && admittedPairingProbe(connection);
+    connection.transport_mode === 'probe' && (admittedPairingProbe(connection) || awaitsPairingTenant(connection));
   const disclose = !current && isCurrent && pairing.status === 'open' && !expired && owner && secureView;
   const code = disclose && pairingId ? codes.get(pairingId)?.code ?? null : null;
   if ((code || expired) && pairingId) codes.delete(pairingId);
@@ -226,6 +236,8 @@ async function readBinding(c: Context, ready: Ready, codes: PairingCodes): Promi
       !!connection?.owner_open_id && connection.transport_mode === 'probe' &&
       (connection.status === 'needs_test' || connection.status === 'needs_enable') && admittedPairingProbe(connection),
     pairing_start_available: pairingAvailable,
+    ...(pairingAvailable && feishuReceiver && isCurrent && !expired && pairing?.status === 'open'
+      ? { receiver_state: feishuReceiver.state() } : {}),
     reject_pairing_available: pairingAvailable && isCurrent && !expired && pairing?.status === 'candidate',
     owner_actions_available: owner,
     data_domain: domain, app_id: connection?.app_id ?? null, destination: connection?.owner_open_id ?? null,
@@ -239,12 +251,18 @@ async function readBinding(c: Context, ready: Ready, codes: PairingCodes): Promi
 
 async function createTest(c: Context, ready: Ready): Promise<Response> {
   return command(c, ready, 'createFeishuTest', testRequest, 'channels/feishu/tests', (resources, principal, body) => {
-    const destination = (body as { destination?: string }).destination;
+    const { destination, replace_unknown_test_id: reviewed } = body as { destination?: string; replace_unknown_test_id?: string };
     if (!destination) throw new ApiError(422, 'UNPROCESSABLE', { reason: 'destination' });
     const rowBefore = assertProbe(resources.db, principal, 'needs_test');
-    const prior = resources.db.prepare('SELECT status FROM channel_tests WHERE test_id = ?').get(rowBefore.current_test_id) as
-      { status: string } | undefined;
-    if (prior && ['sending', 'sent', 'unknown'].includes(prior.status)) {
+    const prior = resources.db.prepare(`SELECT status, destination, message_id, inbound_evidence
+      FROM channel_tests WHERE test_id = ? AND connection_id = ?`).get(rowBefore.current_test_id, rowBefore.connection_id) as
+      { status: string; destination: string; message_id: string | null; inbound_evidence: string | null } | undefined;
+    if (reviewed !== undefined || prior?.status === 'unknown') {
+      if (reviewed !== rowBefore.current_test_id || prior?.status !== 'unknown' || prior.destination !== destination
+        || prior.message_id !== null || prior.inbound_evidence !== null) {
+        throw new ApiError(409, 'CONFLICT', { reason: 'test_reconciliation_required' });
+      }
+    } else if (prior?.status === 'sending' || prior?.status === 'sent') {
       throw new ApiError(409, 'CONFLICT', { reason: 'test_reconciliation_required' });
     }
     feishu(resources, principal).createTest(destination);
@@ -317,13 +335,15 @@ async function readTest(c: Context, ready: Ready): Promise<Response> {
   const testId = routeId(c.req.param('id'));
   const { db, now } = ready();
   const domain = readChannelDomain(db, principal);
-  const row = db.prepare(`SELECT test_id, status, preview_hash, destination, message_id, inbound_evidence, app_id, tenant_key,
+  const row = db.prepare(`SELECT test_id, status, reason_code, preview_hash, destination, message_id, inbound_evidence, app_id, tenant_key,
     config_revision, credential_version, binding_id, data_domain, incarnation, epoch
     FROM channel_tests WHERE test_id = ? AND connection_id = ? AND account_id = ? AND data_domain = ?`).get(
     testId, connectionIdFor(principal), principal.account_id, domain,
   );
   if (!row) throw new ApiError(404, 'NOT_FOUND');
-  return c.json(snapshot(principal, row, now(), db));
+  const { reason_code, ...test } = row as Record<string, unknown>;
+  const failure = feishuTestFailureSchema.safeParse(reason_code);
+  return c.json(snapshot(principal, failure.success ? { ...test, reason_code: failure.data } : test, now(), db));
 }
 
 function assertFeishuOrigin(request: Request): void {

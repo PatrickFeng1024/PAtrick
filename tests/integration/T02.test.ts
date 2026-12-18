@@ -208,6 +208,7 @@ test('openDatabase sets foreign keys, WAL, and the tested busy timeout', () => {
       'source_revision_provenance',
       'source_revisions',
       'source_schedule',
+      'source_suggestions',
       'source_trigger_rules',
       'source_versions',
       'spend_logs',

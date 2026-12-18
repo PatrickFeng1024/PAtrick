@@ -270,7 +270,8 @@ function sourceForEvent(db: SqliteDatabase, event: PublishableHubEvent) {
   return db.prepare(`SELECT ref.work_id, json_array(ref.source_revision,source.config_revision) AS version FROM work_refs ref
     JOIN source_configs source USING (source_id,account_id,data_domain)
     WHERE ref.cause_event_id=? AND ref.root_event_id=? AND ref.generation=? AND source.status='enabled'
-      AND source.enabled=1 AND source.has_trigger_rule=1`)
+      AND source.enabled=1 AND EXISTS(SELECT 1 FROM source_suggestions s
+        WHERE s.revision_id=ref.source_revision AND s.source_id=ref.source_id AND s.object_id=ref.object_id AND s.status='approved')`)
     .get(event.event_id, event.root, event.generation) as { work_id: string; version: string } | undefined;
 }
 

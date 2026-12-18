@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
@@ -18,12 +19,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, vi } from 'vitest';
 import { createGithubApi, verifyGithubSignature } from '../../packages/integrations/sources/github.js';
-import { admitChange, createSourceRegistry } from '../../packages/integrations/sources/registry.js';
+import { createSourceRegistry } from '../../packages/integrations/sources/registry.js';
 import { dispatchSourceWork, sourceWorkId } from '../../packages/integrations/sources/work-dispatch.js';
 import type { HubWireEvent } from '../../packages/integrations/autoloop/client.js';
 import { createBlobStore, type BlobStore } from '../../packages/storage/src/blob-store.js';
 import { openDatabase, type SqliteDatabase } from '../../packages/storage/src/database.js';
 import { sourceSettingsHandlers } from '../../apps/service/src/settings/sources.js';
+import { createSourceCollectionWorker } from '../../apps/service/src/source-collection.js';
 import { createCredentialStore } from '../../packages/host/src/credentials.js';
 import { expectedMigrationManifest } from '../support/migration-manifest.js';
 
@@ -158,19 +160,6 @@ function githubDraft() {
   };
 }
 
-test('admitChange accepts only an in-scope source edit with a trigger rule', () => {
-  const change = { hasTriggerRule: true, origin: 'source', kind: 'modify', matchesScope: true, excluded: false } as const;
-  expect(admitChange(change)).toBe(true);
-  expect(admitChange({ ...change, origin: 'review' })).toBe(false);
-  expect(admitChange({ ...change, excluded: true })).toBe(false);
-  expect(admitChange({ ...change, origin: 'bot_output' })).toBe(false);
-  expect(admitChange({ ...change, origin: 'system_view' })).toBe(false);
-  expect(admitChange({ ...change, kind: 'delete' })).toBe(false);
-  expect(admitChange({ ...change, kind: 'create' })).toBe(true);
-  expect(admitChange({ ...change, hasTriggerRule: false })).toBe(false);
-  expect(admitChange({ ...change, matchesScope: false })).toBe(false);
-});
-
 test('A to B to A keeps three revisions and enable is separate from the first collection', async () => {
   const fx = temporaryDatabase();
   const root = join(fx.dir, 'notes');
@@ -226,7 +215,7 @@ test('A to B to A keeps three revisions and enable is separate from the first co
     expect(countRows(fx.db, 'blobs')).toBe(2);
     expect(Buffer.from(await fx.blobs.readBlob(revisions[0]!.content_hash)).equals(Buffer.from('A'))).toBe(true);
     expect(receiptKinds(fx.db, enabled.sourceId)).toEqual(['enable', 'first_collection', 'success', 'success']);
-    expect(workCount(fx.db)).toBe(3);
+    expect(workCount(fx.db)).toBe(0);
     expect(cursorRow(fx.db, enabled.sourceId).phase).toBe('advanced');
     expect(cursorRow(fx.db, enabled.sourceId).cursor).not.toBe(preview.baseline);
   } finally {
@@ -338,7 +327,7 @@ test('an excluded path is not collected and a source without a trigger stores no
     const quiet = await registry.enableSource(PRINCIPAL, directoryDraft(quietRoot, { hasTriggerRule: false }));
     await registry.collectSource(quiet.sourceId, 1);
     expect(contentRevisions(fx.db, quiet.sourceId)).toHaveLength(1);
-    expect(workCount(fx.db)).toBe(1);
+    expect(workCount(fx.db)).toBe(0);
   } finally {
     fx.close();
   }
@@ -526,7 +515,7 @@ test('two successful sweeps confirm a delete by withdrawing and checking depende
     const registry = createSourceRegistry(fx.db, { blobs: fx.blobs, now: () => NOW });
     const enabled = await registry.enableSource(PRINCIPAL, directoryDraft(root));
     await registry.collectSource(enabled.sourceId, 1);
-    expect(workCount(fx.db)).toBe(1);
+    expect(workCount(fx.db)).toBe(0);
     rmSync(join(root, 'note.txt'));
     const missing = await registry.collectSource(enabled.sourceId, 1);
     expect(missing.kind).toBe('success');
@@ -540,9 +529,9 @@ test('two successful sweeps confirm a delete by withdrawing and checking depende
     expect(fx.db.prepare('SELECT tombstone FROM source_objects WHERE source_id = ?').get(enabled.sourceId)).toEqual({ tombstone: 1 });
     expect(fx.db.prepare('SELECT reason FROM dependency_checks WHERE source_id = ?').get(enabled.sourceId)).toEqual({ reason: 'source_withdrawn' });
     expect(contentRevisions(fx.db, enabled.sourceId)).toHaveLength(1);
-    expect(workCount(fx.db)).toBe(1);
+    expect(workCount(fx.db)).toBe(0);
     expect(fx.db.prepare(`SELECT COUNT(*) AS n FROM outbox WHERE destination = 'source-dependency'`).get()).toEqual({ n: 1 });
-    expect(fx.db.prepare(`SELECT COUNT(*) AS n FROM domain_events WHERE payload LIKE '%"admitted":true%'`).get()).toEqual({ n: 1 });
+    expect(fx.db.prepare(`SELECT COUNT(*) AS n FROM domain_events WHERE payload LIKE '%"admitted":true%'`).get()).toEqual({ n: 0 });
   } finally {
     fx.close();
   }
@@ -742,6 +731,7 @@ test('an admitted source change becomes one work root dispatched to the hub', as
     const registry = createSourceRegistry(fx.db, { blobs: fx.blobs, now: () => NOW });
     const source = await registry.enableSource(PRINCIPAL, directoryDraft(notes));
     await registry.collectSource(source.sourceId, 1);
+    approveFixture(fx.db, source.sourceId);
     expect(workCount(fx.db)).toBe(1);
     const hub = recordingHub();
     const result = await dispatchSourceWork(fx.db, hub, { now: () => new Date(NOW) });
@@ -810,6 +800,7 @@ test('replaying the dispatch keeps one work and one generation', async () => {
     const registry = createSourceRegistry(fx.db, { blobs: fx.blobs, now: () => NOW });
     const source = await registry.enableSource(PRINCIPAL, directoryDraft(notes));
     await registry.collectSource(source.sourceId, 1);
+    approveFixture(fx.db, source.sourceId);
     const hub = recordingHub();
     await dispatchSourceWork(fx.db, hub, { now: () => new Date(NOW) });
     const before = fx.db.prepare('SELECT work_id, generation FROM work_refs').all();
@@ -834,6 +825,7 @@ test.each([false, true])('a fenced source work outbox is unchanged with a frozen
     const registry = createSourceRegistry(fx.db, { blobs: fx.blobs, now: () => NOW });
     const source = await registry.enableSource(PRINCIPAL, directoryDraft(notes));
     await registry.collectSource(source.sourceId, 1);
+    approveFixture(fx.db, source.sourceId);
     if (replay) {
       await expect(dispatchSourceWork(fx.db, {
         async postEvent() { throw new Error('fixture Hub unavailable'); },
@@ -867,6 +859,7 @@ test('a trigger without an active delegation scope defers instead of dispatching
     const registry = createSourceRegistry(fx.db, { blobs: fx.blobs, now: () => NOW });
     const source = await registry.enableSource(PRINCIPAL, directoryDraft(notes));
     await registry.collectSource(source.sourceId, 1);
+    approveFixture(fx.db, source.sourceId);
     const hub = recordingHub();
     const result = await dispatchSourceWork(fx.db, hub, { now: () => new Date(NOW) });
     expect(result.dispatched).toEqual([]);
@@ -908,6 +901,7 @@ test('an explicit trigger rule selects the mandate type the work runs under', as
     };
     expect(rule).toEqual({ source_id: source.sourceId, mandate_type_id: 'type-other', config_revision: 1 });
     await registry.collectSource(source.sourceId, 1);
+    approveFixture(fx.db, source.sourceId);
     const hub = recordingHub();
     const result = await dispatchSourceWork(fx.db, hub, { now: () => new Date(NOW) });
     expect(result.deferred).toEqual([]);
@@ -1019,6 +1013,135 @@ test('a GitHub source with an admitted API port collects the approved branch ove
       Array<{ locator: string }>;
     expect(objects.map((row) => row.locator)).toEqual(['docs/note.txt']);
   } finally { fx.close(); }
+});
+
+test('GitHub verifies the current tree, reuses matching objects and never commits partial failures', async () => {
+  const fx = temporaryDatabase();
+  const bytes = Buffer.from('immutable');
+  const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const entries = ['docs/a', 'docs/b'].map(path => ({ path, type: 'blob' as const, sha, size: bytes.length }));
+  const readBlob = vi.fn(async () => bytes);
+  const listTree = vi.fn(async () => entries);
+  try {
+    const registry = createSourceRegistry(fx.db, {
+      blobs: fx.blobs, now: () => NOW, githubApi: { listTree, readBlob },
+      credentials: { resolve: () => Buffer.from('test-only') },
+    });
+    const { sourceId } = await registry.enableSource(PRINCIPAL, { ...githubDraft(), credentialRef: 'cred_github' });
+    expect(await registry.collectSource(sourceId, 1)).toMatchObject({ accepted: true, count: 2 });
+    expect(readBlob).toHaveBeenCalledTimes(1);
+    listTree.mockClear();
+    expect(await registry.collectSource(sourceId, 1)).toMatchObject({ accepted: true, count: 0 });
+    expect(listTree).toHaveBeenCalledTimes(1);
+    expect(readBlob).toHaveBeenCalledTimes(1);
+    entries.splice(0, 2, { path: 'docs/c', type: 'blob', sha: 'a'.repeat(40), size: bytes.length });
+    await expect(registry.collectSource(sourceId, 1)).rejects.toThrow('GITHUB_BLOB_MISMATCH');
+    expect(fx.db.prepare("SELECT accepted, reason FROM collection_receipts WHERE kind='failure'").get())
+      .toMatchObject({ accepted: 0, reason: 'GITHUB_BLOB_MISMATCH' });
+    expect(fx.db.prepare('SELECT sweep_count FROM source_cursors WHERE source_id=?').get(sourceId)).toEqual({ sweep_count: 2 });
+    expect(contentRevisions(fx.db, sourceId)).toHaveLength(2);
+  } finally { fx.close(); }
+});
+
+test.each([false, true])('a long GitHub sweep renews only its live lease (replaced=%s)', async replaced => {
+  const fx = temporaryDatabase();
+  let stamp = Date.parse(NOW);
+  const now = () => new Date(stamp);
+  const advance = () => {
+    stamp += 15_000;
+    vi.advanceTimersByTime(15_000);
+  };
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const bytes = Buffer.from('long download');
+    const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    const registry = createSourceRegistry(fx.db, {
+      blobs: fx.blobs, now: () => now().toISOString(), credentials: { resolve: () => Buffer.from('test-only') },
+      githubApi: {
+        listTree: async () => [{ path: 'docs/data', type: 'blob', sha, size: bytes.length }],
+        readBlob: async () => {
+          for (let index = 0; index < 5; index++) advance();
+          expect(fx.db.prepare('SELECT lease_until FROM source_schedule').get()).toEqual({
+            lease_until: new Date(stamp + 45_000).toISOString(),
+          });
+          if (replaced) {
+            fx.db.prepare("UPDATE source_schedule SET lease_token='another-worker'").run();
+            advance();
+          }
+          return bytes;
+        },
+      },
+    });
+    const { sourceId } = await registry.enableSource(PRINCIPAL, { ...githubDraft(), credentialRef: 'cred_github' });
+    const worker = createSourceCollectionWorker({ db: fx.db, registry, now });
+    expect(await worker.tick()).toBe(true);
+    expect(contentRevisions(fx.db, sourceId)).toHaveLength(replaced ? 0 : 1);
+    expect(fx.db.prepare('SELECT lease_token FROM source_schedule').get()).toEqual({ lease_token: replaced ? 'another-worker' : null });
+    worker.stop();
+    await worker.join();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    fx.close();
+  }
+});
+
+test('an interrupted GitHub sweep can reuse verified blobs without publishing a partial revision', async () => {
+  const fx = temporaryDatabase();
+  try {
+    const contents = [Buffer.from('first'), Buffer.from('second')];
+    const entries = contents.map((bytes, index) => ({
+      path: `docs/${index}`, type: 'blob' as const, size: bytes.length,
+      sha: createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex'),
+    }));
+    const readBlob = vi.fn(async ({ sha }: { sha: string }) => {
+      if (sha === entries[0]!.sha) return contents[0]!;
+      if (readBlob.mock.calls.length === 2) throw new Error('truncated');
+      return contents[1]!;
+    });
+    const registry = createSourceRegistry(fx.db, {
+      blobs: fx.blobs, now: () => NOW, githubApi: { listTree: async () => entries, readBlob },
+      credentials: { resolve: () => Buffer.from('test-only') },
+    });
+    const { sourceId } = await registry.enableSource(PRINCIPAL, { ...githubDraft(), credentialRef: 'cred_github' });
+    await expect(registry.collectSource(sourceId, 1)).rejects.toThrow('truncated');
+    expect(contentRevisions(fx.db, sourceId)).toHaveLength(0);
+    expect(await registry.collectSource(sourceId, 1)).toMatchObject({ accepted: true, count: 2 });
+    expect(readBlob).toHaveBeenCalledTimes(3);
+  } finally { fx.close(); }
+});
+
+test('a truncated GitHub stream is retried once with a clean buffer and the same deadline', async () => {
+  const bytes = Buffer.alloc(4 * 1024 * 1024 + 1, 65);
+  const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const api = createGithubApi({ fetchImpl: async (_url, init) => {
+    signals.push(init?.signal);
+    if (signals.length > 1) return new Response(bytes);
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from('incomplete')); },
+      pull(controller) { controller.error(new TypeError('terminated', { cause: { code: 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' } })); },
+    }));
+  } });
+  const result = await api.readBlob({ repo: 'fixture/notes', token: 'test-only', sha, size: bytes.length });
+  expect(bytes.equals(result)).toBe(true);
+  expect(signals).toHaveLength(2);
+  expect(signals[1]).toBe(signals[0]);
+});
+
+test('large GitHub blobs require the pinned size and a bounded raw response', async () => {
+  const bytes = Buffer.alloc(4 * 1024 * 1024 + 1, 65);
+  const sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const read = vi.fn(async (_url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    expect(new Headers(init?.headers).get('accept')).toContain('github.raw');
+    return new Response(bytes);
+  });
+  const api = createGithubApi({ fetchImpl: read });
+  const input = { repo: 'fixture/notes', token: 'test-only', sha, size: bytes.length };
+  expect((await api.readBlob(input)).byteLength).toBe(bytes.length);
+  await expect(api.readBlob({ ...input, size: bytes.length + 1 })).rejects.toThrow('GITHUB_BLOB_MISMATCH');
+  await expect(api.readBlob({ ...input, size: 101 * 1024 * 1024 })).rejects.toThrow('GITHUB_BLOB_TOO_LARGE');
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 test('a GitHub source is added through the trusted change with a staged token', async () => {

@@ -3,6 +3,7 @@ import { ClientError, type ApiClient } from './client.js';
 import { sameScope, type Scope } from './events.js';
 
 export type CommandIntent = {
+  batch?: boolean;
   operation: Parameters<ApiClient['command']>[0];
   parameters: Parameters<ApiClient['command']>[1];
   command: Omit<Parameters<ApiClient['command']>[2], 'client_request_id'>;

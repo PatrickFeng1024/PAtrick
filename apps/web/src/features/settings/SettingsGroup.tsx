@@ -63,7 +63,7 @@ export function SettingsGroup({ group }: { group: string }) {
   const delivery = current?.operations.find((entry) => entry.operation === 'configure_github_delivery')?.targets[0];
   const disableDelivery = current?.operations.find((entry) => entry.operation === 'disable_github_delivery')?.targets[0];
   const available = current?.operations.filter(({ operation, registered, targets }) => registered && targets.length &&
-    ['set_connectivity_targets', 'enable_feishu', 'disable_feishu', 'rebind_feishu'].includes(operation)) ?? [];
+    ['set_connectivity_targets', 'enable_feishu'].includes(operation)) ?? [];
   return <>
     {settings.error && <LocalizedError code={asClientError(settings.error).code} onRetry={() => { void settings.refetch(); }} />}
     {!settings.error && !current && <p role="status">{t('status.unknown')}</p>}

@@ -1,5 +1,6 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
@@ -160,21 +161,12 @@ async function approvalSession() {
   vi.stubGlobal('isSecureContext', true);
   vi.stubGlobal('PublicKeyCredential', FixturePasskey);
 
-  const feedUrl = 'https://feed.example.test/approval';
-  let title = 'Baseline';
+  const folder = join(root, 'request'); mkdirSync(folder); writeFileSync(join(folder, 'request.md'), 'TODO: Request for a plan');
   const blobs = createBlobStore(join(root, 'blobs'));
-  const sources = createSourceRegistry(db, { blobs, now: () => now().toISOString(), http: {
-    approvedUrls: () => [feedUrl],
-    port: {
-      resolve: async () => [{ address: '8.8.8.8', family: 4 }],
-      request: async () => ({ status: 200, location: null, contentType: 'application/rss+xml',
-        bytes: Buffer.from(`<rss><channel><item><guid>request</guid><title>${title}</title></item></channel></rss>`) }),
-    },
-  } });
-  const source = await sources.enableSource({ accountId, dataDomain: domain }, { type: 'rss', target: feedUrl, hasTriggerRule: true });
+  const sources = createSourceRegistry(db, { blobs, now: () => now().toISOString() });
+  const source = await sources.enableSource({ accountId, dataDomain: domain }, { type: 'directory', target: folder });
   await sources.collectSource(source.sourceId, source.configRevision);
-  title = 'Request for a plan';
-  await sources.collectSource(source.sourceId, source.configRevision);
+  approveFixture(db, source.sourceId);
   const { event_id: workId } = db.prepare("SELECT event_id FROM outbox WHERE destination='source-work'").get() as { event_id: string };
   const principal = { account_id: accountId, caller_id: 'service', auth_epoch: 1, domains: [domain], operations: ['owner'] };
   const delegation = createDelegationApi(db, principal, { domain, now });

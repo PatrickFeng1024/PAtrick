@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
@@ -15,7 +15,7 @@ export type GithubTreeEntry = {
 export type GithubApiPort = {
   /** Lists every object under the branch, so the reader never sees a partial tree. */
   listTree(input: { repo: string; branch: string; token: string }): Promise<GithubTreeEntry[]>;
-  readBlob(input: { repo: string; sha: string; token: string }): Promise<Uint8Array>;
+  readBlob(input: { repo: string; sha: string; token: string; size?: number }): Promise<Uint8Array>;
 };
 
 export type GithubApiOptions = {
@@ -25,6 +25,10 @@ export type GithubApiOptions = {
   maxEntries?: number;
   maxBlobBytes?: number;
 };
+
+export function githubBlobId(bytes: Uint8Array): string {
+  return createHash('sha1').update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex');
+}
 
 function repositoryPath(repo: string): string {
   const segments = repo.split('/');
@@ -47,15 +51,17 @@ export function createGithubApi(options: GithubApiOptions = {}): GithubApiPort {
   const maxEntries = options.maxEntries ?? 20_000;
   const maxBlobBytes = options.maxBlobBytes ?? 4 * 1024 * 1024;
 
-  async function request(path: string, token: string): Promise<unknown> {
+  async function request(path: string, token: string, rawSize?: number): Promise<unknown> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = rawSize === undefined ? timeoutMs :
+      options.timeoutMs ?? Math.min(600_000, Math.max(120_000, Math.ceil(rawSize / 131_072) * 2_000));
+    const timer = setTimeout(() => controller.abort(), timeout);
     timer.unref?.();
     async function read() {
       const response = await doFetch(`${baseUrl}${path}`, {
         method: 'GET',
         headers: {
-          accept: 'application/vnd.github+json',
+          accept: rawSize === undefined ? 'application/vnd.github+json' : 'application/vnd.github.raw+json',
           authorization: `Bearer ${token}`,
           'user-agent': 'patrick-source-reader',
           'x-github-api-version': GITHUB_API_VERSION,
@@ -67,14 +73,36 @@ export function createGithubApi(options: GithubApiOptions = {}): GithubApiPort {
         throw new Error('GITHUB_API_STATUS_429');
       }
       if (!response.ok) throw new Error(`GITHUB_API_STATUS_${response.status}`);
-      return response.text();
+      if (rawSize === undefined) return response.text();
+      if (!response.body) throw new Error('GITHUB_RESPONSE_INVALID');
+      const bytes = Buffer.alloc(rawSize);
+      let offset = 0;
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          if (offset + chunk.value.byteLength > rawSize) {
+            await reader.cancel();
+            throw new Error('GITHUB_BLOB_MISMATCH');
+          }
+          bytes.set(chunk.value, offset);
+          offset += chunk.value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (offset !== rawSize) throw new Error('GITHUB_BLOB_MISMATCH');
+      return bytes;
     }
     try {
       const text = await read().catch((error: unknown) => {
         const code = error instanceof Error ? (error.cause as { code?: string } | undefined)?.code : undefined;
-        if (controller.signal.aborted || (code !== 'ECONNRESET' && code !== 'UND_ERR_SOCKET')) throw error;
+        if (controller.signal.aborted || !code ||
+          !['ECONNRESET', 'UND_ERR_SOCKET', 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH'].includes(code)) throw error;
         return read();
       });
+      if (typeof text !== 'string') return text;
       if (text.length > maxBlobBytes * 4) throw new Error('GITHUB_RESPONSE_TOO_LARGE');
       try {
         return JSON.parse(text) as unknown;
@@ -104,8 +132,16 @@ export function createGithubApi(options: GithubApiOptions = {}): GithubApiPort {
       }
       return entries;
     },
-    async readBlob({ repo, sha, token }) {
-      const body = await request(`${repositoryPath(repo)}/git/blobs/${encodeURIComponent(sha)}`, token);
+    async readBlob({ repo, sha, token, size }) {
+      const path = `${repositoryPath(repo)}/git/blobs/${encodeURIComponent(sha)}`;
+      if (size !== undefined && size > maxBlobBytes) {
+        if (options.maxBlobBytes !== undefined || !Number.isSafeInteger(size) || size > 100 * 1024 * 1024 ||
+            !/^[0-9a-f]{40}$/u.test(sha)) throw new Error('GITHUB_BLOB_TOO_LARGE');
+        const raw = await request(path, token, size);
+        if (!(raw instanceof Uint8Array) || githubBlobId(raw) !== sha) throw new Error('GITHUB_BLOB_MISMATCH');
+        return raw;
+      }
+      const body = await request(path, token);
       if (!body || typeof body !== 'object') throw new Error('GITHUB_RESPONSE_INVALID');
       const record = body as { content?: unknown; encoding?: unknown };
       if (record.encoding !== 'base64' || typeof record.content !== 'string') throw new Error('GITHUB_RESPONSE_INVALID');

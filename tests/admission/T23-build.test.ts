@@ -1171,13 +1171,6 @@ describe('T23 installed runtime build and bootstrap', () => {
       let observeCalls = 0;
       let releaseObservation;
       const observedPage = new Promise((done) => { releaseObservation = done; });
-      let sourceCalls = 0;
-      let releaseHttp;
-      const pendingHttp = new Promise((done) => { releaseHttp = done; });
-      const response = { status: 200, location: null, contentType: 'application/rss+xml',
-        bytes: new TextEncoder().encode('<rss><channel><item><guid>first</guid><title>First</title></item></channel></rss>') };
-      const sourceUrl = 'https://fixture-feed.test/items';
-      const serviceSourceController = new AbortController();
       const workerProvisioning = createRuntimeProvisioning({
         registration: { ...registration, dataRoot: workerData, operationalHub: { origin: hubOrigin, commit: pin } },
         hostCapabilities: {},
@@ -1186,14 +1179,6 @@ describe('T23 installed runtime build and bootstrap', () => {
           databasePath: join(workerData, 'patrick.sqlite'),
           credentialDirectory: workerCredentials,
           productViewHub: { hub: { state() { observeCalls++; return observedPage; } } },
-          httpSources: { approvedUrls: () => [sourceUrl], port: {
-            async resolve() { return [{ address: '8.8.8.8', family: 4 }]; },
-            async request() {
-              if (++sourceCalls === 1) throw new Error('finite transport unavailable');
-              return pendingHttp;
-            },
-          } },
-          httpSourceWorker: { signal: serviceSourceController.signal, pollMs: 100 },
         },
         worker: { keys: { owner: 'test-owner', worker: 'test-worker', source: 'test-source' } },
       });
@@ -1202,12 +1187,6 @@ describe('T23 installed runtime build and bootstrap', () => {
       catch (error) { hubIdentityRejection = error.message; }
       const seedRuntime = createInstalledService(workerProvisioning);
       const serviceRoleDatabase = attachedDatabase;
-      serviceRoleDatabase.prepare("INSERT INTO source_configs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .run('loop-source', identity.accountId, 'personal', 'rss', sourceUrl, 'fixture-source-root',
-          JSON.stringify({ repo: null, branch: null, path: null, root: null, excludes: [], httpTargets: [sourceUrl] }),
-          '[]', null, 'poll', 'none', 0, 1, 'enabled', 1, '1.0', now, now);
-      serviceRoleDatabase.prepare("INSERT INTO source_cursors VALUES (?,?,?,?,?,?)")
-        .run('loop-source', 1, 'begin', 'baseline', 0, now);
       attachedDatabase.prepare('INSERT INTO accounts VALUES (?,?,?,?)').run(identity.accountId, 1, 1, now);
       attachedDatabase.prepare('INSERT INTO caller_scopes VALUES (?,?,?,?,NULL)').run(identity.accountId, 'web', 'personal', 'owner');
       attachedDatabase.prepare('INSERT INTO sessions VALUES (?,?,?,?,?,?,?)').run(
@@ -1235,27 +1214,17 @@ describe('T23 installed runtime build and bootstrap', () => {
       } while (Date.now() < deadline);
       const observationOwners = observeCalls;
       releaseObservation({ seq: 7, runs: [], cards: [], lines: [], hasMore: false, nextBefore: null });
-      let observedSeq, sourceReceipt;
+      let observedSeq;
       const receiptDeadline = Date.now() + 2000;
       do {
         observedSeq = serviceRoleDatabase.prepare("SELECT hub_seq FROM hub_snapshots WHERE cursor_name='hub_observer'").get()?.hub_seq;
-        sourceReceipt = serviceRoleDatabase.prepare("SELECT kind FROM collection_receipts WHERE source_id='loop-source'").get()?.kind;
-        if (observedSeq === 7 && sourceReceipt) break;
+        if (observedSeq === 7) break;
         await wait(10);
       } while (Date.now() < receiptDeadline);
-      serviceRoleDatabase.prepare("UPDATE http_source_schedule SET next_at=? WHERE source_id='loop-source'").run(now);
-      const callDeadline = Date.now() + 1000;
-      while (sourceCalls < 2 && Date.now() < callDeadline) await wait(8);
       process.kill(process.pid, 'SIGINT');
       const workerDrain = await worker.closed;
       const serviceAfterWorker = seedRuntime.read().status;
-      const sourcePending = await seedRuntime.drain({ timeoutMs: 5 });
-      const sourceDatabaseOpen = serviceRoleDatabase.open;
-      releaseHttp(response);
       const sourceDrained = await seedRuntime.drain({ timeoutMs: 5000 });
-      const leaseDb = openRuntimeDatabase(join(workerData, 'patrick.sqlite'));
-      const sourceLease = leaseDb.prepare("SELECT lease_token FROM http_source_schedule WHERE source_id='loop-source'").get()?.lease_token;
-      leaseDb.close();
       await new Promise((done) => hub.close(done));
 
       process.stdout.write(JSON.stringify({
@@ -1270,7 +1239,7 @@ describe('T23 installed runtime build and bootstrap', () => {
         validOriginStatus: validOrigin.status, sessionStatus: session.status, wrongOriginBody, validOriginBody,
         timedOut, remainedOpen, finallyClosed, drained, idleConnections, idleDrain,
         workerDrain, workerSharedGate, hubIdentityRejection, preflights, eventRequests, outboxResult, zeroPaidCalls, submitted: submitted.status,
-        observationOwners, observedSeq, sourceReceipt, sourceCalls, serviceAfterWorker, sourcePending, sourceDatabaseOpen, sourceDrained, sourceLease,
+        observationOwners, observedSeq, serviceAfterWorker, sourceDrained,
       }) + '\\n');
     `;
     await writeFile(harness, code);
@@ -1328,9 +1297,9 @@ describe('T23 installed runtime build and bootstrap', () => {
       eventRequests: [expect.objectContaining({ type: 'consultation.requested' })],
       drained: { listener: 'closed', runtime: { status: 'closed', active: 0 } },
       workerDrain: { status: 'closed', active: 0, signal: 'SIGINT' },
-      observationOwners: 1, observedSeq: 7, sourceReceipt: 'failure', sourceCalls: 2,
-      serviceAfterWorker: 'running', sourcePending: { status: 'draining' }, sourceDatabaseOpen: true,
-      sourceDrained: { status: 'closed' }, sourceLease: null,
+      observationOwners: 1, observedSeq: 7,
+      serviceAfterWorker: 'running',
+      sourceDrained: { status: 'closed' },
     });
   }, 120_000);
 

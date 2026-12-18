@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { analyzeSource, recordSuggestions } from './suggestions.js';
 import { realpath, stat } from 'node:fs/promises';
 import { posix, resolve, sep } from 'node:path';
 import { canonicalPayload } from '@patrick/contracts';
@@ -8,41 +9,24 @@ import { listDirectory, listSamples, readDirectoryFile, readDirectoryObject, sam
 import { assertDirectoryReaderAvailable } from './directory-capability.js';
 import { listSamples as listGithubFixtureSamples, scanDirectory as scanGithubFixture } from './github-fixture-directory.js';
 export { directoryReaderCapability } from './directory-capability.js';
-import { readRegisteredHttp, sourceUrl, type HttpReadPort, type RegisteredHttpSource } from './http-read.js';
-export { sourceUrl, type HttpReadPort };
-import { parseFeed } from './rss.js';
-import { planRssHistory, type RssHistoryLimits, type RssHistorySelection } from './http-history.js';
-import { extractPage } from './webpage.js';
 import {
   approvedGithubPath,
   classifyGithubPayload,
+  githubBlobId,
   normalizeGithubPath,
   readApprovedGithubObject,
   verifyGithubSignature,
   type GithubApiPort,
   type GithubScope,
+  type GithubTreeEntry,
 } from './github.js';
-
-export type CollectedChange = {
-  hasTriggerRule: boolean;
-  origin: 'source' | 'review' | 'bot_output' | 'system_view';
-  kind: 'create' | 'modify' | 'delete';
-  matchesScope: boolean;
-  excluded: boolean;
-};
-
-export function admitChange(change: CollectedChange): boolean {
-  return change.hasTriggerRule && change.origin === 'source'
-    && change.kind !== 'delete' && change.matchesScope && !change.excluded;
-}
 
 export type Principal = {
   accountId: string;
   dataDomain: string;
 };
 
-export type HttpConnectorType = 'rss' | 'webpage';
-type ConnectorType = 'github' | 'directory' | HttpConnectorType;
+type ConnectorType = 'github' | 'directory';
 export type SourceDraft = {
   type: ConnectorType;
   target: string;
@@ -54,7 +38,6 @@ export type SourceDraft = {
   frequency?: string;
   history?: 'none' | 'backfill';
   hasTriggerRule?: boolean;
-  /** Delegation type the admitted trigger runs under. Required for a trigger to dispatch work. */
   triggerMandateTypeId?: string | null;
 };
 
@@ -64,15 +47,12 @@ export type SourceScope = {
   path: string | null;
   root: string | null;
   excludes: string[];
-  httpTargets?: string[];
 };
 
-export type HttpBaselineEntry = [locatorHash: string, contentHash: string];
 export type SourcePreview = {
   sourceId: string | null;
   scope: SourceScope;
   samples: Array<{ locator: string; byteLength: number }>;
-  httpBaseline?: HttpBaselineEntry[];
   draftHash: string;
   baseline: string;
   identity: { accountId: string; dataDomain: string; connectorType: ConnectorType; physicalRoot: string };
@@ -105,60 +85,20 @@ export type GithubWebhookInput = {
   secret: string;
 };
 
-export const httpFrequencies = ['poll', '30m', '1h', '6h', '24h'] as const;
-export type HttpSourceOperation = 'modify' | 'pause' | 'resume' | 'disconnect';
+export const sourceFrequencies = ['poll', '30m', '1h', '6h', '24h'] as const;
 export type SourceOperation = 'modify' | 'pause' | 'resume' | 'disconnect';
 export type SourceTriggerChange = {
   hasTriggerRule?: boolean;
   triggerMandateTypeId?: string | null;
 };
-type SourceEnableGuard = { draftHash: string; httpBaseline?: HttpBaselineEntry[]; beforeWrite(): string };
+type SourceEnableGuard = { draftHash: string; beforeWrite(): string };
 type AsyncTracker = <T>(pending: Promise<T>) => Promise<T>;
 type CollectionGuard = { signal: AbortSignal; isLive(): boolean; trackAsync?: AsyncTracker };
 type PreviewGuard = { signal?: AbortSignal; assertLive(): void | Promise<void>; trackAsync?: AsyncTracker };
 
-export type RssHistoryActor = Principal & { callerId: string; authEpoch: number };
-type RssEvidence = { event_id: string; response_url: string; response_hash: string; byte_length: number };
-type PreparedHistory = { sourceId: string; configRevision: number; evidence: RssEvidence; selection: RssHistorySelection };
-type HistoryRow = {
-  plan_id: string; source_id: string; account_id: string; data_domain: string; caller_id: string; auth_epoch: number;
-  config_revision: number; evidence_event_id: string; response_hash: string; selection_hash: string;
-  plan_hash: string; summary: string; expires_at: string; created_at: string;
-};
-export type RssHistoryReceipt = {
-  receipt_id: string; applied_at: string; selected_objects: number; imported_objects: number; existing_objects: number;
-};
-type HistorySummary = {
-  plan_id: string; source_id: string; config_revision: number; plan_hash: string; response_hash: string;
-  expires_at: string; target: string; response_url: string;
-  range: { from: string; until: string }; budget: { max_objects: number; max_bytes: number };
-  cost: {
-    evidence_bytes: number; eligible_objects: number; eligible_bytes: number; selected_objects: number;
-    selected_bytes: number; total_bytes: number; omitted_objects: number; unknown_date_objects: number;
-    outside_range_objects: number; additional_network_requests: 0; coverage: 'feed_snapshot_only';
-  };
-};
-export type RssHistoryView = HistorySummary & {
-  state: 'pending' | 'expired' | 'stale' | 'applied'; receipt: RssHistoryReceipt | null;
-};
-
 export type SourceRegistry = {
-  prepareRssHistory(actor: RssHistoryActor, sourceId: string, expectedRevision: number, limits: RssHistoryLimits): Promise<PreparedHistory>;
-  freezeRssHistory(actor: RssHistoryActor, planId: string, prepared: PreparedHistory): RssHistoryView;
-  readRssHistory(actor: RssHistoryActor, planId: string, sourceId?: string): RssHistoryView;
-  inspectRssHistory(actor: RssHistoryActor, planId: string, planHash: string): { revision: number; planHash: string; expiresAt: string };
-  validateRssHistory(actor: RssHistoryActor, planId: string, planHash: string): Promise<void>;
-  importRssHistory(actor: RssHistoryActor, planId: string, planHash: string, revision: number, beforeWrite: () => string):
-    Promise<{ receipt: RssHistoryReceipt; created: boolean }>;
   detectSource(principal: Principal, draft: SourceDraft, guard?: PreviewGuard): Promise<SourcePreview>;
   enableSource(principal: Principal, draft: SourceDraft, guard?: SourceEnableGuard): Promise<CollectionReceipt>;
-  inspectHttpDraft(principal: Principal, draft: SourceDraft): { draftHash: string; sourceId: string | null; revision: number };
-  describeHttpSource(principal: Principal, sourceId: string): {
-    revision: number; status: SourceStatus; frequency: string; binding: string;
-    hasTriggerRule: boolean; triggerMandateTypeId: string | null;
-  };
-  changeHttpSource(principal: Principal, sourceId: string, operation: HttpSourceOperation, expectedRevision: number,
-    frequency: string | undefined, beforeWrite: () => string, trigger?: SourceTriggerChange): { changed: boolean; revision: number; status: SourceStatus };
   /** Inspects a draft of any connector type. A directory draft resolves its root on disk. */
   inspectSourceDraft(principal: Principal, draft: SourceDraft): Promise<{ draftHash: string; sourceId: string | null; revision: number }>;
   describeSource(principal: Principal, sourceId: string): {
@@ -185,10 +125,6 @@ export type RegistryOptions = {
   /** The provider that holds the GitHub token a source references. */
   credentials?: { resolve(reference: string): Uint8Array | null };
   beforeCursorCommit?: () => void;
-  http?: {
-    approvedUrls(principal: Principal, target: string, type: HttpConnectorType): readonly string[] | null;
-    port?: HttpReadPort;
-  };
 };
 
 type SourceStatus = 'enabled' | 'paused' | 'offline' | 'placeholder' | 'disconnected';
@@ -235,16 +171,16 @@ type NormalizedDraft = {
   triggerMandateTypeId: string | null;
 };
 
-type PendingObject = { locator: string; bytes: Uint8Array; hash: string };
+type PendingObject = { locator: string; byteLength: number; hash: string; findings: ReturnType<typeof analyzeSource> };
 type DirectorySnapshot = { source: SourceRecord; cursor: CursorRecord; generation: number };
 
 const PREVIEW_TTL_MS = 15 * 60 * 1000;
-const HISTORY_TTL_MS = 10 * 60 * 1000;
 const SCHEMA_VERSION = '1.0';
 
 export function createSourceRegistry(db: SqliteDatabase, options: RegistryOptions): SourceRegistry {
   const now = options.now ?? (() => new Date().toISOString());
   const stable = new Map<string, StabilitySample>();
+  const githubDownloads = new Map<string, string>();
 
   function clock(): string {
     return now();
@@ -254,7 +190,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     return db.prepare(`SELECT source_id, account_id, data_domain, connector_type, normalized_target, physical_root,
       scope_json, excludes_json, credential_ref, frequency, history, has_trigger_rule, enabled, status,
       config_revision, schema_version, created_at, updated_at
-      FROM source_configs WHERE source_id = ?`).get(sourceId) as SourceRecord | undefined;
+      FROM source_configs WHERE source_id = ? AND connector_type IN ('github','directory')`).get(sourceId) as SourceRecord | undefined;
   }
 
   function loadCursor(sourceId: string): CursorRecord {
@@ -397,7 +333,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     if (history !== 'none' && history !== 'backfill') throw new Error('SOURCE_HISTORY_INVALID');
     const hasTriggerRule = draft.hasTriggerRule ?? false;
     const triggerMandateTypeId = draft.triggerMandateTypeId ?? null;
-    if (isHttpConnector(draft.type)) return normalizeHttp(principal, { ...draft, type: draft.type });
     if (draft.type === 'directory') {
       const root = await realpath(draft.target);
       const info = await stat(root);
@@ -442,20 +377,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     };
   }
 
-  function normalizeHttp(principal: Principal, draft: SourceDraft & { type: HttpConnectorType }): NormalizedDraft {
-    const { history = 'none', frequency = 'poll', hasTriggerRule = false } = draft;
-    if (!principal.accountId || !principal.dataDomain || draft.repo || draft.branch || draft.path || draft.credentialRef ||
-        history !== 'none' || draft.excludes?.length || !httpFrequencies.some((option) => option === frequency)) {
-      throw new Error('SOURCE_HTTP_SCOPE_INVALID');
-    }
-    assertNoCredential(draft.target);
-    const target = sourceUrl(draft.target).href;
-    const httpTargets = approvedHttpTargets(principal, target, draft.type);
-    return { connectorType: draft.type, normalizedTarget: target, physicalRoot: 'http-source:' + target,
-      scope: { repo: null, branch: null, path: null, root: null, excludes: [], httpTargets }, excludes: [],
-      credentialRef: null, frequency, history, hasTriggerRule, triggerMandateTypeId: draft.triggerMandateTypeId ?? null };
-  }
-
   function sameRoot(principal: Principal, normalized: NormalizedDraft) {
     const existing = findRoot(normalized.physicalRoot);
     if (existing && (existing.account_id !== principal.accountId || existing.data_domain !== principal.dataDomain ||
@@ -465,28 +386,13 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     return existing;
   }
 
-  function scopedHttp(principal: Principal, sourceId: string) {
-    const row = load(sourceId);
-    if (!row || row.account_id !== principal.accountId || row.data_domain !== principal.dataDomain || !isHttpConnector(row.connector_type)) {
-      throw new Error('SOURCE_NOT_FOUND');
-    }
-    return { ...row, connector_type: row.connector_type };
-  }
-
   /** Reads a source of any connector type that belongs to the principal. */
   function scopedSource(principal: Principal, sourceId: string) {
     const row = load(sourceId);
-    if (!row || row.account_id !== principal.accountId || row.data_domain !== principal.dataDomain) {
+    if (!row || !['github', 'directory'].includes(row.connector_type) || row.account_id !== principal.accountId || row.data_domain !== principal.dataDomain) {
       throw new Error('SOURCE_NOT_FOUND');
     }
     return { ...row, connector_type: row.connector_type };
-  }
-
-  function inspectHttpDraftOf(principal: Principal, draft: SourceDraft) {
-    if (!isHttpConnector(draft.type)) throw new Error('SOURCE_HTTP_SCOPE_INVALID');
-    const normalized = normalizeHttp(principal, { ...draft, type: draft.type });
-    const existing = sameRoot(principal, normalized);
-    return { draftHash: hashDraft(principal, normalized), sourceId: existing?.source_id ?? null, revision: existing?.config_revision ?? 0 };
   }
 
   function findRoot(physicalRoot: string): SourceRecord | undefined {
@@ -504,46 +410,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
   function rootsConflict(sql: string, physicalRoot: string): boolean {
     const rows = db.prepare(sql).all() as { physical_root: string }[];
     return rows.some((row) => row.physical_root === physicalRoot || pathsOverlap(row.physical_root, physicalRoot));
-  }
-
-  function approvedHttpTargets(principal: Principal, target: string, type: HttpConnectorType): string[] {
-    const urls = options.http?.approvedUrls(principal, target, type);
-    if (!urls || urls.length > 32) throw new Error('SOURCE_TARGET_OUTSIDE_SCOPE');
-    const normalized = [...new Set(urls.map((url) => sourceUrl(url).href))].sort();
-    if (!normalized.includes(target)) throw new Error('SOURCE_TARGET_OUTSIDE_SCOPE');
-    return normalized;
-  }
-
-  function checkHttpScope(principal: Principal, target: string, type: HttpConnectorType, scope: SourceScope): string[] {
-    if (!scope.httpTargets?.length) throw new Error('SOURCE_TARGET_OUTSIDE_SCOPE');
-    const active = new Set(approvedHttpTargets(principal, target, type));
-    if (!scope.httpTargets.includes(target) || !scope.httpTargets.every((value) => active.has(value))) {
-      throw new Error('SOURCE_TARGET_OUTSIDE_SCOPE');
-    }
-    return scope.httpTargets;
-  }
-
-  async function readHttp(principal: Principal, sourceId: string, target: string, type: HttpConnectorType,
-    scope: SourceScope, live?: () => boolean, guard?: PreviewGuard) {
-    const allowedUrls = checkHttpScope(principal, target, type, scope);
-    const raw = await readRegisteredHttp({ sourceId, accountId: principal.accountId, dataDomain: principal.dataDomain, target, allowedUrls },
-      options.http?.port, { signal: guard?.signal, trackAsync: guard?.trackAsync ?? options.trackAsync, async stillAllowed(next) {
-        await guard?.assertLive();
-        return (!live || live()) && checkHttpScope(principal, target, type, scope).includes(next);
-      } });
-    checkHttpScope(principal, target, type, scope);
-    const contentType = raw.contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
-    let items: { locator: string; stable: true; bytes: Uint8Array }[];
-    if (type === 'rss') {
-      if (!['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(contentType)) throw new Error('SOURCE_MEDIA_TYPE');
-      items = parseFeed(raw.bytes, raw.url).map(({ key, title, link, text }) => ({
-        locator: key, stable: true, bytes: new TextEncoder().encode(JSON.stringify({ title, link, text })),
-      }));
-    } else {
-      if (contentType !== 'text/html' && contentType !== 'application/xhtml+xml') throw new Error('SOURCE_MEDIA_TYPE');
-      items = [{ locator: target, stable: true, bytes: new TextEncoder().encode(extractPage(raw.bytes).text) }];
-    }
-    return { items, raw, contentType };
   }
 
   async function scopedGithubTree(scope: GithubScope, token: string) {
@@ -576,28 +442,87 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     }));
   }
 
-  /** Reads every approved object of a branch over the live GitHub API. */
-  async function githubLiveObjects(
+  async function stageGithub(
+    source: SourceRecord,
     scope: GithubScope,
     excludes: Set<string>,
-    token: string,
     guard?: CollectionGuard,
-  ): Promise<Array<{ locator: string; bytes: Uint8Array }> | null> {
+  ) {
     const api = options.githubApi;
     if (!api) throw new Error('GITHUB_API_REQUIRED');
+    const token = githubToken(source.credential_ref);
     const track: AsyncTracker = guard?.trackAsync ?? options.trackAsync ?? ((pending) => pending);
-    if (guard && (guard.signal.aborted || !guard.isLive())) return null;
+    const lost = () => guard && (guard.signal.aborted || !guard.isLive());
+    if (lost()) return null;
     const entries = await track(api.listTree({ repo: scope.repo, branch: scope.branch, token }));
-    const objects: Array<{ locator: string; bytes: Uint8Array }> = [];
+    if (lost()) return null;
+    const onDisk = new Set<string>();
+    const groups = new Map<string, { entry: GithubTreeEntry; paths: string[] }>();
     for (const entry of entries) {
-      if (guard && (guard.signal.aborted || !guard.isLive())) return null;
       if (entry.type !== 'blob') continue;
       const relative = approvedGithubPath(scope, { ...scope, path: entry.path });
-      if (!relative) continue;
-      if (excludes.has(relative)) continue;
-      objects.push({ locator: relative, bytes: await track(api.readBlob({ repo: scope.repo, sha: entry.sha, token })) });
+      if (!relative || excludes.has(relative)) continue;
+      if (onDisk.has(relative)) throw new Error('GITHUB_RESPONSE_INVALID');
+      onDisk.add(relative);
+      const group = groups.get(entry.sha);
+      if (group && entry.size !== group.entry.size) throw new Error('GITHUB_RESPONSE_INVALID');
+      if (group) group.paths.push(relative);
+      else groups.set(entry.sha, { entry, paths: [relative] });
     }
-    return objects;
+    type CachedBlob = { locator: string; content_hash: string; byte_length: number; source_id: string };
+    const cached = db.prepare(`SELECT o.locator, r.content_hash, b.byte_length, c.source_id
+      FROM source_configs c JOIN source_objects o USING(source_id)
+      JOIN source_revisions r USING(source_id,object_id,observed_seq) JOIN blobs b ON b.sha256=r.content_hash
+      WHERE c.account_id=? AND c.data_domain=? AND r.account_id=c.account_id AND r.data_domain=c.data_domain
+        AND (c.source_id=? OR c.connector_type='directory') AND c.enabled=1 AND c.status='enabled' AND o.tombstone=0`)
+      .iterate(source.account_id, source.data_domain, source.source_id) as IterableIterator<CachedBlob>;
+    const byPath = new Map<string, CachedBlob>();
+    for (const row of cached) {
+      if (onDisk.has(row.locator) && (row.source_id === source.source_id || !byPath.has(row.locator))) byPath.set(row.locator, row);
+    }
+    const load = async (entry: GithubTreeEntry, paths: string[]) => {
+      const pinned = /^[0-9a-f]{40}$/u.test(entry.sha);
+      const key = `${source.source_id}:${source.config_revision}:${entry.sha}`;
+      const hash = githubDownloads.get(key) ?? paths.map(path => byPath.get(path)).find(row => row?.byte_length === entry.size)?.content_hash;
+      if (pinned && hash) {
+        const bytes = await options.blobs.readBlob(hash).catch(() => null);
+        if (bytes && bytes.byteLength === entry.size && githubBlobId(bytes) === entry.sha && sha256(bytes) === hash) {
+          return { hash, byteLength: entry.size, bytes };
+        }
+      }
+      if (lost()) return null;
+      const bytes = await track(api.readBlob({ repo: scope.repo, sha: entry.sha, size: entry.size, token }));
+      if (pinned && (bytes.byteLength !== entry.size || githubBlobId(bytes) !== entry.sha)) throw new Error('GITHUB_BLOB_MISMATCH');
+      if (lost()) return null;
+      assertSourceWrite(source.source_id);
+      const stored = await options.blobs.putBlob(bytes);
+      if (pinned) {
+        if (githubDownloads.size >= 20_000) githubDownloads.delete(githubDownloads.keys().next().value!);
+        githubDownloads.set(key, stored);
+      }
+      return { hash: stored, byteLength: bytes.byteLength, bytes };
+    };
+    const changed: PendingObject[] = [];
+    const pending = [...groups.values()];
+    for (let index = 0; index < pending.length;) {
+      if (lost()) return null;
+      const batch = pending.slice(index, index + 4);
+      if (batch.some(group => group.entry.size > 4 * 1024 * 1024)) batch.splice(1);
+      const results = await Promise.allSettled(batch.map(group => load(group.entry, group.paths)));
+      for (const [offset, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        if (!result.value) return null;
+        for (const locator of batch[offset]!.paths) {
+          const prior = byPath.get(locator);
+          if (prior?.source_id !== source.source_id || prior.content_hash !== result.value.hash) {
+            const { hash, byteLength, bytes } = result.value;
+            changed.push({ locator, hash, byteLength, findings: analyzeSource(locator, bytes) });
+          }
+        }
+      }
+      index += batch.length;
+    }
+    return { changed, onDisk, unstable: new Set<string>() };
   }
 
   /** Resolves the token of a GitHub source from the credential provider. */
@@ -658,14 +583,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
   }
 
   function receiptForExisting(source: SourceRecord): CollectionReceipt {
-    if (isHttpConnector(source.connector_type)) {
-      const saved = db.prepare(`SELECT event_id AS eventId,source_id AS sourceId,config_revision AS configRevision,kind,cursor,
-        object_count AS count,evidence_ref AS evidenceRef,observed_at AS observedAt,accepted,reason FROM collection_receipts
-        WHERE source_id=? AND kind='enable' ORDER BY config_revision ASC LIMIT 1`).get(source.source_id) as
-        (Omit<CollectionReceipt, 'accepted'> & { accepted: number }) | undefined;
-      if (!saved) throw new Error('SOURCE_ENABLE_RECEIPT_MISSING');
-      return { ...saved, accepted: saved.accepted === 1 };
-    }
     const cursor = loadCursor(source.source_id);
     return {
       eventId: `enable:${source.source_id}:${source.config_revision}`,
@@ -719,7 +636,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       if ((!existing || existing.tombstone === 0) && latestHash(sourceId, file.locator) === hash) continue;
       assertSourceWrite(sourceId);
       await options.blobs.putBlob(file.bytes);
-      changed.push({ locator: file.locator, bytes: file.bytes, hash });
+      changed.push({ locator: file.locator, byteLength: file.bytes.byteLength, hash, findings: analyzeSource(file.locator, file.bytes) });
     }
     return { changed, onDisk, unstable };
   }
@@ -735,16 +652,9 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     evidenceRef: string | null;
     guard?: CollectionGuard;
     directoryGeneration?: number;
-    httpEvidence?: { url: string; hash: string; length: number; contentType: string; baseline: HttpBaselineEntry[]; baselineAlreadyObserved: boolean };
   }): CollectionReceipt {
     return withImmediateTransaction(db, () => {
       options.beforeCursorCommit?.();
-      const prepared = load(input.source.source_id);
-      if (input.httpEvidence && prepared?.status === 'enabled' && prepared.config_revision === input.configRevision) {
-        if (!isHttpConnector(prepared.connector_type)) throw new Error('SOURCE_TYPE_INVALID');
-        checkHttpScope({ accountId: prepared.account_id, dataDomain: prepared.data_domain },
-          prepared.normalized_target, prepared.connector_type, parseScope(prepared.scope_json));
-      }
       const observedAt = clock();
       const leaseLive = !input.guard || (input.guard.isLive() && !input.guard.signal.aborted);
       const live = finalCollection(input.source, input.configRevision, observedAt);
@@ -765,25 +675,12 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
           .run(current.source_id, current.account_id, current.data_domain, generation);
         if (advanced.changes !== 1) throw new Error('SOURCE_GENERATION_CONFLICT');
       }
-      let baseline: Map<string, string> | null = null;
-      if (input.httpEvidence) {
-        baseline = httpBaselineFor(current.source_id);
-        if (!input.httpEvidence.baselineAlreadyObserved && baseline) {
-          return rejected(current, current.source_id, current.config_revision, cursor.cursor, 'SOURCE_BASELINE_CHANGED', observedAt);
-        }
-        if (!baseline) {
-          db.prepare('INSERT INTO http_source_baselines(source_id,entries) VALUES (?,?)')
-            .run(current.source_id, JSON.stringify(input.httpEvidence.baseline));
-          baseline = new Map(input.httpEvidence.baseline);
-        }
-      }
       if (input.deliveryId) {
         const duplicate = db.prepare('SELECT 1 AS ok FROM webhook_deliveries WHERE event_id = ?').get(input.deliveryId);
         if (duplicate) return rejected(current, input.source.source_id, input.configRevision, cursor.cursor, 'DUPLICATE_EVENT', observedAt);
       }
       let count = 0;
       for (const object of input.changed) {
-        if (baseline && !eligibleHttpItem(current.source_id, baseline, object.locator, object.hash)) continue;
         if (applyContent(current, object, observedAt)) count += 1;
       }
       let withdrew = false;
@@ -792,7 +689,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
         WHERE source_id = ? AND accepted = 1 AND kind IN ('first_collection', 'success')`).get(current.source_id) as { n: number };
       const kind: CollectionKind = withdrew ? 'withdraw' : prior.n === 0 ? 'first_collection' : 'success';
       const phase = prior.n === 0 ? 'first_collected' : 'advanced';
-      const advancesSweep = (input.confirmDeletes || input.httpEvidence) && !input.deliveryId;
+      const advancesSweep = input.confirmDeletes && !input.deliveryId;
       const sweepCount = advancesSweep ? cursor.sweep_count + 1 : cursor.sweep_count;
       const cursorText = input.deliveryId
         ? `delivery:${input.deliveryId}`
@@ -822,13 +719,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
         accepted: true,
         reason: null,
       });
-      if (input.httpEvidence) {
-        const evidence = input.httpEvidence;
-        db.prepare('INSERT INTO blobs(sha256,byte_length,created_at) VALUES (?,?,?) ON CONFLICT(sha256) DO NOTHING')
-          .run(evidence.hash, evidence.length, observedAt);
-        db.prepare(`INSERT INTO http_source_response_evidence(event_id,source_id,config_revision,response_url,response_hash,content_type,created_at)
-          VALUES (?,?,?,?,?,?,?)`).run(eventId, current.source_id, current.config_revision, evidence.url, evidence.hash, evidence.contentType, observedAt);
-      }
       if (input.deliveryId) rememberDelivery(current.source_id, input.deliveryId, observedAt);
       return {
         eventId,
@@ -850,10 +740,10 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       VALUES (?, ?, ?, ?, ?)`).run(revisionId, source.source_id, source.config_revision, source.account_id, source.data_domain);
   }
 
-  function applyContent(source: SourceRecord, object: PendingObject, observedAt: string, allowWork = true): boolean {
+  function applyContent(source: SourceRecord, object: PendingObject, observedAt: string): boolean {
     db.prepare('INSERT INTO blobs (sha256, byte_length, created_at) VALUES (?, ?, ?) ON CONFLICT(sha256) DO NOTHING').run(
       object.hash,
-      object.bytes.byteLength,
+      object.byteLength,
       observedAt,
     );
     const existing = db.prepare('SELECT object_id, observed_seq, tombstone FROM source_objects WHERE source_id = ? AND locator = ?').get(
@@ -885,24 +775,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       observedAt,
     );
     recordRevisionProvenance(source, revisionId);
-    const change: CollectedChange = {
-      hasTriggerRule: source.has_trigger_rule === 1,
-      origin: 'source',
-      kind: existing ? 'modify' : 'create',
-      matchesScope: true,
-      excluded: false,
-    };
-    if (allowWork && admitChange(change)) {
-      appendDomainEvent(db, {
-        eventId: `work:${revisionId}`,
-        aggregateId: objectId,
-        aggregateVersion: seq,
-        accountId: source.account_id,
-        dataDomain: source.data_domain,
-        payload: { admitted: true, objectId, kind: change.kind, sourceId: source.source_id, revisionId },
-        destination: 'source-work',
-      });
-    }
+    recordSuggestions(db, source.source_id, objectId, revisionId, object.findings, observedAt);
     return true;
   }
 
@@ -980,54 +853,21 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     });
   }
 
-  function httpBaselineFor(sourceId: string): Map<string, string> | null {
-    const row = db.prepare('SELECT entries FROM http_source_baselines WHERE source_id=?').get(sourceId) as { entries: string } | undefined;
-    return row ? new Map(JSON.parse(row.entries) as HttpBaselineEntry[]) : null;
-  }
-
-  function eligibleHttpItem(sourceId: string, baseline: Map<string, string>, locator: string, hash: string): boolean {
-    return baseline.get(locatorHash(locator)) !== hash ||
-      !!db.prepare('SELECT 1 FROM source_objects WHERE source_id=? AND locator=?').get(sourceId, locator);
-  }
-
-  async function collectHttp(source: SourceRecord, configRevision: number, type: HttpConnectorType, scope: SourceScope, guard?: CollectionGuard): Promise<CollectionReceipt> {
-    const principal = { accountId: source.account_id, dataDomain: source.data_domain };
-    let read: Awaited<ReturnType<typeof readHttp>>;
-    try {
-      read = await readHttp(principal, source.source_id, source.normalized_target, type, scope,
-        () => !isReceipt(gate(source.source_id, configRevision)) && (!guard || guard.isLive()),
-        guard ? { signal: guard.signal, trackAsync: guard.trackAsync, assertLive: () => {} } : undefined);
-    }
-    catch (error) {
-      const reason = error instanceof Error && sourceReadFailures.has(error.message) ? error.message : 'SOURCE_HTTP_UNAVAILABLE';
-      return withImmediateTransaction(db, () => {
-        const observedAt = clock();
-        const leaseLive = !guard || (guard.isLive() && !guard.signal.aborted);
-        const live = finalCollection(source, configRevision, observedAt);
-        if (isReceipt(live)) return live;
-        if (!leaseLive) {
-          return rejected(live.source, source.source_id, configRevision, live.cursor.cursor, 'SOURCE_LEASE_CHANGED', observedAt);
-        }
-        const prior = db.prepare('SELECT COUNT(*) AS n FROM collection_receipts WHERE source_id=?').get(source.source_id) as { n: number };
-        const failed = { ...rejected(live.source, source.source_id, configRevision, live.cursor.cursor, reason, observedAt),
-          eventId: `collect:${source.source_id}:${configRevision}:failure:${prior.n + 1}` };
-        insertReceipt(db, failed);
-        return failed;
-      });
-    }
-    const stillOpen = gate(source.source_id, configRevision);
-    if (isReceipt(stillOpen)) return stillOpen;
-    if (guard && !guard.isLive()) return rejected(stillOpen.source, source.source_id, configRevision, stillOpen.cursor.cursor, 'SOURCE_LEASE_CHANGED');
-    const fingerprints = fingerprintHttpItems(read.items);
-    // Outside the write transaction this only avoids storing ignored item blobs. The writer rechecks baseline membership.
-    const frozenBaseline = httpBaselineFor(source.source_id);
-    const previous = frozenBaseline ?? new Map(fingerprints);
-    const items = read.items.filter(({ locator, bytes }) => eligibleHttpItem(source.source_id, previous, locator, sha256(bytes)));
-    const staged = await stage(source.source_id, items);
-    assertSourceWrite(source.source_id);
-    const hash = await options.blobs.putBlob(read.raw.bytes);
-    return commitSweep({ source, configRevision, ...staged, guard, confirmDeletes: false, evidenceRef: hash,
-      httpEvidence: { hash, length: read.raw.bytes.byteLength, url: read.raw.url, contentType: read.contentType, baseline: fingerprints, baselineAlreadyObserved: frozenBaseline !== null } });
+  function recordCollectionFailure(source: SourceRecord, configRevision: number, reason: string, guard?: CollectionGuard) {
+    return withImmediateTransaction(db, () => {
+      const observedAt = clock();
+      const leaseLive = !guard || (guard.isLive() && !guard.signal.aborted);
+      const live = finalCollection(source, configRevision, observedAt);
+      if (isReceipt(live)) return live;
+      if (!leaseLive) {
+        return rejected(live.source, source.source_id, configRevision, live.cursor.cursor, 'SOURCE_LEASE_CHANGED', observedAt);
+      }
+      const prior = db.prepare('SELECT COUNT(*) AS n FROM collection_receipts WHERE source_id=?').get(source.source_id) as { n: number };
+      const failed = { ...rejected(live.source, source.source_id, configRevision, live.cursor.cursor, reason, observedAt),
+        eventId: `collect:${source.source_id}:${configRevision}:failure:${prior.n + 1}` };
+      insertReceipt(db, failed);
+      return failed;
+    });
   }
 
   async function collectFiles(source: SourceRecord, configRevision: number, guard?: CollectionGuard): Promise<CollectionReceipt> {
@@ -1035,20 +875,19 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     const excludes = JSON.parse(source.excludes_json) as string[];
     const guardLost = () => Boolean(guard && (guard.signal.aborted || !guard.isLive()));
     const leaseRejected = () => rejected(source, source.source_id, configRevision, loadCursor(source.source_id).cursor, 'SOURCE_LEASE_CHANGED');
-    if (isHttpConnector(source.connector_type)) return collectHttp(source, configRevision, source.connector_type, scope, guard);
     if (source.connector_type === 'github') {
       const github = githubScope(scope);
       if (guardLost()) return leaseRejected();
       if (options.githubApi) {
-        // The live reader collects the approved branch over the API and confirms
-        // deletions the same way the local scan does.
-        const objects = await githubLiveObjects(github, new Set(excludes), githubToken(source.credential_ref), guard);
-        if (objects === null || guardLost()) return leaseRejected();
-        const staged = await stage(source.source_id, objects.map((object) => ({
-          locator: object.locator,
-          stable: true,
-          bytes: object.bytes,
-        })));
+        const staged = await stageGithub(source, github, new Set(excludes), guard).catch(error => {
+          if (!guardLost()) {
+            const reason = error instanceof Error && /^GITHUB_(?:API_STATUS_\d{3}|BLOB_TOO_LARGE|BLOB_MISMATCH|TREE_TRUNCATED|TREE_TOO_LARGE|CREDENTIAL_UNAVAILABLE)$/u.test(error.message)
+              ? error.message : 'GITHUB_COLLECTION_FAILED';
+            recordCollectionFailure(source, configRevision, reason, guard);
+          }
+          throw error;
+        });
+        if (!staged || guardLost()) return leaseRejected();
         const hash = staged.changed[0]?.hash ?? null;
         return commitSweep({
           source,
@@ -1112,106 +951,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
     });
   }
 
-  function rssSourceRow(actor: RssHistoryActor, sourceId: string, revision: number) {
-    const row = scopedHttp(actor, sourceId);
-    if (row.connector_type !== 'rss') throw new Error('SOURCE_HISTORY_INVALID');
-    if (row.config_revision !== revision || row.status !== 'enabled') throw new Error('SOURCE_HISTORY_STALE');
-    return row;
-  }
-
-  function rssSource(actor: RssHistoryActor, sourceId: string, revision: number) {
-    const row = rssSourceRow(actor, sourceId, revision);
-    return { row, scope: { sourceId, accountId: actor.accountId, dataDomain: actor.dataDomain,
-      target: row.normalized_target, allowedUrls: checkHttpScope(actor, row.normalized_target, 'rss', parseScope(row.scope_json)) } };
-  }
-
-  function rssEvidence(sourceId: string, revision: number, eventId: string): RssEvidence {
-    const row = db.prepare(`SELECT e.event_id,e.response_url,e.response_hash,b.byte_length
-      FROM http_source_response_evidence e JOIN collection_receipts c ON c.event_id=e.event_id
-      JOIN blobs b ON b.sha256=e.response_hash
-      WHERE e.source_id=? AND e.config_revision=? AND e.event_id=?
-        AND c.source_id=e.source_id AND c.config_revision=e.config_revision
-        AND c.accepted=1 AND c.kind IN ('first_collection','success') AND c.evidence_ref=e.response_hash
-        AND e.content_type IN ('application/rss+xml','application/atom+xml','application/xml','text/xml')`)
-      .get(sourceId, revision, eventId) as RssEvidence | undefined;
-    if (!row) throw new Error('SOURCE_HISTORY_EVIDENCE_REQUIRED');
-    return row;
-  }
-
-  function latestRssEvidence(sourceId: string, revision: number) {
-    return rssEvidence(sourceId, revision, `collect:${sourceId}:${revision}:sweep:${loadCursor(sourceId).sweep_count}`);
-  }
-
-  async function selectHistory(scope: RegisteredHttpSource, evidence: RssEvidence, limits: RssHistoryLimits) {
-    // Check cost before reading a blob; the file must still match its recorded byte length and digest.
-    if (evidence.byte_length > limits.maxBytes) throw new Error('SOURCE_HISTORY_BUDGET_EXCEEDED');
-    let bytes: Uint8Array;
-    try { bytes = await options.blobs.readBlob(evidence.response_hash); }
-    catch { throw new Error('SOURCE_HISTORY_EVIDENCE_REQUIRED'); }
-    if (bytes.byteLength !== evidence.byte_length || sha256(bytes) !== evidence.response_hash) {
-      throw new Error('SOURCE_HISTORY_EVIDENCE_REQUIRED');
-    }
-    return planRssHistory(scope, limits, { requestedTarget: scope.target, url: evidence.response_url, bytes });
-  }
-
-  function historyRow(actor: RssHistoryActor, planId: string, sourceId?: string): HistoryRow {
-    const row = db.prepare(`SELECT * FROM http_source_history_plans WHERE plan_id=? AND account_id=? AND data_domain=?
-      AND caller_id=? AND auth_epoch=?`).get(planId, actor.accountId, actor.dataDomain, actor.callerId, actor.authEpoch) as HistoryRow | undefined;
-    if (!row || (sourceId !== undefined && row.source_id !== sourceId)) throw new Error('SOURCE_NOT_FOUND');
-    return row;
-  }
-
-  function historyReceipt(planId: string): RssHistoryReceipt | null {
-    return db.prepare(`SELECT receipt_id,applied_at,selected_objects,imported_objects,existing_objects
-      FROM http_source_history_receipts WHERE plan_id=?`).get(planId) as RssHistoryReceipt | undefined ?? null;
-  }
-
-  function loadHistory(actor: RssHistoryActor, planId: string, planHash: string, observedAt: string) {
-    const plan = historyRow(actor, planId);
-    verifiedHistorySummary(plan);
-    if (plan.plan_hash !== planHash || plan.expires_at <= observedAt) {
-      throw new Error('SOURCE_HISTORY_STALE');
-    }
-    const row = rssSourceRow(actor, plan.source_id, plan.config_revision);
-    const evidence = rssEvidence(plan.source_id, plan.config_revision, plan.evidence_event_id);
-    if (plan.response_hash !== evidence.response_hash || !parseScope(row.scope_json).httpTargets?.includes(evidence.response_url)) {
-      throw new Error('SOURCE_HISTORY_STALE');
-    }
-    return { plan, row, evidence };
-  }
-
-  function requireHistory(actor: RssHistoryActor, planId: string, planHash: string) {
-    const current = loadHistory(actor, planId, planHash, clock());
-    const { row } = current;
-    const scope = { sourceId: row.source_id, accountId: actor.accountId, dataDomain: actor.dataDomain,
-      target: row.normalized_target, allowedUrls: checkHttpScope(actor, row.normalized_target, 'rss', parseScope(row.scope_json)) };
-    return { ...current, scope };
-  }
-
-  async function verifyFrozenHistory({ plan, scope, evidence }: ReturnType<typeof requireHistory>) {
-    const summary = verifiedHistorySummary(plan);
-    const selection = await selectHistory(scope, evidence, { ...summary.range, maxObjects: summary.budget.max_objects,
-      maxBytes: summary.budget.max_bytes });
-    const expected = historySummary(plan.plan_id, plan.config_revision, plan.expires_at, selection);
-    if (selection.planHash !== plan.selection_hash ||
-        canonicalPayload(summary) !== canonicalPayload({ ...expected, plan_hash: plan.plan_hash })) throw new Error('SOURCE_HISTORY_STALE');
-    return selection;
-  }
-
-  function planView(actor: RssHistoryActor, plan: HistoryRow): RssHistoryView {
-    const receipt = historyReceipt(plan.plan_id);
-    let state: RssHistoryView['state'] = receipt ? 'applied' : plan.expires_at <= clock() ? 'expired' : 'pending';
-    if (state === 'pending') {
-      try { requireHistory(actor, plan.plan_id, plan.plan_hash); }
-      catch (error) {
-        if (error instanceof Error && ['SOURCE_HISTORY_STALE', 'SOURCE_HISTORY_EVIDENCE_REQUIRED',
-          'SOURCE_TARGET_OUTSIDE_SCOPE'].includes(error.message)) state = 'stale';
-        else throw error;
-      }
-    }
-    return { ...verifiedHistorySummary(plan), state, receipt };
-  }
-
   function applySourceChange(
     readScopedSource: typeof scopedSource,
     principal: Principal,
@@ -1227,14 +966,13 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       const preparedMandate = loadTriggerMandateTypeId(sourceId);
       if (prepared.config_revision !== expectedRevision) throw new Error('SOURCE_REVISION_CONFLICT');
       if (prepared.status === 'disconnected') throw new Error('SOURCE_DISCONNECTED');
-      const http = isHttpConnector(prepared.connector_type) ? prepared.connector_type : null;
       if (operation === 'modify') {
-        if (frequency !== undefined && !httpFrequencies.some((option) => option === frequency)) {
+        if (frequency !== undefined && !sourceFrequencies.some((option) => option === frequency)) {
           throw new Error('SOURCE_FREQUENCY_INVALID');
         }
         if (frequency === undefined && trigger === undefined) throw new Error('SOURCE_FREQUENCY_INVALID');
       } else if (frequency !== undefined || trigger !== undefined || !['pause', 'resume', 'disconnect'].includes(operation)) {
-        throw new Error('SOURCE_HTTP_SCOPE_INVALID');
+        throw new Error('SOURCE_SCOPE_INVALID');
       }
       const plannedHasTriggerRule = operation === 'modify' && trigger?.hasTriggerRule !== undefined
         ? (trigger.hasTriggerRule ? 1 : 0)
@@ -1250,13 +988,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       if (operation === 'modify' && plannedHasTriggerRule === 1 && plannedMandate !== null) {
         assertTriggerMandateType(principal, plannedMandate);
       }
-      if (http && (operation === 'resume' || operation === 'modify')) {
-        checkHttpScope(principal, prepared.normalized_target, http, parseScope(prepared.scope_json));
-      }
       const observedAt = beforeWrite();
-      if (http && (operation === 'resume' || operation === 'modify')) {
-        checkHttpScope(principal, prepared.normalized_target, http, parseScope(prepared.scope_json));
-      }
       const row = readScopedSource(principal, sourceId);
       const currentMandate = loadTriggerMandateTypeId(sourceId);
       if (canonicalPayload(row) !== canonicalPayload(prepared) || currentMandate !== preparedMandate) {
@@ -1320,114 +1052,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
   }
 
   return {
-    async prepareRssHistory(actor, sourceId, expectedRevision, limits) {
-      const { scope } = rssSource(actor, sourceId, expectedRevision);
-      const evidence = latestRssEvidence(sourceId, expectedRevision);
-      const selection = await selectHistory(scope, evidence, limits);
-      return { sourceId, configRevision: expectedRevision, evidence, selection };
-    },
-
-    freezeRssHistory(actor, planId, prepared) {
-      // The route writes its command and freezes the plan in the same transaction.
-      if (!db.inTransaction) throw new Error('SOURCE_HISTORY_WRITE_FENCE');
-      const { sourceId, configRevision, selection } = prepared;
-      const { row, scope } = rssSource(actor, sourceId, configRevision);
-      const evidence = latestRssEvidence(sourceId, configRevision);
-      const plan = selection.plan;
-      if (evidence.event_id !== prepared.evidence.event_id || evidence.response_hash !== plan.responseHash ||
-          evidence.response_url !== plan.responseUrl || canonicalPayload(scope) !== canonicalPayload({
-            ...plan.scope, allowedUrls: [...plan.scope.allowedUrls],
-          })) throw new Error('SOURCE_HISTORY_STALE');
-      const createdAt = clock();
-      const expiresAt = new Date(Date.parse(createdAt) + HISTORY_TTL_MS).toISOString();
-      const displayed = historySummary(planId, configRevision, expiresAt, selection);
-      const planHash = historyPlanDigest({ plan_id: planId, caller_id: actor.callerId, auth_epoch: actor.authEpoch,
-        config_revision: configRevision, evidence_event_id: evidence.event_id, expires_at: expiresAt, selection_hash: selection.planHash }, displayed);
-      const summary: HistorySummary = { ...displayed, plan_hash: planHash };
-      const current = rssSourceRow(actor, sourceId, configRevision);
-      const currentEvidence = latestRssEvidence(sourceId, configRevision);
-      if (canonicalPayload(current) !== canonicalPayload(row) || canonicalPayload(currentEvidence) !== canonicalPayload(evidence)) {
-        throw new Error('SOURCE_HISTORY_STALE');
-      }
-      assertRecoveryWriteAllowed(db, current.data_domain);
-      db.prepare(`INSERT INTO http_source_history_plans (plan_id,source_id,account_id,data_domain,caller_id,auth_epoch,
-        config_revision,evidence_event_id,response_hash,selection_hash,plan_hash,summary,expires_at,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(planId, sourceId, actor.accountId, actor.dataDomain, actor.callerId, actor.authEpoch,
-          configRevision, evidence.event_id, evidence.response_hash, selection.planHash, planHash, JSON.stringify(summary), expiresAt, createdAt);
-      return { ...summary, state: 'pending', receipt: null };
-    },
-
-    readRssHistory(actor, planId, sourceId) {
-      return planView(actor, historyRow(actor, planId, sourceId));
-    },
-
-    inspectRssHistory(actor, planId, planHash) {
-      const { plan } = requireHistory(actor, planId, planHash);
-      return { revision: plan.config_revision, planHash: plan.plan_hash, expiresAt: plan.expires_at };
-    },
-
-    async validateRssHistory(actor, planId, planHash) {
-      const checked = requireHistory(actor, planId, planHash);
-      await verifyFrozenHistory(checked);
-      const current = requireHistory(actor, planId, planHash);
-      if (current.plan.summary !== checked.plan.summary || canonicalPayload(current.scope) !== canonicalPayload(checked.scope)) throw new Error('SOURCE_HISTORY_STALE');
-    },
-
-    async importRssHistory(actor, planId, planHash, revision, beforeWrite) {
-      const checked = requireHistory(actor, planId, planHash);
-      const { plan, scope } = checked;
-      if (plan.config_revision !== revision) throw new Error('SOURCE_HISTORY_STALE');
-      const prior = historyReceipt(planId);
-      if (prior) return withImmediateTransaction(db, () => {
-        beforeWrite();
-        return { receipt: prior, created: false };
-      });
-      assertRecoveryWriteAllowed(db, checked.row.data_domain);
-      const selection = await verifyFrozenHistory(checked);
-      const staged: PendingObject[] = [];
-      const existing = db.prepare('SELECT 1 FROM source_objects WHERE source_id=? AND locator=?');
-      for (const [index, object] of selection.objects.entries()) {
-        // Any current entry takes precedence over the frozen historical copy.
-        if (existing.get(plan.source_id, object.key)) continue;
-        const bytes = Buffer.from(object.payload);
-        assertSourceWrite(plan.source_id);
-        const hash = await options.blobs.putBlob(bytes);
-        if (hash !== selection.plan.items[index].contentHash) throw new Error('SOURCE_HISTORY_EVIDENCE_REQUIRED');
-        staged.push({ locator: object.key, bytes, hash });
-      }
-      return withImmediateTransaction(db, () => {
-        const current = requireHistory(actor, planId, planHash);
-        if (current.plan.selection_hash !== selection.planHash || current.plan.config_revision !== revision || current.plan.summary !== plan.summary ||
-            canonicalPayload(current.scope) !== canonicalPayload(scope)) {
-          throw new Error('SOURCE_HISTORY_STALE');
-        }
-        // No await between the authoritative settings fence and business rows.
-        const appliedAt = beforeWrite();
-        const receipt = historyReceipt(planId);
-        if (receipt) return { receipt, created: false };
-        checkHttpScope(actor, checked.row.normalized_target, 'rss', parseScope(checked.row.scope_json));
-        const observedAt = clock();
-        const completed = historyReceipt(planId);
-        if (completed) return { receipt: completed, created: false };
-        const live = loadHistory(actor, planId, planHash, observedAt);
-        if (canonicalPayload(live.plan) !== canonicalPayload(current.plan) ||
-            canonicalPayload(live.row) !== canonicalPayload(checked.row) ||
-            canonicalPayload(live.evidence) !== canonicalPayload(checked.evidence)) {
-          throw new Error('SOURCE_HISTORY_STALE');
-        }
-        assertRecoveryWriteAllowed(db, live.row.data_domain);
-        let imported = 0;
-        for (const object of staged) {
-          if (!existing.get(live.plan.source_id, object.locator) && applyContent(live.row, object, appliedAt, false)) imported++;
-        }
-        const record: RssHistoryReceipt = { receipt_id: 'receipt_' + planId, applied_at: appliedAt,
-          selected_objects: selection.objects.length, imported_objects: imported, existing_objects: selection.objects.length - imported };
-        db.prepare(`INSERT INTO http_source_history_receipts (plan_id,receipt_id,applied_at,selected_objects,imported_objects,existing_objects)
-          VALUES (?,?,?,?,?,?)`).run(planId, record.receipt_id, appliedAt, record.selected_objects, record.imported_objects, record.existing_objects);
-        return { receipt: record, created: true };
-      });
-    },
-
     async detectSource(principal, draft, guard) {
       if (draft.type === 'directory') {
         if (!principal.accountId || !principal.dataDomain) throw new Error('SOURCE_PRINCIPAL_INVALID');
@@ -1437,40 +1061,14 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       const normalized = await normalize(principal, draft);
       const existing = sameRoot(principal, normalized);
       const preview = previewFor(principal, normalized, existing?.source_id ?? null);
-      if (isHttpConnector(normalized.connectorType)) {
-        const sample = await readHttp(principal, 'preview', normalized.normalizedTarget, normalized.connectorType, normalized.scope, undefined, guard);
-        preview.httpBaseline = fingerprintHttpItems(sample.items);
-        preview.samples = sample.items.slice(0, 8).map(({ locator, bytes }) => ({ locator, byteLength: bytes.byteLength }));
-      } else preview.samples = await samplesFor(normalized);
+      await guard?.assertLive();
+      preview.samples = await samplesFor(normalized);
+      await guard?.assertLive();
       return preview;
-    },
-
-    inspectHttpDraft(principal, draft) {
-      return inspectHttpDraftOf(principal, draft);
-    },
-
-    describeHttpSource(principal, sourceId) {
-      const row = scopedHttp(principal, sourceId);
-      const triggerMandateTypeId = loadTriggerMandateTypeId(row.source_id);
-      return {
-        revision: row.config_revision,
-        status: row.status,
-        frequency: row.frequency,
-        hasTriggerRule: row.has_trigger_rule === 1,
-        triggerMandateTypeId,
-        binding: sha256(Buffer.from(JSON.stringify([
-          row.scope_json, row.normalized_target, row.status, row.frequency, row.has_trigger_rule, triggerMandateTypeId,
-        ]))),
-      };
-    },
-
-    changeHttpSource(principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger) {
-      return applySourceChange(scopedHttp, principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger);
     },
 
     /** Inspects a draft of any connector type. A directory draft resolves its root on disk. */
     async inspectSourceDraft(principal, draft) {
-      if (isHttpConnector(draft.type)) return inspectHttpDraftOf(principal, draft);
       if (!principal.accountId || !principal.dataDomain) throw new Error('SOURCE_PRINCIPAL_INVALID');
       if (draft.type === 'directory') assertDirectoryReaderAvailable();
       const normalized = await normalize(principal, draft);
@@ -1497,13 +1095,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
       };
     },
 
-    /**
-     * Changes a source of any connector type.
-     *
-     * The location of a work directory stays where it was registered; only the
-     * frequency, trigger rule, and status can change. The HTTP scope check only
-     * applies to the connectors that hold an approved URL list.
-     */
     changeSource(principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger) {
       return applySourceChange(scopedSource, principal, sourceId, operation, expectedRevision, frequency, beforeWrite, trigger);
     },
@@ -1528,7 +1119,7 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
         }
       }
       return withImmediateTransaction(db, () => {
-        const normalized = isHttpConnector(frozen.type) ? normalizeHttp(principal, { ...frozen, type: frozen.type }) : prepared;
+        const normalized = prepared;
         if (!normalized.hasTriggerRule && normalized.triggerMandateTypeId) {
           throw new Error('SOURCE_TRIGGER_MANDATE_INVALID');
         }
@@ -1601,10 +1192,6 @@ export function createSourceRegistry(db: SqliteDatabase, options: RegistryOption
         }
         db.prepare(`INSERT INTO source_cursors (source_id, config_revision, cursor, phase, sweep_count, updated_at)
           VALUES (?, 1, ?, 'baseline', 0, ?)`).run(sourceId, baseline, observedAt);
-        if (guard?.httpBaseline) {
-          if (!isHttpConnector(normalized.connectorType)) throw new Error('SOURCE_TYPE_INVALID');
-          db.prepare('INSERT INTO http_source_baselines(source_id,entries) VALUES (?,?)').run(sourceId, JSON.stringify(guard.httpBaseline));
-        }
         const eventId = `enable:${sourceId}:1`;
         insertReceipt(db, {
           eventId,
@@ -1795,14 +1382,6 @@ function insertReceipt(db: SqliteDatabase, receipt: CollectionReceipt): void {
   );
 }
 
-const sourceReadFailures = new Set(['SOURCE_TARGET_OUTSIDE_SCOPE', 'SOURCE_BODY_SIZE', 'SOURCE_REQUIRES_LOGIN',
-  'SOURCE_REDIRECT_LIMIT', 'SOURCE_HTTP_UNAVAILABLE', 'SOURCE_CONTENT_ENCODING', 'SOURCE_DOCUMENT_LIMIT',
-  'SOURCE_XML_DTD_DENIED', 'SOURCE_FEED_INVALID', 'SOURCE_HTML_REDIRECT', 'SOURCE_CONTENT_EMPTY', 'SOURCE_MEDIA_TYPE']);
-
-function isHttpConnector(value: ConnectorType): value is HttpConnectorType {
-  return value === 'rss' || value === 'webpage';
-}
-
 function parseScope(scopeJson: string): SourceScope {
   return JSON.parse(scopeJson) as SourceScope;
 }
@@ -1830,43 +1409,8 @@ function hashDraft(principal: Principal, draft: NormalizedDraft): string {
   ].join('\0')));
 }
 
-function locatorHash(locator: string): string { return sha256(Buffer.from(locator)); }
-
-function fingerprintHttpItems(items: Array<{ locator: string; bytes: Uint8Array }>): HttpBaselineEntry[] {
-  return items.map(({ locator, bytes }): HttpBaselineEntry => [locatorHash(locator), sha256(bytes)])
-    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-}
-
 function objectIdFor(sourceId: string, locator: string): string {
   return `obj_${sha256(Buffer.from(`${sourceId}\0${locator}`)).slice(0, 24)}`;
-}
-
-function verifiedHistorySummary(row: HistoryRow): HistorySummary {
-  const summary = JSON.parse(row.summary) as HistorySummary;
-  const { plan_hash: displayedHash, ...details } = summary;
-  if (displayedHash !== row.plan_hash || historyPlanDigest(row, details) !== displayedHash) throw new Error('SOURCE_HISTORY_STALE');
-  return summary;
-}
-
-function historySummary(planId: string, configRevision: number, expiresAt: string,
-  { plan }: RssHistorySelection): Omit<HistorySummary, 'plan_hash'> {
-  const { cost, scope } = plan;
-  return {
-    plan_id: planId, source_id: scope.sourceId, config_revision: configRevision,
-    response_hash: plan.responseHash, expires_at: expiresAt, target: scope.target, response_url: plan.responseUrl,
-    range: plan.range, budget: { max_objects: plan.budget.maxObjects, max_bytes: plan.budget.maxBytes },
-    cost: { evidence_bytes: cost.evidenceBytes, eligible_objects: cost.eligibleObjects, eligible_bytes: cost.eligibleBytes,
-      selected_objects: cost.selectedObjects, selected_bytes: cost.selectedBytes, total_bytes: cost.totalBytes,
-      omitted_objects: cost.omittedObjects, unknown_date_objects: cost.unknownDateObjects, outside_range_objects: cost.outsideRangeObjects,
-      additional_network_requests: cost.additionalNetworkRequests, coverage: cost.coverage },
-  };
-}
-
-function historyPlanDigest(row: Pick<HistoryRow,
-  'plan_id' | 'caller_id' | 'auth_epoch' | 'config_revision' | 'evidence_event_id' | 'expires_at' | 'selection_hash'>,
-summary: Omit<HistorySummary, 'plan_hash'>) {
-  return sha256(Buffer.from(canonicalPayload([row.plan_id, row.caller_id, row.auth_epoch,
-    row.config_revision, row.evidence_event_id, row.expires_at, row.selection_hash, summary])));
 }
 
 function sha256(bytes: Uint8Array): string {

@@ -227,12 +227,28 @@ async function startDesk(options: { model: { baseUrl: string }; githubFetch: typ
   const preview = sourcePreviewSchema.parse(((await detected.json()) as { data: unknown }).data);
   const enabled = await applySettingsChange(request, server.origin, server.browserAuthority.rpId, cookie, {
     operation: 'enable_work_directory', domain: 'personal', target: preview.preview_id,
-    input: { frequency: 'poll', has_trigger_rule: true },
+    input: { frequency: 'poll' },
   }, 0, 'enable-golden');
   expect(enabled.verified).toBe(true);
   const db = openDatabase(server.databasePath);
   cleanups.push(() => { if (db.open) db.close(); });
-  return { server, request, cookie, db, dataDir };
+  async function approve() {
+    const suggestions = await pollUntil(async () => {
+      const response = await request('/api/v1/source-suggestions', { headers: { cookie } });
+      expect(response.status).toBe(200);
+      return (await response.json()).data.items as { suggestion_id: string; config_revision: number; revision_id: string }[];
+    }, items => items.length > 0);
+    expect(suggestions).toHaveLength(1);
+    expect(db.prepare('SELECT 1 FROM work_refs').get()).toBeUndefined();
+    const choices = suggestions.map(({ suggestion_id, revision_id, config_revision }) =>
+      ({ suggestion_id, revision_id, config_revision, execute: true }));
+    const reviewed = await request('/api/v1/source-suggestions/review', {
+      method: 'POST', headers: { origin: server.origin, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ request_scope: scope, choices }),
+    });
+    expect(reviewed.status).toBe(200);
+  }
+  return { server, request, cookie, db, dataDir, approve };
 }
 
 test('desk starts with env config: folder file -> judgment -> owner answer -> sealed plan -> GitHub PR, with live inspections', async () => {
@@ -251,7 +267,8 @@ test('desk starts with env config: folder file -> judgment -> owner answer -> se
   });
 
   // Drop a spec into the watched folder. The service-owned directory watcher ingests it.
-  writeFileSync(join(workDir, 'spec.md'), '# Checkout spec\n\nRate limit checkout calls and keep audit receipts.\n');
+  writeFileSync(join(workDir, 'spec.md'), '# Checkout spec\n\n- [ ] Rate limit checkout calls and keep audit receipts.\n');
+  await desk.approve();
   const binding = await pollUntil(
     () => db.prepare(`SELECT q.question_id, q.question_version, q.work_id, q.generation, q.proposal_revision, q.options_hash
       FROM question_bindings q
@@ -396,7 +413,8 @@ test('Stop on /work/:id aborts the in-flight judgment and settles the work as st
   const desk = await startDesk({ model, githubFetch: github.fetch, workDir });
   const { server, request, cookie, db } = desk;
 
-  writeFileSync(join(workDir, 'spec.md'), '# Long spec\n\nThis judgment never answers.\n');
+  writeFileSync(join(workDir, 'spec.md'), '# Long spec\n\n- [ ] This judgment never answers.\n');
+  await desk.approve();
   const work = await pollUntil(
     () => db.prepare(`SELECT work_id, generation, revision FROM work_generations WHERE control_state = 'running'`).get() as
       { work_id: string; generation: number; revision: number } | undefined,

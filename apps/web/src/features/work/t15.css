@@ -14,3 +14,70 @@
 .t15-consultation p, .t15-consultation li, .t15-decision li { overflow-wrap: anywhere; }
 .t15-consultation ol { max-block-size: 24rem; overflow: auto; }
 .t15-consultation .actions { flex-wrap: wrap; }
+.work-filter { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; color: var(--secondary); font-size: 14px; }
+.work-queue:not(:empty) {
+  min-width: 0; background: var(--surface); border-radius: 16px; border: 1px solid var(--border);
+}
+.work-queue:has(> .queue-list:empty:only-child) { display: none; }
+.queue-list, .queue-review { list-style: none; padding: 0; margin: 0; }
+.queue-list > li + li, .queue-pages { border-top: 1px solid var(--border); }
+.queue-tools, .queue-pages, .queue-row, .queue-expand, .queue-actions {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+}
+.queue-tools, .queue-pages {
+  padding: 12px 20px; flex-wrap: wrap; font-size: 14px; color: var(--secondary);
+}
+.queue-tools {
+  border-radius: 15px 15px 0 0; border-bottom: 1px solid var(--border); background: #f5f4ff;
+}
+.queue-actions { margin-inline-start: auto; }
+.queue-pages > span { margin-inline-end: auto; }
+.queue-pages button, .queue-tools button { padding: 7px 12px; font-size: 14px; min-height: 38px; }
+.queue-tools > button { background: transparent; border: none; color: var(--primary); padding-inline: 2px; }
+.queue-tools .queue-stop { background: var(--surface); color: var(--error); }
+.queue-row { min-height: 76px; padding: 12px 20px; transition: background .15s ease; }
+.queue-row:hover { background: #fafaff; }
+.queue-row:has(> input:checked) { background: var(--soft); box-shadow: inset 3px 0 var(--primary); }
+.queue-row > input, .queue-tools input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.queue-title { display: grid; gap: 4px; text-align: start; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.queue-title > :is(a,strong) { color: var(--text); font-size: 16px; line-height: 23px; font-weight: 600; text-decoration: none; }
+.queue-title > a:hover { color: var(--primary); text-decoration: underline; }
+.queue-title small { color: var(--secondary); font-size: 13px; font-weight: 400; line-height: 19px; }
+.queue-tag { font-size: 13px; padding: 4px 9px; background: var(--soft); color: var(--primary); border-radius: 8px; text-decoration: none; }
+.queue-tag:is([data-state=blocked],[data-state=paused]) { background: var(--background); color: var(--secondary); }
+.queue-expand { flex: 1; padding: 0; border: none; background: transparent; }
+.queue-row .queue-expand:not(:disabled):hover { background: transparent; color: var(--primary); }
+.source-suggestions ~ .empty-state { display: none; }
+.queue-notice { padding: 12px 16px; background: var(--soft); border-radius: 10px; margin-bottom: 12px; }
+.queue-review { max-height: 36vh; overflow-y: auto; overflow-wrap: anywhere; }
+.queue-review li { padding: 10px 0; border-bottom: 1px solid var(--border); }
+[data-view=workbench] .work-queue .t15-decision {
+  border: 0; border-radius: 0; padding: 0 24px 24px 50px; margin: 0; gap: 14px; grid-template-columns: minmax(0, 1fr);
+}
+.decision-context { overflow-wrap: anywhere; line-height: 1.65; font-size: 15px; }
+.decision-context dl { margin: 10px 0; display: grid; grid-template-columns: minmax(5em, auto) minmax(0, 1fr); gap: 8px 16px; }
+.decision-context dt { color: var(--secondary); }
+.decision-context dd { margin: 0; }
+.t15-decision details, .t15-decision fieldset { overflow-wrap: anywhere; min-width: 0; }
+.t15-decision summary { color: var(--primary); cursor: pointer; font-size: 14px; }
+.work-queue .t15-decision fieldset { padding: 0; border: none; }
+.t15-decision legend { padding: 0 0 10px; font-weight: 600; }
+.t15-decision fieldset .check-control {
+  border-radius: 10px; padding: 12px; border: 1px solid var(--border); flex-wrap: wrap; overflow-wrap: anywhere;
+}
+.t15-decision fieldset .check-control:has(input:checked) { border-color: var(--primary); background: var(--soft); }
+.t15-decision .option-risk { padding-inline-start: 32px; flex-basis: 100%; font-size: 14px; line-height: 21px; color: var(--secondary); }
+.t15-decision .check-control small { color: var(--primary); }
+.t15-decision textarea { width: 100%; min-width: 0; }
+@media (max-width: 42rem) {
+  .queue-tools, .queue-pages, .queue-row { padding: 10px 12px; gap: 8px; }
+  .queue-row .queue-expand { gap: 7px; }
+  .queue-actions { width: 100%; margin: 0; }
+  .queue-actions > button { flex: 1; }
+  .queue-tag { font-size: 12px; padding: 3px 5px; max-width: 6em; }
+  .queue-pages > span { flex-basis: 100%; }
+  .queue-pages button { flex: 1; }
+  [data-view=workbench] .work-queue .t15-decision { padding: 4px 14px 16px; }
+  .decision-context dl { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .decision-context dd { margin-block-end: 8px; }
+}

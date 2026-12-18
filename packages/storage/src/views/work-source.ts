@@ -7,7 +7,7 @@ type SourceScope = Pick<ProjectionScope, 'accountId' | 'dataDomain'>;
 type WorkSourceRow = { work_id: string; root_id: string; generation: number; control_state: string;
   phase: 'judgment' | 'collect_evidence' | 'delivery'; stage: 'open' | 'waiting_evidence' | 'evidence_ready' | 'delivering' | null;
   awaiting_answer: number; question_id: string | null; hub_card_id: number | null; updated_at: string;
-  answer_verified: number;
+  answer_verified: number; source_locator: string | null;
   delivery_id: string | null; effect_status: string | null; has_delivery_event: number; delivered_at: string | null };
 type HubEvent = { source: string; type: string; subject: string };
 type HubRun = { id: number; state: string; events: HubEvent[] };
@@ -42,7 +42,7 @@ export function deriveWorkBatch(db: SqliteDatabase, scope: SourceScope, now: Dat
       FROM question_bindings b JOIN latest USING (work_id,generation)
       WHERE b.account_id=@account AND b.data_domain=@domain AND b.status='closed' AND b.schema_version LIKE '1.%'
     ) SELECT w.work_id,w.root_id,w.generation,w.control_state,w.phase,s.stage,w.awaiting_answer,w.updated_at,
-      q.question_id,q.hub_card_id,(v.seq IS NOT NULL) AS answer_verified,r.status AS effect_status,
+      q.question_id,q.hub_card_id,(v.seq IS NOT NULL) AS answer_verified,r.status AS effect_status,o.locator AS source_locator,
       CASE WHEN r.status='verified' AND d.event_id IS NOT NULL THEN i.intent_id ELSE NULL END AS delivery_id,
       CASE WHEN r.status='verified' AND d.event_id IS NOT NULL THEN r.updated_at ELSE NULL END AS delivered_at,
       EXISTS (SELECT 1 FROM domain_events x WHERE x.account_id=w.account_id AND x.data_domain=w.data_domain
@@ -50,6 +50,10 @@ export function deriveWorkBatch(db: SqliteDatabase, scope: SourceScope, now: Dat
         AND json_extract(x.payload,'$.type')='work.delivered') AS has_delivery_event
     FROM latest
     JOIN work_generations w USING (work_id,generation)
+    LEFT JOIN work_refs wr ON wr.work_id=w.work_id AND wr.generation=w.generation
+      AND wr.account_id=w.account_id AND wr.data_domain=w.data_domain
+    LEFT JOIN source_configs sc ON sc.source_id=wr.source_id AND sc.account_id=w.account_id AND sc.data_domain=w.data_domain
+    LEFT JOIN source_objects o ON o.source_id=sc.source_id AND o.object_id=wr.object_id
     LEFT JOIN work_stages s ON s.work_id=w.work_id AND s.generation=w.generation
     LEFT JOIN question_bindings q ON q.rowid=(SELECT a.rowid FROM question_bindings a
       WHERE a.account_id=w.account_id AND a.data_domain=w.data_domain AND a.work_id=w.work_id
@@ -90,6 +94,9 @@ export function deriveWorkBatch(db: SqliteDatabase, scope: SourceScope, now: Dat
       const deliveryNeedsProof = !row.delivery_id && (row.has_delivery_event === 1 || row.effect_status === 'verified');
       if (answerNeedsProof || deliveryNeedsProof) coverage = 'syncing';
       return { work_id: row.work_id, generation: row.generation, updated_at: row.delivered_at ?? row.updated_at,
+        ...(row.source_locator ? { source_locator: row.source_locator } : {}),
+        ...(row.control_state === 'stopped' ? { stopped: true } : {}),
+        ...(row.control_state === 'processing' ? { stopping: true } : {}),
         state: deriveWorkState(row, awaitingAnswer, inEvidenceStage, answerNeedsProof || deliveryNeedsProof, observed.at(-1)?.state),
         attempt_ids: observed.map((run) => run.id), question_id: row.question_id, delivery_id: row.delivery_id };
     });

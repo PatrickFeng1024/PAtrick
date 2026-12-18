@@ -65,7 +65,7 @@ export function WorkControls({ workId, generation, refreshWork }: { workId: stri
   </section>;
 }
 
-function matchReceipt(url: string, workId: string) {
+export function matchReceipt(url: string, workId: string) {
   const base = '/api/v1/work/' + encodeURIComponent(workId) + '/controls/';
   if (!url.startsWith(base)) return undefined;
   const id = url.slice(base.length);

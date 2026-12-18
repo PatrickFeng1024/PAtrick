@@ -71,6 +71,20 @@ describe('standalone release outside the source repository', () => {
     }
   });
 
+  test('initializes the Feishu long-connection client in the standalone runtime without making a request', () => {
+    const server = readFileSync(join(extracted, 'server.mjs'), 'utf8');
+    const run = spawnSync(process.execPath, ['--input-type=module'], {
+      cwd: extracted, env: cleanEnv(join(outputDir, 'feishu-data')), encoding: 'utf8', timeout: 15_000,
+      input: `${server}
+        const standaloneClient = await createSdkFeishuWsClientFactory()({
+          appId: 'cli_fixture', appSecret: 'fixture', tenantKey: 'fixture', signal: new AbortController().signal,
+        });
+        await standaloneClient.close();
+      `,
+    });
+    expect(run.status, run.stderr).toBe(0);
+  });
+
   function cleanEnv(dataDir: string): NodeJS.ProcessEnv {
     return {
       HOME: home,

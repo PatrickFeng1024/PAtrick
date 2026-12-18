@@ -1,8 +1,10 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - tests/e2e/T15.spec.ts
+  - tests/recovery/T22-sources.test.ts
   - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
   - tests/integration/T08.test.ts
   - tests/integration/local-operation-settings.test.ts
@@ -11,6 +13,7 @@ sources:
   - tests/e2e/settings-preferences.spec.ts
   - tests/e2e/settings-operation.spec.ts
   - tests/e2e/settings-interaction.spec.ts
+  - tests/e2e/settings-feishu-fixture.ts
   - tests/e2e/settings-workbench.spec.ts
   - tests/e2e/T16.spec.ts
   - tests/e2e/T17.spec.ts
@@ -24,6 +27,8 @@ sources:
   - tests/unit/v2-lite-ui.test.tsx
   - tests/integration/local-bootstrap-auth.test.ts
   - tests/integration/feishu-live-channel.test.ts
+  - tests/integration/T20-feishu.test.ts
+  - tests/unit/T25-feishu-provider-protocol.test.ts
   - tests/unit/feishu-probe.test.ts
   - tests/visual/T24-feishu.spec.ts
   - tests/e2e/T18.spec.ts
@@ -46,7 +51,7 @@ sources:
   - tests/unit/install-deps.test.ts
   - tests/unit/markdown-store.test.ts
   - tests/unit/web-api-responses.test.ts
-  - tests/integration/T18-registry.test.ts
+  - tests/integration/T18-suggestions.test.ts
   - tests/integration/T02.test.ts
   - tests/integration/work-orchestrator-e2e.test.ts
   - docs/plans/PAtrick架构精简与性能预算-技术设计.md
@@ -59,7 +64,9 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 # 测试矩阵、发布证据与双平台 CI
 
-`settings-collection` 核对四类来源一次提交、重复保护、320 像素视口、键盘顺序及登记后令牌重置。`T18` 区分启动和首次采集成功。`settings-materials` 模拟系统选择器返回路径和取消，使用真实临时目录验证接通与索引。`feishu-probe` 验证代理地址边界和错误分类。`settings-interaction` 用隔离服务检查失败后修正、自动接入、独立私聊授权和重启。`T24-feishu` 覆盖双语导航和无实时核验器时拒绝保存。
+`T15` 使用跨页任务测试全选、跳过不可操作项、暂停与停止、两个决定、自填和委托。飞书回归使用隔离长连接服务，核对本人回复、未配置、额度不足、账务状态及撤销权限。
+
+`settings-collection` 核对GitHub 和目录一次提交、重复保护、320 像素视口、键盘顺序及登记后令牌重置。`T18` 核对仅允许两类来源。`settings-materials` 模拟系统选择器返回路径和取消，使用真实临时目录验证接通与索引。`feishu-probe` 验证代理地址边界和错误分类。`settings-interaction` 用隔离服务检查失败后修正、自动接入、独立私聊授权和重启。`T24-feishu` 覆盖双语导航和无实时核验器时拒绝保存。
 
 `settings-delivery`、`local-operation-settings` 和 `pr-delivery-local-pat` 验证分页多选、只允许合并的配置、重启和停用、提交变化、分支保护和重复确认。出站 GitHub 操作仅使用模拟服务。`T08` 核对委托恢复后旧授权仍然撤销。`settings-workbench` 覆盖同一会话跨页读取和停止后刷新浏览器，再明确确认恢复委托。
 
@@ -75,9 +82,13 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 `local-bootstrap-auth` 逐项检查五个本机调用者，飞书仅有咨询写入权。重复启动不得恢复飞书或 Web 的已撤销授权。
 
-`feishu-live-channel` 覆盖本人绑定、重复投递、撤权和卡片正文。`setup-onboarding` 覆盖仓库分页与拒绝跨来源凭据。设置端到端套件通过本机替身验证聊天追问、主动清空上下文与 GitHub 仓库选择。
+`feishu-live-channel` 覆盖直接核验企业与配对时核验企业两条路径，以及本人绑定、重复投递、撤权和卡片正文。`feishu-probe` 区分企业权限、凭据错误与限流。`T05` 验证 GitHub 长任务续期、旧租约失效、响应截断重试、内容复用和失败时不提交部分修订。`setup-onboarding` 覆盖仓库分页与拒绝跨来源凭据。设置端到端套件通过本机替身验证聊天追问、主动清空上下文与 GitHub 仓库选择。
 
 PAtrick 的质量验证涵盖静态检查、知识库一致性检查、契约测试、单元测试、集成测试、恢复隔离测试与双平台真实 GitHub Actions CI。
+
+飞书验收分三层。`zero-friction-install` 在仓库之外初始化打包的 SDK。`feishu-live-channel` 在回环 WebSocket 上测试生成配对码主动唤醒接收器和 SDK 展平事件。`settings-interaction` 验证连接前隐藏配对码，确认本人、拒绝并重新配对、回信验证和启用入口均可在不点击刷新按钮的情况下完成。
+
+`T25` 分别验证自建应用租户令牌与离线 OAuth 协议。`T20` 验证不确定回执只能由所有者指定原测试重新预览，发送中和已发送的测试不能替换。浏览器用例以回环服务模拟无发送权限、发信后断线、刷新恢复、旧回复错配和新消息回传，检查预览不发信。
 
 ## 1. 标准本地验证命令清单（[package.json](../../package.json)）
 
@@ -99,7 +110,7 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 
 使用 `node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs` 独立复测本机认领、三路比较、重启核对、空库重建、复扫、500 篇批量更新、计数与查询。另报进程峰值 RSS。基准采用临时文件数据库，须将新源码纳入 Git 跟踪后再计数。详见[性能基线](../../docs/plans/PAtrick架构精简与性能预算-技术设计.md)。
 
-`web-api-responses` 验证授权范围、异常正文与写入回执。`T18-registry` 覆盖授权回调期间来源变化。`markdown-store` 覆盖扫描时路径替换、批量增删、索引缺行与脏数据恢复。`install-deps` 验证两种启动入口和无效端口。沿用 CI 顺序，单元测试之后才给契约、集成和恢复测试设置 `PATRICK_AUTOLOOP_SRC`，避免影响离线安装夹具。
+`web-api-responses` 验证授权范围、异常正文与写入回执。`T18-suggestions` 覆盖需求分析、修订失效、去重和确认后派发。`markdown-store` 覆盖扫描时路径替换、批量增删、索引缺行与脏数据恢复。`install-deps` 验证两种启动入口和无效端口。沿用 CI 顺序，单元测试之后才给契约、集成和恢复测试设置 `PATRICK_AUTOLOOP_SRC`，避免影响离线安装夹具。
 
 ## 2. 跨平台 CI 矩阵（[ci.yml](../../.github/workflows/ci.yml) & [release-desktop.yml](../../.github/workflows/release-desktop.yml)）
 

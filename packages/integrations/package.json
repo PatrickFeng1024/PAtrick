@@ -31,8 +31,6 @@
     "@larksuiteoapi/node-sdk": "^1.76.0",
     "@patrick/contracts": "*",
     "@patrick/domain": "*",
-    "@patrick/storage": "*",
-    "parse5": "7.3.0",
-    "saxes": "6.0.0"
+    "@patrick/storage": "*"
   }
 }

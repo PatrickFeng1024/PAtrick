@@ -176,11 +176,11 @@ test('an older deletion sweep cannot tombstone a file restored before a newer sw
   } finally { f.release.resolve(); if (pending) await pending.catch(() => {}); f.close(); }
 });
 
-test.each(['source_revision_provenance', 'outbox', 'collection_receipts'] as const)('a failure in %s rolls back generation and all source writes', async (table) => {
+test.each(['source_revision_provenance', 'source_suggestions', 'collection_receipts'] as const)('a failure in %s rolls back generation and all source writes', async (table) => {
   const f = await makeRace();
   try {
     const before = state(f.first);
-    writeFileSync(f.file, 'C');
+    writeFileSync(f.file, 'TODO: Implement review');
     f.first.exec(`CREATE TEMP TRIGGER fail_s1a BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'S1A_INJECTED'); END`);
     await expect(f.slow.collectSource(f.source.sourceId, 1)).rejects.toThrow('S1A_INJECTED');
     expect(state(f.first)).toEqual(before);

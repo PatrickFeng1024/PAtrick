@@ -26,6 +26,7 @@ const QUOTA_EXHAUSTION_PATTERNS: readonly RegExp[] = [
   /\bquota_exceeded\b/i,
   /exceeded your current quota/i,
   /credit balance is too low/i,
+  /\b(?:no|out of) credits?\b(?: remaining| left| available| on| for| in|[.!]|$)/i,
   /insufficient (?:credits?|balance|funds)\b/i,
   /billing_hard_limit_reached/i,
   /hard limit.*billing/i,

@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WEB_INDEX = 'apps/web/dist/index.html';
-const FEISHU_SDK = '@larksuiteoapi/node-sdk';
 const FORMAT = 'patrick-standalone';
 const LEGACY_SQLITE = 'LEGACY_SQLITE_UNAVAILABLE';
 const LEGACY_SQLITE_MESSAGE = `${LEGACY_SQLITE}: better-sqlite3 not available; built-in node:sqlite is supported`;
@@ -187,15 +186,22 @@ export async function stageStandaloneRuntimeTree(options) {
     format: 'esm',
     target: 'node22',
     metafile: true,
-    banner: { js: "import { createRequire as __patrickCreateRequire } from 'node:module'; const require = __patrickCreateRequire(import.meta.url);" },
+    banner: { js: [
+      "import { createRequire as __patrickCreateRequire } from 'node:module';",
+      'const require = __patrickCreateRequire(import.meta.url);',
+      'const __dirname = import.meta.dirname;',
+    ].join('\n') },
     define: { PATRICK_STANDALONE: 'true' },
     plugins: [standaloneStubs],
-    external: ['node:*', ...builtinModules, ...builtinModules.map((name) => `node:${name}`), FEISHU_SDK],
+    external: ['node:*', ...builtinModules, ...builtinModules.map((name) => `node:${name}`)],
   });
   const server = Object.entries(metafile.outputs).find(([path]) => resolve(repoRoot, path) === outfile)?.[1];
   if (!server) throw new Error('Standalone server.mjs missing from esbuild metafile');
   const externals = [...new Set(server.imports.filter((entry) => entry.external).map((entry) => entry.path))].sort();
-  const unexpected = externals.filter((name) => !name.startsWith('node:') && !isBuiltin(name) && name !== FEISHU_SDK);
+  if (!Object.keys(server.inputs).some(path => path.replaceAll('\\', '/').includes('@larksuiteoapi/node-sdk/'))) {
+    throw new Error('Standalone server.mjs missing the Feishu WebSocket SDK');
+  }
+  const unexpected = externals.filter((name) => !name.startsWith('node:') && !isBuiltin(name));
   if (unexpected.length) throw new Error(`Unexpected standalone runtime externals: ${unexpected.join(', ')}`);
 
   for (const [from, to] of SIDECARS) copySidecar(repoRoot, stageDir, from, to);

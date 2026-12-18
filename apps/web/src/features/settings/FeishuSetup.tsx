@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { z } from 'zod';
 import type { Json } from '@patrick/contracts';
@@ -26,6 +26,7 @@ export const pairingSchema = z.strictObject({
   transport_available: z.boolean(),
   owner_actions_available: z.boolean(),
   pairing_start_available: z.boolean().default(false),
+  receiver_state: z.enum(['connecting', 'connected', 'retrying', 'unavailable']).optional(),
   reject_pairing_available: z.boolean().default(false),
 });
 const sample = 'PAtrick 连接测试，不含业务资料。';
@@ -64,6 +65,8 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const lastChange = useRef(changeId);
   const copy = feishuSetupCopy[locale];
   const [rotation, setRotation] = useState<string>();
+  const [managing, setManaging] = useState(false);
+  const [copied, setCopied] = useState('');
   const connect = useConnectSettings();
   const [connected, setConnected] = useState(false);
   const [secretGeneration, resetSecret] = useState(0);
@@ -76,6 +79,13 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
   const status = connection.data?.data.status;
   const testId = details?.current_test_id ?? '';
   const report = useScopedSnapshot('getFeishuTest', { id: testId }, { enabled: !!testId });
+  const refreshReport = report.refetch;
+  const currentTest = report.data?.data;
+  const reviewUnknown = currentTest?.status === 'unknown' && currentTest.test_id === testId
+    && !currentTest.message_id && !currentTest.inbound_evidence && currentTest.destination === details?.destination;
+  const waitingForCode = status === 'needs_binding' && details?.owner_actions_available && details.status === 'open';
+  const waitingForTest = status === 'needs_test' && (currentTest?.status === 'sending' || currentTest?.status === 'sent');
+  const refreshSettings = useEffectEvent(onChanged);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ClientError>();
   const issue = failure?.reason && Object.hasOwn(copy.problems, failure.reason)
@@ -104,6 +114,28 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
     return () => window.clearTimeout(timer);
   }, [pairCode]);
 
+  useEffect(() => {
+    if (busy || (!waitingForCode && !waitingForTest)) return;
+    let active = true;
+    async function check() {
+      if (document.hidden || !active) return;
+      const next = waitingForCode ? await refreshPairing({ cancelRefetch: false }) : await refreshReport({ cancelRefetch: false });
+      if (!active || next.isError) return;
+      const state = next.data?.data.status;
+      if (state === 'candidate' || state === 'verified' || state === 'consumed' || state === 'expired') {
+        void refreshConnection({ cancelRefetch: false });
+        if (state === 'verified' || state === 'consumed') refreshSettings();
+      }
+    }
+    const timer = window.setInterval(() => { void check(); }, 1500);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [busy, waitingForCode, waitingForTest, refreshPairing, refreshReport, refreshConnection, details?.pairing_id, testId]);
+
   function act(run: (signal: AbortSignal) => Promise<void>) {
     const signal = lifetime.current?.signal;
     if (!signal || signal.aborted || action.current || !scope) return;
@@ -112,8 +144,8 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
     setFailure(undefined);
     void run(signal).then(async () => {
       if (signal.aborted) return;
-      await Promise.all([connection.refetch(), pairing.refetch()]);
-      if (testId) await report.refetch();
+      const [, binding] = await Promise.all([connection.refetch(), pairing.refetch()]);
+      if (testId && binding.data?.data.current_test_id === testId) await report.refetch();
       if (!signal.aborted) onChanged();
     }).catch(async (error: unknown) => {
       if (signal.aborted) return;
@@ -201,25 +233,40 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
 
   const nativeProbeRequired = connection.data?.data.reason_code === 'NATIVE_PROBE_REQUIRED';
   const transportAvailable = details?.transport_available === true;
-  const currentTest = report.data?.data;
   const reportedError = connection.error ?? pairing.error ?? report.error;
-  const canShowCode = details?.status === 'open' && pairCode?.pairingId === details.pairing_id;
-  const checkedStatus = status === 'ready' && !transportAvailable ? copy.activeUnverified
-    : status ? copy.connection[status] : copy.checking;
-  const active = connection.data?.data.transport_mode === 'active' || connection.data?.data.transport_mode === 'draining';
+  const receiverReady = !details?.receiver_state || details.receiver_state === 'connected';
+  const canShowCode = waitingForCode && receiverReady && pairCode?.pairingId === details?.pairing_id;
   const channel = connection.data?.data;
+  const active = channel?.transport_mode === 'active' || channel?.transport_mode === 'draining';
+  const verifiedRoundTrip = !reportedError && channel?.transport_mode === 'active' && details?.status === 'consumed'
+    && currentTest?.status === 'verified' && currentTest.message_id && currentTest.inbound_evidence
+    && currentTest.test_id === testId && currentTest.config_revision === channel.config_revision
+    && currentTest.app_id === details.app_id && currentTest.destination === details.destination
+    && currentTest.data_domain === details.data_domain;
+  const checkingReceipt = status === 'ready' && (pairing.isPending || (!!testId && report.isPending));
+  const checkedStatus = !status || checkingReceipt ? copy.checking : status !== 'ready' ? copy.connection[status]
+    : verifiedRoundTrip ? copy.activeVerified : copy.activeUnverified;
   const canRebind = details?.owner_actions_available && status !== 'draining' && (details.destination || status === 'disabled');
+  const compact = status === 'ready' && verifiedRoundTrip;
+  const zh = locale === 'zh';
 
   return <section className="card feishu-settings" aria-labelledby={titleId}>
     <h2 id={titleId}>{copy.title}</h2>
-    <p role="status">{status === 'ready' && !reportedError && <span className="saved-check" aria-hidden="true">✓ </span>}<span>{checkedStatus}</span></p>
-    {details?.app_id && <p>{copy.appId}: {details.app_id}</p>}
-    {details?.destination && <p>{copy.identity}: {details.destination}</p>}
+    <p role="status">{status === 'ready' && !checkingReceipt && !reportedError && <span className="saved-check" aria-hidden="true">✓ </span>}<span>{checkedStatus}</span></p>
+    {compact && <div className="feishu-ready">
+      <p>{zh ? '打开飞书，在机器人私聊中直接提问。' : 'Ask a question in your private chat with the bot.'}</p>
+      <button type="button" aria-expanded={managing} onClick={() => setManaging(!managing)}>
+        {managing ? (zh ? '收起管理' : 'Close settings') : (zh ? '管理连接' : 'Manage connection')}
+      </button>
+    </div>}
     {reportedError && <LocalizedError code={asClientError(reportedError).code} onRetry={() => act(async () => {})} />}
-    <div className="feishu-fields">
-        {connection.data && status !== 'not_configured' && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
-        {connected && status === 'needs_binding' && !nativeProbeRequired && <p className="saved-check" role="status">✓ {copy.connected}</p>}
-        {status !== 'not_configured' && <button type="button" disabled={busy} onClick={() => act(async () => {})}>{copy.refresh}</button>}
+    {(!compact || managing) && <div className="feishu-fields">
+        {active && details?.app_id && <p>{copy.appId}: {details.app_id}</p>}
+        {active && details?.destination && <p>{copy.identity}: {details.destination}</p>}
+        {active && connection.data && <p>{copy.lastChecked}: <time dateTime={connection.data.as_of}>{formatDate(locale, connection.data.as_of)}</time></p>}
+        {status === 'needs_binding' && !nativeProbeRequired && !waitingForCode && details?.status !== 'candidate' && (channel?.reason_code === 'TENANT_FROM_PAIRING'
+          ? <p className="saved-check" role="status">✓ {copy.tenantOnPairing}</p>
+          : connected && <p className="saved-check" role="status">✓ {copy.connected}</p>)}
         {status === 'not_configured' && (canConfigure ? <form className="bot-connect" onSubmit={saveCredentials} autoComplete="off" onChange={() => setFailure(undefined)}>
           <SettingField label={copy.appId} name="app_id" placeholder="cli_…" pattern="\s*\S+\s*" required maxLength={200} autoCapitalize="none" disabled={busy} />
           <SettingField key={secretGeneration} label={copy.secret} name="app_secret" type="password" pattern="\s*\S+\s*"
@@ -229,60 +276,71 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
         </form> : <p>{copy.secureUnavailable}</p>)}
         {issue ? <p role="alert">{issue}</p> : failure && <LocalizedError code={failure.code} />}
         {nativeProbeRequired && <p>{copy.nativeProbeRequired}</p>}
-        {status !== 'not_configured' && connection.data?.data.connection_id && <section>
-          <h3>{copy.rotationStage}</h3>
-          {!canConfigure ? <p>{copy.secureUnavailable}</p> : !rotation ? <form onSubmit={stageRotation} autoComplete="off">
-            <SettingField label={copy.rotationSecret} name="rotation_secret" type="password" pattern="\S+" maxLength={1024}
-              required autoComplete="new-password" disabled={busy} />
-            <button type="submit" disabled={busy}>{copy.rotationStageSecret}</button>
-          </form> : <SettingsChangeWizard operation="rotate_feishu_credential"
-            targets={[{ target: connection.data.data.connection_id, device: null,
-              revision: connection.data.data.config_revision ?? 0, input: { credential_ref: rotation } }]}
-            entryLabel="settings.feishuRotate" onChanged={() => {
-              setRotation(undefined);
-              onChanged();
-            }} />}
-        </section>}
-        {canRebind && channel?.connection_id && <SettingsChangeWizard operation="rebind_feishu"
-          targets={[{ target: channel.connection_id, device: null, revision: channel.config_revision ?? 0 }]}
-          entryLabel="settings.feishuRebind" onChanged={onChanged} />}
-        {active && <p>{copy.managed}</p>}
+        {status === 'ready' && channel?.connection_id && details?.owner_actions_available &&
+          <SettingsChangeWizard operation="disable_feishu"
+            targets={[{ target: channel.connection_id, device: null, revision: channel.config_revision ?? 0 }]}
+            entryLabel="settings.disableFeishu" onChanged={onChanged} />}
         {!active && status !== 'not_configured' && details?.app_id && <>
-          <h3>{copy.bindingStage}</h3>
+          {status === 'needs_binding' && <h3>{copy.bindingStage}</h3>}
           {status === 'needs_binding' && details.owner_actions_available && (
             details.status === 'candidate' && details.pairing_id && details.candidate_open_id ?
-              <div>
+              <div className="pairing-panel">
+                <p className="saved-check" role="status">✓ {copy.received}</p>
                 <p>{copy.identity}: {details.candidate_open_id}</p>
                 <p>{copy.domain}: {details.data_domain}</p>
-                <button type="button" disabled={busy} onClick={() => {
-                  act(async (signal) => { await command('confirmFeishuBinding', signal, {}, details.pairing_id ?? undefined); });
+                <button className="primary" type="button" disabled={busy} onClick={() => {
+                  act(async (signal) => {
+                    await command('confirmFeishuBinding', signal, {}, details.pairing_id ?? undefined);
+                    const updated = await pairing.refetch();
+                    const bound = updated.data?.data;
+                    if (updated.isSuccess && bound?.transport_available && bound.destination && bound.pairing_id === details.pairing_id
+                      && !bound.current_test_id && bound.app_id === details.app_id && bound.data_domain === details.data_domain) {
+                      await command('createFeishuTest', signal, { destination: bound.destination });
+                    }
+                  });
                 }}>{copy.confirm}</button>
                 {details.reject_pairing_available && <button type="button" disabled={busy}
                   onClick={() => { if (details.pairing_id) startPairing(details.pairing_id); }}>{copy.reject}</button>}
               </div> :
-              <div>
-                {pairCode && canShowCode && <p>{copy.pairingSend}: <code>{pairCode.code}</code></p>}
-                {details.status === 'open' && details.expires_at && <p>{copy.expires}: {formatDate(locale, details.expires_at)}</p>}
-                <button type="button" disabled={busy || !details.pairing_start_available} onClick={() => startPairing()}>{copy.pairingStart}</button>
+              <div className={waitingForCode ? 'pairing-panel' : undefined}>
+                {waitingForCode && <>
+                  {!receiverReady && <p role="status">{details.receiver_state === 'connecting' ? copy.opening : copy.reconnecting}</p>}
+                  {pairCode && canShowCode && <p>{copy.pairingSend}<code className="pairing-code">{pairCode.code}</code></p>}
+                  {pairCode && canShowCode && navigator.clipboard && <button type="button" onClick={() => {
+                    void navigator.clipboard.writeText(pairCode.code).then(() => setCopied(pairCode.code), () => setCopied('failed'));
+                  }}>{copied === pairCode.code ? (zh ? '已复制 ✓' : 'Copied ✓') : copied === 'failed'
+                      ? (zh ? '请手动复制配对码' : 'Copy the code manually') : (zh ? '复制配对码' : 'Copy code')}</button>}
+                  {receiverReady && <p role="status">{canShowCode ? copy.waiting : copy.awaitingExisting}</p>}
+                  {details.expires_at && <p className="muted">{copy.expires} {formatDate(locale, details.expires_at)}</p>}
+                  <details><summary>{copy.noReply}</summary><p>{copy.subscription}</p></details>
+                </>}
+                {details.status === 'expired' && <p role="status">{copy.expired}</p>}
+                <button className={waitingForCode ? undefined : 'primary'} type="button" disabled={busy || !details.pairing_start_available} onClick={() => startPairing()}>
+                  {waitingForCode ? copy.regenerate : copy.pairingStart}
+                </button>
               </div>
           )}
-          {(status === 'needs_test' || status === 'needs_enable') && details.destination && <>
+          {(status === 'needs_test' || status === 'needs_enable') && details.destination && <div className="pairing-panel">
             <h3>{copy.testStage}</h3>
             {!transportAvailable && <p>{copy.transportUnavailable}</p>}
-            {details.owner_actions_available && (!testId || currentTest?.status === 'expired') && status === 'needs_test' && <button type="button" disabled={busy} onClick={() => {
-              act(async (signal) => { await command('createFeishuTest', signal, { destination: details.destination }); });
-            }}>{copy.preview}</button>}
-            {currentTest && <>
-              <p>{copy.bot}: {currentTest.app_id}</p>
-              <p>{copy.identity}: {currentTest.destination}</p>
-              <p>{copy.domain}: {currentTest.data_domain}</p>
-              <blockquote>{sample}</blockquote>
+            {transportAvailable && status === 'needs_test' && !testId &&
+              <p role="status">{copy.paired}</p>}
+            {currentTest?.status === 'expired' && <p role="status">{currentTest.reason_code
+              ? copy.testFailure[currentTest.reason_code] : copy.test.expired}</p>}
+            {currentTest && currentTest.status !== 'expired' && <>
+              {currentTest.status === 'previewed' && <>
+                <p>{copy.identity}: {currentTest.destination}</p>
+                <blockquote>{sample}</blockquote>
+              </>}
               <p role="status">{(!transportAvailable && ['sending', 'sent', 'verified'].includes(currentTest.status)) ||
                 (currentTest.status === 'verified' && (!currentTest.message_id || !currentTest.inbound_evidence)) ||
                 (currentTest.status === 'sent' && !currentTest.message_id)
                 ? copy.unverifiedTransport : copy.test[currentTest.status]}</p>
-              {transportAvailable && currentTest.message_id && <p>{copy.messageId}: <code>{currentTest.message_id}</code></p>}
-              {currentTest.status === 'previewed' && details.owner_actions_available && <button type="button" disabled={busy || !transportAvailable} onClick={() => {
+              {transportAvailable && currentTest.message_id && <details><summary>{copy.messageId}</summary><code>{currentTest.message_id}</code></details>}
+              {transportAvailable && currentTest.status === 'sent' && currentTest.message_id && <p>{copy.reply}</p>}
+              {transportAvailable && currentTest.status === 'verified' && currentTest.message_id && currentTest.inbound_evidence &&
+                <p>{copy.enableNext}</p>}
+              {currentTest.status === 'previewed' && details.owner_actions_available && <button className="primary" type="button" disabled={busy || !transportAvailable} onClick={() => {
                 act(async (signal) => {
                   const sampleHash = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(sample));
                   const hex = Array.from(new Uint8Array(sampleHash), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -296,12 +354,41 @@ function FeishuSetupDetails({ onChanged }: { onChanged: () => void }) {
                 });
               }}>{copy.send}</button>}
             </>}
-          </>}
+            {details.owner_actions_available && status === 'needs_test' && (!testId || currentTest?.status === 'expired' || reviewUnknown) &&
+              <button className="primary" type="button" disabled={busy || (reviewUnknown && !transportAvailable)} onClick={() => {
+                act(async (signal) => {
+                  await command('createFeishuTest', signal, { destination: details.destination,
+                    ...(reviewUnknown ? { replace_unknown_test_id: testId } : {}) });
+                });
+              }}>{reviewUnknown ? copy.reviewAgain : copy.preview}</button>}
+          </div>}
         </>}
-    </div>
-    <details className="feishu-sample">
+        {status !== 'not_configured' && <button type="button" disabled={busy} onClick={() => act(async () => {})}>{copy.refresh}</button>}
+        {canRebind && channel?.connection_id && <details key={channel.connection_id}>
+          <summary>{copy.changeIdentity}</summary>
+          <p>{copy.rebindWarning}</p>
+          <SettingsChangeWizard operation="rebind_feishu"
+            targets={[{ target: channel.connection_id, device: null, revision: channel.config_revision ?? 0 }]}
+            entryLabel="settings.feishuRebind" onChanged={onChanged} />
+        </details>}
+        {status !== 'not_configured' && channel?.connection_id && <details key={channel.config_revision}>
+          <summary>{copy.rotationStage}</summary>
+          {!canConfigure ? <p>{copy.secureUnavailable}</p> : !rotation ? <form onSubmit={stageRotation} autoComplete="off">
+            <SettingField label={copy.rotationSecret} name="rotation_secret" type="password" pattern="\S+" maxLength={1024}
+              required autoComplete="new-password" disabled={busy} />
+            <button type="submit" disabled={busy}>{copy.rotationStageSecret}</button>
+          </form> : <SettingsChangeWizard operation="rotate_feishu_credential"
+            targets={[{ target: channel.connection_id, device: null,
+              revision: channel.config_revision ?? 0, input: { credential_ref: rotation } }]}
+            entryLabel="settings.feishuRotate" onChanged={() => {
+              setRotation(undefined);
+              onChanged();
+            }} />}
+        </details>}
+    </div>}
+    {!active && status === 'not_configured' && <details className="feishu-sample">
       <summary>{locale === 'zh' ? '查看卡片样式' : 'Preview card style'}</summary>
       <article><strong>PAtrick</strong><p>{locale === 'zh' ? '已收到你的消息。回复此卡片即可继续对话。' : 'Message received. Reply to this card to continue.'}</p></article>
-    </details>
+    </details>}
   </section>;
 }
