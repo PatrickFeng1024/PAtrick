@@ -1,8 +1,10 @@
 ---
 title: "SQLite 存储、node:sqlite 与迁移体系"
 category: modules
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - packages/storage/migrations/0038_source_suggestions.sql
+  - packages/integrations/sources/suggestions.ts
   - packages/storage/migrations/0037_delivery_access.sql
   - packages/storage/migrations/0036_queued_rule.sql
   - packages/storage/migrations/0035_feishu_chat.sql
@@ -19,6 +21,8 @@ tags: [sqlite, node-sqlite, migrations, storage, wal]
 ---
 
 # SQLite 存储、node:sqlite 与迁移体系
+
+[0038_source_suggestions.sql](../../packages/storage/migrations/0038_source_suggestions.sql) 记录每个文件修订上的候选事项与选择状态，给 `question_context` 增加可空的推荐编号，为咨询账务查询增加索引。停用已退出的来源类型，保留其历史记录。升级前备份数据库和工作区，回退时使用原版本的备份。
 
 `workspace_docs` 与 `docs_fts` 沿用 `0033`。工作区在复扫时只读路径和摘要哈希，新实例逐行核对两张表与原稿，发现缺失、重复或内容不符后原子重建。首次引导统计使用 `COUNT(*)`。这些改动不改变表结构或迁移顺序。
 
@@ -39,7 +43,7 @@ tags: [sqlite, node-sqlite, migrations, storage, wal]
 
 [database.ts](../../packages/storage/src/database.ts) 在启动时严格读取 [manifest.json](../../packages/storage/migrations/manifest.json)，逐个校验**已执行历史文件与 SHA-256 摘要**（不匹配即抛 `SCHEMA_HISTORY_MISMATCH` 或 `SCHEMA_FILE_HASH_MISMATCH`）：
 
-- 目前共登记 **32 个迁移文件**（编号跨越 `0002_core.sql` 至 `0037_delivery_access.sql`，历史上跳过了 `0001`、`0009`、`0014`–`0016`）。
+- 目前共登记 **33 个迁移文件**（编号跨越 `0002_core.sql` 至 `0038_source_suggestions.sql`，历史上跳过了 `0001`、`0009`、`0014`–`0016`）。
 - 近五项增量迁移各自承担一项职责。
   - [0037_delivery_access.sql](../../packages/storage/migrations/0037_delivery_access.sql) 在 `delivery_targets.access_json` 记录 GitHub 仓库范围和发起、合并 PR 两项权限。旧记录保持 `NULL`，只沿用原单仓交付。`delivery_merges` 按意向记录已确认的合并版本、头提交和时间。升级前备份数据，回退时应使用升级前的数据库。
   - [0036_queued_rule.sql](../../packages/storage/migrations/0036_queued_rule.sql) 仅为排队任务建立按规则、优先级与运行编号排序的部分索引。单规则工作者可以直接确认有无待处理项。保留原队列索引服务多规则查询。
@@ -49,7 +53,7 @@ tags: [sqlite, node-sqlite, migrations, storage, wal]
 
 ### 追加新迁移的标准流程
 
-1. **严禁修改 `0002`–`0037` 任何已提交 `.sql` 文件内容**。
+1. **严禁修改 `0002`–`0038` 任何已提交 `.sql` 文件内容**。
 2. 新建下一个递增编号 `.sql`（严格使用单引号字符串与向后兼容建表/加列语句）。
 3. 计算文件 SHA-256（例如 `sha256sum`），在 [manifest.json](../../packages/storage/migrations/manifest.json) 末尾追加 `{ "file": "...", "sha256": "..." }`。
 4. 同步更新 [tests/integration/T02.test.ts](../../tests/integration/T02.test.ts) 的表集合预期并验证通过。

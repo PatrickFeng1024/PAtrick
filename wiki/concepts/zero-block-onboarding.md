@@ -1,8 +1,9 @@
 ---
 title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
-updated: 2026-12-17
+updated: 2026-12-18
 sources:
+  - apps/web/src/features/collection/SourceSuggestions.tsx
   - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
   - apps/web/src/features/settings/SettingsOverview.tsx
   - apps/web/src/features/collection/CollectionPage.tsx
@@ -28,7 +29,7 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 
 # 零阻断启动、Web 引导与热生效配置
 
-首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。所有者填好范围和频率后点「开始采集」，验证与登记在同一次提交内完成。后台首次采集另有回执。接入飞书机器人时仅测试凭据、租户与机器人，个人身份仍须通过本人私聊绑定。
+首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。所有者填好范围和频率后点「开始采集」，验证与登记在同一次提交内完成。首次采集只产生建议，确认后才执行。后台首次采集另有回执，失败可从已有来源重试。接入飞书机器人时验证凭据和机器人身份。本机首次接入若缺少企业信息读取权限，可在本人私聊绑定时核对企业。保存连接不会授权收发消息。
 
 首屏与设置均默认折叠预设模型的高级参数，自定义端点直接展开。总览读取 `?view=readiness`。进入执行页先加载 `?view=form`，后台自动探测本机 CLI 并更新安装状态，不重置正在编辑的字段。测试连接可检查当前命令或在线模型。
 
@@ -44,7 +45,7 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 |---|---|---|
 | **L0（零配置默认）** | `PATRICK_PROFILE=local`、回环端口 `7777`（占用自动顺延至 `7778..7797`）、`~/.patrick/local`、统一工作区 `workspace/`、单库 `patrick.db`、`node:sqlite`、内嵌 `Passes` 引擎 | 无需用户输入任何环境变量或手工初始化，秒级启动并写出 `<dataDir>/runtime.json` |
 | **L1（Web 首屏最小引导，可跳过）** | 沿用环境密钥、API 预设、自定义端点、本机 CLI、`pi-rpc` 或 `acp` | [AiSetupCard.tsx](../../apps/web/src/components/AiSetupCard.tsx) 的「测试并开始使用」先测试当前表单，成功后才保存并热生效。选择「先跳过」可直接使用 Markdown 工作台 |
-| **L2（非必要配置后置 `/settings/*`）** | 采集、工作资料、执行、GitHub PR 权限和网络目标、飞书交互、偏好 | 按需在六个设置分组补齐 |
+| **L2（非必要配置后置 `/settings/*`）** | 采集、工作资料、执行、GitHub PR 权限、飞书交互、偏好 | 按需在六个设置分组补齐 |
 
 ## 2. 动态热生效解析优先级（`local-setup.ts`）
 

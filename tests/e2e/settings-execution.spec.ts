@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { delimiter, dirname, join } from 'node:path';
@@ -439,6 +440,7 @@ test('the embedded work runtime judges a local source using the immediately save
         return db.prepare('SELECT 1 FROM source_revisions WHERE source_id = ?').get(registered.sourceId);
       }).toBeTruthy();
 
+      approveFixture(db, registered.sourceId);
       expect(desk.hub).not.toBeNull();
       const published = await dispatchSourceWork(db, desk.hub!.client);
       expect(published.deferred).toEqual([]);

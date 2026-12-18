@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -196,6 +197,7 @@ async function effects(f: ReturnType<typeof fixture>, prepare = true) {
   const enabled = await registry.enableSource({ accountId: 'owner', dataDomain: 'personal' }, { type: 'directory', target: source,
     hasTriggerRule: true, excludes: [], frequency: 'poll', history: 'none' });
   await registry.collectSource(enabled.sourceId, enabled.configRevision);
+  approveFixture(f.db, enabled.sourceId);
   const { event_id: id } = f.db.prepare("SELECT event_id FROM outbox WHERE destination='source-work'").get() as { event_id: string };
   const { grant } = await work(f, 'delivery', id);
   const artifact = { headSha: 'a'.repeat(40), treeSha: 'b'.repeat(40), baseSha: 'c'.repeat(40), title: 'Plan', body: 'Plan' };

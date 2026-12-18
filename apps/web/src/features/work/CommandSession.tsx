@@ -4,7 +4,7 @@ import type { CommandAttempt, CommandIntent } from '../../api/command-journal.js
 
 type Commands = {
   attempts: Readonly<Record<string, CommandAttempt>>;
-  start: (key: string, intent: CommandIntent) => void;
+  start: (key: string, intent: CommandIntent) => Promise<CommandAttempt | undefined>;
   retry: (key: string) => void;
   clear: (key: string) => void;
 };
@@ -27,11 +27,13 @@ export function CommandSession({ children }: { children: ReactNode }) {
       const phase = error.status === undefined || error.retryable || error.status >= 500 ? 'retry' : 'declined';
       commandJournal.replace(key, sending, { phase, intent, error });
     }
+    const current = commandJournal.snapshot()[key];
+    return current?.intent === intent ? current : undefined;
   }
 
   return <Context.Provider value={{
     attempts,
-    start(key, intent) {
+    async start(key, intent) {
       const verified = commandJournal.scope(scope, callerId);
       const prior = commandJournal.snapshot()[key];
       if (!verified || (prior && prior.phase !== 'declined')) return;
@@ -41,7 +43,7 @@ export function CommandSession({ children }: { children: ReactNode }) {
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
         command.command.payload = { ...payload, request_scope: { ...verified } };
       }
-      void send(key, { ...command, requestId: crypto.randomUUID() }, prior);
+      return send(key, { ...command, requestId: crypto.randomUUID() }, prior);
     },
     retry(key) {
       const current = commandJournal.snapshot()[key];

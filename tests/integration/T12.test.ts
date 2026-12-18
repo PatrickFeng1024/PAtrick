@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -277,7 +278,10 @@ async function scene(phase: 'delivery' | 'judgment' = 'delivery', resource = RES
   const source = await registry.enableSource({ accountId: principal.account_id, dataDomain: DOMAIN }, {
     type: 'directory', target: sourcePath, hasTriggerRule: true, excludes: [], frequency: 'poll', history: 'none',
   });
-  async function collect() { await registry.collectSource(source.sourceId, source.configRevision); }
+  async function collect() {
+    await registry.collectSource(source.sourceId, source.configRevision);
+    approveFixture(db, source.sourceId);
+  }
   await collect();
   let { event_id: sourceEventId } = db.prepare("SELECT event_id FROM outbox WHERE destination = 'source-work'").get() as { event_id: string };
   let workId = sourceEventId;
@@ -413,6 +417,7 @@ process.stdout.write(${JSON.stringify(JSON.stringify({ result: contents, stop_re
           type: 'directory', target: alternatePath, hasTriggerRule: true, excludes: [], frequency: 'poll', history: 'none',
         });
         await registry.collectSource(alternate.sourceId, alternate.configRevision);
+        approveFixture(db, alternate.sourceId);
       } else {
         writeFileSync(join(sourcePath, `demand-${++demandNumber}.md`), 'Demand A');
         await collect();

@@ -1,4 +1,13 @@
 [data-view=workbench] { background: var(--surface); }
+.feishu-ready { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.feishu-ready p { margin: 0; color: var(--muted); }
+.finding-list { display: grid; max-height: 360px; overflow-y: auto; margin: 12px 0; }
+.finding-list label { display: flex; padding: 14px 12px; align-items: flex-start; gap: 14px; cursor: pointer; border-radius: 10px; }
+.finding-list label:has(:checked), .finding-list label:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.finding-list input[type=checkbox] { width: 18px; height: 18px; min-height: 0; flex: none; }
+.finding-list small { display: block; color: var(--muted); margin-top: 6px; }
+.finding-list span { min-width: 0; overflow-wrap: anywhere; }
+.feishu-settings .pairing-panel { padding: 20px; border-radius: 14px; background: var(--surface); }
 [data-view=workbench] .page { width: min(100%, 928px); padding: 40px 32px 64px; }
 [data-view=workbench] .page-title { gap: 6px; margin-bottom: 28px; }
 [data-view=workbench] h1 { font-size: 30px; line-height: 42px; }
@@ -133,6 +142,15 @@
 .setting-operations { margin: 0; padding: 0; list-style: none; }
 .setting-operations li:has(> div > h2) { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; min-height: 124px; }
 .feishu-settings summary { color: var(--secondary); }
+.feishu-settings .pairing-panel {
+  display: grid; gap: 10px; min-width: 0; padding: 16px; overflow-wrap: anywhere;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--soft);
+}
+.feishu-settings .pairing-panel > button { justify-self: start; }
+.feishu-settings .pairing-code {
+  display: block; width: fit-content; max-width: 100%; margin-top: 8px;
+  color: var(--primary); font-size: 1.05rem; font-weight: 600; user-select: all;
+}
 .saved-check { color: #14734e; font-size: 18px; font-weight: 700; }
 .directory-chooser { display: grid; gap: 4px; }
 .directory-chooser small { font-size: 13px; color: var(--error); }

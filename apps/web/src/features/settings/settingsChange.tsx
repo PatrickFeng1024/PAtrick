@@ -7,7 +7,7 @@ import { safeEnvelope } from './envelope.js';
 export type Proof = WriteResponse<'validateSettings'>['data'];
 export type Proposal = WriteResponse<'prepareSettingsControl'>['data'] & { challengeId: string };
 type NewConnection = {
-  operation: 'set_feishu_connection' | 'enable_github_source' | 'enable_http_source' | 'enable_work_directory';
+  operation: 'set_feishu_connection' | 'enable_github_source' | 'enable_work_directory';
   target: string;
   input: Json;
 };

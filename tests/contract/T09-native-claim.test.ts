@@ -87,7 +87,7 @@ test('a current source claim starts once, while a queued generation or admission
   }
 });
 
-test.each(['wrong wire cause', 'other caller grant', 'epoch changed at preflight', 'source paused at preflight'] as const)(
+test.each(['wrong wire cause', 'other caller grant', 'epoch changed at preflight', 'source paused at preflight', 'approval missing at preflight'] as const)(
   '%s cannot authorize a first native attempt', async (scenario) => {
     const fx = temporaryDatabase();
     const now = () => new Date(NOW);
@@ -111,6 +111,7 @@ test.each(['wrong wire cause', 'other caller grant', 'epoch changed at preflight
         async inspect() {
           if (scenario === 'epoch changed at preflight') fx.db.exec("UPDATE accounts SET auth_epoch=2 WHERE account_id='owner'");
           if (scenario === 'source paused at preflight') fx.db.exec("UPDATE source_configs SET status='paused',enabled=0 WHERE source_id='src-1'");
+          if (scenario === 'approval missing at preflight') fx.db.exec("UPDATE source_suggestions SET status='pending'");
           return 'ready';
         },
         async launch(_db, _target, grant) { launched.push(grant.attempt_id); return 'started'; },
@@ -193,6 +194,13 @@ function insertSource(db: SqliteDatabase, generation: number) {
     credential_ref, frequency, history, has_trigger_rule, enabled, status, config_revision, schema_version, created_at, updated_at
   ) VALUES ('src-1','owner',?,'directory','idea','/tmp/patrick-native-claim','[]','[]',NULL,'manual','none',1,1,'enabled',1,'1.0',?,?)`)
     .run(DOMAIN, NOW, NOW);
+  const hash = 'a'.repeat(64);
+  db.prepare('INSERT INTO blobs VALUES (?,?,?)').run(hash, 1, NOW);
+  db.prepare("INSERT INTO source_objects VALUES ('src-1','object-1','plan.md','connector',0,1)").run();
+  db.prepare(`INSERT INTO source_revisions VALUES ('src-1','object-1',1,'rev-1',?,'connector',0,'owner',?,'1.0',?)`)
+    .run(hash, DOMAIN, NOW);
+  db.prepare(`INSERT INTO source_suggestions VALUES (?,'src-1','object-1','rev-1',1,'Review plan','requirement','approved',?)`)
+    .run(hash, NOW);
   db.prepare(`INSERT INTO work_refs (
     work_id, account_id, data_domain, source_id, object_id, root_event_id, cause_event_id, source_revision,
     hub_lane, completion_condition, delivery_ref, generation, revision, schema_version, created_at, updated_at

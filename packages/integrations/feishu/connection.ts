@@ -62,8 +62,14 @@ type ConnectionRow = {
   chat_id: string | null;
   status: string;
   transport_mode: string;
+  reason_code: string | null;
   cutoff_seq: number | null;
 };
+
+export function awaitsPairingTenant(row: Pick<ConnectionRow, 'status' | 'transport_mode' | 'tenant_key' | 'reason_code'>): boolean {
+  return row.status === 'needs_binding' && row.transport_mode === 'probe' &&
+    row.tenant_key === 'pending-tenant' && row.reason_code === 'TENANT_FROM_PAIRING';
+}
 
 type Snap = {
   app_id: string;
@@ -521,7 +527,8 @@ export function createFeishuChannel(db: SqliteDatabase, options: FeishuChannelOp
       return { pairing_id: pairingId, code, expires_at: expires };
     },
 
-    async receivePairingMessage(input: { code: string; open_id: string; chat_id: string }) {
+    async receivePairingMessage(input: { code: string; open_id: string; chat_id: string;
+      provider?: { appId: string; tenantKey: string; credentialRef: string } }) {
       const stamped = stamp();
       withImmediateTransaction(db, () => {
         const connection = writableConnection();
@@ -531,6 +538,17 @@ export function createFeishuChannel(db: SqliteDatabase, options: FeishuChannelOp
         ) as PairingRow | undefined;
         if (!pairing || pairing.expires_at <= stamped) throw new Error('PAIRING_EXPIRED');
         assertSnap(connection, snapFromPairing(pairing));
+        if (connection.tenant_key === 'pending-tenant') {
+          const source = input.provider;
+          if (!awaitsPairingTenant(connection) || !source || source.appId !== connection.app_id ||
+              source.credentialRef !== connection.credential_ref || pairing.pairing_id !== connection.current_pairing_id ||
+              !/^[A-Za-z0-9_-]{1,200}$/u.test(source.tenantKey) || source.tenantKey === 'pending-tenant') {
+            throw new Error('BINDING_STALE');
+          }
+          db.prepare(`UPDATE channel_connections SET tenant_key=?, reason_code=NULL, updated_at=? WHERE connection_id=?`)
+            .run(source.tenantKey, stamped, connectionId);
+          db.prepare('UPDATE channel_pairings SET tenant_key=? WHERE pairing_id=?').run(source.tenantKey, pairing.pairing_id);
+        }
         db.prepare(`UPDATE channel_pairings SET status = 'candidate', candidate_open_id = ?, candidate_chat_id = ? WHERE pairing_id = ?`).run(
           input.open_id,
           input.chat_id,
@@ -544,6 +562,7 @@ export function createFeishuChannel(db: SqliteDatabase, options: FeishuChannelOp
       withImmediateTransaction(db, () => {
         const connection = writableConnection();
         const pairing = currentCandidate(connection, principal, pairingId, stamped);
+        if (connection.tenant_key === 'pending-tenant') throw new Error('BINDING_STALE');
         const nextRevision = connection.binding_revision + 1;
         const info = db.prepare(`UPDATE channel_pairings SET status = 'consumed', consumed_at = ? WHERE pairing_id = ? AND consumed_at IS NULL`).run(
           stamped,

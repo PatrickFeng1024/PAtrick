@@ -117,7 +117,7 @@ export function validGithubBranch(branch: string): boolean {
 }
 
 export const detectSourcePayload = z.strictObject({
-  type: z.enum(['rss', 'webpage', 'github', 'directory']),
+  type: z.enum(['github', 'directory']),
   target: z.string().min(1).max(2048),
   /** GitHub scope; the token itself only ever travels through the credential endpoint. */
   repo: z.string().min(1).max(200).optional(),
@@ -127,7 +127,7 @@ export const detectSourcePayload = z.strictObject({
   request_scope: browserCreationScopeSchema,
 });
 export const sourceEntrySchema = z.strictObject({
-  source_id: z.string().min(1), connector_type: z.enum(['github', 'directory', 'rss', 'webpage']),
+  source_id: z.string().min(1), connector_type: z.enum(['github', 'directory']),
   normalized_target: z.string().min(1), frequency: z.string().min(1),
   config_revision: z.number().int().positive(), status: z.string().min(1), updated_at: z.iso.datetime(),
   has_trigger_rule: z.boolean().optional(),
@@ -141,48 +141,12 @@ export const sourcePreviewSchema = z.strictObject({
   allowed_urls: z.array(z.string().min(1).max(2048)).max(32),
   samples: z.array(z.strictObject({ locator: z.string().min(1), byteLength: z.number().int().nonnegative() })).max(8),
   expires_at: z.iso.datetime(),
-}).superRefine((value, ctx) => {
-  // Directory and GitHub previews identify their approved root or repository scope rather than HTTP URLs.
-  if ((value.type === 'rss' || value.type === 'webpage') && value.allowed_urls.length === 0) {
-    ctx.addIssue({ code: 'custom', path: ['allowed_urls'], message: 'allowed_urls_required' });
-  }
 });
 export const sourceReceiptSchema = z.strictObject({
   event_id: z.string().min(1), config_revision: z.number().int().positive(), kind: z.string().min(1),
   cursor: z.string(), object_count: z.number().int().nonnegative(), observed_at: z.iso.datetime(),
   accepted: z.boolean(), reason: z.string().nullable(),
 });
-export const rssHistoryPreviewPayload = z.strictObject({
-  from: z.string().min(1).max(36), until: z.string().min(1).max(36),
-  max_objects: z.number().int().min(1).max(500), max_bytes: z.number().int().min(1).max(4 * 1024 * 1024),
-  request_scope: browserCreationScopeSchema,
-});
-const historyCount = z.number().int().nonnegative();
-const historyHash = z.string().regex(/^[a-f0-9]{64}$/u);
-export const rssHistoryViewSchema = z.strictObject({
-  plan_id: z.string().min(1), source_id: z.string().min(1), config_revision: z.number().int().positive(),
-  plan_hash: historyHash, response_hash: historyHash, expires_at: z.iso.datetime(),
-  target: z.string().min(1), response_url: z.string().min(1),
-  range: z.strictObject({ from: z.iso.datetime(), until: z.iso.datetime() }),
-  budget: z.strictObject({ max_objects: rssHistoryPreviewPayload.shape.max_objects, max_bytes: rssHistoryPreviewPayload.shape.max_bytes }),
-  cost: z.strictObject({
-    evidence_bytes: historyCount, eligible_objects: historyCount, eligible_bytes: historyCount, selected_objects: historyCount,
-    selected_bytes: historyCount, total_bytes: historyCount, omitted_objects: historyCount, unknown_date_objects: historyCount,
-    outside_range_objects: historyCount, additional_network_requests: z.literal(0), coverage: z.literal('feed_snapshot_only'),
-  }),
-  state: z.enum(['pending', 'expired', 'stale', 'applied']),
-  receipt: z.strictObject({
-    receipt_id: z.string().min(1), applied_at: z.iso.datetime(), selected_objects: historyCount,
-    imported_objects: historyCount, existing_objects: historyCount,
-  }).nullable(),
-}).refine(({ range, budget, cost, state, receipt }) =>
-  range.from < range.until &&
-  cost.selected_objects <= budget.max_objects && cost.total_bytes <= budget.max_bytes &&
-  cost.total_bytes === cost.evidence_bytes + cost.selected_bytes && cost.selected_bytes <= cost.eligible_bytes &&
-  cost.eligible_objects === cost.selected_objects + cost.omitted_objects &&
-  (state === 'applied' ? receipt !== null && receipt.selected_objects === cost.selected_objects &&
-    receipt.imported_objects + receipt.existing_objects === receipt.selected_objects : receipt === null),
-{ message: 'Invalid frozen history plan costs or receipt' });
 const editTargetSchema = z.strictObject({
   vault_id: z.string().min(1), document_id: z.string().min(1), observed_seq: z.number().int().nonnegative(),
   relative_path: z.string().min(1), obsidian_uri: z.string().optional(),
@@ -190,6 +154,7 @@ const editTargetSchema = z.strictObject({
 const workListQuerySchema = pageQuerySchema.extend({ ...domainSchema.shape,
   state: z.enum(['open', 'awaiting_answer', 'blocked', 'delivered', 'all']).default('open') });
 const workItemSchema = z.strictObject({
+  source_locator: z.string().optional(), stopped: z.boolean().optional(), stopping: z.boolean().optional(),
   work_id: z.string().min(1), generation: z.number().int().nonnegative(), updated_at: z.string().min(1),
   state: z.enum(['researching', 'awaiting_answer', 'verifying', 'paused', 'blocked', 'delivered']),
   attempt_ids: z.array(z.number().int().positive()), question_id: z.string().nullable(), delivery_id: z.string().nullable(),
@@ -337,9 +302,15 @@ export const channelTestStatusSchema = z.enum([
   'expired',
 ]);
 
+export const feishuTestFailureSchema = z.enum([
+  'FEISHU_TEST_AUTH', 'FEISHU_TEST_PERMISSION', 'FEISHU_TEST_LIMIT', 'FEISHU_TEST_CONNECTION', 'FEISHU_TEST_REJECTED',
+]);
+export type FeishuTestFailure = z.infer<typeof feishuTestFailureSchema>;
+
 export const channelTestSchema = z.strictObject({
   test_id: z.string().min(1),
   status: channelTestStatusSchema,
+  reason_code: feishuTestFailureSchema.optional(),
   preview_hash: z.string().min(1),
   destination: z.string().min(1),
   message_id: z.string().nullable(),
@@ -443,6 +414,7 @@ export const questionOptionSchema = z.strictObject({
 });
 
 export const questionSchema = z.strictObject({
+  recommended_option_id: z.string().min(1).optional(),
   question_id: z.string().min(1),
   question_version: z.number().int().nonnegative(),
   work_id: z.string().min(1),
@@ -466,6 +438,23 @@ export const questionSchema = z.strictObject({
 
 export const sourceCollectRequestSchema = z.strictObject({
   domain: z.string().min(1).optional(),
+});
+
+const suggestionVersion = z.strictObject({
+  suggestion_id: z.string().regex(/^[a-f0-9]{64}$/u), revision_id: z.string().min(1),
+  config_revision: z.number().int().positive(),
+});
+const sourceSuggestions = z.strictObject({
+  files: z.number().int().nonnegative(), markdown: z.number().int().nonnegative(),
+  items: z.array(suggestionVersion.extend({
+    source_id: z.string(), normalized_target: z.string(), object_id: z.string(), locator: z.string(),
+    observed_seq: z.number().int().positive(), line: z.number().int().positive(), summary: z.string(),
+    category: z.enum(['requirement', 'todo', 'fix']),
+  })),
+});
+export const sourceReviewRequest = z.strictObject({
+  request_scope: browserCreationScopeSchema,
+  choices: z.array(suggestionVersion.extend({ execute: z.boolean() })).min(1).max(60),
 });
 
 export const sourceCollectResultSchema = z.strictObject({
@@ -764,6 +753,9 @@ const definitions = [
     z.strictObject({ items: z.array(sourceEntrySchema), next_cursor: z.string().nullable() })),
   errors: [...readErrors, 'UNPROCESSABLE'] },
   read('getSource', '/sources/:id', 'sources.read', scopedIdSchema, sourceEntrySchema),
+  read('getSourceSuggestions', '/source-suggestions', 'owner', domainSchema.extend({ source_id: z.string().optional() }), sourceSuggestions),
+  write('reviewSourceSuggestions', 'POST', '/source-suggestions/review', 'owner', sourceReviewRequest,
+    snapshotEnvelope(z.strictObject({ tasks: z.number().int(), reviewed: z.number().int() })), [...writeErrors, 'VALIDATION_STALE']),
   read('getSourceReaderCapabilities', '/source-reader-capabilities', 'sources.read', domainSchema, sourceReaderCapabilitiesSchema),
   read('getSourceReceipts', '/sources/:id/receipts', 'sources.read', scopedIdSchema,
     z.strictObject({ items: z.array(sourceReceiptSchema) })),
@@ -774,12 +766,6 @@ const definitions = [
   write('putSourceCredential', 'POST', '/sources/credentials', 'owner',
     z.strictObject({ token: z.string().min(1).max(4096) }),
     z.strictObject({ credential_ref: z.string().min(1), version: z.number().int().positive() })),
-  write('previewRssHistory', 'POST', '/sources/:id/history/preview', 'owner',
-    commandEnvelope(rssHistoryPreviewPayload).extend({ expected_revision: z.number().int().positive() }),
-    snapshotEnvelope(rssHistoryViewSchema), [...writeErrors, 'VALIDATION_STALE']),
-  { ...read('getRssHistory', '/sources/:id/history/:planId', 'sources.read',
-    scopedIdSchema.extend({ planId: z.string().min(1) }), rssHistoryViewSchema),
-  errors: [...readErrors, 'NOT_FOUND', 'UNPROCESSABLE', 'VALIDATION_STALE'] },
   read('getSettings', '/settings', 'settings.read', domainSchema, settingsDashboardSchema),
   write('inspectSettings', 'POST', '/settings/inspections', 'settings.inspect',
     commandEnvelope(emptySchema), snapshotEnvelope(settingsInspectionSchema)),
@@ -808,7 +794,10 @@ const definitions = [
   command('rejectFeishuBinding', '/channels/feishu/bindings/reject', 'owner', z.strictObject({ pairing_id: z.string().regex(/^pair_[a-f0-9]{16}$/u) })),
   command('confirmFeishuBinding', '/channels/feishu/bindings/:id/confirm', 'owner', emptySchema),
   read('getFeishuBinding', '/channels/feishu/bindings/:id', 'channels.read', idSchema, z.unknown()),
-  command('createFeishuTest', '/channels/feishu/tests', 'owner', z.strictObject({ destination: z.string().min(1) })),
+  command('createFeishuTest', '/channels/feishu/tests', 'owner', z.strictObject({
+    destination: z.string().min(1),
+    replace_unknown_test_id: z.string().regex(/^test_[a-f0-9]{12}$/u).optional(),
+  })),
   command(
     'sendFeishuTest',
     '/channels/feishu/tests/:id/send',

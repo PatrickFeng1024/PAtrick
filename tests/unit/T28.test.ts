@@ -245,8 +245,8 @@ it('ties the documented Settings limits to the current operation and UI entry po
   const collection = read('apps/web/src/features/collection/CollectionPage.tsx');
   expect(collection).toContain("directory ? 'directory' : 'github'");
   expect(collection).toContain('<option value="directory">');
-  expect(collection).toContain('<option value="rss">');
-  expect(collection).toContain('<option value="webpage">');
+  expect(collection).not.toContain('<option value="rss">');
+  expect(collection).not.toContain('<option value="webpage">');
   expect(collection).toContain('<option value="github">');
   expect(collection).toContain("operation: githubScope ? 'enable_github_source'");
   expect(collection).toContain('await connect({');

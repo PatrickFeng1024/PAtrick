@@ -10,6 +10,8 @@ import { parseAnswerReceipt, receiptResource } from '../work/contracts.js';
 import type { Question } from '../work/contracts.js';
 import { useT15 } from '../work/messages.js';
 import { decisionPath } from './paths.js';
+import { clarify, optionLabel, reassess } from './decisionText.js';
+import { useDecisionText } from './useDecisionText.js';
 
 export type CardAnswer = { kind: 'option'; option_id: string } | { kind: 'custom'; raw_text: string };
 
@@ -24,7 +26,7 @@ export function answerPayload(card: Question, answer: CardAnswer) {
   return { work_id, generation, question_id, question_version, proposal_revision, options_hash, answer };
 }
 
-type LocalDraft = { binding: string; text: string; selected?: { kind: 'custom' } | { kind: 'option'; id: string } };
+type LocalDraft = { binding: string; text: string; selected?: { kind: 'custom' } | { kind: 'option'; id: string } | { kind: 'prompt'; text: string } };
 
 export function DecisionCard({ card, refresh, retain, stale = false }: {
   card: Question;
@@ -68,14 +70,21 @@ export function DecisionCard({ card, refresh, retain, stale = false }: {
   const resolved = result && ['deferred', 'clarification_required', 'rejected', 'stale'].includes(result.validity);
   const frozen = !!attempt && attempt.phase !== 'declined';
   const acceptOption = current.selected?.kind === 'option' ? current.selected.id : undefined;
-  const answer: CardAnswer | undefined = current.selected?.kind === 'custom' && card.custom_allowed && current.text.trim()
+  const prompts = card.custom_allowed ? (zh ? [reassess, clarify] : [
+    'Reassess the source, suggest two options and wait for my approval.',
+    'Identify missing information and ask me for clarification before proceeding.',
+  ]).slice(0, Math.max(0, 2 - card.options.length)) : [];
+  const answer: CardAnswer | undefined = current.selected?.kind === 'prompt' && prompts.includes(current.selected.text)
+    ? { kind: 'custom', raw_text: current.selected.text }
+    : current.selected?.kind === 'custom' && card.custom_allowed && current.text.trim()
     ? { kind: 'custom', raw_text: current.text }
     : acceptOption && card.options.some((option) => option.option_id === acceptOption)
       ? { kind: 'option', option_id: acceptOption } : undefined;
   const successor = result?.successor_question_id ?? card.successor_question_id;
-  const hasContext = Boolean(
-    card.title || card.summary || card.recommendation || card.source_locator || card.basis_summary,
-  );
+  const option = card.options.find(candidate => candidate.option_id === card.recommended_option_id);
+  const { original, translated } = useDecisionText(card, zh);
+  const recommended = option ? optionLabel(option, zh) : zh ? '暂无明确推荐，请核对方案或要求重新研判。' : 'Review the choices or ask for reassessment.';
+  const basis = (zh ? '依据当前任务和来源内容。' : 'Based on this task and its source.');
 
   function choose(next: LocalDraft['selected'], value = current.text, typing = false) {
     if (changed && draft.text) setOldText(draft.text);
@@ -86,54 +95,56 @@ export function DecisionCard({ card, refresh, retain, stale = false }: {
     }
   }
   return <article className="card t15-decision" data-testid={'decision-' + card.question_id}>
-    <h2>{t.decision} {card.question_id}</h2>
-    <Link to={'/work/' + encodeURIComponent(card.work_id)}>{t.viewWork} {card.work_id}</Link>
-    {hasContext && <section className="decision-context" data-testid={'decision-context-' + card.question_id}>
-      {card.title && <h3>{card.title}</h3>}
-      {card.source_locator && <p className="decision-source">
-        <strong>{zh ? '来源文件' : 'Source'}:</strong> <code>{card.source_locator}</code>
-      </p>}
-      {card.summary && <div className="decision-summary"><SafeMarkdown>{card.summary}</SafeMarkdown></div>}
-      {card.recommendation && <p className="decision-recommendation">
-        <strong>{zh ? '建议' : 'Recommendation'}:</strong> {card.recommendation}
-      </p>}
-      {card.basis_summary && <p className="decision-basis">
-        <strong>{zh ? '判断依据' : 'Basis'}:</strong> {card.basis_summary}
-      </p>}
-    </section>}
+    <section className="decision-context" data-testid={'decision-context-' + card.question_id}>
+      {card.summary && translated(card.summary, '') && <div className="decision-summary"><SafeMarkdown>{translated(card.summary, '')}</SafeMarkdown></div>}
+      <dl>
+        {card.title && original.includes(card.title) && translated(card.title, '') &&
+          <><dt>决策事项</dt><dd>{translated(card.title, '')}</dd></>}
+        <dt>{zh ? '来源文件' : 'Source file'}</dt><dd>{card.source_locator || (zh ? '未关联文件' : 'No file linked')}</dd>
+        <dt>{zh ? '建议' : 'Recommendation'}</dt><dd>{card.recommendation ? translated(card.recommendation, recommended) : recommended}</dd>
+        <dt>{zh ? '判断依据' : 'Basis'}</dt><dd>{card.basis_summary ? translated(card.basis_summary, '原始依据为外文，请展开核对。') : basis}</dd>
+      </dl>
+      {!!original.length && <details><summary>核对外文原始依据与选项</summary>
+        {original.map((text, index) => <p key={index}>{text}</p>)}</details>}
+    </section>
     {!open && <p role="status">{expired ? t.stale : t.closeQuestion}</p>}
-    {open && card.options.length === 0 && <p role="status">{t.preparingOptions}</p>}
+    {open && !card.options.length && !prompts.length && <p role="status">{t.preparingOptions}</p>}
     <form onSubmit={(event) => {
       event.preventDefault();
-      if (!scope || !open || !answer || frozen) return;
+      if (!scope || !open || !answer || frozen || stale || current.selected?.kind === 'custom') return;
       commands.start(commandKey, { operation: 'submitAnswer', parameters: { id: card.question_id },
         command: { expected_revision: card.proposal_revision, payload: answerPayload(card, answer) } });
     }}>
       <fieldset disabled={!open || frozen}>
         <legend>{t.answerGroup}</legend>
-        {card.options.map((option) => <label className="check-control" key={option.option_id}>
-          <input type="radio" name={group} value={option.option_id} checked={acceptOption === option.option_id}
-            onChange={() => choose({ kind: 'option', id: option.option_id })} /> {option.label}
-          {optionRisk(option) && <span className="option-risk">{optionRisk(option)}</span>}
+        {card.options.slice(0, 2).map(entry => <label className="check-control" key={entry.option_id}>
+          <input type="radio" name={group} value={entry.option_id} checked={acceptOption === entry.option_id}
+            onChange={() => choose({ kind: 'option', id: entry.option_id })} /> {translated(entry.label, optionLabel(entry, zh))}
+          {option === entry && <small>{zh ? '推荐' : 'Recommended'}</small>}
+          {optionRisk(entry) && <span className="option-risk">{translated(optionRisk(entry)!, '请核对原始利弊')}</span>}
+        </label>)}
+        {prompts.map(prompt => <label className="check-control" key={prompt}>
+          <input type="radio" name={group} checked={current.selected?.kind === 'prompt' && current.selected.text === prompt}
+            onChange={() => choose({ kind: 'prompt', text: prompt })} /> {prompt}
         </label>)}
         {open && stale && <p role="status">{t.offline}</p>}
-        {open && <button type="submit" className="primary" disabled={!acceptOption || frozen || stale}>{t.submit}</button>}
+        {open && <button type="submit" className="primary" disabled={!answer || current.selected?.kind === 'custom' || frozen || stale}>{t.submit}</button>}
       </fieldset>
     </form>
     {open && card.options.length > 0 && <details open={detail} onToggle={(event) => setDetail(event.currentTarget.open)}>
       <summary>{t.showBasis}</summary>
       <ul>{card.options.map((option) => <li key={option.option_id}>
-        <strong>{option.label}</strong>
-        {option.next_action && <p>{t.optionNextAction}: {option.next_action}</p>}
-        {option.difference && <p>{t.optionDifference}: {option.difference}</p>}
-        {option.missing.length > 0 && <p>{t.optionMissing}: {option.missing.join('、')}</p>}
+        <strong>{translated(option.label, optionLabel(option, zh))}</strong>
+        {option.next_action && <p>{t.optionNextAction}: {translated(option.next_action, '请核对原始操作')}</p>}
+        {option.difference && <p>{t.optionDifference}: {translated(option.difference, '请核对原始利弊')}</p>}
+        {option.missing.length > 0 && <p>{t.optionMissing}: {option.missing.map(item => translated(item, '待补充资料')).join('、')}</p>}
       </li>)}</ul>
     </details>}
     {card.custom_allowed && <details open={customOpen} onToggle={(event) => setCustomOpen(event.currentTarget.open)}>
       <summary>{t.customLayer}</summary>
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (!scope || !open || !answer || answer.kind !== 'custom' || frozen) return;
+        if (!scope || !open || !answer || current.selected?.kind !== 'custom' || answer.kind !== 'custom' || frozen || stale) return;
         commands.start(commandKey, { operation: 'submitAnswer', parameters: { id: card.question_id },
           command: { expected_revision: card.proposal_revision, payload: answerPayload(card, answer) } });
       }}>
@@ -143,7 +154,7 @@ export function DecisionCard({ card, refresh, retain, stale = false }: {
         </label>
         <textarea aria-label={t.custom} rows={4} value={current.text} disabled={!open || frozen}
           onChange={(event) => choose({ kind: 'custom' }, event.target.value, true)} />
-        <button type="submit" className="primary" disabled={!open || !current.text.trim() || frozen}>{t.submitCustom}</button>
+        <button type="submit" className="primary" disabled={!open || !current.text.trim() || frozen || stale || current.selected?.kind !== 'custom'}>{t.submitCustom}</button>
       </form>
     </details>}
     {held && <label>{t.staleDraft}<textarea rows={3} readOnly value={held} /></label>}
@@ -156,8 +167,8 @@ export function DecisionCard({ card, refresh, retain, stale = false }: {
     {attempt?.phase === 'received' && <section aria-label={t.receipt} data-testid={'answer-receipt-' + card.question_id}>
       {result ? <>
         <p role="status">{t[result.validity]}</p>
-        {result.difference && <SafeMarkdown>{result.difference}</SafeMarkdown>}
-        {result.missing.length > 0 && <ul>{result.missing.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+        {result.difference && <SafeMarkdown>{translated(result.difference, '请核对原始利弊')}</SafeMarkdown>}
+        {result.missing.length > 0 && <ul>{result.missing.map((item, index) => <li key={index}>{translated(item, '待补充资料')}</li>)}</ul>}
         {resolved && open && originalKey && !successor && <button type="button" onClick={() => {
           commands.clear(originalKey); choose(undefined);
         }}>{t.showDecision}</button>}
@@ -166,6 +177,7 @@ export function DecisionCard({ card, refresh, retain, stale = false }: {
       {receiptId && !result && <button type="button" onClick={() => void receipt.refetch()}>{t.readReceipt}</button>}
     </section>}
     {successor && <Link to={decisionPath(successor, card.work_id)}>{t.viewSuccessor}</Link>}
+    <Link to={'/work/' + encodeURIComponent(card.work_id)}>{t.viewWork} {card.work_id}</Link>
     {!frozen && <button type="button" onClick={refresh}>{t.showDecision}</button>}
   </article>;
 }

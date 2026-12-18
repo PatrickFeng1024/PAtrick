@@ -262,42 +262,6 @@ test('SSE cancellation joins deferred poll authentication before SQLite closes a
   } finally { release.resolve(); await runtime.drain(); authenticate.mockRestore(); }
 });
 
-test('HTTP source join awaits cancelled collection SQL finalization and clears its durable lease', async () => {
-  const { createBlobStore } = await import('@patrick/storage');
-  const { createSourceRegistry } = await import('../../packages/integrations/sources/registry.js');
-  const { createHttpCollectionWorker } = await import('../../apps/service/src/source-collection.js');
-  const paths = temporary();
-  const db = openDatabase(paths.databasePath);
-  const stop = new AbortController();
-  const response = { status: 200, location: null, contentType: 'application/rss+xml',
-    bytes: new TextEncoder().encode('<rss><channel><item><guid>first</guid><title>First</title></item></channel></rss>') };
-  const pending = deferred<typeof response>();
-  const entered = deferred<void>();
-  let delay = false;
-  const request = vi.fn(async () => { if (delay) { entered.resolve(); return pending.promise; } return response; });
-  const registry = createSourceRegistry(db, { blobs: createBlobStore(join(paths.credentialDirectory, '..', 'blobs')),
-    http: { approvedUrls: () => ['https://feed.example.test/news'],
-      port: { request, resolve: async () => [{ address: '8.8.8.8', family: 4 }] } } });
-  const source = await registry.enableSource({ accountId: 'owner', dataDomain: 'personal' }, { type: 'rss', target: 'https://feed.example.test/news' });
-  const worker = createHttpCollectionWorker(db, registry, () => new Date(), { signal: stop.signal });
-  try {
-    delay = true;
-    const tick = worker.tick();
-    await entered.promise;
-    stop.abort();
-    let finished = false;
-    const joined = worker.join().then(() => { finished = true; });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(finished).toBe(false);
-    expect(db.prepare('SELECT 1 AS alive').get()).toEqual({ alive: 1 });
-    pending.resolve(response);
-    await Promise.all([tick, joined]);
-    expect(db.prepare('SELECT lease_token,lease_until FROM http_source_schedule WHERE source_id=?').get(source.sourceId)).toEqual({ lease_token: null, lease_until: null });
-    expect(await worker.tick()).toBe(false);
-    expect(request).toHaveBeenCalledTimes(1);
-  } finally { pending.resolve(response); worker.stop(); await worker.join(); db.close(); }
-});
-
 test('consultation join retains the underlying Hub promise beyond its logical deadline', async () => {
   const { createConsultationApi } = await import('../../packages/domain/src/consultations.js');
   const { startConsultationWorker } = await import('../../packages/integrations/autoloop/consultation-runtime.js');
@@ -818,84 +782,6 @@ test('notification join retains the actual transport after its domain deadline h
     await joined;
     expect(send).toHaveBeenCalledTimes(1);
   } finally { response.resolve({ outcome: 'unknown' }); worker.stop(); await worker.join(); timeoutSpy.mockRestore(); db.close(); }
-});
-
-test('HTTP worker joins deferred DNS after logical cancellation without admitting an HTTP request', async () => {
-  const { createBlobStore } = await import('@patrick/storage');
-  const { createSourceRegistry } = await import('../../packages/integrations/sources/registry.js');
-  const { createHttpCollectionWorker } = await import('../../apps/service/src/source-collection.js');
-  const paths = temporary();
-  const db = openDatabase(paths.databasePath);
-  const dns = deferred<readonly { address: string; family: number }[]>();
-  const entered = deferred<void>();
-  const request = vi.fn(async () => { throw new Error('UNEXPECTED_REQUEST'); });
-  const registry = createSourceRegistry(db, { blobs: createBlobStore(join(paths.credentialDirectory, '..', 'blobs')),
-    http: { approvedUrls: () => ['https://feed.example.test/news'],
-      port: { resolve: () => { entered.resolve(); return dns.promise; }, request } } });
-  const source = await registry.enableSource({ accountId: 'owner', dataDomain: 'personal' }, { type: 'rss', target: 'https://feed.example.test/news' });
-  const worker = createHttpCollectionWorker(db, registry, () => new Date(), { signal: new AbortController().signal });
-  try {
-    const ticking = worker.tick();
-    await entered.promise;
-    worker.stop();
-    await ticking;
-    let finished = false;
-    const joined = worker.join().then(() => { finished = true; });
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(finished).toBe(false);
-    expect(db.prepare('SELECT lease_token FROM http_source_schedule WHERE source_id=?').get(source.sourceId)).toEqual({ lease_token: null });
-    dns.resolve([{ address: '8.8.8.8', family: 4 }]);
-    await joined;
-    expect(request).not.toHaveBeenCalled();
-    expect(await worker.tick()).toBe(false);
-  } finally { dns.resolve([]); worker.stop(); await worker.join(); db.close(); }
-});
-
-test('request-owned source preview retains failed raw DNS after its handler ends and redacts late failure', async () => {
-  const { createHash } = await import('node:crypto');
-  const { canonicalPayload } = await import('@patrick/contracts');
-  const { ORIGIN } = await import('../../apps/service/src/auth.js');
-  const { createServiceRuntime } = await import('../../apps/service/src/factory.js');
-  const storage = await import('@patrick/storage');
-  const opened = vi.spyOn(storage, 'openDatabase');
-  const dns = deferred<readonly { address: string; family: number }[]>();
-  const entered = deferred<void>();
-  let signal: AbortSignal | undefined;
-  const requestPort = vi.fn(async () => { throw new Error('UNEXPECTED_REQUEST'); });
-  const runtime = createServiceRuntime({ ...temporary(), httpSources: {
-    approvedUrls: () => ['https://feed.example.test/news'],
-    port: { resolve: (_host, current) => { signal = current; entered.resolve(); return dns.promise; }, request: requestPort },
-  } });
-  const db = opened.mock.results[0].value as ReturnType<typeof openDatabase>;
-  opened.mockRestore();
-  const at = new Date().toISOString();
-  const token = 'synthetic-source-preview-session';
-  db.prepare('INSERT INTO accounts VALUES (?,?,?,?)').run('owner', 1, 1, at);
-  db.prepare("INSERT INTO caller_scopes VALUES ('owner','web','personal','owner',NULL)").run();
-  db.prepare('INSERT INTO sessions VALUES (?,?,?,?,?,?,?)').run(createHash('sha256').update(token).digest('hex'),
-    'owner', 'web', 1, new Date(Date.now() + 60_000).toISOString(), at, 'fixture-only-no-secret');
-  const payload = { type: 'rss', target: 'https://feed.example.test/news', request_scope: {
-    account_id: 'owner', caller_id: 'web', data_domain: 'personal', permission_epoch: 1,
-  } };
-  try {
-    const response = runtime.app.request('/api/v1/sources/detect', { method: 'POST', headers: {
-      authorization: `Bearer ${token}`, origin: ORIGIN, 'content-type': 'application/json',
-    }, body: JSON.stringify({ client_request_id: 'finite-preview', expected_revision: null, payload,
-      payload_hash: createHash('sha256').update(canonicalPayload(payload)).digest('hex') }) });
-    await entered.promise;
-    expect(await runtime.drain({ timeoutMs: 1 })).toMatchObject({ status: 'draining' });
-    expect(signal?.aborted).toBe(true);
-    expect((await response).status).toBe(503);
-    expect(db.open).toBe(true);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM source_preview_receipts').get()).toEqual({ n: 0 });
-    expect((await runtime.app.request('/healthz')).status).toBe(503);
-    dns.reject(new Error('fixture-private-late-DNS-error'));
-    const closed = await runtime.drain();
-    expect(closed).toMatchObject({ status: 'closed', errors: [{ code: 'ASYNC_TASK_FAILED' }] });
-    expect(JSON.stringify(closed)).not.toContain('fixture-private-late-DNS-error');
-    expect(requestPort).not.toHaveBeenCalled();
-    expect(db.open).toBe(false);
-  } finally { dns.resolve([]); await runtime.drain(); }
 });
 
 test('startup errors retain an awaitable cleanup outcome and compatible createApp rethrows the original cause', async () => {

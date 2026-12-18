@@ -34,7 +34,7 @@
 |---|---|---|---|
 | **L0：零配置自动默认** | `PATRICK_PROFILE=local`、回环端口 `7777`（冲突自动顺延 `+1~+20`）、数据目录 `~/.patrick/local`、统一工作区 `workspace/`、单库 `patrick.db`、`node:sqlite`、内嵌调度引擎 | 安装/启动全自动完成，无需用户输入任何环境变量 | **0 步** |
 | **L1：Web 首屏最小引导（可跳过）** | **AI 模型后端**：<br>① **一键沿用已探测环境**（如本机环境变量 Key 或已登录 `codex` / `grok` / `dsh` / `pi`）<br>② **常用 API 预设 + API Key**（OpenAI / Anthropic / DeepSeek / Gemini / 自定义 OpenAI 兼容端点）<br>③ **外部 Agent CLI / ACP / `pi-rpc`** | 首次打开 Web 工作台展示 `/setup` 引导卡片，支持“测试连接 → 保存并生效”，也支持点击**“先跳过”**直接进入 Markdown 工作区与工作台 | **1 步**（或点击跳过） |
-| **L2：非必要配置（全部在 `/settings/*`）** | - 资料采集目录 / RSS / 网页（`/settings/collection`）<br>- 工作目录设定（`/settings/materials`）<br>- 切换 AI 后端、工作隔离/CLI 检查（`/settings/execution`）<br>- GitHub PR PAT 与主机备份检查（`/settings/operation`）<br>- 飞书通道（`/settings/interaction`）<br>- 语言/动效偏好（`/settings/preferences`） | 完全不阻塞首屏引导与使用；需用对应功能时随时到设置页填入或修改 | 按需配置 |
+| **L2：非必要配置（全部在 `/settings/*`）** | - 资料采集目录 / GitHub（`/settings/collection`）<br>- 工作目录设定（`/settings/materials`）<br>- 切换 AI 后端、工作隔离/CLI 检查（`/settings/execution`）<br>- GitHub PR PAT 与主机备份检查（`/settings/operation`）<br>- 飞书通道（`/settings/interaction`）<br>- 语言/动效偏好（`/settings/preferences`） | 完全不阻塞首屏引导与使用；需用对应功能时随时到设置页填入或修改 | 按需配置 |
 
 ---
 

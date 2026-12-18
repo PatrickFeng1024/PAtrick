@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -633,6 +634,7 @@ test('end-to-end pat-single-branch delivery: plan.md H1 -> WorkScopeApproval (on
     history: 'none',
   });
   await registry.collectSource(source.sourceId, source.configRevision);
+  approveFixture(db, source.sourceId);
   const { event_id: workId } = db.prepare("SELECT event_id FROM outbox WHERE destination = 'source-work'").get() as { event_id: string };
   const sourceRevision = workId.slice('work:'.length);
   const { content_hash: sourceHash } = db.prepare('SELECT content_hash FROM source_revisions WHERE revision_id = ?')
@@ -967,6 +969,7 @@ test('pat-single-branch project delegation auto-publishes later work, observes r
     history: 'none',
   });
   await registry.collectSource(source.sourceId, source.configRevision);
+  approveFixture(db, source.sourceId);
 
   const servicePrincipal = {
     account_id: 'owner',
@@ -1114,6 +1117,7 @@ test('pat-single-branch project delegation auto-publishes later work, observes r
   // Second work under the same project auto-publishes WITHOUT a second WorkScopeApproval!
   writeFileSync(join(sourcePath, 'doc-2.md'), 'Spec two');
   await registry.collectSource(source.sourceId, source.configRevision);
+  approveFixture(db, source.sourceId);
   const outboxRows = db.prepare("SELECT event_id FROM outbox WHERE destination = 'source-work' ORDER BY rowid").all() as { event_id: string }[];
   const secondWorkId = outboxRows.at(-1)!.event_id;
   await stageWorkItem(secondWorkId, 'attempt-2', 'Project Second Plan');

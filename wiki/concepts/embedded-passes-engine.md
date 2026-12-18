@@ -1,8 +1,11 @@
 ---
 title: "内嵌单库 Passes 调度引擎"
 category: concepts
-updated: 2026-12-16
+updated: 2026-12-18
 sources:
+  - packages/integrations/sources/suggestions.ts
+  - packages/integrations/sources/work-dispatch.ts
+  - packages/integrations/autoloop/native-work-runtime.ts
   - apps/service/src/local-engine.ts
   - apps/service/src/local-passes.ts
   - packages/domain/src/consultations.ts
@@ -15,6 +18,8 @@ tags: [engine, passes, coordination, concurrency, causality]
 ---
 
 # 内嵌单库 Passes 调度引擎
+
+来源修订只写入建议。本人选择同一修订的事项后才生成 `source-work` 出站记录。派发及原生执行认领分别核验对应的已批准建议。`source.changed` 是获准工作发往调度器的事件类型，旧自动触发标志不能单独建任务。
 
 PAtrick 默认在单一 Node.js 进程和同一份 `patrick.db` 中运行事件驱动协调引擎，不再需要默认拉起外部 Python `agent-autoloop` Hub 进程（仅当显式配置 `PATRICK_HUB_MODE=managed` 或 `PATRICK_HUB_URL` 时兼容外部 Hub）。
 

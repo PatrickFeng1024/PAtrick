@@ -81,7 +81,7 @@ test.each(['binding', 'authorize', 'revalidate'] as const)('adapter final %s cal
   expect(await engine.submitSettings(owner, { draft, validationId: proof.validation_id, requestId: 'apply', controlReceiptId: 'receipt' })).toEqual(receipt);
 });
 
-test.each(['disable_feishu', 'start_backup', 'start_restore', 'pause_http_source', 'disconnect_http_source'])('registered trusted %s controls remain usable while closed', async (operation) => {
+test.each(['disable_feishu', 'start_backup', 'start_restore'])('registered trusted %s controls remain usable while closed', async (operation) => {
   const f = fixture(); f.gate.revoke('personal'); let writes = 0;
   const engine = createSettingsChanges({ db: f.db, now: () => new Date(at), handlers: { [operation]: {
     binding: () => ({ revision: 0, deviceId: 'host', identityId: 'owner', scopeHash: 'a'.repeat(64) }),
@@ -106,7 +106,7 @@ test.each([
   let target: string;
   let handler: SettingsHandler;
   let operation: string;
-  let input: { device_id: string } | { frequency: string };
+  let input: { device_id: string } | { action: string; frequency: string };
   if (kind === 'vault') {
     const root = join(f.root, 'vault'); mkdirSync(root);
     await connectVault(f.db, { accountId: 'owner', deviceId: 'device', vaultId: 'vault', root,
@@ -115,12 +115,11 @@ test.each([
     handler = builtinSettingsHandlers({ db: f.db, now, credentials, host: 'test-host',
       hub: () => createLocalHubPort(join(f.root, 'hub')) })[operation];
   } else {
-    const url = 'https://feed.example.test/news';
-    const registry = createSourceRegistry(f.db, { blobs: createBlobStore(join(f.root, 'blobs')), now: () => at,
-      http: { approvedUrls: () => [url], port: { async resolve() { throw new Error('UNEXPECTED_NETWORK_READ'); },
-        async request() { throw new Error('UNEXPECTED_NETWORK_READ'); } } } });
-    const enabled = await registry.enableSource({ accountId: 'owner', dataDomain: 'personal' }, { type: 'rss', target: url });
-    target = enabled.sourceId; operation = 'modify_http_source'; input = { frequency: '1h' };
+    const registry = createSourceRegistry(f.db, { blobs: createBlobStore(join(f.root, 'blobs')), now: () => at });
+    target = 'repo'; operation = 'change_github_source'; input = { action: 'modify', frequency: '1h' };
+    f.db.prepare(`INSERT INTO source_configs VALUES (?,?,?,'github',?,?,?,'[]',NULL,'poll','none',0,1,'enabled',1,'1.0',?,?)`)
+      .run(target, 'owner', 'personal', 'github://owner/project@main/', 'github:owner/project',
+        JSON.stringify({ repo: 'owner/project', branch: 'main', path: '', excludes: [] }), at, at);
     handler = sourceSettingsHandlers({ db: f.db, now, credentials, registry })[operation];
   }
   let armed = false; let calls = 0; let bindings = 0;

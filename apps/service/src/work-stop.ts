@@ -77,7 +77,7 @@ export function startWorkStopObserver(db: SqliteDatabase, supervisor: WorkStopSu
     if (supervisor.signal?.aborted) return;
     timer = setTimeout(() => {
       void lifetime.track(observeWorkStop(db, supervisor, now, cursor, 5000, lifetime.track)).then((next) => { cursor = next; })
-        .catch(() => { cursor = 0; }).finally(() => schedule(1000));
+        .catch(() => { cursor = 0; }).finally(() => schedule(cursor ? 10 : 1000));
     }, wait);
     timer.unref();
   }

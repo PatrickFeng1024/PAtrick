@@ -52,15 +52,17 @@ If you already have Node.js `26.13+` and npm `11+`, you can instead start direct
 
 If AI is not configured, PAtrick opens `/setup`. Choose a provider, enter its API key, and click **Test & Start** to test and save in one step. Choose **Custom OpenAI-Compatible API** and fill in the address and model for services such as SiliconFlow. You can also adopt detected settings, use a local AI CLI, or **Skip** to use the Markdown workspace without AI. Change AI settings later at `/settings/execution` without restarting; optional integrations live under `/settings/*`.
 
-#### Settings and delegation in v1.4.0
+#### Settings and delegation in v1.5.0
 
-- In **Settings → Collection**, choose GitHub, RSS, a web page or a local folder. For GitHub, enter the repository, branch, path and token. Choose the frequency and whether changes should start work. Select **Start collection** once. PAtrick checks access, registers the source and schedules the first collection. Check the receipts in **Source details** for the results.
-- In **Settings → Interaction**, enter the App ID and App Secret from the same Feishu app and select **Connect Feishu bot**. PAtrick checks access before saving. If verification fails, check the indicated network, bot or organization permission and publish any app changes in Feishu. Connecting sends no messages. Pair your personal chat separately to authorize messaging.
+- In **Settings → Collection**, choose GitHub or a local folder. For GitHub, enter the repository, branch, path and token. Choose the frequency and select **Start collection**. Check the receipts in **Source details**. Review the [suggestions](source-collection.md) here or on the decisions page. Confirm which ones to start or dismiss the batch. Importing a file never starts work by itself.
+- In **Settings → Interaction**, enter the App ID and App Secret from the same Feishu app and select **Connect Feishu bot**. PAtrick checks access before saving. Enable long connections and message events in Feishu and publish your app changes. Send the pairing code in a private chat, verify the sender and data scope, then complete the two-way test. Select **Enable Feishu** and confirm to start using private chat. If a chat reply reports missing configuration or credits, check **Settings → Execution** before asking again.
+- On the work list, select individual tasks across pages, the current page or all matching tasks. Review the selection before pausing or stopping. Paused work can resume. Stopping is permanent.
+- On the decisions page, choose one of two options or type your own decision. You can stop selected tasks or delegate their decisions. Delegation accepts each recommended option. Without a clear recommendation, PAtrick requests reassessment where custom answers are allowed and skips the rest. You can cancel any outstanding submissions that have yet to be sent.
 - In **Settings → Work materials**, choose and save a Markdown folder once. New Vaults use this folder. Existing Vaults keep their paths.
 - In **Settings → Operation & backup**, select an account and list its authorized repositories. Grant PR creation and merging separately. Each delivery targets one repository. Use **Review and merge** to check an eligible PAtrick PR and its commit before confirming a merge into `main`.
 - In **Delegation**, open a stopped, unexpired delegation and choose **Resume delegation**. Review the scope and confirm. Previous grants stay revoked and stopped work stays stopped.
 
-Back up your data directory and any external workspace before upgrading. To roll back after migration `0037`, restore the pre-upgrade database with the previous version.
+Back up your data directory and any external workspace before upgrading. To roll back after migration `0038`, restore the pre-upgrade database with the previous version.
 
 ### Developer commands and troubleshooting
 
@@ -195,6 +197,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -F
 #### 浏览器首次打开后怎么做？
 
 未配置 AI 时，浏览器会打开 `/setup`。选服务商并填入 API Key，点 **测试并开始使用**，连通后就会保存；硅基流动等 OpenAI 兼容服务可选自定义，再填接口地址和模型。也可以沿用已发现的配置、使用本机 AI 命令行，或点 **暂时跳过，先使用工作区** 直接使用 Markdown 工作台。以后可以在 `/settings/execution` 改 AI 配置，无需重启；其他集成在 `/settings/*` 按需设置。
+
+#### v1.5.0 采集、决策与飞书
+
+- 进入「设置 → 采集」，选择 GitHub 或本地目录，设好频率后点击「开始采集」。[查看并确认建议](source-collection.md)后才会创建工作。
+- 「正在进行」可以跨页多选、全选本页或全部结果，暂停或停止所选任务。暂停后可以恢复，停止后不能恢复。「需要决策」可以二选一、自填决定、批量委托或停止任务。委托时采用每项明确的推荐选项。没有明确推荐时，允许自填的问题会请求重新研判，其余跳过。批量确认后仍可取消尚未提交的操作。
+- 进入「设置 → 交互」，接入飞书机器人。发布飞书应用的长连接与消息订阅配置，把配对码私发给机器人，核对身份与资料范围后完成收发测试。点击「启用飞书」并确认后即可私聊。若提示模型缺少额度，请在「设置 → 执行」更换模型或为当前模型补充额度，再发送新问题。
 
 ### 开发者命令与常见故障自愈
 

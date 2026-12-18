@@ -116,9 +116,9 @@ export type RuntimeProvisioningInput = Readonly<{
   maintenance?: MaintenanceRegistration;
   service: Readonly<Pick<CreateAppOptions,
     'databasePath' | 'credentialDirectory' | 'recoveryRuntime' | 'bindRecoveryOperations' |
-    'networkRepair' | 'feishuCredentials' | 'feishuTestOutbound' | 'httpSources' |
+    'networkRepair' | 'feishuCredentials' | 'feishuTestOutbound' |
     'settingsHandlers' | 'prDeliveryWorker' | 'productViewHub' | 'notificationMaintenance' |
-    'workStopSupervisor' | 'httpSourceWorker' | 'githubApi' | 'sourceCredentialStore' | 'sourceWorkDispatch'>>;
+    'workStopSupervisor' | 'githubApi' | 'sourceCredentialStore' | 'sourceWorkDispatch'>>;
   worker?: Readonly<{
     keys: Readonly<HubKeys>;
     weeklyMaintenanceKey?: string;
@@ -1251,8 +1251,8 @@ function provisionRuntime(input: RuntimeProvisioningInput, selectedAnswersPath?:
   Object.freeze(host);
   const {
     databasePath, credentialDirectory, bindRecoveryOperations, networkRepair,
-    feishuCredentials, feishuTestOutbound, httpSources, settingsHandlers, prDeliveryWorker,
-    productViewHub, notificationMaintenance, workStopSupervisor, httpSourceWorker,
+    feishuCredentials, feishuTestOutbound, settingsHandlers, prDeliveryWorker,
+    productViewHub, notificationMaintenance, workStopSupervisor,
     githubApi, sourceCredentialStore, sourceWorkDispatch,
   } = service;
   const recoveryRuntime = !controlledService && service.recoveryRuntime
@@ -1292,7 +1292,7 @@ function provisionRuntime(input: RuntimeProvisioningInput, selectedAnswersPath?:
     recoveryRuntime: maintenance?.roleRuntime('service') ?? recoveryRuntime,
     assertStartupAllowed: maintenance && (() => maintenance.assertStartupAllowed('service')),
     networkRepair: networkRepair && Object.freeze({ ...networkRepair }), feishuCredentials, feishuTestOutbound,
-    httpSources, httpSourceWorker, settingsHandlers, prDeliveryWorker, productViewHub, notificationMaintenance, weeklyMaintenance, workStopSupervisor,
+     settingsHandlers, prDeliveryWorker, productViewHub, notificationMaintenance, weeklyMaintenance, workStopSupervisor,
     githubApi, sourceCredentialStore,
     sourceWorkDispatch: sourceWorkDispatch && { ...sourceWorkDispatch, continuationScope: identity, assertCurrent: assertServiceSelected },
     vaultReconciliation: Object.freeze({ accountId: identity.accountId, domains: identity.domains,

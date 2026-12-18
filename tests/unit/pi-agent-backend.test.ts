@@ -216,6 +216,7 @@ test('quota classifier distinguishes HTTP 402 & quota exhaustion from transient 
   expect(classifyQuotaError({ statusCode: 429, message: 'You exceeded your current quota' })?.code).toBe('QUOTA_EXCEEDED');
   expect(classifyQuotaError({ message: 'Your credit balance is too low to access the Anthropic API' })?.code).toBe('QUOTA_EXCEEDED');
   expect(classifyQuotaError({ message: '账户余额不足，请充值' })?.code).toBe('QUOTA_EXCEEDED');
+  expect(classifyQuotaError({ message: 'No credits remaining for this API organization. Check billing.' })?.code).toBe('QUOTA_EXCEEDED');
 
   const errorStreamFn: StreamFn = () => {
     const stream = createAssistantMessageEventStream();

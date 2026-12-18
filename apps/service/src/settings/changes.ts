@@ -194,7 +194,7 @@ export function createSettingsChanges(options: {
   function assertSettingsWrite(draft: SettingsDraft): void {
     // These are explicit owner control operations. Registered server handlers still
     // enforce their own scoped T03 authorization; they confer no business admission.
-    if (['disable_feishu', 'start_backup', 'start_restore', 'pause_http_source', 'disconnect_http_source'].includes(draft.operation)) return;
+    if (['disable_feishu', 'start_backup', 'start_restore'].includes(draft.operation)) return;
     assertBusinessWrite(db, draft.domain);
   }
 

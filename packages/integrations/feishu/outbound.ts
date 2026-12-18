@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { feishuTestFailureSchema, type FeishuTestFailure } from '@patrick/contracts';
 import { assertRecoveryWriteAllowed, type SqliteDatabase } from '@patrick/storage';
 
 type TestPreview = Readonly<{ test_id: string; preview_hash: string; destination: string }>;
@@ -19,7 +20,8 @@ export type FeishuOutboundTest = TestPreview & Readonly<{
   message: string;
 }>;
 
-type OutboundResult = Readonly<{ state: 'sent'; message_id: string }> | Readonly<{ state: 'unknown' }>;
+export type OutboundResult = Readonly<{ state: 'sent'; message_id: string }> | Readonly<{ state: 'unknown' }>
+  | Readonly<{ state: 'expired'; reason_code: FeishuTestFailure }>;
 
 /** The opt-in supervisor uses the exact provider, credential version, and binding in the request.
  * If it cannot establish their validity, it must not send. Use test_id as the stable dispatch key
@@ -96,7 +98,7 @@ export async function dispatchClaimedFeishuTest(db: SqliteDatabase, adapter: Fei
     WHERE test_id=? AND connection_id=? AND account_id=? AND data_domain=? AND binding_id=? AND preview_hash=?
       AND incarnation=? AND epoch=? AND status='sending'`).run(
     result.state, result.state === 'sent' ? result.message_id : null,
-    result.state === 'unknown' ? 'OUTBOUND_UNCERTAIN' : null, now().toISOString(),
+    result.state === 'unknown' ? 'OUTBOUND_UNCERTAIN' : result.state === 'expired' ? result.reason_code : null, now().toISOString(),
     test.test_id, test.connection_id, test.account_id, test.data_domain, test.binding_id, test.preview_hash, test.incarnation, test.epoch,
   );
 }
@@ -131,6 +133,10 @@ function sendBounded(db: SqliteDatabase, adapter: FeishuTestOutbound, test: Feis
         beforeSend();
         const result = await adapter.sendTest(test, signal, beforeSend);
         if (closed) return;
+        if (result?.state === 'expired') {
+          const reason = feishuTestFailureSchema.safeParse(result.reason_code);
+          return complete(reason.success ? { state: 'expired', reason_code: reason.data } : undefined);
+        }
         const id = result?.state === 'sent' ? result.message_id : undefined;
         complete(typeof id === 'string' && /^[A-Za-z0-9_:-]{1,200}$/u.test(id) ? { state: 'sent', message_id: id } : undefined);
       } catch { complete(); }

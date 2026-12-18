@@ -24,6 +24,8 @@ export type WorkDelivery = {
   source_locator: string | null;
 };
 export type WorkItem = {
+  stopped?: boolean;
+  stopping?: boolean;
   work_id: string;
   generation: number;
   updated_at: string;
@@ -42,6 +44,7 @@ export type WorkList = {
 };
 export type Timeline = { items: { event_id: string; type: string; at: string }[] };
 export type Question = {
+  recommended_option_id?: string;
   work_id: string;
   generation: number;
   question_id: string;
@@ -167,6 +170,8 @@ export function parseWork(value: unknown): WorkItem {
     delivery_id: nullable(row.delivery_id, id),
     revision: number(row.revision),
     ...(sourceLocator !== undefined ? { source_locator: sourceLocator } : {}),
+    ...(row.stopped === true ? { stopped: true } : {}),
+    ...(row.stopping === true ? { stopping: true } : {}),
     ...(delivery !== undefined ? { delivery } : {}),
   };
 }
@@ -205,6 +210,7 @@ export function parseQuestion(value: unknown): Question {
     ...(row.title !== undefined && row.title !== null ? { title: text(row.title) } : {}),
     ...(row.summary !== undefined && row.summary !== null ? { summary: text(row.summary) } : {}),
     ...(row.recommendation !== undefined && row.recommendation !== null ? { recommendation: text(row.recommendation) } : {}),
+    ...(row.recommended_option_id ? { recommended_option_id: id(row.recommended_option_id) } : {}),
     ...(row.basis_summary !== undefined && row.basis_summary !== null ? { basis_summary: text(row.basis_summary) } : {}),
     ...(row.source_locator !== undefined && row.source_locator !== null ? { source_locator: text(row.source_locator) } : {}) };
 }

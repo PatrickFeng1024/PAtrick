@@ -1,3 +1,4 @@
+import { decideSuggestions, readSuggestions } from '../../packages/integrations/sources/suggestions.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,14 +16,13 @@ import {
   GITHUB_ENV_CREDENTIAL_REF,
   isDurableCredentialReference,
 } from '@patrick/host';
-import { createSourceRegistry, type HttpReadPort } from '@patrick/integrations/sources/registry';
+import { createSourceRegistry } from '@patrick/integrations/sources/registry';
 import { createBlobStore, openDatabase } from '@patrick/storage';
 import { createApp } from '../../apps/service/src/app.js';
 import { createDirectoryWatcher } from '../../apps/service/src/directory-watcher.js';
 import { admitLocalRecoveryGate, ensureLocalBootstrap } from '../../apps/service/src/local-bootstrap.js';
 import { verifyPinnedAutoloopSource } from '../../apps/service/src/local-hub-launcher.js';
 import { startLocalServer } from '../../apps/service/src/server.js';
-import { createLocalHttpSourcePolicy } from '../../apps/service/src/settings/sources.js';
 import { createSourceCollectionWorker } from '../../apps/service/src/source-collection.js';
 
 const cleanupPaths: string[] = [];
@@ -296,10 +296,10 @@ test('local directory preview -> enable with trigger -> fs.watch spec.md -> disp
       return false;
     }, { timeout: 5_000, message: 'native watcher delivers the readiness link event' }).toBe(true);
 
-    const specBody = '# Product Spec\n\nShip real-time directory collection and work dispatch.\n';
+    const specBody = '# Product Spec\n\n- [ ] Ship real-time directory collection and work dispatch.\n';
     writeFileSync(join(workDir, 'spec.md'), specBody);
 
-    // Watcher ingests spec.md within ~1-2s -> blob + source_revisions + outbox('source-work')
+    expect(watcherDb.prepare("SELECT 1 FROM outbox WHERE destination='source-work'").get()).toBeUndefined();
     const revision = await pollUntil(
       async () => watcherDb.prepare(`SELECT r.revision_id, r.content_hash, o.locator
         FROM source_revisions r
@@ -324,7 +324,9 @@ test('local directory preview -> enable with trigger -> fs.watch spec.md -> disp
     const storedBlob = await createBlobStore(join(dataDir, 'blobs')).readBlob(revision!.content_hash);
     expect(Buffer.from(storedBlob).toString('utf8')).toBe(specBody);
 
-    // sourceWorkDispatch creates work_refs + work_generations + judgment_bases and pushes work.requested to real pinned Hub
+    const findings = readSuggestions(watcherDb, 'owner', 'personal', source.source_id);
+    expect(findings.items).toHaveLength(1);
+    decideSuggestions(watcherDb, 'owner', 'personal', findings.items.map(item => ({ ...item, execute: true })), new Date().toISOString());
     const workRef = await pollUntil(
       async () => watcherDb.prepare(`SELECT work_id, generation, source_revision
         FROM work_refs WHERE source_id = ? AND source_revision = ?`)
@@ -675,167 +677,7 @@ test('GitHub preview contract (allowed_urls: []), persistent 0600 credentials ac
   expect(restartedStore.delete(sealedRef)).toBe(false);
   expect(seenTokens).toContain(rawToken);
 });
-
-test('local mode approves public RSS/Webpage URLs, rejects SSRF/private/credential URLs, and supports POST /sources/:id/collect', async () => {
-  const dir = tempDir('patrick-m1-http-');
-  const databasePath = join(dir, 'patrick.db');
-  const credentialDirectory = join(dir, 'credentials');
-  const now = () => new Date('2026-12-05T11:00:00.000Z');
-  const origin = 'http://127.0.0.1:7782';
-  const rpId = '127.0.0.1';
-
-  const bootDb = openDatabase(databasePath);
-  try {
-    await ensureLocalBootstrap(bootDb, { now });
-  } finally {
-    bootDb.close();
-  }
-
-  let rssXml = '<rss><channel><item><guid>item-1</guid><title>Initial post</title></item></channel></rss>';
-  const pageHtml = '<html><head><title>Spec</title></head><body><main><p>Public article body.</p></main></body></html>';
-  const requestedUrls: string[] = [];
-
-  const port: HttpReadPort = {
-    async resolve(host) {
-      if (host === 'public.example.test') return [{ address: '93.184.216.34', family: 4 }];
-      if (host === 'ssrf-loopback.example.test') return [{ address: '127.0.0.1', family: 4 }];
-      if (host === 'ssrf-meta.example.test') return [{ address: '169.254.169.254', family: 4 }];
-      return [{ address: '10.0.0.5', family: 4 }];
-    },
-    async request(url) {
-      requestedUrls.push(url.href);
-      if (url.pathname.endsWith('.xml')) {
-        return { status: 200, location: null, contentType: 'application/rss+xml', bytes: new TextEncoder().encode(rssXml) };
-      }
-      return { status: 200, location: null, contentType: 'text/html', bytes: new TextEncoder().encode(pageHtml) };
-    },
-  };
-
-  const policyDb = openDatabase(databasePath);
-  try {
-    const app = createApp({
-      databasePath,
-      credentialDirectory,
-      now,
-      browserAuthority: { origin, rpId },
-      localOwnerAccountId: 'owner',
-      localControlTrust: true,
-      httpSources: createLocalHttpSourcePolicy(policyDb, { port }),
-    });
-    const req: Requester = (path, init) => Promise.resolve(app.request(path, init));
-    const entered = await req('/api/v1/session/local', {
-      method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
-      body: '{}',
-    });
-    const cookie = cookieHeader(entered);
-    expect((await req('/api/v1/session/local/confirm', {
-      method: 'POST',
-      headers: { origin, cookie, 'content-type': 'application/json' },
-      body: '{}',
-    })).status).toBe(200);
-
-    const scope = { account_id: 'owner', caller_id: 'web', data_domain: 'personal', permission_epoch: 1 };
-    const detect = (id: string, type: 'rss' | 'webpage', target: string) =>
-      req('/api/v1/sources/detect', {
-        method: 'POST',
-        headers: { origin, cookie, 'content-type': 'application/json' },
-        body: JSON.stringify(envelope(id, null, { type, target, request_scope: scope })),
-      });
-
-    // Reject private IPs, loopback hostnames, embedded credentials, credential query params, and DNS-rebinding SSRF hosts
-    for (const [idx, badUrl] of [
-      'http://127.0.0.1/feed.xml',
-      'http://localhost/feed.xml',
-      'http://169.254.169.254/latest/meta-data',
-      'https://alice:secret@public.example.test/feed.xml',
-      'https://public.example.test/feed.xml?api_key=secret123',
-      'https://ssrf-loopback.example.test/feed.xml',
-      'https://ssrf-meta.example.test/feed.xml',
-    ].entries()) {
-      const res = await detect(`ssrf-${idx}`, 'rss', badUrl);
-      expect(res.status).toBe(422);
-    }
-    expect(requestedUrls).toEqual([]);
-    expect(policyDb.prepare('SELECT COUNT(*) AS n FROM approved_http_targets').get()).toEqual({ n: 0 });
-
-    // Public RSS preview + enable (with has_trigger_rule: true)
-    const rssUrl = 'https://public.example.test/feed.xml';
-    const rssPreviewRes = await detect('rss-ok', 'rss', rssUrl);
-    expect(rssPreviewRes.status).toBe(200);
-    const rssPreview = sourcePreviewSchema.parse(((await rssPreviewRes.json()) as { data: unknown }).data);
-    expect(rssPreview.allowed_urls).toEqual([rssUrl]);
-
-    const rssEnable = await applySettingsChange(
-      req,
-      origin,
-      rpId,
-      cookie,
-      {
-        operation: 'enable_http_source',
-        domain: 'personal',
-        target: rssPreview.preview_id,
-        input: { frequency: '1h', has_trigger_rule: true },
-      },
-      0,
-      'enable-rss',
-    );
-    expect(rssEnable).toMatchObject({ verified: true, applied_revision: 1 });
-
-    // Public Webpage preview + enable
-    const pageUrl = 'https://public.example.test/article';
-    const pagePreviewRes = await detect('web-ok', 'webpage', pageUrl);
-    expect(pagePreviewRes.status).toBe(200);
-    const pagePreview = sourcePreviewSchema.parse(((await pagePreviewRes.json()) as { data: unknown }).data);
-    expect(pagePreview.allowed_urls).toEqual([pageUrl]);
-
-    const pageEnable = await applySettingsChange(
-      req,
-      origin,
-      rpId,
-      cookie,
-      {
-        operation: 'enable_http_source',
-        domain: 'personal',
-        target: pagePreview.preview_id,
-        input: { frequency: '6h', has_trigger_rule: false },
-      },
-      0,
-      'enable-web',
-    );
-    expect(pageEnable).toMatchObject({ verified: true, applied_revision: 1 });
-
-    expect(policyDb.prepare('SELECT connector_type, normalized_url FROM approved_http_targets ORDER BY connector_type').all())
-      .toEqual([
-        { connector_type: 'rss', normalized_url: rssUrl },
-        { connector_type: 'webpage', normalized_url: pageUrl },
-      ]);
-
-    const rssSource = policyDb.prepare("SELECT source_id FROM source_configs WHERE connector_type = 'rss'")
-      .get() as { source_id: string };
-
-    // Update feed and call POST /api/v1/sources/:id/collect -> immediate ingestion + outbox('source-work')
-    rssXml = '<rss><channel><item><guid>item-1</guid><title>Initial post</title></item><item><guid>item-2</guid><title>Breaking update</title></item></channel></rss>';
-    const collectRes = await req(`/api/v1/sources/${rssSource.source_id}/collect`, {
-      method: 'POST',
-      headers: { origin, cookie, 'content-type': 'application/json' },
-      body: '{}',
-    });
-    expect(collectRes.status).toBe(200);
-    const collectResult = sourceCollectResultSchema.parse(((await collectRes.json()) as { data: unknown }).data);
-    expect(collectResult).toMatchObject({
-      source_id: rssSource.source_id,
-      collected: true,
-      object_count: 1,
-      status: 'enabled',
-    });
-    expect(policyDb.prepare("SELECT COUNT(*) AS n FROM outbox WHERE destination = 'source-work'").get()).toEqual({ n: 1 });
-  } finally {
-    policyDb.close();
-  }
-});
-
-test('createSourceCollectionWorker polls all 4 connectors in source_schedule and DirectoryWatcher falls back cleanly when recursive watch fails', async () => {
+test('createSourceCollectionWorker polls both connectors in source_schedule and DirectoryWatcher falls back cleanly when recursive watch fails', async () => {
   const dir = tempDir('patrick-m1-worker-');
   const workDir = join(dir, 'work');
   mkdirSync(workDir, { recursive: true });
@@ -846,8 +688,6 @@ test('createSourceCollectionWorker polls all 4 connectors in source_schedule and
   const db = openDatabase(join(dir, 'patrick.db'));
   const blobs = createBlobStore(join(dir, 'blobs'));
   const principal = { accountId: 'owner', dataDomain: 'personal' };
-  const rssUrl = 'https://feed.example.test/all.xml';
-  const pageUrl = 'https://site.example.test/page';
 
   const registry = createSourceRegistry(db, {
     blobs,
@@ -861,22 +701,6 @@ test('createSourceCollectionWorker polls all 4 connectors in source_schedule and
       },
     },
     credentials: { resolve: (ref) => ref === 'conn_gh' ? new TextEncoder().encode('tok') : null },
-    http: {
-      approvedUrls: (_actor, target) => (target === rssUrl || target === pageUrl ? [target] : null),
-      port: {
-        resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-        request: async (url) => ({
-          status: 200,
-          location: null,
-          contentType: url.href === rssUrl ? 'application/rss+xml' : 'text/html',
-          bytes: new TextEncoder().encode(
-            url.href === rssUrl
-              ? '<rss><channel><item><guid>g1</guid><title>RSS</title></item></channel></rss>'
-              : '<html><body><p>Hello page</p></body></html>',
-          ),
-        }),
-      },
-    },
   });
 
   const controller = new AbortController();
@@ -914,27 +738,18 @@ test('createSourceCollectionWorker polls all 4 connectors in source_schedule and
       frequency: 'poll',
       hasTriggerRule: true,
     });
-    const rssSource = await registry.enableSource(principal, { type: 'rss', target: rssUrl, frequency: '1h', hasTriggerRule: false });
-    const pageSource = await registry.enableSource(principal, { type: 'webpage', target: pageUrl, frequency: 'poll', hasTriggerRule: false });
-
-    // Poll all 4 due sources one by one via unified worker
-    expect(await worker.tick()).toBe(true);
-    expect(await worker.tick()).toBe(true);
     expect(await worker.tick()).toBe(true);
     expect(await worker.tick()).toBe(true);
     expect(await worker.tick()).toBe(false);
 
     const schedules = db.prepare('SELECT source_id, connector_type, next_at, lease_token FROM source_schedule ORDER BY source_id')
       .all() as Array<{ source_id: string; connector_type: string; next_at: string; lease_token: string | null }>;
-    expect(schedules).toHaveLength(4);
+    expect(schedules).toHaveLength(2);
     for (const row of schedules) expect(row.lease_token).toBeNull();
 
     const byId = new Map(schedules.map((row) => [row.source_id, row]));
-    // Directory 'poll' uses 30s; remote 'poll' (github, webpage) uses 15m; explicit '1h' uses 60m
     expect(byId.get(dirSource.sourceId)?.next_at).toBe(new Date(clockMs + 30_000).toISOString());
     expect(byId.get(ghSource.sourceId)?.next_at).toBe(new Date(clockMs + 15 * 60_000).toISOString());
-    expect(byId.get(pageSource.sourceId)?.next_at).toBe(new Date(clockMs + 15 * 60_000).toISOString());
-    expect(byId.get(rssSource.sourceId)?.next_at).toBe(new Date(clockMs + 60 * 60_000).toISOString());
 
     // Advancing 30s makes ONLY the directory source due again
     clockMs += 30_000;

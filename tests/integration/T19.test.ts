@@ -1,3 +1,4 @@
+import { approveFixture } from '../support/approve-fixture.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -291,6 +292,7 @@ test('a committed automatic decision needs the exact admitted grant and source, 
     const active = await registry.enableSource({ accountId: scope.accountId, dataDomain: scope.dataDomain },
       { type: 'directory', target: sourceRoot, hasTriggerRule: true, excludes: [], frequency: 'poll', history: 'none' });
     await registry.collectSource(active.sourceId, active.configRevision);
+    approveFixture(fx.db, active.sourceId);
     const sources = fx.db.prepare(`SELECT r.revision_id,s.locator FROM source_revisions r
       JOIN source_objects s USING (source_id,object_id) WHERE r.source_id=? ORDER BY s.locator`)
       .all(active.sourceId) as { revision_id: string; locator: string }[];

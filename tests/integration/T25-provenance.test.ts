@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { openDatabase } from '../../packages/storage/src/database.js';
 import { createBlobStore } from '../../packages/storage/src/blob-store.js';
-import { createSourceRegistry, type RegistryOptions } from '../../packages/integrations/sources/registry.js';
+import { createSourceRegistry } from '../../packages/integrations/sources/registry.js';
 
 // Test-only bypass for legacy state-machine assertions; this is not an admitted production reader.
 vi.mock('../../packages/integrations/sources/directory-capability.js', async (load) => {
@@ -44,7 +44,7 @@ test('directory collection binds the exact source version and scope to its new r
       account_id: 'owner', data_domain: 'personal',
     }]);
     expect(db.prepare("SELECT event_id,destination FROM outbox WHERE destination='source-work'").all())
-      .toEqual([{ event_id: `work:${revision.revision_id}`, destination: 'source-work' }]);
+      .toEqual([]);
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });
@@ -77,7 +77,7 @@ test('A to B to A and a confirmed deletion each retain their actual source confi
       .toEqual([0, 0, 0, 1].map((tombstone, index) => ({ observed_seq: index + 1, tombstone,
         config_revision: source.configRevision, source_id: source.sourceId, account_id: 'owner', data_domain: 'personal' })));
     expect(db.prepare("SELECT destination,COUNT(*) AS n FROM outbox GROUP BY destination ORDER BY destination").all())
-      .toEqual([{ destination: 'source-dependency', n: 1 }, { destination: 'source-work', n: 3 }]);
+      .toEqual([{ destination: 'source-dependency', n: 1 }]);
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });
@@ -112,75 +112,6 @@ test('provenance facts cannot be rewritten or deleted after source configuration
 });
 
 
-const feedUrl = 'https://feed.example.test/provenance';
-const stamp = '2026-11-17T06:00:00.000Z';
-
-function feed(title: string) {
-  return Buffer.from(`<rss><channel><item><guid>example</guid><title>${title}</title>
-    <pubDate>Mon, 16 Nov 2026 00:00:00 GMT</pubDate></item></channel></rss>`);
-}
-
-function rssPort(read: () => Buffer): NonNullable<RegistryOptions['http']> {
-  return {
-    approvedUrls: (actor, target, kind) => actor.accountId === 'owner' && actor.dataDomain === 'personal'
-      && target === feedUrl && kind === 'rss' ? [feedUrl] : null,
-    port: {
-      resolve: async () => [{ address: '8.8.8.8', family: 4 }],
-      request: async () => ({ status: 200, location: null, contentType: 'application/rss+xml', bytes: read() }),
-    },
-  };
-}
-
-test('RSS changes retain the version used for each collection across a configuration change', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'patrick-provenance-'));
-  const db = openDatabase(join(root, 'state.sqlite'));
-  try {
-    let bytes = feed('baseline');
-    const actor = { accountId: 'owner', dataDomain: 'personal' };
-    const registry = createSourceRegistry(db, { blobs: createBlobStore(join(root, 'blobs')), now: () => stamp, http: rssPort(() => bytes) });
-    const source = await registry.enableSource(actor, { type: 'rss', target: feedUrl, hasTriggerRule: true });
-    await registry.collectSource(source.sourceId, 1);
-    bytes = feed('first change');
-    await registry.collectSource(source.sourceId, 1);
-    expect(registry.changeHttpSource(actor, source.sourceId, 'modify', 1, '30m', () => stamp)).toMatchObject({ revision: 2 });
-    bytes = feed('second change');
-    await registry.collectSource(source.sourceId, 2);
-    const rows = db.prepare(`SELECT r.observed_seq,p.config_revision,p.account_id,p.data_domain
-      FROM source_revisions r JOIN source_revision_provenance p USING (revision_id)
-      WHERE r.source_id=? ORDER BY r.observed_seq`).all(source.sourceId);
-    expect(rows).toEqual([1, 2].map((value) => ({ observed_seq: value, config_revision: value,
-      account_id: 'owner', data_domain: 'personal' })));
-    expect(db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE destination='source-work'").get()).toEqual({ n: 2 });
-    expect(db.pragma('foreign_key_check')).toEqual([]);
-  } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
-});
-
-test('RSS history import records its frozen collection configuration and does not create a work event', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'patrick-provenance-'));
-  const db = openDatabase(join(root, 'state.sqlite'));
-  try {
-    const actor = { accountId: 'owner', dataDomain: 'personal', callerId: 'editor', authEpoch: 1 };
-    const registry = createSourceRegistry(db, { blobs: createBlobStore(join(root, 'blobs')), now: () => stamp, http: rssPort(() => feed('history')) });
-    const source = await registry.enableSource(actor, { type: 'rss', target: feedUrl, hasTriggerRule: true });
-    await registry.collectSource(source.sourceId, 1);
-    expect(registry.changeHttpSource(actor, source.sourceId, 'modify', 1, '30m', () => stamp)).toMatchObject({ revision: 2 });
-    await registry.collectSource(source.sourceId, 2);
-    const prepared = await registry.prepareRssHistory(actor, source.sourceId, 2, {
-      from: '2026-11-15T00:00:00.000Z', until: '2026-11-17T00:00:00.000Z', maxObjects: 10, maxBytes: 8192,
-    });
-    const plan = db.transaction(() => {
-      db.prepare('INSERT INTO command_inbox VALUES (?,?,?,?,?)').run('owner', 'editor', 'history-request', 'history-plan', 'a'.repeat(64));
-      return registry.freezeRssHistory(actor, 'history-plan', prepared);
-    }).immediate();
-    const imported = await registry.importRssHistory(actor, 'history-plan', plan.plan_hash, 2, () => stamp);
-    expect(imported.receipt).toMatchObject({ selected_objects: 1, imported_objects: 1 });
-    expect(db.prepare(`SELECT p.config_revision,p.source_id,p.account_id,p.data_domain
-      FROM source_revision_provenance p JOIN source_revisions r USING(revision_id) WHERE r.source_id=?`).all(source.sourceId))
-      .toEqual([{ config_revision: 2, source_id: source.sourceId, account_id: 'owner', data_domain: 'personal' }]);
-    expect(db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE destination='source-work'").get()).toEqual({ n: 0 });
-  } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
-});
-
 test('foreign keys reject a mismatched source, version, account, or domain for a revision', async () => {
   const root = mkdtempSync(join(tmpdir(), 'patrick-provenance-'));
   const db = openDatabase(join(root, 'state.sqlite'));
@@ -214,14 +145,14 @@ test('foreign keys reject a mismatched source, version, account, or domain for a
 
 test.each([
   { when: 'provenance', table: 'source_revision_provenance' },
-  { when: 'later outbox', table: 'outbox' },
+  { when: 'suggestion review', table: 'source_suggestions' },
 ])('a failure at $when rolls back source revision, provenance, cursor and events', async ({ table }) => {
   const root = mkdtempSync(join(tmpdir(), 'patrick-provenance-'));
   const db = openDatabase(join(root, 'state.sqlite'));
   try {
     const directory = join(root, 'source');
     mkdirSync(directory);
-    writeFileSync(join(directory, 'demand.md'), 'A');
+    writeFileSync(join(directory, 'demand.md'), 'TODO: Implement review');
     const registry = createSourceRegistry(db, { blobs: createBlobStore(join(root, 'blobs')) });
     const source = await registry.enableSource({ accountId: 'owner', dataDomain: 'personal' }, {
       type: 'directory', target: directory, hasTriggerRule: true,
@@ -230,7 +161,7 @@ test.each([
     const receipts = db.prepare('SELECT * FROM collection_receipts').all();
     db.exec(`CREATE TEMP TRIGGER fail_test_write BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'INJECTED_FAILURE'); END`);
     await expect(registry.collectSource(source.sourceId, source.configRevision)).rejects.toThrow('INJECTED_FAILURE');
-    for (const name of ['source_objects', 'source_revisions', 'source_revision_provenance', 'domain_events', 'outbox']) {
+    for (const name of ['source_objects', 'source_revisions', 'source_revision_provenance', 'source_suggestions', 'domain_events', 'outbox']) {
       expect(db.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get()).toEqual({ n: 0 });
     }
     expect(db.prepare('SELECT * FROM source_cursors').all()).toEqual(cursor);

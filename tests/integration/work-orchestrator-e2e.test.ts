@@ -222,6 +222,8 @@ async function createE2eEnvironment(options: { mandateLevel?: 'L1' | 'L2' } = {}
       source_id, object_id, observed_seq, revision_id, content_hash, trust_class, tombstone, account_id, data_domain, schema_version, created_at
     ) VALUES ('src-dir-1', 'obj-feature-x', 1, ?, ?, 'untrusted', 0, ?, ?, '1.0', ?)`)
       .run(revisionId, sourceSha, ACCOUNT, DOMAIN, stamped);
+    db.prepare(`INSERT INTO source_suggestions VALUES ('reviewed','src-dir-1','obj-feature-x',?,1,'Feature X','requirement','approved',?)`)
+      .run(revisionId, stamped);
     appendDomainEvent(db, {
       eventId: workEventId,
       aggregateId: 'obj-feature-x',

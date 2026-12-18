@@ -143,7 +143,7 @@ export const releaseEvidencePlan = {
   },
   T18: {
     scenarios: [
-      { id: 'rss-and-webpage-collection', command: vitest('tests/integration/T18'), kind: 'integration' },
+      { id: 'reviewed-source-collection', command: vitest('tests/integration/T18'), kind: 'integration' },
       { id: 'collection-browser', command: playwright('tests/e2e/T18.config.ts'), kind: 'browser' },
     ],
   },

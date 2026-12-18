@@ -6,6 +6,42 @@ import { applyFeishuChange, bot, connectFeishu, feishuRegion, pairFeishu, test, 
 const copy = feishuSetupCopy.en;
 test.use({ locale: 'en-US' });
 
+test('recovers a missing receipt only after review and a fresh explicit send', async ({ page, service }) => {
+  await page.goto(service.origin + '/settings/interaction');
+  await connectFeishu(page);
+  await pairFeishu(page, service);
+  const region = feishuRegion(page);
+  const button = (name: string) => region.getByRole('button', { name, exact: true });
+  service.fixture.failNextSend('denied');
+  await button(copy.send).click();
+  await expect(region.getByText(copy.testFailure.FEISHU_TEST_PERMISSION)).toBeVisible();
+  expect(service.fixture.messages).toHaveLength(0);
+
+  await button(copy.preview).click();
+  service.fixture.failNextSend('disconnect');
+  await button(copy.send).click();
+  await expect(region.getByText(copy.test.unknown)).toBeVisible();
+  await page.reload();
+  await expect(button(copy.send)).toHaveCount(0);
+  await expect(button(copy.preview)).toHaveCount(0);
+  await button(copy.reviewAgain).click();
+  await expect(region.getByText(copy.test.previewed)).toBeVisible();
+  await expect(button(copy.reviewAgain)).toHaveCount(0);
+  expect(service.fixture.messages).toHaveLength(1);
+  const original = service.fixture.messages[0];
+  expect(service.db.prepare('SELECT status FROM channel_tests WHERE test_id=?').pluck().get(original.uuid)).toBe('expired');
+  await button(copy.send).click();
+  await expect(region.getByText(copy.reply)).toBeVisible();
+  expect(service.fixture.messages).toHaveLength(2);
+  const sent = service.fixture.messages[1];
+  expect(sent.uuid).not.toBe(original.uuid);
+  expect(sent.receive_id).toBe(bot.owner);
+  expect(await service.receive(`Late reply ${sent.uuid}`, bot.owner, original.id)).toMatchObject({ handled: false, reason: 'test_reply_mismatch' });
+  expect(await service.receive('Received', bot.owner, sent.id)).toMatchObject({ handled: true, action: 'test_verified' });
+  await expect(region.getByText(copy.enableNext)).toBeVisible();
+  expect(service.db.prepare('SELECT COUNT(*) FROM channel_bindings').pluck().get()).toBe(1);
+});
+
 test('configures, rejects and confirms pairing, then persists verified Feishu enablement and disablement', async ({ page, service }) => {
   await page.goto(service.origin + '/settings');
   await page.getByRole('link', { name: en['settings.interaction'], exact: true }).click();
@@ -37,10 +73,12 @@ test('configures, rejects and confirms pairing, then persists verified Feishu en
   await applyFeishuChange(page, en['settings.enableFeishu'], undefined, true);
   expect(service.db.prepare('SELECT status,transport_mode FROM channel_connections').get())
     .toEqual({ status: 'ready', transport_mode: 'active' });
-  await expect.soft(state(copy.activeUnverified)).toBeVisible({ timeout: 2500 });
+  await expect(state(copy.activeVerified)).toBeVisible();
   await page.reload();
-  await expect(state(copy.activeUnverified)).toBeVisible();
+  await expect(state(copy.activeVerified)).toBeVisible();
   await expect.soft(state(copy.transportUnavailable)).toBeHidden({ timeout: 2500 });
+  await expect(region.getByText(bot.owner, { exact: false })).toBeHidden();
+  await region.getByRole('button', { name: 'Manage connection' }).click();
   await applyFeishuChange(page, en['settings.disableFeishu']);
   expect(service.db.prepare('SELECT status,transport_mode FROM channel_connections').get())
     .toEqual({ status: 'disabled', transport_mode: 'disabled' });
@@ -61,6 +99,9 @@ test('re-pairs a configured bot and restores the verified rotated connection aft
 
   const before = service.db.prepare('SELECT current_pairing_id,connection_epoch FROM channel_connections').get() as
     { current_pairing_id: string; connection_epoch: number };
+  await region.getByRole('button', { name: 'Manage connection' }).click();
+  await region.getByText(copy.changeIdentity, { exact: true }).click();
+  await expect(region.getByText(copy.rebindWarning)).toBeVisible();
   await applyFeishuChange(page, en['settings.feishuRebind']);
   expect(service.db.prepare('SELECT current_pairing_id, current_test_id, owner_open_id, status, transport_mode, connection_epoch FROM channel_connections').get())
     .toEqual({ current_pairing_id: null, current_test_id: null, owner_open_id: null,
@@ -73,6 +114,7 @@ test('re-pairs a configured bot and restores the verified rotated connection aft
     { credential_ref: string; credential_version: number };
 
   const newSecret = region.getByLabel(copy.rotationSecret);
+  await region.getByText(copy.rotationStage, { exact: true }).click();
   await newSecret.fill(bot.nextSecret);
   await region.getByRole('button', { name: copy.rotationStageSecret, exact: true }).click();
   await expect(region.getByRole('heading', { name: en['settings.feishuRotate'], exact: true })).toBeVisible();
@@ -102,7 +144,8 @@ test('re-pairs a configured bot and restores the verified rotated connection aft
   expect(service.fixture.webSocketConnections).toEqual([{ appId: bot.appId, tenantKey: bot.tenant }]);
 
   await page.goto(restarted.origin + '/settings/interaction');
-  await expect(region.getByRole('status').filter({ hasText: copy.activeUnverified })).toContainText('✓');
+  await expect(region.getByRole('status').filter({ hasText: copy.activeVerified })).toContainText('✓');
+  await region.getByRole('button', { name: 'Manage connection' }).click();
   await expect(region.getByText(bot.owner, { exact: false })).toBeVisible();
   const read = async (path: string) => {
     const response = await page.request.get(restarted.origin + '/api/v1/channels/feishu' + path);
@@ -117,4 +160,13 @@ test('re-pairs a configured bot and restores the verified rotated connection aft
   expect(await read('/tests/' + active.current_test_id)).toMatchObject({ data: {
     ...savedTest, test_id: active.current_test_id, status: 'verified', credential_version: 2,
   } });
+  await page.route('**/channels/feishu/tests/' + active.current_test_id, async (route) => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    snapshot.data.inbound_evidence = null;
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.reload();
+  await expect(region.getByText(copy.activeUnverified)).toBeVisible();
+  await expect(region.getByText(copy.activeVerified)).toHaveCount(0);
 });

@@ -11,7 +11,7 @@ import { createManualConsultationWorker, startConsultationWorker, type Consultat
 import { startNativeWorkWorker, type NativeWorkClaimOptions } from '@patrick/integrations/autoloop/native-work-runtime';
 import { createLocalHubPort, encodeHubAnswer, type LocalHubPort } from '@patrick/integrations/autoloop/answers';
 import type { FeishuTestOutbound } from '../../../packages/integrations/feishu/outbound.js';
-import { createSourceRegistry, type RegistryOptions } from '@patrick/integrations/sources/registry';
+import { createSourceRegistry } from '@patrick/integrations/sources/registry';
 import type { GithubApiPort } from '@patrick/integrations/sources/github';
 import { createVaultApi } from '@patrick/integrations/vault/drafts';
 import { createBlobStore, createMarkdownWorkspaceStore, openDatabase, type MarkdownWorkspaceStore, type SqliteDatabase } from '@patrick/storage';
@@ -27,7 +27,7 @@ import { createPrDeliveryService, type PrDeliveryOptions } from './pr-delivery.j
 import { mountAnswerRoutes } from './routes/answers.js';
 import { mountConsultationRoutes } from './routes/consultations.js';
 import { mountConversationRoutes } from './routes/conversations.js';
-import { mountFeishuRoutes } from './routes/feishu.js';
+import { mountFeishuRoutes, type FeishuPairingReceiver } from './routes/feishu.js';
 import { mountDelegationRoutes } from './routes/delegations.js';
 import { mountWorkScopeApprovalRoutes } from './routes/work-scope.js';
 import { mountEditRoutes } from './routes/edits.js';
@@ -48,7 +48,6 @@ import { builtinSettingsHandlers } from './settings/builtin.js';
 import { networkSettingsHandlers, registeredNetworkTargets, type NetworkRepairConfiguration } from './settings/network.js';
 import { recoverySettingsHandlers, registeredRecoveryTargets, type RecoverySettingsConfiguration } from './settings/recovery.js';
 import { parseNetworkPolicy } from '../../../packages/host/src/network/vpn.js';
-import { createHttpCollectionWorker, type HttpCollectionWorkerOptions } from './source-collection.js';
 import { sourceSettingsHandlers } from './settings/sources.js';
 import { createProductViewService, startProductViewHubObserver, type ProductViewHooks, type ProductViewHub } from './product-views.js';
 import { mountStatsRoutes } from './routes/stats.js';
@@ -61,7 +60,6 @@ import { mountSetupRoutes, type SetupRouteContext } from './routes/setup.js';
 import { createLocalWorkspaceSettings } from './local-workspace.js';
 import { createSourceWorkDispatch, type SourceWorkDispatchOptions } from './source-work.js';
 import { createVaultReconciliationWorker } from './vault-reconciliation.js';
-import { createLocalHttpSourcePolicy } from './settings/sources.js';
 import type { InspectionLiveCheck } from './settings/inspections.js';
 import type { FeishuLiveProbe } from './settings/builtin.js';
 import type { BlobStore } from '@patrick/storage';
@@ -102,6 +100,7 @@ export type LocalRuntimeContribution = {
   executorProbes?: ExecutorReadinessProbe;
   feishuProbe?: FeishuLiveProbe;
   feishuTestOutbound?: FeishuTestOutbound;
+  feishuReceiver?: FeishuPairingReceiver;
 };
 
 export type CreateAppOptions = {
@@ -140,8 +139,6 @@ export type CreateAppOptions = {
   feishuCredentials?: CredentialStore;
   feishuTestOutbound?: FeishuTestOutbound;
   workStopSupervisor?: WorkStopSupervisor;
-  httpSources?: RegistryOptions['http'];
-  httpSourceWorker?: HttpCollectionWorkerOptions;
   settingsHandlers?: Readonly<Partial<Record<string, SettingsHandler>>>;
   prDeliveryWorker?: Omit<PrDeliveryOptions, 'blobs'>;
   /** Backend probes used by the settings and system inspections. */
@@ -213,7 +210,6 @@ export function createServiceRuntime(options: CreateAppOptions = {}) {
     consultationWorker: options.consultationWorker && { ...options.consultationWorker, signal: combined(options.consultationWorker.signal) },
     prDeliveryWorker: options.prDeliveryWorker && { ...options.prDeliveryWorker, signal: combined(options.prDeliveryWorker.signal) },
     productViewHub: options.productViewHub && { ...options.productViewHub, signal: combined(options.productViewHub.signal) },
-    httpSourceWorker: options.httpSourceWorker && { ...options.httpSourceWorker, signal: combined(options.httpSourceWorker.signal) },
     notificationMaintenance: options.notificationMaintenance && { ...options.notificationMaintenance, signal: combined(options.notificationMaintenance.signal) },
     weeklyMaintenance: options.weeklyMaintenance && { ...options.weeklyMaintenance, signal: combined(options.weeklyMaintenance.signal) },
     workStopSupervisor: options.workStopSupervisor && { ...options.workStopSupervisor, signal: combined(options.workStopSupervisor.signal) },
@@ -244,9 +240,6 @@ export function createServiceRuntime(options: CreateAppOptions = {}) {
   }
   if (options.workStopSupervisor && (!options.databasePath || options.databasePath === ':memory:')) {
     throw new Error('WORK_STOP_DATABASE_REQUIRED');
-  }
-  if (options.httpSourceWorker && (!options.databasePath || options.databasePath === ':memory:' || !options.httpSources)) {
-    throw new Error('HTTP_SOURCE_WORKER_DURABLE_POLICY_REQUIRED');
   }
   if (options.notificationMaintenance && (!options.databasePath?.trim() || options.databasePath === ':memory:')) {
     throw new Error('NOTIFICATION_MAINTENANCE_DATABASE_REQUIRED');
@@ -358,7 +351,6 @@ export function createServiceRuntime(options: CreateAppOptions = {}) {
       trackAsync: lifetime.track,
       blobs: createBlobStore(join(dirname(state.databasePath ?? ''), 'blobs')),
       now: () => current.now().toISOString(),
-      http: options.httpSources ?? (localControlTrust ? createLocalHttpSourcePolicy(current.db) : undefined),
       githubApi: options.githubApi,
       credentials: options.sourceCredentialStore
         ? { resolve: (reference) => options.sourceCredentialStore!.resolve(reference) }
@@ -513,12 +505,6 @@ export function createServiceRuntime(options: CreateAppOptions = {}) {
       });
     }
 
-    if (options.httpSourceWorker) {
-      const { db, registry } = sourceResources();
-      const worker = createHttpCollectionWorker(db, registry, now, options.httpSourceWorker);
-      workers.push(worker);
-      starters.unshift(() => { worker.start(); });
-    }
     if (options.notificationMaintenance) {
       const worker = createNotificationMaintenance(context().db, now, options.notificationMaintenance);
       workers.push(worker);
@@ -588,7 +574,8 @@ export function createServiceRuntime(options: CreateAppOptions = {}) {
     mountFeishuRoutes(app, () => {
       const current = context();
       return { db: current.db, now, hub: durableHub(), feishuCredentials: options.feishuCredentials,
-        feishuTestOutbound: options.feishuTestOutbound ?? local?.feishuTestOutbound, feishuOutboundLifetime: lifetime };
+        feishuTestOutbound: options.feishuTestOutbound ?? local?.feishuTestOutbound, feishuOutboundLifetime: lifetime,
+        feishuReceiver: local?.feishuReceiver };
     });
     const resources = () => ({ db: context().db, api: vaultApi(), now });
     mountVaultRoutes(app, resources);

@@ -170,13 +170,10 @@ test('edit adapter return closure denies a fresh HTTP command record', async () 
 });
 
 test('source preview final clock closure denies a new configuration-capable command', async () => {
-  const f = fixture(); const url = 'https://feed.example.test/news';
-  const registry = createSourceRegistry(f.db, { blobs: createBlobStore(join(f.root, 'blobs')), now: () => at,
-    http: { approvedUrls: () => [url], port: { async resolve() { return [{ address: '8.8.8.8', family: 4 }]; },
-      async request() { return { status: 200, location: null, contentType: 'application/rss+xml',
-        bytes: new TextEncoder().encode('<rss><channel><item><guid>post</guid><title>Title</title></item></channel></rss>') }; } } } });
+  const f = fixture(); const url = f.root;
+  const registry = createSourceRegistry(f.db, { blobs: createBlobStore(join(f.root, 'blobs')), now: () => at });
   mountSourceRoutes(f.app, () => ({ db: f.db, registry, now() { f.gate.revoke('personal'); return now(); } }));
-  await blocked(await f.post('/sources/detect', 'source', { type: 'rss', target: url, request_scope: scope }));
+  await blocked(await f.post('/sources/detect', 'source', { type: 'directory', target: url, request_scope: scope }));
   for (const table of ['command_inbox', 'command_records', 'source_preview_receipts', 'source_configs']) expect(count(f.db, table)).toBe(0);
 });
 

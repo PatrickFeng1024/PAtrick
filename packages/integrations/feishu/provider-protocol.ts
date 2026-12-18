@@ -1,5 +1,9 @@
+import type { FeishuTestFailure } from '@patrick/contracts';
+import type { OutboundResult } from './outbound.js';
+
 type Attempt = Readonly<{
   appId: string; secret: Uint8Array; openId: string; chatId: string; tenantKey: string; testId: string;
+  auth?: 'tenant';
   signal: AbortSignal; authorizeOAuth: () => boolean; authorizeMessage: () => boolean;
 }>;
 type FixedRequest = Readonly<{
@@ -10,9 +14,9 @@ type Reply = Readonly<{
 }>;
 type SyntheticTransport = (url: string, take: (preparedUrl: string) => FixedRequest | null,
   signal: AbortSignal) => Promise<Reply>;
-type Result = Readonly<{ state: 'sent'; message_id: string }> | Readonly<{ state: 'unknown' }>;
 
 const oauthUrl = 'https://accounts.feishu.cn/oauth/v3/token';
+const tenantUrl = 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal';
 const messageUrl = 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id';
 const preview = 'PAtrick 连接测试，不含业务资料。';
 const unknown = Object.freeze({ state: 'unknown' } as const);
@@ -76,10 +80,14 @@ function jsonHeaders(reply: Reply): boolean {
 }
 
 function parseReply(reply: Reply): Record<string, unknown> | null {
-  if (reply.status !== 200 || !(reply.body instanceof Uint8Array)
+  if (![200, 400, 401, 403, 429].includes(reply.status) || !(reply.body instanceof Uint8Array)
     || reply.body.byteLength > maxReplyBody || !jsonHeaders(reply)) return null;
   const value: unknown = JSON.parse(decode(reply.body));
-  return record(value) && value.code === 0 ? value : null;
+  if (!record(value)) return null;
+  if (reply.status === 429) return { code: 99991400 };
+  if (reply.status === 200 && value.code === 0) return value;
+  if (record(value.data) && value.data.message_id) return null;
+  return typeof value.code === 'number' && Number.isSafeInteger(value.code) && value.code > 0 ? { code: value.code } : null;
 }
 
 // Release the admission closure after one use or settlement, even if the transport retains take.
@@ -131,10 +139,10 @@ async function stage(url: string, wire: FixedRequest, authorize: () => unknown, 
   }
 }
 
-function tokenFields(value: Record<string, unknown> | null) {
-  const bearer = value?.access_token;
-  const seconds = value?.expires_in;
-  if (!value || value.token_type !== 'Bearer' || typeof bearer !== 'string' || bearer.length > maxToken
+function tokenFields(value: Record<string, unknown> | null, tenant: boolean) {
+  const bearer = tenant ? value?.tenant_access_token : value?.access_token;
+  const seconds = tenant ? value?.expire : value?.expires_in;
+  if (!value || value.code !== 0 || (!tenant && value.token_type !== 'Bearer') || typeof bearer !== 'string' || bearer.length > maxToken
     || !/^[A-Za-z0-9._~+/-]+=*$/u.test(bearer) || typeof seconds !== 'number'
     || !Number.isSafeInteger(seconds) || seconds <= 0 || ('scope' in value && typeof value.scope !== 'string')) return null;
   return { bearer, seconds };
@@ -153,11 +161,15 @@ function messageId(value: Record<string, unknown> | null, appId: string, chatId:
   return typeof id === 'string' && /^[A-Za-z0-9_:-]{1,200}$/u.test(id) ? id : null;
 }
 
-/** One offline attempt for an already claimed test. The caller owns durable admission across
- * invocations/restarts; Feishu's one-hour UUID deduplication window never authorizes repetition.
- * No native transport or production composition is provided. */
-export async function attemptFeishuConnectionTest(input: Attempt, prepare: SyntheticTransport): Promise<Result> {
+function limited(reply: Record<string, unknown> | null): boolean {
+  return reply?.code === 99991400 || reply?.code === 99991401;
+}
+
+export async function attemptFeishuConnectionTest(input: Attempt, prepare: SyntheticTransport): Promise<OutboundResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const tenant = input.auth === 'tenant';
+  const failed = (reason_code: FeishuTestFailure): OutboundResult => tenant ? { state: 'expired', reason_code } : unknown;
+  let fallback = failed('FEISHU_TEST_CONNECTION');
   try {
     const { appId, openId, chatId, tenantKey, testId, signal: stop, authorizeOAuth, authorizeMessage } = input;
     if (![appId, openId, chatId, tenantKey].every(identifier) || typeof testId !== 'string'
@@ -173,17 +185,28 @@ export async function attemptFeishuConnectionTest(input: Attempt, prepare: Synth
     const signal = AbortSignal.any([stop, deadline.signal]);
     const active = () => !signal.aborted && performance.now() - started < deadlineMs;
     timer = setTimeout(() => deadline.abort(), deadlineMs);
-    const oauth = request({ grant_type: 'client_credentials', client_id: appId, client_secret: secret });
-    const token = tokenFields(await stage(oauthUrl, oauth, authorizeOAuth, active, signal, prepare));
-    if (!token) return unknown;
+    const credentials = tenant ? request({ app_id: appId, app_secret: secret })
+      : request({ grant_type: 'client_credentials', client_id: appId, client_secret: secret });
+    const authReply = await stage(tenant ? tenantUrl : oauthUrl, credentials, authorizeOAuth, active, signal, prepare);
+    if (limited(authReply)) return failed('FEISHU_TEST_LIMIT');
+    const token = tokenFields(authReply, tenant);
+    if (!token) return authReply ? failed('FEISHU_TEST_AUTH') : fallback;
     const maySubmit = () => active() && (performance.now() - started) / 1000 < token.seconds;
     const message = request({ receive_id: openId, msg_type: 'text', content: JSON.stringify({ text: preview }), uuid: testId }, token.bearer);
-    const reply = await stage(messageUrl, message, authorizeMessage, maySubmit, signal, prepare);
+    const reply = await stage(messageUrl, message, () => {
+      const granted = authorizeMessage();
+      if (granted === true) fallback = unknown;
+      return granted;
+    }, maySubmit, signal, prepare);
+    if (limited(reply)) return failed('FEISHU_TEST_LIMIT');
+    if (reply?.code === 99991672) return failed('FEISHU_TEST_PERMISSION');
+    if (!reply) return fallback;
+    if (reply.code !== 0) return failed('FEISHU_TEST_REJECTED');
     const id = messageId(reply, appId, chatId, tenantKey);
     if (!active() || !id || id.includes(token.bearer) || id.includes(secret)) return unknown;
     return { state: 'sent', message_id: id };
   } catch {
-    return unknown;
+    return fallback;
   } finally {
     clearTimeout(timer);
   }

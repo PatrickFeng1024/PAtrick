@@ -28,22 +28,77 @@ test('owner registers a passkey, signs in again and checks settings without an e
       method === 'POST' && path === '/api/v1/auth/verify' && status === 200)).toHaveLength(2);
 
     await page.goto('/settings');
-    await expect(page.getByTestId('settings-readiness')).toContainText('继承自本机');
+    await expect(page.getByTestId('settings-readiness')).toContainText('本机已检测到');
     await page.goto('/system');
     await expect(page.getByTestId('system-categories')).toBeVisible();
     await page.goto('/settings/execution');
-    await page.getByRole('button', { name: '运行检查' }).click();
-    const records = page.getByTestId('settings-inspection-records');
-    for (const backend of ['codex', 'grok', 'dsh']) {
-      await expect(records.getByRole('listitem').filter({ hasText: 'executor:' + backend }))
-        .toContainText('blocked native executor capability not verified');
-    }
-    await expect(records).toContainText('no source configured');
+    await expect(page.getByRole('button', { name: '运行检查' })).toHaveCount(0);
+    await expect(page.getByTestId('settings-inspection-records')).toHaveCount(0);
     expect(fixture.requests.filter(({ method, path }) => method === 'POST' && !path.startsWith('/api/v1/auth/') &&
       path !== '/api/v1/session/local'))
-      .toMatchObject([{ path: '/api/v1/settings/inspections', status: 200 }]);
+      .toHaveLength(0);
     expect(fixture.db.prepare('SELECT COUNT(*) AS count FROM execution_grants').get()).toEqual({ count: 0 });
     expect(fixture.db.prepare('SELECT COUNT(*) AS count FROM budget_reservations').get()).toEqual({ count: 0 });
+  } finally { await fixture.close(); }
+});
+
+test('work list retains selection across pages, confirms a batch and skips a paused task', async ({ page }) => {
+  const fixture = await t15Fixture({ batch: true });
+  try {
+    await fixture.signIn(page);
+    await page.goto('/work');
+    await expect(page.locator('.queue-list > li')).toHaveCount(10);
+    await page.getByLabel('全选本页').check();
+    await page.getByRole('button', { name: '下一页' }).click();
+    await expect(page.locator('.queue-list > li')).toHaveCount(2);
+    await expect(page.getByText('已选 10 项')).toBeVisible();
+    await page.getByRole('button', { name: '全选全部' }).click();
+    await expect(page.getByText('已选 12 项')).toBeVisible();
+    await page.getByRole('button', { name: '暂停任务' }).click();
+    await expect(page.getByRole('dialog')).toContainText('暂停任务 (12)');
+    await page.getByRole('button', { name: '取消' }).click();
+    expect(fixture.db.prepare('SELECT count(*) FROM work_control_receipts').pluck().get()).toBe(0);
+    await page.getByRole('button', { name: '清空' }).click();
+    await page.getByLabel('全选本页').check();
+    await page.getByRole('button', { name: '暂停任务' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '确认' }).click();
+    await expect(page.locator('.queue-notice')).toContainText('已核验 2 项');
+    expect(fixture.db.prepare("SELECT count(*) FROM work_control_receipts WHERE state='paused'").pluck().get()).toBe(2);
+    await page.getByRole('button', { name: '全选全部' }).click();
+    await page.getByRole('button', { name: '暂停任务' }).click();
+    await expect(page.getByRole('dialog')).toContainText('2 项状态已变或不可操作');
+  } finally { await fixture.close(); }
+});
+
+test('decision list supports two choices, typed input, delegation and supervised stop on mobile', async ({ page }) => {
+  const fixture = await t15Fixture({ batch: true });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fixture.signIn(page);
+    await page.goto('/decisions');
+    await expect(page.locator('.queue-list > li')).toHaveCount(10);
+    await page.getByRole('button', { name: /核对第 19 份发布计划/ }).click();
+    const card = page.getByTestId('decision-Q-019');
+    await expect(card.getByRole('radio')).toHaveCount(2);
+    await card.getByText('写一个自定义决定').click();
+    await expect(card.getByRole('textbox')).toBeVisible();
+    await expect(card).toContainText('判断依据');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('button', { name: '下一页' }).click();
+    await expect(page.locator('.queue-list > li')).toHaveCount(2);
+    await page.getByLabel('全选本页').check();
+    await page.getByRole('button', { name: '委托决定' }).click();
+    await expect(page.getByRole('dialog')).toContainText('方案 A：补充证据');
+    await page.getByRole('dialog').getByRole('button', { name: '确认' }).click();
+    await expect(page.locator('.queue-notice')).toContainText('已核验 2 项');
+    expect(fixture.db.prepare("SELECT count(*) FROM answer_receipts WHERE validity='verified'").pluck().get()).toBe(2);
+    await page.getByLabel('选择 W-018').check();
+    await page.getByRole('button', { name: '停止任务' }).click();
+    await expect(page.getByRole('dialog')).toContainText('停止后不能恢复');
+    await page.getByRole('dialog').getByRole('button', { name: '确认' }).click();
+    await expect.poll(() => fixture.db.prepare("SELECT control_state FROM work_generations WHERE work_id='W-018'").pluck().get()).toBe('stopped');
+    await expect(page.locator('.queue-notice')).toContainText('已核验 1 项，待核对 0 项');
+    expect(fixture.db.prepare("SELECT count(*) FROM work_control_receipts WHERE command_type='stop'").pluck().get()).toBe(1);
   } finally { await fixture.close(); }
 });
 
@@ -200,6 +255,31 @@ test('frozen question options are available only in the authorized domain', asyn
     expect(result.data).not.toHaveProperty('options_json');
     const denied = await fixture.readFrozenQuestion('different-domain');
     expect(denied.status).toBe(403);
+  } finally { await fixture.close(); }
+});
+
+test('Chinese decisions translate older evidence locally without changing the frozen answer', async ({ page }) => {
+  const fixture = await t15Fixture();
+  try {
+    fixture.db.prepare(`INSERT INTO question_context
+      (question_id, question_version, source_locator, recommendation, basis_summary, created_at)
+      VALUES ('Q-017',1,'evidence.md','Review the rollout plan','Insufficient evidence',?)`).run(new Date().toISOString());
+    await page.addInitScript(() => {
+      Object.defineProperty(globalThis, 'Translator', { value: {
+        availability: async () => 'available',
+        create: async () => ({ translate: async () => '核对发布计划', destroy() {} }),
+      } });
+    });
+    await fixture.signIn(page);
+    await page.goto('/decisions');
+    const card = page.getByTestId('decision-Q-017');
+    await expect(card.getByText('核对发布计划')).toBeVisible();
+    await expect(card.getByText('证据不足')).toBeVisible();
+    await expect(card.getByText('evidence.md')).toBeVisible();
+    await expect(card.getByText('Review the rollout plan')).toBeHidden();
+    await card.getByText('核对外文原始依据与选项').click();
+    await expect(card.getByText('Review the rollout plan')).toBeVisible();
+    await expect(card.getByRole('radio', { name: /方案 A/ })).toHaveValue('approved-choice');
   } finally { await fixture.close(); }
 });
 

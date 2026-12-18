@@ -196,10 +196,10 @@ async function pairing(page: Page, origin: string, locale: Locale, edges: Edge[]
     edges.push({ locale, action: 'v26:fs-reject-owner', from: owner, to: await state(page, locale), clicks: [copy.reject],
       variance: 'keyboard rejection of a synthetic candidate and one-read replacement code' });
     await page.reload();
-    await expect(button(copy.pairingStart)).toBeEnabled();
+    await expect(button(copy.regenerate)).toBeEnabled();
+    await expect(region.getByText(copy.awaitingExisting)).toBeVisible();
     await expect(code).toHaveCount(0);
     await receive(replacementCode);
-    await button(copy.refresh).click();
     await expect(button(copy.confirm)).toBeEnabled();
     const confirm = await clickCommand(page, () => button(copy.confirm).click(), prefix + '/bindings/' + id + '/confirm');
     expect(confirm.command.receipt_url).toBe(prefix + '/bindings/' + id);
@@ -288,7 +288,7 @@ for (const locale of locales) {
       const button = (name: string) => region.getByRole('button', { name, exact: true });
       await withChannel(page, origin, true, async ({ db, requests }) => {
         await page.goto(origin + '/settings/interaction');
-        const start = button(copy.pairingStart);
+        const start = button(copy.regenerate);
         const code = region.locator('code');
         await button(copy.reject).click();
         await expect(region.getByRole('alert')).toBeVisible();
@@ -298,6 +298,7 @@ for (const locale of locales) {
         expect(db.prepare('SELECT status FROM channel_pairings ORDER BY rowid').pluck().all()).toEqual(['expired', 'open']);
         await page.reload();
         await expect(start).toBeEnabled();
+        await expect(region.getByText(copy.awaitingExisting)).toBeVisible();
         await expect(code).toHaveCount(0);
         await expect(region.getByLabel(copy.secret)).toHaveCount(0);
         expect(requests.filter(r => r.method === 'POST').map(r => [r.path, r.status])).toEqual([
@@ -341,6 +342,7 @@ test('the owner stages a new credential and rotates it through the trusted chang
     await inBrowser(browser, 'en', true, page => withChannel(page, origin, true, async fx => {
       await page.goto(origin + '/settings/interaction');
       const region = page.getByRole('region', { name: 'Feishu bot' });
+      await region.getByText(feishuSetupCopy.en.rotationStage, { exact: true }).click();
       await expect(region.getByLabel('New app secret')).toBeVisible({ timeout: 10_000 });
       const before = fx.db.prepare('SELECT credential_ref, credential_version FROM channel_connections').get();
       await region.getByLabel('New app secret').fill('rotated-secret-only');

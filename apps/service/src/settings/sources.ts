@@ -8,20 +8,13 @@ import {
   type CredentialStore,
 } from '@patrick/host';
 import {
-  httpFrequencies,
-  sourceUrl,
-  type HttpBaselineEntry,
-  type HttpConnectorType,
-  type HttpReadPort,
-  type HttpSourceOperation,
-  type Principal as SourcePrincipal,
-  type RegistryOptions,
+  sourceFrequencies,
   type SourceDraft,
   type SourceRegistry,
   type SourceTriggerChange,
 } from '@patrick/integrations/sources/registry';
-import { withImmediateTransaction, type SqliteDatabase } from '@patrick/storage';
-import { assertDomainPermission, domainsWithPermission, type Principal } from '../auth.js';
+import { type SqliteDatabase } from '@patrick/storage';
+import { assertDomainPermission, type Principal } from '../auth.js';
 import { ApiError } from '../errors.js';
 import { assertSettingsControl } from './authority.js';
 import { SettingsApplyBlocked, type SettingsDraft, type SettingsHandler } from './changes.js';
@@ -36,110 +29,6 @@ export type SourceSettingsOptions = {
   localControlTrust?: boolean;
 };
 
-export type LocalHttpTargetRef = {
-  accountId: string;
-  dataDomain: string;
-  connectorType: HttpConnectorType;
-  target: string;
-};
-
-function hasApprovedTargetsTable(db: SqliteDatabase): boolean {
-  return Boolean(
-    db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'approved_http_targets'").get(),
-  );
-}
-
-/** Records an explicitly owner-approved public HTTP(S) target for local mode.
- * Still enforces `sourceUrl()` so private/loopback/IP/credential-bearing URLs are always refused. */
-export function approveLocalHttpTarget(
-  db: SqliteDatabase,
-  input: LocalHttpTargetRef & { now: () => Date },
-): string {
-  const normalizedUrl = sourceUrl(input.target).href;
-  if (!hasApprovedTargetsTable(db)) return normalizedUrl;
-  withImmediateTransaction(db, () => {
-    db.prepare(`INSERT INTO approved_http_targets (
-      account_id, data_domain, connector_type, normalized_url, created_at
-    ) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(account_id, data_domain, connector_type, normalized_url) DO NOTHING`).run(
-      input.accountId,
-      input.dataDomain,
-      input.connectorType,
-      normalizedUrl,
-      input.now().toISOString(),
-    );
-  });
-  return normalizedUrl;
-}
-
-export function hasApprovedLocalHttpTarget(
-  db: SqliteDatabase,
-  input: Omit<LocalHttpTargetRef, 'target'> & { normalizedUrl: string },
-): boolean {
-  if (!hasApprovedTargetsTable(db)) return false;
-  return Boolean(
-    db.prepare(`SELECT 1 AS present FROM approved_http_targets
-      WHERE account_id = ? AND data_domain = ? AND connector_type = ? AND normalized_url = ?`).get(
-      input.accountId,
-      input.dataDomain,
-      input.connectorType,
-      input.normalizedUrl,
-    ),
-  );
-}
-
-export function removeApprovedLocalHttpTarget(
-  db: SqliteDatabase,
-  input: Omit<LocalHttpTargetRef, 'target'> & { normalizedUrl: string },
-): void {
-  if (!hasApprovedTargetsTable(db)) return;
-  withImmediateTransaction(db, () => {
-    db.prepare(`DELETE FROM approved_http_targets
-      WHERE account_id = ? AND data_domain = ? AND connector_type = ? AND normalized_url = ?`).run(
-      input.accountId,
-      input.dataDomain,
-      input.connectorType,
-      input.normalizedUrl,
-    );
-  });
-}
-
-/** Reads approved URLs for `target` from `approved_http_targets` after strict `sourceUrl()` validation. */
-export function readApprovedHttpTargets(
-  db: SqliteDatabase,
-  principal: SourcePrincipal,
-  target: string,
-  connectorType: HttpConnectorType,
-): string[] | null {
-  let normalizedUrl: string;
-  try {
-    normalizedUrl = sourceUrl(target).href;
-  } catch {
-    return null;
-  }
-  if (!hasApprovedLocalHttpTarget(db, {
-    accountId: principal.accountId,
-    dataDomain: principal.dataDomain,
-    connectorType,
-    normalizedUrl,
-  })) {
-    return null;
-  }
-  return [normalizedUrl];
-}
-
-/** Builds a local `RegistryOptions['http']` policy backed by `approved_http_targets`.
- * Every outbound request still passes through `sourceUrl()` and `readRegisteredHttp()`'s DNS-pinned SSRF BlockList. */
-export function createLocalHttpSourcePolicy(
-  db: SqliteDatabase,
-  options?: { port?: HttpReadPort },
-): NonNullable<RegistryOptions['http']> {
-  return {
-    approvedUrls: (principal, target, type) => readApprovedHttpTargets(db, principal, target, type),
-    ...(options?.port ? { port: options.port } : {}),
-  };
-}
-
 export function sourceSettingsHandlers({
   db,
   credentials,
@@ -147,7 +36,6 @@ export function sourceSettingsHandlers({
   registry,
   sourceCredentials,
   connectorCredentials,
-  localControlTrust = false,
 }: SourceSettingsOptions): Record<string, SettingsHandler> {
   const deviceId = hostname();
   const persistentStore = connectorCredentials
@@ -179,138 +67,6 @@ export function sourceSettingsHandlers({
     if (saved.scope.permission_epoch !== principal.auth_epoch || preview.expires_at <= now().toISOString()) stale();
     if (preview.type !== 'directory') invalid();
     return preview;
-  }
-
-  function fromPreview(principal: Principal, draft: SettingsDraft) {
-    assertDomainPermission(db, principal, draft.domain, 'sources.detect');
-    const row = db.prepare(`SELECT p.snapshot,p.baseline FROM source_preview_receipts p JOIN command_records c USING(command_id)
-      WHERE p.command_id=? AND c.account_id=? AND c.caller_id=? AND c.data_domain=? AND c.operation='detectSources'`)
-      .get(draft.target, principal.account_id, principal.caller_id, draft.domain) as { snapshot: string; baseline: string } | undefined;
-    if (!row) forbidden();
-    const saved = JSON.parse(row.snapshot) as { scope: { permission_epoch: number }; data: unknown };
-    const preview = sourcePreviewSchema.parse(saved.data);
-    if (saved.scope.permission_epoch !== principal.auth_epoch || preview.expires_at <= now().toISOString()) stale();
-    const owner = actor(principal, draft.domain);
-    const input = enableHttpInput(draft.input);
-    if (localControlTrust && (preview.type === 'rss' || preview.type === 'webpage')
-      && domainsWithPermission(db, principal, 'owner', false).includes(draft.domain)) {
-      checkedSource(() => approveLocalHttpTarget(db, {
-        accountId: owner.accountId,
-        dataDomain: owner.dataDomain,
-        connectorType: preview.type as HttpConnectorType,
-        target: preview.target,
-        now,
-      }));
-    }
-    const original: SourceDraft = { type: preview.type, target: preview.target };
-    const checked = checkedSource(() => registry.inspectHttpDraft(owner, original));
-    if (checked.draftHash !== preview.draft_hash || checked.sourceId !== preview.duplicate_source_id) stale();
-    const configured: SourceDraft = {
-      ...original,
-      frequency: input.frequency,
-      hasTriggerRule: input.hasTriggerRule,
-      triggerMandateTypeId: input.triggerMandateTypeId,
-    };
-    const change = checkedSource(() => registry.inspectHttpDraft(owner, configured));
-    return { owner, configured, input, change, baseline: JSON.parse(row.baseline) as HttpBaselineEntry[] };
-  }
-
-  const enable: SettingsHandler = {
-    binding(principal, draft) {
-      const { change, baseline } = fromPreview(principal, draft);
-      return { revision: change.revision, deviceId, identityId: change.sourceId ?? draft.target,
-        scopeHash: hash([change.draftHash, draft.target, baseline]) };
-    },
-    async validate(principal, draft) {
-      const { input } = fromPreview(principal, draft);
-      if (!mandateTypeValid(principal, draft.domain, input.triggerMandateTypeId)) return { valid: false };
-      return { valid: true };
-    },
-    authorize,
-    async apply(principal, draft, proof, beforeWrite) {
-      try {
-        const { owner, configured, change, baseline } = fromPreview(principal, draft);
-        if (change.revision !== proof.base_revision) stale();
-        const receipt = await registry.enableSource(owner, configured, { draftHash: change.draftHash, httpBaseline: baseline, beforeWrite });
-        const revision = change.revision || receipt.configRevision;
-        return { revision, effects: [{ item: 'source_enable', outcome: change.sourceId ? 'unchanged' : 'applied', revision }] };
-      } catch (error) { return blockedChange(error); }
-    },
-    async recheck(principal, draft, applied) {
-      const input = enableHttpInput(draft.input);
-      // Enabling a new source changes duplicate identity, so read the saved preview and the resulting config separately.
-      const row = db.prepare(`SELECT s.config_revision, s.has_trigger_rule FROM source_configs s JOIN source_preview_receipts p ON p.command_id=?
-        JOIN command_records c ON c.command_id=p.command_id AND c.account_id=s.account_id AND c.data_domain=s.data_domain
-        WHERE s.account_id=? AND s.data_domain=? AND c.caller_id=?
-        AND s.normalized_target=json_extract(p.snapshot,'$.data.target')
-        AND s.connector_type=json_extract(p.snapshot,'$.data.type')`).get(draft.target, principal.account_id, draft.domain, principal.caller_id) as
-        { config_revision: number; has_trigger_rule: number } | undefined;
-      const verified = !!row && row.config_revision === applied.revision
-        && (applied.effects[0]?.outcome === 'unchanged' || row.has_trigger_rule === (input.hasTriggerRule ? 1 : 0));
-      return { verified, ...(!verified ? { issue: 'source_recheck' } : {}) };
-    },
-  };
-
-  function existing(principal: Principal, draft: SettingsDraft, operation: HttpSourceOperation) {
-    const owner = actor(principal, draft.domain);
-    if (operation !== 'modify' && draft.input !== null) invalid();
-    const modify = operation === 'modify' ? modifyHttpInput(draft.input) : undefined;
-    const source = checkedSource(() => registry.describeHttpSource(owner, draft.target));
-    return { source, owner, modify };
-  }
-
-  function handlerFor(operation: HttpSourceOperation): SettingsHandler {
-    return {
-      binding(principal, draft) {
-        const { source } = existing(principal, draft, operation);
-        return { revision: source.revision, deviceId, identityId: draft.target, scopeHash: source.binding };
-      },
-      async validate(principal, draft) {
-        const { source, modify } = existing(principal, draft, operation);
-        if (source.status === 'disconnected') return { valid: false };
-        if (modify?.trigger?.triggerMandateTypeId && !mandateTypeValid(principal, draft.domain, modify.trigger.triggerMandateTypeId)) {
-          return { valid: false };
-        }
-        return { valid: true };
-      },
-      authorize,
-      async apply(principal, draft, proof, beforeWrite) {
-        try {
-          const { owner, modify } = existing(principal, draft, operation);
-          const result = registry.changeHttpSource(
-            owner,
-            draft.target,
-            operation,
-            proof.base_revision,
-            modify?.frequency,
-            beforeWrite,
-            modify?.trigger,
-          );
-          return { revision: result.revision, effects: [{ item: 'source_' + operation,
-            outcome: result.changed ? 'applied' : 'unchanged', revision: result.revision }] };
-        } catch (error) { return blockedChange(error); }
-      },
-      async recheck(principal, draft, applied) {
-        const { source, modify } = existing(principal, draft, operation);
-        const expected = operation === 'pause' ? 'paused' : operation === 'resume' ? 'enabled' : 'disconnected';
-        const verified = source.revision === applied.revision && (
-          operation === 'modify'
-            ? (modify?.frequency === undefined || source.frequency === modify.frequency)
-              && (modify?.trigger?.hasTriggerRule === undefined || source.hasTriggerRule === modify.trigger.hasTriggerRule)
-              && (modify?.trigger?.triggerMandateTypeId === undefined || source.triggerMandateTypeId === modify.trigger.triggerMandateTypeId)
-            : source.status === expected
-        );
-        return { verified, ...(!verified ? { issue: 'source_recheck' } : {}) };
-      },
-    };
-  }
-
-  function historyInput(principal: Principal, draft: SettingsDraft) {
-    const input = draft.input;
-    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 1 ||
-        typeof input.plan_hash !== 'string' || !/^[a-f0-9]{64}$/u.test(input.plan_hash)) invalid();
-    return { actor: { ...actor(principal, draft.domain), callerId: principal.caller_id, authEpoch: principal.auth_epoch },
-      planHash: input.plan_hash };
   }
 
   /** Adds a GitHub source over the live API.
@@ -455,36 +211,6 @@ export function sourceSettingsHandlers({
     },
   };
 
-  const history: SettingsHandler = {
-    binding(principal, draft) {
-      const { actor, planHash } = historyInput(principal, draft);
-      const proof = checkedSource(() => registry.inspectRssHistory(actor, draft.target, planHash));
-      return { revision: proof.revision, deviceId, identityId: draft.target,
-        scopeHash: hash([proof.planHash, proof.expiresAt]) };
-    },
-    async validate(principal, draft) {
-      const { actor, planHash } = historyInput(principal, draft);
-      await registry.validateRssHistory(actor, draft.target, planHash).catch(throwSourceError);
-      return { valid: true };
-    },
-    authorize,
-    async apply(principal, draft, proof, beforeWrite) {
-      try {
-        const { actor, planHash } = historyInput(principal, draft);
-        const result = await registry.importRssHistory(actor, draft.target, planHash, proof.base_revision, beforeWrite);
-        return { revision: proof.base_revision, effects: [{ item: 'source_history_import',
-          outcome: result.created && result.receipt.imported_objects > 0 ? 'applied' : 'unchanged', revision: proof.base_revision }] };
-      } catch (error) { return blockedChange(error); }
-    },
-    async recheck(principal, draft, applied) {
-      const { actor, planHash } = historyInput(principal, draft);
-      const plan = checkedSource(() => registry.readRssHistory(actor, draft.target));
-      const verified = plan.plan_hash === planHash && plan.config_revision === applied.revision &&
-        plan.state === 'applied' && plan.receipt !== null;
-      return { verified, ...(!verified ? { issue: 'source_history_recheck' } : {}) };
-    },
-  };
-
   const enableWorkDirectory: SettingsHandler = {
     binding(principal, draft) {
       const preview = workDirectoryPreview(principal, draft);
@@ -610,12 +336,6 @@ export function sourceSettingsHandlers({
   };
 
   return {
-    enable_http_source: enable,
-    modify_http_source: handlerFor('modify'),
-    pause_http_source: handlerFor('pause'),
-    resume_http_source: handlerFor('resume'),
-    disconnect_http_source: handlerFor('disconnect'),
-    import_rss_history: history,
     enable_github_source: enableGithub,
     change_github_source: changeGithubSource,
     enable_work_directory: enableWorkDirectory,
@@ -628,10 +348,6 @@ type TriggerOptions = {
   triggerMandateTypeId: string | null;
 };
 
-type ParsedModifyInput = {
-  frequency?: string;
-  trigger?: SourceTriggerChange;
-};
 
 type SourceActionInput = {
   action: 'modify' | 'pause' | 'resume' | 'disconnect';
@@ -660,7 +376,7 @@ function assertAllowedKeys(record: Record<string, unknown>, allowed: ReadonlySet
 }
 
 function parseFrequencyValue(value: unknown): string {
-  if (typeof value !== 'string' || !httpFrequencies.some((option) => option === value)) invalid();
+  if (typeof value !== 'string' || !sourceFrequencies.some((option) => option === value)) invalid();
   return value;
 }
 
@@ -696,23 +412,6 @@ function parseEnableTriggerOptions(record: Record<string, unknown>): TriggerOpti
   const triggerMandateTypeId = patch?.triggerMandateTypeId ?? null;
   if (!hasTriggerRule && triggerMandateTypeId !== null) invalid();
   return { hasTriggerRule, triggerMandateTypeId };
-}
-
-const ENABLE_HTTP_KEYS = new Set(['frequency', 'has_trigger_rule', 'trigger_mandate_type_id']);
-function enableHttpInput(input: Json): { frequency: string } & TriggerOptions {
-  if (!isPlainRecord(input)) invalid();
-  assertAllowedKeys(input, ENABLE_HTTP_KEYS);
-  const frequency = parseFrequencyValue(input.frequency);
-  return { frequency, ...parseEnableTriggerOptions(input) };
-}
-
-function modifyHttpInput(input: Json): ParsedModifyInput {
-  if (!isPlainRecord(input)) invalid();
-  assertAllowedKeys(input, ENABLE_HTTP_KEYS);
-  const frequency = input.frequency !== undefined ? parseFrequencyValue(input.frequency) : undefined;
-  const trigger = parseOptionalTriggerPatch(input);
-  if (frequency === undefined && trigger === undefined) invalid();
-  return { frequency, trigger };
 }
 
 const ENABLE_DIRECTORY_KEYS = new Set(['frequency', 'has_trigger_rule', 'trigger_mandate_type_id']);
@@ -798,18 +497,15 @@ function checkedSource<T>(read: () => T): T {
 function throwSourceError(error: unknown): never {
   if (!(error instanceof Error)) throw error;
   if (['SOURCE_NOT_FOUND', 'SOURCE_TARGET_OUTSIDE_SCOPE', 'SOURCE_ROOT_TAKEN'].includes(error.message)) forbidden();
-  if (['SOURCE_HTTP_SCOPE_INVALID', 'SOURCE_URL_INVALID', 'SOURCE_FREQUENCY_INVALID',
+  if (['SOURCE_SCOPE_INVALID', 'SOURCE_FREQUENCY_INVALID',
     'SOURCE_TARGET_INVALID', 'SOURCE_TRIGGER_MANDATE_INVALID'].includes(error.message)) invalid();
-  if (['SOURCE_HISTORY_STALE', 'SOURCE_HISTORY_EVIDENCE_REQUIRED', 'SOURCE_HISTORY_BUDGET_EXCEEDED',
-    'SOURCE_HISTORY_INVALID'].includes(error.message)) stale();
   throw error;
 }
 
 function blockedChange(error: unknown): never {
   if (error instanceof ApiError || (error instanceof Error &&
       ['SOURCE_TARGET_OUTSIDE_SCOPE', 'SOURCE_ROOT_TAKEN', 'SOURCE_REVISION_CONFLICT', 'SOURCE_DISCONNECTED',
-        'SOURCE_HISTORY_STALE', 'SOURCE_HISTORY_EVIDENCE_REQUIRED', 'SOURCE_HISTORY_BUDGET_EXCEEDED',
-        'SOURCE_HISTORY_INVALID', 'SOURCE_TARGET_INVALID', 'DIRECTORY_READER_UNAVAILABLE',
+        'SOURCE_TARGET_INVALID', 'DIRECTORY_READER_UNAVAILABLE',
         'SOURCE_TRIGGER_MANDATE_INVALID', 'CREDENTIAL_NOT_FOUND', 'GITHUB_CREDENTIAL_REQUIRED',
         'GITHUB_CREDENTIAL_UNAVAILABLE', 'GITHUB_PATH_MISSING'].includes(error.message))) {
     throw new SettingsApplyBlocked('source_binding_changed');

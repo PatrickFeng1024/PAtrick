@@ -1,6 +1,18 @@
 import { validGithubBranch, validGithubRepo } from '@patrick/contracts/resources';
 import type { MessageKey } from '../../i18n/locale.js';
 
+const receiptErrors = new Map<string, MessageKey>([
+  ['GITHUB_CREDENTIAL_UNAVAILABLE', 'github.expired'], ['GITHUB_API_STATUS_401', 'github.token'],
+  ['GITHUB_API_STATUS_403', 'github.access'], ['GITHUB_API_STATUS_404', 'github.notFound'],
+  ['GITHUB_API_STATUS_429', 'github.limit'], ['GITHUB_TREE_TRUNCATED', 'github.size'],
+  ['GITHUB_TREE_TOO_LARGE', 'github.size'], ['GITHUB_BLOB_MISMATCH', 'github.incomplete'],
+  ['GITHUB_BLOB_TOO_LARGE', 'github.fileSize'],
+]);
+
+export function githubReceiptError(reason: string): MessageKey {
+  return receiptErrors.get(reason) ?? 'github.collection';
+}
+
 export function githubInput(input: { repo: string; branch: string; path: string }) {
   const address = input.repo.trim();
   const repo = /^(?:https:\/\/github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/iu.exec(address)?.[1] ?? '';
