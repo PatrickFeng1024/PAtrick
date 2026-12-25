@@ -1,8 +1,9 @@
 ---
 title: "文件真源 Markdown 工作区与三路 Diff"
 category: concepts
-updated: 2026-12-17
+updated: 2026-12-25
 sources:
+  - docs/requirements/PAtrick产品设计-V3.0.md
   - apps/web/src/features/settings/WorkMaterials.tsx
   - apps/web/src/features/settings/ChooseDirectory.tsx
   - docs/plans/PAtrick业务页与空状态-技术设计.md
@@ -25,6 +26,8 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 ---
 
 # 文件真源 Markdown 工作区与三路 Diff
+
+**V3.0 设计目标（待实现）**　个人记忆与判断标准以可直接编辑的 Markdown 保存，更换执行者仍可使用。 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md)。下文说明当前实现。
 
 活动目录中的 `.md` 原稿是权威真源。SQLite 中的 `workspace_docs` 与 `docs_fts` 保存派生的全文索引和元数据。外部编辑器可以直接编辑同一批文件。
 
