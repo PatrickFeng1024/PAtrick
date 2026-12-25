@@ -1,8 +1,10 @@
 ---
 title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
-updated: 2026-12-18
+updated: 2026-12-25
 sources:
+  - docs/requirements/PAtrick产品设计-V3.0.md
+  - docs/plans/PAtrick技术设计-V3.0.md
   - apps/web/src/features/collection/SourceSuggestions.tsx
   - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
   - apps/web/src/features/settings/SettingsOverview.tsx
@@ -28,6 +30,8 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 ---
 
 # 零阻断启动、Web 引导与热生效配置
+
+**V3.0 设计目标（待实现）**　[产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md)规划独立桌面窗口。重复启动唤起原窗口，关闭窗口后可继续工作，退出时暂停。[技术设计](../../docs/plans/PAtrick技术设计-V3.0.md)采用 Electron、React 和受限 IPC，面向 macOS、Windows、Linux，首轮只打包测试 `PAtrick.app`。下文说明当前实现。
 
 首页 `/` 提供网页咨询，GitHub 采集、交付账号与飞书绑定均在首次配置后按需启用。所有者填好范围和频率后点「开始采集」，验证与登记在同一次提交内完成。首次采集只产生建议，确认后才执行。后台首次采集另有回执，失败可从已有来源重试。接入飞书机器人时验证凭据和机器人身份。本机首次接入若缺少企业信息读取权限，可在本人私聊绑定时核对企业。保存连接不会授权收发消息。
 

@@ -133,3 +133,7 @@
 ## [2026-12-25] commit-sync | V3.0 分身编辑、多目录工作与决策卡
 - **Scope**　产品与技术设计、设计评审、交互原型及 Figma 导出图。
 - **Summary**　同步架构概览与 Markdown 工作区，明确两类资料编辑、逐目录访问方式和两个选项的利弊展示。均为设计目标。
+
+## [2026-12-25] commit-sync | V3.0 独立桌面工作台与打包范围
+- **Scope**　`docs/requirements/PAtrick产品设计-V3.0.md`、`docs/plans/PAtrick技术设计-V3.0.md`
+- **Summary**　同步架构概览与启动说明。记录三平台共用的桌面架构、窗口生命周期及首轮仅验证 Mac App 的计划。
