@@ -137,3 +137,7 @@
 ## [2026-12-25] commit-sync | V3.0 独立桌面工作台与打包范围
 - **Scope**　`docs/requirements/PAtrick产品设计-V3.0.md`、`docs/plans/PAtrick技术设计-V3.0.md`
 - **Summary**　同步架构概览与启动说明。记录三平台共用的桌面架构、窗口生命周期及首轮仅验证 Mac App 的计划。
+
+## [2026-12-25] commit-sync | V3.0 项目导航与对话起点
+- **Scope**　产品规格、Figma 画面、交互原型、产品评审与索引。
+- **Summary**　同步概览和文件工作区，补充项目多目录、无项目范围和草稿隔离。移除独立新建工作页面。

@@ -112,7 +112,7 @@ body{background:var(--background,#0a0c0e)}#app.C{--rail:clamp(255px,23%,350px);-
 .mdview code{background:var(--bg);padding:3px;color:#7aded6}
 .mdfoot b,.dirtools b{color:var(--hi);font-size:14px}.mdfoot p{font-size:13px;color:var(--sub);margin-top:5px;line-height:1.7}.mdfoot .actions{display:flex;flex-wrap:wrap}
 .mdlinks{border-block:1px solid var(--line);padding-block:15px;margin:22px 0}
-.tray:has(#create){width:min(540px,100%)}#directory{margin:18px 0 10px;padding-block:16px;border-block:1px solid var(--line)}
+.tray:has(#projectForm){width:min(540px,100%)}#directory{margin:18px 0 10px;padding-block:16px;border-block:1px solid var(--line)}
 .dirhead small,#directory p,#picker{font-size:13px;color:var(--sub)}
 #directory .smallbt{margin:0;color:var(--hi)}.dirtools{gap:8px;font-size:13px;color:#7aded6}
 .dirrow{margin:8px 0;background:var(--surface);padding:12px 10px;border-radius:9px;font-size:14px;gap:8px}
@@ -123,11 +123,24 @@ body{background:var(--background,#0a0c0e)}#app.C{--rail:clamp(255px,23%,350px);-
 #picker label[for=paths]{display:block;margin-top:14px;font-size:13px}#begin:disabled{opacity:.38;cursor:not-allowed}
 @media(max-width:870px){#app .picks{grid-template-columns:1fr}#mdEdit,.mdraw,.mdview{padding:15px;font-size:14px}.panel .tags{gap:12px}.panel .tags .overview{padding:6px}.modes button{padding:8px 16px}}
 
+.prbar,.prline,.prbuttons,.composebar{display:flex;align-items:center;gap:10px}.prbar{margin:1px 24px 10px;padding:3px 0 10px;border-bottom:1px solid var(--line);font-size:16px}.prbar .glyph,.prline .glyph{display:grid;place-items:center;flex:none;width:32px;height:32px;color:#c4cbd2;border-radius:9px}.prbar .glyph:hover,.prline .glyph:hover{background:var(--soft);color:var(--hi)}
+.prline{margin:13px 2px 4px 10px;gap:6px;color:#c5cbd3}.prline>b{font-size:15px;color:var(--ink);font-weight:560;min-width:0}.prline>svg{flex:none;margin-right:3px}.independent{margin:23px 14px 9px;color:var(--sub);font-size:13px}.backdraft{display:block;max-width:100%;color:var(--hi);padding:6px 17px;font-size:13px}
+#app.C .listing .job{margin:0 0 2px;padding:10px 8px 10px 16px;gap:12px}#app .job .rings{width:35px;height:35px}.prline .right,.prbar .right,.composebar .right{margin-left:auto}
+#pname{display:block;padding:13px 12px;width:100%;background:var(--surface);border:1px solid var(--line);color:var(--ink);margin:12px 0;border-radius:11px}
+.prbuttons{justify-content:flex-end;gap:18px;margin-top:18px}.form .prbuttons .primary,.prbuttons .smallbt{margin:0}
+.openThread{width:min(100%,975px);height:100%;margin:auto}.emptyChat{height:100%;display:grid;place-content:center;justify-items:center;position:relative;text-align:center;overflow-wrap:anywhere}.emptyChat .waveart{position:static;width:260px;height:78px;max-width:90%;opacity:1}.emptyChat h2{font-size:clamp(22px,3vw,32px);padding:14px 0}.emptyChat p{line-height:1.8;color:var(--sub);max-width:550px;font-size:15px}
+#conversation{padding:16px 20px;background:#20232a;border:1px solid #3c424c;border-radius:18px;margin:auto;max-width:1000px}#conversation:focus-within{border-color:#6f8554}
+#intent{font:16px/1.6 var(--ff);color:var(--ink);width:100%;max-height:200px;background:none;border:none;resize:vertical;outline:none}
+.composebar{margin-top:9px;gap:16px;color:var(--sub);font-size:14px}.composebar b,.scopeCard>b{color:var(--hi)}.composebar select{background:#191d23;border:1px solid #3b4249;border-radius:9px;padding:9px 14px;color:var(--ink)}.composebar .send{flex:none}.goalbox,.scopeCard{border-radius:15px;margin:25px 0 26px auto;padding:22px;width:min(100%,660px);background:#30343d;overflow-wrap:anywhere}.goalbox small{color:#f4b779}.goalbox p{white-space:pre-wrap}.scopeCard{background:#1d2524;border:1px solid #425246;line-height:1.75}.scopeCard p,.goalbox p{margin:9px 0}.scopeCard .dirrow{background:#192020}.scopeCard .dirtools b{color:#7aded6}
+@media(max-width:960px){.prbar{margin-inline:13px}.prline .glyph{width:25px}.prline{gap:3px;margin-left:4px}#app.C .listing .job{padding-inline:6px;gap:7px}#app .job .rings{width:27px;height:27px}.prline>b{font-size:13px}}
+@media(max-width:720px){.composebar{gap:7px}.composebar span.cut{display:none}.emptyChat p{font-size:13px}.prbuttons{flex-wrap:wrap}#conversation{padding:12px}.scopeCard{padding:12px}.prbar{margin:0 12px 6px}.prline .glyph{width:30px}}
+#app .emptyChat .waveart{width:240px;max-width:80vw;justify-self:center;position:relative;top:auto;right:auto;transform:none}.composebar .dirbtn{white-space:nowrap}@media(max-width:455px){.composebar b{display:none}.composebar select{padding:6px;width:92px}.composebar .dirbtn{font-size:12px}#app .prbar .glyph{display:grid}}
 </style></head>
 <body><div id="app"></div><div id="tips"></div><div id="announce" style="position:absolute;clip-path:inset(50%)" aria-live="polite"></div>
 <script>
 const $=s=>document.querySelector(s),app=$('#app'),safe=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const ico={
+folder:'M3 5h7l2 3h9v12H3z',chat:'M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3V6q0-2 1-2M8 9h9m-9 4h6',
 p:'M5 21V9a7 7 0 1 1 7 7H9M10 10a2 2 0 1 1 4 0 2 2 0 1 1-4 0',
 c:'M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18',g:'M2 17c6 0 6-11 10-11s4 11 10 11M10 16l2-5 2 5',
 me:'M4 21a8 8 0 0116 0M12 12a5 5 0 110-10 5 5 0 110 10',
@@ -177,6 +190,7 @@ let mode='C',work,jobs,id,page,tab,showDone,mobile,overlay,detail,raw,more,choic
 const titles=['分身概览','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置']
 function init(){
  epoch++;work=base.map(([name,agent,goal,stage,msg],i)=>({name,agent,goal,stage,msg:msg.map(m=>m.slice()),state:i===0?'wait':i===4?'sleep':i>4?'end':'live',draft:'',saved:'',run:0}))
+ seedProjects()
  work.forEach((w,i)=>{
  w.prefer='auto';w.failed=[];w.step=i===0?1:0;w.model=defaults[w.agent];w.type=i===0?'实施':i===1?'调研':'复核';w.rule=defaultRule;w.msg=w.msg.map(([from,to,t,short,extra])=>[from,to,t,short+(extra?'\n'+extra:'')])
  })
@@ -199,11 +213,76 @@ function jobrow(w,i){
  const st=short(i,w),sel=id===i&&page==='work',desc=w.state==='wait'?'选索引方案':w.stage
  return '<button data-work="'+i+'" class="job '+(sel?'sel ':'')+w.state+(w.run?' activework':'')+(w.state==='pass'?' removing':'')+'" aria-pressed="'+sel+'" aria-label="'+safe(w.name+' '+st+' '+desc)+'">'+ring(i,w)+'<div class="holder"><div class="row"><b>'+safe(w.name)+'</b></div><div class="jobstate"><span class="st">'+(w.state==='live'?who[w.agent]:st)+'</span><span class="cut">'+safe(desc)+'</span></div></div></button>'
 }
-function rail(){
- let live='',end='',n=0,m=0
- work.forEach((w,i)=>{if(w.state!=='end'){live+=jobrow(w,i);n++}else{end+='<button class="old '+(i===id&&page==='work'?'sel':'')+'" data-work="'+i+'">'+I('ok',15)+'<span class="cut">'+safe(w.name)+'</span></button>';m++}})
- return '<aside class="rail '+(mobile?'show':'')+'" aria-label="全部工作"><div class="logo">'+logo+'<span class="word">PAtrick</span>'+btn('new',I('plus',18),'glyph right new','新建工作')+btn('menu',I('x'),'glyph mobileonly','收起工作列表')+'</div><div class="label">当前工作<span class="mono">'+n+'</span></div><div class="listing">'+live+btn('archive',I('box',17)+'已完成工作<span class="right mono">'+m+'</span>'+I(showDone?'down':'right',14),'archive'+(lastArchive===id?' beam':''))+(showDone?'<div class="appear">'+end+'</div>':'')+'</div><div class="leftfoot">'+btn('twin',I('twin',21)+'分身',page==='twin'?'active':'')+btn('settings',I('setting',19)+'设置',page==='settings'?'active':'')+'</div></aside>'
+let projects,drafts,activeDraft,projectEdit=null
+const cloneDirs=arr=>arr.map(d=>({...d}))
+function seedProjects(){
+ projects=[{name:'检索工作台',rev:1,desc:'比较离线检索方案，记录每次修改的复测结果。',dirs:[{path:'~/Projects/search',ro:false},{path:'~/Documents/samples',ro:true}]},{name:'运营协作',rev:1,desc:'归纳反馈和核对账单，保留原始记录。',dirs:[{path:'~/Projects/client',ro:true}]}]
+ work.forEach((w,i)=>{w.pid=[0,1,0,null,1,1,0][i]??null;w.dirs=cloneDirs(projects[w.pid]?.dirs||[]);w.rev=projects[w.pid]?.rev})
+ drafts=[];activeDraft=null
 }
+function projectName(pid){return projects[pid]?.name||'无项目'}
+function rail(){
+ let end='',m=0
+ const group=pid=>{
+  const pr=projects[pid]
+  let s=pr?'<div class="prline">'+I('folder',18)+'<b class="cut" title="'+safe(pr.name)+'">'+safe(pr.name)+'</b>'+btn('prEdit'+pid,I('setting',17),'glyph right','项目设置 · '+safe(pr.name))+btn('prTalk'+pid,I('plus',19),'glyph','在项目内新建工作 · '+safe(pr.name))+'</div>':'<div class="independent">无项目</div>'
+  drafts.forEach((d,j)=>{if(d.pid===pid&&d.goal.trim())s+=btn('resumeDraft'+j,'草稿 · '+safe(d.goal.slice(0,18)),'backdraft cut')})
+  work.forEach((w,i)=>{if(w.pid===pid&&w.state!=='end')s+=jobrow(w,i)})
+  return s
+ }
+ work.forEach((w,i)=>{if(w.state==='end'){end+='<button class="old '+(i===id&&page==='work'?'sel':'')+'" data-work="'+i+'">'+I('ok',15)+'<span class="cut">'+safe(projectName(w.pid)+' / '+w.name)+'</span></button>';m++}})
+ const groups=projects.map((_,i)=>group(i)).join('')+group(null)
+ return '<aside class="rail '+(mobile?'show':'')+'" aria-label="项目与工作"><div class="logo">'+logo+'<span class="word">PAtrick</span>'+btn('menu',I('x'),'glyph mobileonly right','收起工作列表')+'</div><div class="prbar"><b>项目</b>'+btn('project',I('plus',21),'glyph right','新建项目')+btn('solo',I('chat',20),'glyph','无项目新对话')+'</div><div class="listing">'+groups+btn('archive',I('box',17)+'已完成工作<span class="right mono">'+m+'</span>'+I(showDone?'down':'right',14),'archive'+(lastArchive===id?' beam':''))+(showDone?'<div class="appear">'+end+'</div>':'')+'</div><div class="leftfoot">'+btn('twin',I('twin',21)+'分身',page==='twin'?'active':'')+btn('settings',I('setting',19)+'设置',page==='settings'?'active':'')+'</div></aside>'
+}
+function editProject(i=null){
+ projectEdit=i;dirs=cloneDirs(projects[i]?.dirs||[]);pathInput='';overlay='project';mobile=false;render(false,true);$('#pname').focus()
+}
+function projectForm(){
+ let p=projects[projectEdit]
+ return '<form class="form" id="projectForm"><label for="pname">项目名称</label><input id="pname" maxlength="60" placeholder="例如，版本发布" required value="'+safe(p?.name||'')+'"><section id="directory">'+dirPanel()+'</section><label for="desc">描述 · 选填</label><textarea id="desc" rows="3" maxlength="500" placeholder="项目目标、背景或协作习惯">'+safe(p?.desc||'')+'</textarea><p>'+(p?'已确认的工作继续使用原目录。未开始的对话会重新核对范围。':'创建后直接在右侧输入工作内容。')+'</p><div class="prbuttons">'+btn('close','取消','quiet')+'<button id="begin" class="primary" '+(!dirs.length?'disabled':'')+'>'+(p?'保存修改':'创建项目')+'</button></div></form>'
+}
+function commitProject(){
+ const name=$('#pname').value.trim(),desc=$('#desc').value.trim(),i=projectEdit
+ if(!name||!dirs.length){tip('需要项目名和目录');return}
+ if(projects.some((p,j)=>j!==i&&p.name===name)){tip('已有同名项目，请换个名字');return}
+ if(pathInput.trim()){tip('还有未添加的路径，请先添加或清空');return}
+ const next={name,desc,dirs:cloneDirs(dirs),rev:(projects[i]?.rev||0)+1}
+ if(i===null){projects.push(next);openChat(projects.length-1);return}
+ projects[i]=next
+ for(let d of drafts)if(d.pid===i){d.preview=false;d.rev=next.rev;d.dirs=cloneDirs(next.dirs);d.changed=true}
+ overlay='';render(false,true);tip('已保存，已开始的工作仍使用原范围')
+}
+function openChat(pid=null,existing=null){
+ drafts=drafts.filter(x=>x.goal.trim()||x===existing)
+ activeDraft=existing||{goal:'',pid,dirs:cloneDirs(projects[pid]?.dirs||[]),rev:projects[pid]?.rev,prefer:'auto'}
+ if(!existing)drafts.push(activeDraft)
+ page='compose';overlay='';mobile=false;render();$('#intent')?.focus()
+}
+function compose(){
+ const d=activeDraft,pr=projects[d.pid],label=projectName(d.pid)
+ const info=label+' · '+(d.dirs.length?d.dirs.length+' 个目录':'无目录')
+ let msg=''
+ if(d.preview)msg='<div class="goalbox"><small>你　→　PAtrick</small><p>'+safe(d.goal)+'</p></div><div class="scopeCard"><b>PAtrick　/　开始前确认</b><p>'+safe(label)+' · '+(d.dirs.length?'本次目录':'仅使用对话，不读取项目资料')+'</p>'+dirList(d.dirs,false)+routeList(plan(d.policy,d.prefer))+'<p>按上述要求复核交付。仅改获准副本，不发布、不外发。</p><div class="prbuttons">'+btn('revise','修改要求','smallbt')+btn('start','确认并开始','primary')+'</div></div>'
+ else msg='<div class="emptyChat">'+silk()+'<h2>今天想完成什么？</h2><p>'+safe(info)+'</p><p>'+safe(pr?.desc||'直接说出要求，不关联任何项目。')+'</p>'+(d.changed?'<p class="hi">项目已修改，请重新核对目录。</p>':'')+'</div>'
+ return '<header class="top">'+btn('menu',I('menu',21),'glyph mobileonly','展开工作列表')+'<div style="min-width:0"><h1 class="cut">'+safe(label)+'　/　新对话</h1><div class="meta">'+(d.preview?'待确认 · 尚未启动 Agent':'第一条消息发给 PAtrick')+'</div></div><div id="bgicon" class="right">'+extraction()+'</div></header><div id="sc" class="scroll"><div class="openThread">'+msg+'</div></div><div class="dock"><form id="conversation"><textarea id="intent" rows="2" maxlength="8000" aria-label="工作内容和要求" placeholder="输入工作内容和要求…">'+safe(d.goal)+'</textarea><div class="composebar"><b>PAtrick</b><select id="agent" aria-label="选择 Agent">'+[['auto','自动'],['c','Codex'],['g','Antigravity']].map(([k,v])=>'<option value="'+k+'" '+(k===d.prefer?'selected':'')+'>'+v+'</option>').join('')+'</select>'+btn('localDirs',(d.dirs.length?d.dirs.length+' 个目录':'添加目录'),'dirbtn')+'<button class="send right" aria-label="发送给 PAtrick" '+(!d.goal.trim()||d.preview?'disabled':'')+'>'+I('up',19)+'</button></div></form></div>'
+}
+function firstSend(){
+ const d=activeDraft
+ if(!d.goal.trim()||d.preview)return
+ d.preview=true;d.changed=false;d.policy=pref.policy
+ render(true);$('#sc').scrollTop=$('#sc').scrollHeight
+}
+function startNew(){
+ const d=activeDraft
+ if(page!=='compose'||!d.preview)return
+ if(d.rev!==projects[d.pid]?.rev||d.policy!==pref.policy){d.preview=false;render();tip('范围或分配已变，请重新发送并核对');return}
+ const {pid,rev,goal,prefer}=d
+ let w={pid,rev,dirs:cloneDirs(d.dirs),name:Array.from(goal.trim()).slice(0,16).join(''),goal,prefer,rule:d.policy,failed:[],msg:[],draft:'',state:'live',run:0}
+ policyStep(w,0);add(w,'me','p',goal,'工作要求');add(w,'p',w.agent,(!d.dirs.length?'仅根据本次对话整理，不读取目录或其他工作。':'仅使用已确认的工作范围。')+'\n'+goal);add(w,w.agent,'p','收到，正在核对目标和可用资料。')
+ drafts=drafts.filter(x=>x!==d);activeDraft=null
+ work.push(w);openWork(work.length-1);render();scrollToEl('.job.sel','.listing')
+}
+
 function statusJob(j){return j.v===100?'已完成':j.v===-1?'等交付证据':!j.v?'排队中':steps[j.k][Math.floor(j.v/25)]}
 function bar(j){return '<div class="meter"><div class="'+(acting(j)?'shimmer':'')+'" style="width:'+Math.max(0,j.v)+'%;background-color:var(--'+(j.v===100?'aqua':'hi')+')"></div></div>'}
 function jobsBody(){
@@ -287,12 +366,12 @@ function dirList(list,write){
  return list.map((d,i)=>'<div class="dirrow"><div class="dirpath">'+safe(d.path)+'</div><div class="dirtools">'+(!i?'<b>主目录 · </b>':'')+(write?btn('mode'+i,(d.ro?'只读':'编辑副本')+' ⇄','dirbtn','切换访问方式')+(i?btn('main'+i,'设为主目录','dirbtn'):'')+btn('drop'+i,'移除','dirbtn'):(d.ro?'只读':'编辑副本'))+'</div></div>').join('')
 }
 function dirPanel(){
- return '<div class="dirhead"><b>工作目录　<small>必选 · 已选 '+dirs.length+' 个</small></b>'+btn('dirs','选择目录','smallbt')+'</div>'+dirList(dirs,true)+
+ return '<div class="dirhead"><b>目录　<small>'+(overlay==='localDirs'?'可选':'必选')+' · 已选 '+dirs.length+' 个</small></b>'+btn('dirs','选择目录','smallbt')+'</div>'+dirList(dirs,true)+
  '<details id="picker" '+(!dirs.length?'open':'')+'><summary>最近目录 · 可多选</summary>'+recent.map((path,i)=>'<label class="recent"><input type="checkbox" data-dir="'+i+'" '+(dirs.some(d=>d.path===path)?'checked':'')+'>'+path+'</label>').join('')+
  '<label for="paths">也可粘贴本机路径，每行一个</label><textarea id="paths" rows="2" placeholder="~/Projects/search">'+safe(pathInput)+'</textarea>'+btn('addpath','添加路径','smallbt')+'</details><p>首个目录为起点，新增目录默认只读。演示不访问真实文件。</p>'
 }
 function updateDirs(show=true){
- $('#directory').innerHTML=dirPanel();$('#picker').open=show||!dirs.length;$('#begin').disabled=!dirs.length
+ $('#directory').innerHTML=dirPanel();$('#picker').open=show||!dirs.length;$('#begin').disabled=overlay!=='localDirs'&&!dirs.length
 }
 function toggleDir(i){
  const j=dirs.findIndex(d=>d.path===recent[i])
@@ -385,7 +464,7 @@ function plan(rule,prefer='auto',failed=[]){
 function route(w){return btn('plan',(w.prefer==='auto'?'自动分配':'指定优先')+' / '+w.type+' › '+who[w.agent]+'<span class="mod"> · '+safe(w.model)+'</span>'+I('right',13),'routeBtn','查看步骤分配与故障演示')}
 function extraction(){let n=count();return '<button class="extract '+(n?'running':'')+'" data-a="jobs" aria-expanded="'+(overlay==='jobs')+'" title="查看学习任务" aria-label="'+(n?'PAtrick学习中，'+n+' 项学习任务':'学习任务，当前空闲')+'">'+spindle()+(n?'<span>PAtrick学习中</span>':'')+'</button>'}
 function header(){
- let w=work[id],active=page==='work',title=active?safe(w.name):page==='twin'?'分身':'设置',other=page==='twin'?'记忆与判断标准':'本机偏好与连接'
+ let w=work[id],active=page==='work',title=active?safe(projectName(w.pid)+' / '+w.name):page==='twin'?'分身':'设置',other=page==='twin'?'记忆与判断标准':'本机偏好与连接'
  return '<header class="top">'+btn('menu',I('menu',21),'glyph mobileonly','展开工作列表')+'<div style="min-width:0"><h1 class="cut">'+title+'</h1><div class="meta">'+(active?'<span class="status"><i class="dot"></i>'+short(id,w)+'</span><span class="sep"> · </span>'+route(w):other)+'</div></div><div class="tools">'+(active&&['sleep','live'].includes(w.state)&&!w.run?btn('hold',I(w.state==='sleep'?'go':'pause',15)+'<span>'+(w.state==='sleep'?'继续':'暂停')+'</span>','quiet',w.state==='sleep'?'继续':'暂停'):'')+'<div id="bgicon">'+extraction()+'</div></div></header>'
 }
 function decision(w){
@@ -414,19 +493,16 @@ function ruleEditor(){
  return '<form class="form" id="rules"><h2>任务分配</h2><p>用一段话说明哪类任务优先用哪个 Agent 和模型。新工作默认自动分配，已开始的工作沿用原规则。</p><textarea id="rule" rows="4" aria-label="分配偏好" maxlength="360">'+safe(pref.policy)+'</textarea><div class="actions"><button class="primary">保存分配偏好</button>'+btn('preset','恢复示例','link')+'</div><h3 style="margin-top:22px">分配预览</h3><div id="parse">'+preview(pref.policy)+'</div><p>演示按任务关键词识别，模型名为示例。实际执行前须检查该模型可用性、费用与授权。</p></form>'
 }
 function preview(v){let rows=plan(v);return routeList(rows)+(rows.some(r=>!r.matched)?'<p class="nudge">未指定的步骤使用默认分配。示例写法为「实施用 Codex 的代码模型」。</p>':'')}
-let goal='',prefer='auto'
-function createForm(){
- return '<form class="form" id="create"><label for="goal">要交付什么？</label><textarea id="goal" placeholder="描述目标、验收和边界…" required maxlength="400" rows="4">'+safe(goal)+'</textarea>'+btn('usecase','填入示例目标','example')+'<section id="directory">'+dirPanel()+'</section><label class="field">执行 Agent<select id="agent">'+[['auto','自动'],['c','Codex'],['g','Antigravity']].map(([k,v])=>'<option value="'+k+'" '+(k===prefer?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p id="prefhint">'+(prefer==='auto'?'按步骤选择 Agent 和模型。':'优先用 '+who[prefer]+'。故障或额度不足时自动切换。')+'</p><div id="preview">'+routeList(plan(pref.policy,prefer))+'</div><p>只读目录不写入，可编辑目录仅改副本。不发布、不外发。故障或额度不足时优先交给另一端继续。</p><button id="begin" class="primary" '+(!dirs.length?'disabled':'')+'>确认并开始 '+I('next',17)+'</button></form>'
-}
+
 function planBody(w){
  const current=plan(w.rule,w.prefer,w.failed);current[w.step]={agent:w.agent,type:w.type,model:w.model}
- return '<div class="form"><h2>'+safe(w.name)+'</h2><p>'+safe(w.goal)+'</p>'+(w.dirs?'<h3>工作目录 · '+w.dirs.length+'</h3>'+dirList(w.dirs,false):'')+'<p class="brandrule">'+(w.prefer==='auto'?'自动分配 · '+safe(w.rule):'优先使用 '+who[w.prefer])+'</p>'+routeList(current,w.state==='end'?-1:w.step)+(w.failed.length?'<p class="nudge">暂不可用 · '+w.failed.map(k=>who[k]).join('、')+'</p>':'')+(w.state==='end'?'':w.stuck?btn('restore','模拟恢复连接','primary'):w.run?'<p>当前步骤正在交接或验收。</p>':w.state==='sleep'?btn('hold','恢复执行','primary'):'<div class="actions">'+(w.state==='live'?btn('advance',w.step<2?'演示完成本步':'演示验收','primary'):'')+btn('rules','编辑分配偏好','link')+'</div><h3 style="margin:24px 0 12px">异常演示</h3><div class="actions">'+btn('quota','额度不足','smallbt')+btn('error','连接故障','smallbt')+'</div><p>仅影响这项模拟工作。切换前会先核对上一次操作。</p>')+'</div>'
+ return '<div class="form"><h2>'+safe(w.name)+'</h2><p>'+safe(projectName(w.pid))+(w.rev?' · 已确认版本 '+w.rev:w.dirs.length?' · 本次目录':' · 无目录')+'</p><p>'+safe(w.goal)+'</p>'+(w.dirs?.length?'<h3>工作目录 · '+w.dirs.length+'</h3>'+dirList(w.dirs,false):'')+'<p class="brandrule">'+(w.prefer==='auto'?'自动分配 · '+safe(w.rule):'优先使用 '+who[w.prefer])+'</p>'+routeList(current,w.state==='end'?-1:w.step)+(w.failed.length?'<p class="nudge">暂不可用 · '+w.failed.map(k=>who[k]).join('、')+'</p>':'')+(w.state==='end'?'':w.stuck?btn('restore','模拟恢复连接','primary'):w.run?'<p>当前步骤正在交接或验收。</p>':w.state==='sleep'?btn('hold','恢复执行','primary'):'<div class="actions">'+(w.state==='live'?btn('advance',w.step<2?'演示完成本步':'演示验收','primary'):'')+btn('rules','编辑分配偏好','link')+'</div><h3 style="margin:24px 0 12px">异常演示</h3><div class="actions">'+btn('quota','额度不足','smallbt')+btn('error','连接故障','smallbt')+'</div><p>仅影响这项模拟工作。切换前会先核对上一次操作。</p>')+'</div>'
 }
 function tray(){
  if(mobile&&!overlay)return '<button class="shade" aria-label="收起导航" data-a="menu"></button>'
  if(!overlay)return ''
- let q=overlay==='jobs',name=q?detail<0?'学习任务':'学习进程':overlay==='plan'?'步骤分配':'新建工作'
- return '<button class="shade" data-a="close" aria-label="关闭面板"></button><section class="tray" role="dialog" aria-label="'+name+'"><div class="datahead">'+(q&&detail>=0?btn('list',I('back',18),'glyph','返回任务列表'):'')+'<h2>'+name+'</h2>'+btn('close',I('x',18),'glyph right','关闭')+'</div><div class="inner" '+(q?'id="jobview"':'')+'>'+(q?jobsBody():overlay==='plan'?planBody(work[id]):createForm())+'</div></section>'
+ let q=overlay==='jobs',name=q?detail<0?'学习任务':'学习进程':overlay==='plan'?'步骤分配':overlay==='localDirs'?'本次目录':projectEdit===null?'新建项目':'项目设置'
+ return '<button class="shade" data-a="close" aria-label="关闭面板"></button><section class="tray" role="dialog" aria-label="'+name+'"><div class="datahead">'+(q&&detail>=0?btn('list',I('back',18),'glyph','返回任务列表'):'')+'<h2>'+name+'</h2>'+btn('close',I('x',18),'glyph right','关闭')+'</div><div class="inner" '+(q?'id="jobview"':'')+'>'+(q?jobsBody():overlay==='plan'?planBody(work[id]):overlay==='localDirs'?'<div class="form"><p>只影响当前对话。移除全部目录后仅使用对话内容。</p><section id="directory">'+dirPanel()+'</section>'+btn('applyDirs','应用到本次对话','primary')+'<span hidden id="begin"></span></div>':projectForm())+'</div></section>'
 }
 
 
@@ -438,8 +514,8 @@ function sizeInput(){
 function render(fresh=false,keep=false){
  let w=work[id],before=keep?$('#sc')?.scrollTop||0:0,left=keep?$('.listing')?.scrollTop||0:0
  const hasDraft=document.activeElement?.id==='words',cursor=hasDraft?$('#words').selectionStart:0
- $('#tips').innerHTML='<span>交互演示 · 模拟数据</span>'+btn('new',I('plus',14)+'新建工作','')+btn('rules','分配偏好','')+(page==='work'&&w.state!=='end'&&!w.run&&!w.stuck&&w.state!=='sleep'?btn('quota','模拟额度不足','')+btn('error','模拟故障','')+(w.state==='live'?btn('advance',w.step<2?'完成当前步骤':'模拟验收',''):''):'')+btn('idle',count()?'结束本轮学习':'模拟学习','')+btn('reset',I('again',14)+'重置演示','right')
- app.className='C';app.innerHTML=rail()+'<main class="main">'+header()+(page==='work'?thread(fresh):panel())+'</main>'+tray()
+ $('#tips').innerHTML='<span>交互演示 · 模拟数据</span>'+btn('rules','分配偏好','')+(page==='work'&&w.state!=='end'&&!w.run&&!w.stuck&&w.state!=='sleep'?btn('quota','模拟额度不足','')+btn('error','模拟故障','')+(w.state==='live'?btn('advance',w.step<2?'完成当前步骤':'模拟验收',''):''):'')+btn('idle',count()?'结束本轮学习':'模拟学习','')+btn('reset',I('again',14)+'重置演示','right')
+ app.className='C';app.innerHTML=rail()+'<main class="main">'+(page==='compose'?compose():header()+(page==='work'?thread(fresh):panel()))+'</main>'+tray()
  $('#bgicon').dataset.n=count()
  if($('#words')){$('#words').value=w.draft;sizeInput();if(hasDraft&&!overlay&&!mobile){$('#words').focus({preventScroll:true});$('#words').setSelectionRange(cursor,cursor)}}
  $('#sc').scrollTop=before;$('.listing').scrollTop=left
@@ -524,28 +600,25 @@ function fail(w,reason){
  }
  render(true,true);$('#announce').textContent=who[a]+reason+'，'+(w.stuck?'已暂停':'由 '+who[next]+' 接手')
 }
-function resetDemo(){init();dirs=[];pathInput='';files=sampleFiles();goal='';prefer='auto';render()}
+function resetDemo(){init();dirs=[];pathInput='';files=sampleFiles();render()}
 function setup(){
  let key=location.hash.slice(1)
  if(['rules','settings','twin'].includes(key)){page=key==='rules'?'settings':key;tab=key==='rules'?1:0}
- if(['new','jobs','plan'].includes(key))overlay=key
+ if(['jobs','plan'].includes(key))overlay=key
+ if(['new','solo','chat'].includes(key)){openChat(key==='chat'?0:null);return}
+ if(key==='project'||key==='project-settings'){editProject(key==='project'?null:0);return}
  if(key==='done'){work[0].answered='已选 · 增强关键词';work[0].state='end';work[0].summary='独立验收命中 18 / 20，资料未离开本机。';add(work[0],'p','c','选择增强关键词。请提交独立复测清单。');add(work[0],'c','p',work[0].summary);showDone=true}
  if(['memory','standard','case'].includes(key)){page='twin';tab=key==='memory'?1:2}
  if(key==='auto')id=2
  render();if(page==='work'&&!overlay)$('#sc').scrollTop=$('#sc').scrollHeight
  if(key==='fail')fail(work[id],'额度不足')
 }
-function startNew(){
- if(!goal.trim()||!dirs.length)return
- if(pathInput.trim()){tip('请先添加或清空尚未确认的路径');$('#picker').open=true;$('#paths').focus();return}
- let w={dirs:dirs.map(d=>({...d})),name:Array.from(goal.trim()).slice(0,14).join(''),goal,prefer,rule:pref.policy,failed:[],msg:[],draft:'',state:'live',run:0}
- policyStep(w,0);add(w,'me','p',goal,'新建工作');add(w,'p',w.agent,'请先调研以下目标，说明可行方案和验收依据。请遵守已确认的每个目录的访问范围。\n'+goal);add(w,w.agent,'p','收到，正在核对目标和可用资料。')
- work.push(w);openWork(work.length-1);render();scrollToEl('.job.sel','.listing');goal='';prefer='auto';dirs=[];pathInput=''
-}
+
 document.addEventListener('submit',e=>{
  e.preventDefault()
  if(e.target.id==='reply')deliver(work[id],$('#words').value)
- if(e.target.id==='create')startNew()
+ if(e.target.id==='projectForm')commitProject()
+ if(e.target.id==='conversation')firstSend()
  if(e.target.id==='rules'){
  let v=$('#rule').value.trim();if(!v||!plan(v).some(x=>x.matched)){tip('请写明任务类型和 Agent');return}
  pref.policy=v;render(false,true);tip('分配偏好已保存，对新工作生效')
@@ -554,22 +627,30 @@ document.addEventListener('submit',e=>{
 document.addEventListener('input',e=>{
  if(e.target.id==='words'){work[id].draft=e.target.value;sizeInput()}
  if(e.target.id==='rule')$('#parse').innerHTML=preview(e.target.value)
- if(e.target.id==='goal')goal=e.target.value
+ if(e.target.id==='intent'){
+  activeDraft.goal=e.target.value;$('.rail').outerHTML=rail();$('#conversation .send').disabled=!activeDraft.goal.trim()
+  if(activeDraft.preview){activeDraft.preview=false;render();$('#intent').focus();$('#intent').selectionStart=$('#intent').value.length}
+ }
  if(e.target.id==='mdEdit')files[tab].draft=e.target.value
  if(e.target.id==='paths')pathInput=e.target.value
 })
 document.addEventListener('change',e=>{
  if('dir'in e.target.dataset)toggleDir(+e.target.dataset.dir)
  if(e.target.dataset.pref==='notify')pref.notify=e.target.checked
- if(e.target.id==='agent'){prefer=e.target.value;$('#preview').innerHTML=routeList(plan(pref.policy,prefer));$('#prefhint').textContent=prefer==='auto'?'按步骤选择 Agent 和模型。':'优先用 '+who[prefer]+'。故障或额度不足时自动切换。'}
+ if(e.target.id==='agent'){activeDraft.prefer=e.target.value;if(activeDraft.preview){activeDraft.preview=false;render();tip('执行者已变更，请重新核对')}}
+
 })
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){mobile=false;overlay='';raw=-1;render(false,true)}
+ if(e.target.id==='intent'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();firstSend();return}
  if(e.target.id==='words'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();deliver(work[id],e.target.value)}
 })
 document.addEventListener('click',e=>{
  let b=e.target.closest('button');if(!b)return
  let d=b.dataset,w=work[id],a=d.a
+ if(a?.startsWith('prEdit')){editProject(+a.slice(6));return}
+ if(a?.startsWith('prTalk')){openChat(+a.slice(6));return}
+ if(a?.startsWith('resumeDraft')){openChat(null,drafts[+a.slice(11)]);return}
  if(a?.startsWith('md-')){mdAction(a.slice(3));return}
  if(a&&/^(dirs|addpath|(mode|main|drop)\d+)$/.test(a)){dirAction(a);return}
  if('work'in d){openWork(+d.work);render(true);scrollToEl('.sel','.listing');return}
@@ -588,7 +669,13 @@ document.addEventListener('click',e=>{
  case 'reveal':showDone=true;mobile=innerWidth<=625;render(false,true);scrollToEl('.old.sel','.listing');break
  case 'twin':case 'settings':case 'rules':overlay='';page=a==='twin'?a:'settings';tab=a==='rules'?1:0;mobile=false;render();break
  case 'hold':if(w.stuck){tip('请先恢复 Agent 连接');break}w.ticket=(w.ticket||0)+1;overlay='';if(w.state==='sleep'){w.state='live';w.stage=w.prior||'复查文件'}else{w.prior=w.stage;w.stage='已暂停';w.state='sleep'}render(false,true);break
- case 'jobs':case 'plan':case 'new':overlay=a;mobile=false;detail=-1;render(false,true);break
+ case 'localDirs':dirs=cloneDirs(activeDraft.dirs);pathInput='';overlay=a;render(false,true);break
+ case 'applyDirs':if(pathInput.trim()){tip('请先添加或清空路径');return}activeDraft.dirs=cloneDirs(dirs);activeDraft.preview=false;overlay='';render();$('#intent').focus();break
+ case 'project':editProject();break
+ case 'solo':openChat();break
+ case 'start':startNew();break
+ case 'revise':activeDraft.preview=false;render();$('#intent').focus();break
+ case 'jobs':case 'plan':overlay=a;mobile=false;detail=-1;render(false,true);break
  case 'close':overlay='';detail=-1;render(false,true);break
  case 'list':detail=-1;render(false,true);break
  case 'source':{let j=jobs[detail];openWork(j.source);raw=j.n;render();scrollToEl('#m'+raw);break}
@@ -607,7 +694,8 @@ document.addEventListener('click',e=>{
  case 'advance':overlay='';advance(w);break
  case 'restore':w.stuck=false;w.failed=[];w.state=w.before||'live';w.stage='连接已恢复';add(w,'sys','ok','已恢复连接，已核对上次动作。');overlay='';render(true,true);break
  case 'preset':$('#rule').value=defaultRule;$('#parse').innerHTML=preview(defaultRule);break
- case 'usecase':goal='研究离线搜索方案，完成本机补丁，提交复测报告。';$('#goal').value=goal;break
+
+
  }
 })
 init();setup()
