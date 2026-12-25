@@ -92,6 +92,37 @@ body{background:var(--background,#0a0c0e)}#app.C{--rail:clamp(255px,23%,350px);-
 @media(min-width:910px) and (min-height:951px){#app .stream .msg{padding-bottom:12px}}
 #app .stream .msg.withcard>.face{order:-1;visibility:hidden}
 @media(min-width:626px) and (max-width:745px){#app .archive{font-size:13px;white-space:nowrap;padding-inline:4px;gap:4px}.archive .mono{font-size:13px}}
+/* Markdown workspace, scoped directories and visible trade-offs */
+#app .pick>span{display:grid;gap:3px;text-align:left;white-space:normal;min-width:0}
+#app .trade{display:grid;grid-template-columns:auto 1fr;gap:7px;align-items:baseline;color:#d6dce4;line-height:1.6;font-size:13px;overflow-wrap:anywhere}
+.trade b{font-weight:550;color:#7aded6}.trade.bad b{color:#f4b779}#app .pick:disabled{opacity:1}
+.panel .tags .overview{margin-left:auto;border:1px solid var(--line);border-radius:10px;padding:7px 12px;font-size:13px}
+.mdhead,.mdfoot,.mdlinks,.dirhead,.dirrow,.dirtools,.modes{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.mdhead>div,.dirrow>div{min-width:0;overflow-wrap:anywhere}
+.panel .mdhead h2{font-size:23px;margin:5px 0}
+.modes{gap:3px;background:#0d0f12;border-radius:12px;padding:4px;border:1px solid var(--line)}
+.modes button{padding:8px 20px;border-radius:8px;font-size:14px;color:var(--sub)}
+.modes .mactive,.modes button:hover{background:var(--tint);color:var(--hi)}
+#mdEdit,.mdraw,.mdview{display:block;width:100%;padding:24px 30px;background:#191c21;border:1px solid #31363d;border-radius:15px;min-height:330px;overflow-wrap:anywhere;color:var(--ink);margin:20px 0;font:15px/1.95 ui-monospace,monospace}
+#mdEdit{height:395px;resize:vertical;outline-color:var(--hi);caret-color:var(--hi)}
+.mdraw,.mdview pre,#mdEdit{white-space:pre-wrap}
+.mdview{font:16px/1.8 var(--ff)}.panel .mdview h2{font-size:23px}
+.mdview h3{font-size:18px;margin-top:24px;border-top:1px solid var(--line);padding-top:22px;color:var(--hi)}
+.mdview p{margin:8px 0}.mdview blockquote{padding:8px 0 8px 18px;border-left:3px solid #7aded6;margin:32px 0;color:var(--sub)}
+.mdview code{background:var(--bg);padding:3px;color:#7aded6}
+.mdfoot b,.dirtools b{color:var(--hi);font-size:14px}.mdfoot p{font-size:13px;color:var(--sub);margin-top:5px;line-height:1.7}.mdfoot .actions{display:flex;flex-wrap:wrap}
+.mdlinks{border-block:1px solid var(--line);padding-block:15px;margin:22px 0}
+.tray:has(#create){width:min(540px,100%)}#directory{margin:18px 0 10px;padding-block:16px;border-block:1px solid var(--line)}
+.dirhead small,#directory p,#picker{font-size:13px;color:var(--sub)}
+#directory .smallbt{margin:0;color:var(--hi)}.dirtools{gap:8px;font-size:13px;color:#7aded6}
+.dirrow{margin:8px 0;background:var(--surface);padding:12px 10px;border-radius:9px;font-size:14px;gap:8px}
+.dirbtn{font-size:13px;padding:4px;color:var(--ink)}.dirbtn:first-of-type{color:#7aded6}.dirbtn:hover,#picker summary:hover{color:var(--hi)}
+#picker{margin:12px 0}#picker summary{cursor:pointer;margin-bottom:8px}
+#picker label.recent{display:flex;align-items:center;gap:12px;font-size:14px;background:var(--surface);padding:9px;margin:6px 0;cursor:pointer;border-radius:8px;color:var(--ink)}
+#picker .recent input{width:17px;height:17px;accent-color:var(--hi);flex-shrink:0}
+#picker label[for=paths]{display:block;margin-top:14px;font-size:13px}#begin:disabled{opacity:.38;cursor:not-allowed}
+@media(max-width:870px){#app .picks{grid-template-columns:1fr}#mdEdit,.mdraw,.mdview{padding:15px;font-size:14px}.panel .tags{gap:12px}.panel .tags .overview{padding:6px}.modes button{padding:8px 16px}}
+
 </style></head>
 <body><div id="app"></div><div id="tips"></div><div id="announce" style="position:absolute;clip-path:inset(50%)" aria-live="polite"></div>
 <script>
@@ -143,7 +174,7 @@ const bgbase=[
 [6,0,2,'批量导出复测','三次导出均达到 10 秒内完成的目标。','案例与验收单 R12 已关联。',100]]
 const kinds=['判断标准','记忆','判断标准 · 补充案例'],steps=[['定位原话','比对已有标准','检查适用范围','整理候选'],['核对原话或回执','限定项目','去重与纠正','整理待确认记忆'],['关联决定','匹配交付','核实证据','归档案例']]
 let mode='C',work,jobs,id,page,tab,showDone,mobile,overlay,detail,raw,more,choice,custom=false,toastTimeout,pref,epoch=0,lastArchive=-1
-const titles=['统计数据','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置']
+const titles=['分身概览','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置']
 function init(){
  epoch++;work=base.map(([name,agent,goal,stage,msg],i)=>({name,agent,goal,stage,msg:msg.map(m=>m.slice()),state:i===0?'wait':i===4?'sleep':i>4?'end':'live',draft:'',saved:'',run:0}))
  work.forEach((w,i)=>{
@@ -203,22 +234,102 @@ function sig(){
  for(let i=0;i<46;i++)a+='<ellipse cx="70" cy="70" rx="'+(29+7*Math.sin(i/6))+'" ry="62" transform="rotate('+i*3.91+' 70 70)" fill="none" stroke="var(--'+(i>22?'hi':'aqua')+')" stroke-width=".8" opacity=".64"/>'
  return '<svg class="orbits" viewBox="0 0 140 140">'+a+'<circle cx="70" cy="70" r="8" fill="var(--hi)"/></svg>'
 }
+// The offline demo holds drafts and simulated files in this tab only.
+function sampleFiles(){
+ return [null,
+  ['memory/m17.md','---\nid: m17\ntype: preference\nscope: search\n---\n# 资料留在本机\n\n资料与索引保留在本机。\n外发前须单独征得同意。\n\n> 来源：知识库检索优化 · 本人消息'],
+  ['standards/s8.md','---\nid: s8\nscope: search\n---\n# 交付前先拿到证据\n\n- 条件：批量导出 300 条，目标为 10 秒以内。\n- 选择：核对三次复测记录后再交付。\n- 例外：缺少复测记录，先暂停交付。\n\n## 案例 · 导出性能复测\n回执 R12，实测 8 秒、9 秒、8 秒，验收通过。']
+ ].map(v=>v&&({path:v[0],text:v[1],mode:'preview',draft:null,saved:false}))
+}
+let files=sampleFiles()
+function mdPreview(src){
+ // Escape first. Inline HTML, remote images and links stay inert.
+ const body=src.replace(/^---\n[\s\S]*?\n---\n/,'')
+ let out='',code=false
+ for(const s of body.split('\n')){
+  if(s.startsWith('```')){out+=code?'</code></pre>':'<pre><code>';code=!code;continue}
+  if(code){out+=safe(s)+'\n';continue}
+  const m=s.match(/^(#{1,6}|>|[-*]|\d+\.)\s+(.*)$/)
+  const prefix=m?.[1]||'',tag=prefix.startsWith('#')?'h'+Math.min(prefix.length+1,6):prefix==='>'?'blockquote':'p'
+  const line=safe(m?m[2]:s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+  out+='<'+tag+'>'+(/^[-*]$/.test(prefix)?'•  ':/^\d/.test(prefix)?prefix+' ':'')+line+'</'+tag+'>'
+ }
+ return out+(code?'</code></pre>':'')
+}
+function documentPanel(){
+ const f=files[tab],data=f.draft??f.text,std=tab===2,editing=f.mode==='edit',dirty=f.draft!==null
+ const title=data.match(/^# (.+)$/m)?.[1]||titles[tab]
+ const controls=[['raw','原文'],['edit','编辑'],['preview','预览']].map(([key,name])=>btn('md-'+key,name,f.mode===key?'mactive':'')).join('')
+ const view=editing?'<textarea id="mdEdit" aria-label="编辑 Markdown 原文" spellcheck="false">'+safe(data)+'</textarea>':f.mode==='raw'?'<pre class="mdraw">'+safe(data)+'</pre>':'<div class="mdview">'+mdPreview(data)+'</div>'
+ const state=dirty?'未保存的修改':f.saved?(std?'已存为候选 · 暂停代答':'已保存 · 待核对'):'本机示例'
+ return '<div class="mdhead"><div><span class="sm">'+f.path+'　/　当前项目</span><h2>'+safe(title)+'</h2></div><div class="modes">'+controls+'</div></div>'+view+
+ '<div class="mdfoot"><div><b>'+state+'</b><p>'+(std?'修改后需重新评测和采纳。原始验收回执不变。':'核对后可用于建议，不增加任何权限。')+'<br>演示仅在当前页面保留。</p></div><div class="actions">'+(dirty?btn('md-cancel','取消编辑','smallbt')+btn('md-save',std?'保存为候选':'保存修改','primary'):btn('md-edit',I('pen',16)+'编辑 Markdown','primary'))+'</div></div>'+
+ '<div class="mdlinks"><button class="link" data-work="'+(std?6:0)+'">'+(std?'查看案例原工作':'查看原话')+I('jump',14)+'</button>'+btn('jobs','查看学习任务 '+I('jump',14),'link')+'</div>'+
+ (std?'<h3>案例与反例的学习进度</h3>':'')+category(std?2:1).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><div class="row"><strong>'+safe(j.title)+'</strong>'+I('right')+'</div><p class="sm">'+safe(j.quote)+'</p></button>').join('')
+}
+function mdAction(a){
+ const f=files[tab]
+ if(a==='edit'&&f.draft===null)f.draft=f.text
+ if(a==='cancel'||a==='save'){
+  if(a==='save'){
+   if(!f.draft?.trim()){tip('请填写原文，或取消编辑');return}
+   if(f.draft!==f.text){f.text=f.draft;f.saved=true;tip(tab===2?'已模拟保存候选，等待评测':'已模拟保存，等待核对')}
+  }
+  f.draft=null;a='preview'
+ }
+ f.mode=a;render()
+ if(a==='edit')$('#mdEdit').focus({preventScroll:true})
+}
+
+const recent=['~/Projects/search','~/Documents/samples','~/Projects/client']
+let dirs=[],pathInput=''
+function dirList(list,write){
+ return list.map((d,i)=>'<div class="dirrow"><div class="dirpath">'+safe(d.path)+'</div><div class="dirtools">'+(!i?'<b>主目录 · </b>':'')+(write?btn('mode'+i,(d.ro?'只读':'编辑副本')+' ⇄','dirbtn','切换访问方式')+(i?btn('main'+i,'设为主目录','dirbtn'):'')+btn('drop'+i,'移除','dirbtn'):(d.ro?'只读':'编辑副本'))+'</div></div>').join('')
+}
+function dirPanel(){
+ return '<div class="dirhead"><b>工作目录　<small>必选 · 已选 '+dirs.length+' 个</small></b>'+btn('dirs','选择目录','smallbt')+'</div>'+dirList(dirs,true)+
+ '<details id="picker" '+(!dirs.length?'open':'')+'><summary>最近目录 · 可多选</summary>'+recent.map((path,i)=>'<label class="recent"><input type="checkbox" data-dir="'+i+'" '+(dirs.some(d=>d.path===path)?'checked':'')+'>'+path+'</label>').join('')+
+ '<label for="paths">也可粘贴本机路径，每行一个</label><textarea id="paths" rows="2" placeholder="~/Projects/search">'+safe(pathInput)+'</textarea>'+btn('addpath','添加路径','smallbt')+'</details><p>首个目录为起点，新增目录默认只读。演示不访问真实文件。</p>'
+}
+function updateDirs(show=true){
+ $('#directory').innerHTML=dirPanel();$('#picker').open=show||!dirs.length;$('#begin').disabled=!dirs.length
+}
+function toggleDir(i){
+ const j=dirs.findIndex(d=>d.path===recent[i])
+ if(j<0){addPaths(recent[i]);$('#picker input[data-dir="'+i+'"]').checked=dirs.some(d=>d.path===recent[i])}else{dirs.splice(j,1);updateDirs()}
+ $('#picker input[data-dir="'+i+'"]')?.focus({preventScroll:true})
+}
+function addPaths(str){
+ let next=dirs.slice()
+ for(let p of str.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
+  if(!/^(~?\/)/.test(p)||p.split('/').includes('..')){tip('请使用 / 或 ~/ 开头的目录，避免上级路径');return}
+  p=p.replace(/\/+/g,'/').replace(/\/\.(?=\/|$)/g,'').replace(/\/$/,'')
+  if(!p||p==='~'){tip('请选择具体工作目录');return}
+  if(next.some(d=>d.path===p))continue
+  if(next.some(d=>p.startsWith(d.path+'/')||d.path.startsWith(p+'/'))){tip('所选目录有父子重叠，请保留一个');return}
+  next.push({path:p,ro:next.length>0})
+ }
+ if(next.length===dirs.length){tip('请输入尚未选择的目录');return}
+ dirs=next;if(str===pathInput)pathInput='';updateDirs()
+}
+function dirAction(a){
+ if(a==='dirs'){$('#picker').open=true;$('#picker input').focus();return}
+ if(a==='addpath'){addPaths(pathInput);return}
+ const i=Number(a.slice(4)),show=$('#picker').open
+ if(a.startsWith('mode'))dirs[i].ro=!dirs[i].ro
+ if(a.startsWith('drop'))dirs.splice(i,1)
+ if(a.startsWith('main'))dirs.unshift(...dirs.splice(i,1))
+ updateDirs(show)
+}
+
 function panel(){
- let twin=page==='twin',titleset=twin?titles:settings,head=titleset[tab],html=''
+ let twin=page==='twin',titleset=twin?titles:settings,html=''
  if(twin){
- let items=[
- ['沿用本机处理的偏好','资料与索引保留在本机。外发前单独征得同意。'],
- ['交付前先拿到证据','需要可复核的产物和测试记录。只有 Agent 的完成声明时不归档。'],
-]
  if(tab===0){
  const m=work.filter(w=>w.state==='end').length,n=jobs.filter(j=>j.v===100).length
  html='<div class="chartcopy"><div><h2>分身替你处理了什么</h2><p class="hint">已按你的标准代答 3 次，避免 2 次上传资料。</p>'+btn('jobs','查看后台学习 '+I('jump',14),'link')+'</div>'+sig()+'</div><div class="numbers">'+[[work.length-m,'当前工作'],[m,'已验收'],[n,'学习完成']].map(x=>'<div><b>'+x[0]+'</b><span>'+x[1]+'</span></div>').join('')+'</div><h2>最近的交付</h2>'+work.map((w,i)=>w.state==='end'?'<button class="task" data-work="'+i+'"><div class="row">'+I('verify',19,'aqua')+'<strong>'+safe(w.name)+'</strong>'+I('right')+'</div><p class="sm">'+safe(w.summary||w.msg.at(-1)[3])+'</p></button>':'').join('')
  }else{
- let [name,body]=items[tab-1]
- html='<h2>'+head+'</h2><p class="hint">'+['','个人信息、偏好和做过的工作。只在你确认的范围内使用。','候选标准需独立评估和确认，不自动生效。'][tab]+'</p><div class="field"><div><strong>'+name+'</strong><p>'+body+'</p></div><button data-work="'+[0,0,6][tab]+'" class="link">查看来源 '+I('jump',14)+'</button></div>'
- html+=category(tab===1?1:0).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><div class="row"><strong>'+j.title+'</strong>'+(tab===2?'<span class="sm">候选</span>':'')+I('right')+'</div><p class="sm">'+safe(j.quote)+'</p></button>').join('')
- if(tab===2)html+='<details class="field" open><summary>交付前先拿到证据 · 案例与反例</summary>'+category(2).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><strong>'+safe(j.title)+'</strong><p class="sm">'+safe(j.quote)+'</p></button>').join('')+'</details>'
- html+='<div class="note">后台学习与本页共享记录。'+btn('jobs','查看学习任务 '+I('jump',14),'link')+'</div>'
+ html=documentPanel()
  }
  }else{
  if(tab===0)html='<h2>偏好</h2>'+[['语言','language','简体中文'],['工作区目录','path',''],['记忆大小上限','memory','MB'],['最大占用空间','capacity','GB']].map(([label,key,unit],i)=>'<label class="field">'+label+(i===0?'<select data-pref="language">'+['简体中文','繁體中文','English'].map(t=>'<option '+(pref.language===t?'selected':'')+'>'+t+'</option>').join('')+'</select>':'<span class="flex" style="max-width:100%"><input aria-label="'+label+'" data-pref="'+key+'" value="'+safe(pref[key])+'" '+(i===1?'class="path"':'type="number" min="1"')+'>'+unit+'</span>')+'</label>').join('')+'<div style="margin-top:20px">'+btn('save','保存偏好','primary')+'</div>'
@@ -227,7 +338,7 @@ function panel(){
  else html='<h2>飞书配置</h2><div class="field"><div><strong>个人会话</strong><p>'+(pref.feishu?'模拟连接成功 · 仅向本人推送':'未连接 · 用示例账号体验配置')+'</p></div>'+btn('bind',pref.feishu?'断开示例连接':'模拟连接','primary')+'</div><label class="field">需要我决定时通知我<input data-pref="notify" type="checkbox" '+(pref.notify?'checked':'')+'></label><p class="hint">飞书和桌面端共享同一张决定卡，首个有效答复生效。</p>'
  html+='<p class="note">设置只保留在这次样稿体验中，不改变系统、Agent 或账号。</p>'
  }
- return '<div class="scroll" id="sc"><div class="panel appear"><div class="tags">'+titleset.map((v,i)=>'<button class="'+(tab===i?'on':'')+'" data-tab="'+i+'">'+v+'</button>').join('')+'</div>'+html+'</div></div>'
+ return '<div class="scroll" id="sc"><div class="panel appear"><div class="tags">'+titleset.map((v,i)=>twin&&!i?'':'<button class="'+(tab===i?'on':'')+'" data-tab="'+i+'">'+v+'</button>').join('')+(twin?'<button class="overview" data-a="twin">分身概览</button>':'')+'</div>'+html+'</div></div>'
 }
 const scrollToEl=(selector,wrap='#sc')=>{let s=$(selector),p=$(wrap);if(s&&p){let r=s.getBoundingClientRect(),b=p.getBoundingClientRect();if(r.top<b.top||r.bottom>b.bottom)p.scrollTo({top:p.scrollTop+(r.top<b.top?r.top-b.top-10:r.bottom-b.bottom+9),behavior:reduces()?'instant':'smooth'})}}
 function tip(s){
@@ -274,12 +385,12 @@ function plan(rule,prefer='auto',failed=[]){
 function route(w){return btn('plan',(w.prefer==='auto'?'自动分配':'指定优先')+' / '+w.type+' › '+who[w.agent]+'<span class="mod"> · '+safe(w.model)+'</span>'+I('right',13),'routeBtn','查看步骤分配与故障演示')}
 function extraction(){let n=count();return '<button class="extract '+(n?'running':'')+'" data-a="jobs" aria-expanded="'+(overlay==='jobs')+'" title="查看学习任务" aria-label="'+(n?'PAtrick学习中，'+n+' 项学习任务':'学习任务，当前空闲')+'">'+spindle()+(n?'<span>PAtrick学习中</span>':'')+'</button>'}
 function header(){
- let w=work[id],active=page==='work',title=active?safe(w.name):page==='twin'?'分身':'设置',other=page==='twin'?'统计与经验':'本机偏好与连接'
+ let w=work[id],active=page==='work',title=active?safe(w.name):page==='twin'?'分身':'设置',other=page==='twin'?'记忆与判断标准':'本机偏好与连接'
  return '<header class="top">'+btn('menu',I('menu',21),'glyph mobileonly','展开工作列表')+'<div style="min-width:0"><h1 class="cut">'+title+'</h1><div class="meta">'+(active?'<span class="status"><i class="dot"></i>'+short(id,w)+'</span><span class="sep"> · </span>'+route(w):other)+'</div></div><div class="tools">'+(active&&['sleep','live'].includes(w.state)&&!w.run?btn('hold',I(w.state==='sleep'?'go':'pause',15)+'<span>'+(w.state==='sleep'?'继续':'暂停')+'</span>','quiet',w.state==='sleep'?'继续':'暂停'):'')+'<div id="bgicon">'+extraction()+'</div></div></header>'
 }
 function decision(w){
  let open=!w.answered&&!w.stuck,a=who[w.agent]
- return '<article class="msg me withcard"><div class="bubble"><section class="decision '+(open?'':'closed')+'" id="decision">'+silk()+'<div class="caption">'+I('fork',17)+'PAtrick · '+(open?w.saved?'稍后决定':'需要你决定':w.answered||'等待恢复')+'</div><h2>多找到 2 条答案，值得多占 1.1 GB 吗？</h2><p>两种方案都达标。建议先用增强关键词，节省本机空间。</p><div class="picks">'+options.map((v,i)=>'<button class="pick '+(w.choice===i?'selected':'')+'" data-pick="'+i+'" '+(open?'':'disabled')+'><span><strong>'+v+'</strong><span class="sm">'+(i?'19 / 20 · 1.2 GB':'17 / 20 · 80 MB')+'</span></span>'+I(w.choice===i?'ok':'next',18,'right')+'</button>').join('')+'</div>'+(open?'<div class="foot">'+btn('custom',I('pen',15)+'自己回复 '+a,'')+btn('later',w.saved?'恢复提醒':'稍后决定','')+'</div>':'')+'</section></div>'+face('p')+'</article>'
+ return '<article class="msg me withcard"><div class="bubble"><section class="decision '+(open?'':'closed')+'" id="decision">'+silk()+'<div class="caption">'+I('fork',17)+'PAtrick · '+(open?w.saved?'稍后决定':'需要你决定':w.answered||'等待恢复')+'</div><h2>多找到 2 条答案，值得多占 1.1 GB 吗？</h2><p>两种方案都达标。建议先用增强关键词，节省本机空间。</p><div class="picks">'+options.map((v,i)=>'<button class="pick '+(w.choice===i?'selected':'')+'" data-pick="'+i+'" '+(open?'':'disabled')+'><span><strong>'+v+'</strong><span class="trade"><b>优点</b>'+(i?'命中 19 / 20，多找到 2 条':'只新增 80 MB，节省空间')+'</span><span class="trade bad"><b>缺点</b>'+(i?'新增 1.2 GB，占用空间更多':'命中 17 / 20，漏掉 3 条')+'</span></span>'+I(w.choice===i?'ok':'next',18,'right')+'</button>').join('')+'</div>'+(open?'<div class="foot">'+btn('custom',I('pen',15)+'自己回复 '+a,'')+btn('later',w.saved?'恢复提醒':'稍后决定','')+'</div>':'')+'</section></div>'+face('p')+'</article>'
 }
 function msg(m,i,last){
  let [k,to,time,body,tag]=m
@@ -305,11 +416,11 @@ function ruleEditor(){
 function preview(v){let rows=plan(v);return routeList(rows)+(rows.some(r=>!r.matched)?'<p class="nudge">未指定的步骤使用默认分配。示例写法为「实施用 Codex 的代码模型」。</p>':'')}
 let goal='',prefer='auto'
 function createForm(){
- return '<form class="form" id="create"><label for="goal">要交付什么？</label><textarea id="goal" placeholder="描述目标、验收和边界…" required maxlength="400" rows="4">'+safe(goal)+'</textarea>'+btn('usecase','填入示例目标','example')+'<label class="field">执行 Agent<select id="agent">'+[['auto','自动'],['c','Codex'],['g','Antigravity']].map(([k,v])=>'<option value="'+k+'" '+(k===prefer?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p id="prefhint">'+(prefer==='auto'?'按步骤选择 Agent 和模型。':'优先用 '+who[prefer]+'。故障或额度不足时自动切换。')+'</p><div id="preview">'+routeList(plan(pref.policy,prefer))+'</div><p>仅改本机副本，不发布、不外发。故障或额度不足时优先交给另一端继续。</p><button class="primary">确认并开始 '+I('next',17)+'</button></form>'
+ return '<form class="form" id="create"><label for="goal">要交付什么？</label><textarea id="goal" placeholder="描述目标、验收和边界…" required maxlength="400" rows="4">'+safe(goal)+'</textarea>'+btn('usecase','填入示例目标','example')+'<section id="directory">'+dirPanel()+'</section><label class="field">执行 Agent<select id="agent">'+[['auto','自动'],['c','Codex'],['g','Antigravity']].map(([k,v])=>'<option value="'+k+'" '+(k===prefer?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p id="prefhint">'+(prefer==='auto'?'按步骤选择 Agent 和模型。':'优先用 '+who[prefer]+'。故障或额度不足时自动切换。')+'</p><div id="preview">'+routeList(plan(pref.policy,prefer))+'</div><p>只读目录不写入，可编辑目录仅改副本。不发布、不外发。故障或额度不足时优先交给另一端继续。</p><button id="begin" class="primary" '+(!dirs.length?'disabled':'')+'>确认并开始 '+I('next',17)+'</button></form>'
 }
 function planBody(w){
  const current=plan(w.rule,w.prefer,w.failed);current[w.step]={agent:w.agent,type:w.type,model:w.model}
- return '<div class="form"><h2>'+safe(w.name)+'</h2><p>'+safe(w.goal)+'</p><p class="brandrule">'+(w.prefer==='auto'?'自动分配 · '+safe(w.rule):'优先使用 '+who[w.prefer])+'</p>'+routeList(current,w.state==='end'?-1:w.step)+(w.failed.length?'<p class="nudge">暂不可用 · '+w.failed.map(k=>who[k]).join('、')+'</p>':'')+(w.state==='end'?'':w.stuck?btn('restore','模拟恢复连接','primary'):w.run?'<p>当前步骤正在交接或验收。</p>':w.state==='sleep'?btn('hold','恢复执行','primary'):'<div class="actions">'+(w.state==='live'?btn('advance',w.step<2?'演示完成本步':'演示验收','primary'):'')+btn('rules','编辑分配偏好','link')+'</div><h3 style="margin:24px 0 12px">异常演示</h3><div class="actions">'+btn('quota','额度不足','smallbt')+btn('error','连接故障','smallbt')+'</div><p>仅影响这项模拟工作。切换前会先核对上一次操作。</p>')+'</div>'
+ return '<div class="form"><h2>'+safe(w.name)+'</h2><p>'+safe(w.goal)+'</p>'+(w.dirs?'<h3>工作目录 · '+w.dirs.length+'</h3>'+dirList(w.dirs,false):'')+'<p class="brandrule">'+(w.prefer==='auto'?'自动分配 · '+safe(w.rule):'优先使用 '+who[w.prefer])+'</p>'+routeList(current,w.state==='end'?-1:w.step)+(w.failed.length?'<p class="nudge">暂不可用 · '+w.failed.map(k=>who[k]).join('、')+'</p>':'')+(w.state==='end'?'':w.stuck?btn('restore','模拟恢复连接','primary'):w.run?'<p>当前步骤正在交接或验收。</p>':w.state==='sleep'?btn('hold','恢复执行','primary'):'<div class="actions">'+(w.state==='live'?btn('advance',w.step<2?'演示完成本步':'演示验收','primary'):'')+btn('rules','编辑分配偏好','link')+'</div><h3 style="margin:24px 0 12px">异常演示</h3><div class="actions">'+btn('quota','额度不足','smallbt')+btn('error','连接故障','smallbt')+'</div><p>仅影响这项模拟工作。切换前会先核对上一次操作。</p>')+'</div>'
 }
 function tray(){
  if(mobile&&!overlay)return '<button class="shade" aria-label="收起导航" data-a="menu"></button>'
@@ -340,7 +451,7 @@ function refresh(w){
  if(work[id]===w&&page==='work'&&!overlay&&!mobile){render(true,true);return}
  $('.rail').outerHTML=rail()
  if(page==='work'&&w===work[id]){$('.main').innerHTML=header()+thread(false);$('#sc').scrollTop=$('#sc').scrollHeight;if($('#words')){$('#words').value=w.draft;sizeInput()}}
- if(page==='twin'&&!overlay)render(false,true)
+ if(page==='twin'&&!overlay&&!$('#mdEdit'))render(false,true)
  updateBg()
 }
 function later(w,ms,fn){let tok=w.ticket,e=epoch;setTimeout(()=>{if(e===epoch&&tok===w.ticket){fn();refresh(w)}},ms)}
@@ -413,22 +524,23 @@ function fail(w,reason){
  }
  render(true,true);$('#announce').textContent=who[a]+reason+'，'+(w.stuck?'已暂停':'由 '+who[next]+' 接手')
 }
-function resetDemo(){init();goal='';prefer='auto';render()}
+function resetDemo(){init();dirs=[];pathInput='';files=sampleFiles();goal='';prefer='auto';render()}
 function setup(){
  let key=location.hash.slice(1)
  if(['rules','settings','twin'].includes(key)){page=key==='rules'?'settings':key;tab=key==='rules'?1:0}
  if(['new','jobs','plan'].includes(key))overlay=key
  if(key==='done'){work[0].answered='已选 · 增强关键词';work[0].state='end';work[0].summary='独立验收命中 18 / 20，资料未离开本机。';add(work[0],'p','c','选择增强关键词。请提交独立复测清单。');add(work[0],'c','p',work[0].summary);showDone=true}
- if(key==='case'){page='twin';tab=2}
+ if(['memory','standard','case'].includes(key)){page='twin';tab=key==='memory'?1:2}
  if(key==='auto')id=2
  render();if(page==='work'&&!overlay)$('#sc').scrollTop=$('#sc').scrollHeight
  if(key==='fail')fail(work[id],'额度不足')
 }
 function startNew(){
- if(!goal.trim())return
- let w={name:Array.from(goal.trim()).slice(0,14).join(''),goal,prefer,rule:pref.policy,failed:[],msg:[],draft:'',state:'live',run:0}
- policyStep(w,0);add(w,'me','p',goal,'新建工作');add(w,'p',w.agent,'请先调研以下目标，说明可行方案和验收依据。仅使用本机副本。\n'+goal);add(w,w.agent,'p','收到，正在核对目标和可用资料。')
- work.push(w);openWork(work.length-1);render();scrollToEl('.job.sel','.listing');goal='';prefer='auto'
+ if(!goal.trim()||!dirs.length)return
+ if(pathInput.trim()){tip('请先添加或清空尚未确认的路径');$('#picker').open=true;$('#paths').focus();return}
+ let w={dirs:dirs.map(d=>({...d})),name:Array.from(goal.trim()).slice(0,14).join(''),goal,prefer,rule:pref.policy,failed:[],msg:[],draft:'',state:'live',run:0}
+ policyStep(w,0);add(w,'me','p',goal,'新建工作');add(w,'p',w.agent,'请先调研以下目标，说明可行方案和验收依据。请遵守已确认的每个目录的访问范围。\n'+goal);add(w,w.agent,'p','收到，正在核对目标和可用资料。')
+ work.push(w);openWork(work.length-1);render();scrollToEl('.job.sel','.listing');goal='';prefer='auto';dirs=[];pathInput=''
 }
 document.addEventListener('submit',e=>{
  e.preventDefault()
@@ -443,8 +555,11 @@ document.addEventListener('input',e=>{
  if(e.target.id==='words'){work[id].draft=e.target.value;sizeInput()}
  if(e.target.id==='rule')$('#parse').innerHTML=preview(e.target.value)
  if(e.target.id==='goal')goal=e.target.value
+ if(e.target.id==='mdEdit')files[tab].draft=e.target.value
+ if(e.target.id==='paths')pathInput=e.target.value
 })
 document.addEventListener('change',e=>{
+ if('dir'in e.target.dataset)toggleDir(+e.target.dataset.dir)
  if(e.target.dataset.pref==='notify')pref.notify=e.target.checked
  if(e.target.id==='agent'){prefer=e.target.value;$('#preview').innerHTML=routeList(plan(pref.policy,prefer));$('#prefhint').textContent=prefer==='auto'?'按步骤选择 Agent 和模型。':'优先用 '+who[prefer]+'。故障或额度不足时自动切换。'}
 })
@@ -455,6 +570,8 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',e=>{
  let b=e.target.closest('button');if(!b)return
  let d=b.dataset,w=work[id],a=d.a
+ if(a?.startsWith('md-')){mdAction(a.slice(3));return}
+ if(a&&/^(dirs|addpath|(mode|main|drop)\d+)$/.test(a)){dirAction(a);return}
  if('work'in d){openWork(+d.work);render(true);scrollToEl('.sel','.listing');return}
  if('detail'in d){overlay='jobs';detail=+d.detail;render(false,true);return}
  if('tab'in d){tab=+d.tab;render();return}

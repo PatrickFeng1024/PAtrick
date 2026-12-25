@@ -129,3 +129,7 @@
 ## [2026-12-25] commit-sync | V3.0 技术设计与评审
 - **Scope**　`docs/plans/PAtrick技术设计-V3.0.md`、`docs/plans/PAtrick-V3.0/技术调研与评审.md`、`docs/plans/PAtrick-V3.0/离线实验.md`
 - **Summary**　记录从零设计的三方案取舍、提取检索路径、独立实验和评审结论。同步架构全景与文件工作区，区分设计与现状。
+
+## [2026-12-25] commit-sync | V3.0 分身编辑、多目录工作与决策卡
+- **Scope**　产品与技术设计、设计评审、交互原型及 Figma 导出图。
+- **Summary**　同步架构概览与 Markdown 工作区，明确两类资料编辑、逐目录访问方式和两个选项的利弊展示。均为设计目标。

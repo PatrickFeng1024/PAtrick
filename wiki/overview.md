@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-25
 sources:
+  - docs/requirements/PAtrick-V3.0/设计评审.md
+  - docs/requirements/PAtrick-V3.0/交互原型.html
   - docs/plans/PAtrick技术设计-V3.0.md
   - docs/plans/PAtrick-V3.0/技术调研与评审.md
   - docs/plans/PAtrick-V3.0/离线实验.md
@@ -41,7 +43,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-**V3.0 设计目标（待实现）**　首期直连 Codex 与 Antigravity。长期只学习个人记忆与判断标准，案例随标准管理，工作中按需查证事实。 [产品设计](../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../docs/plans/PAtrick-V3.0/技术调研与评审.md)。下文说明当前实现。
+**V3.0 设计目标（待实现）**　首期直连 Codex 与 Antigravity。长期只学习个人记忆与判断标准，案例随标准管理，工作中按需查证事实。新建需选一个或多个工作目录。决策卡逐项显示优缺点。分身中可查看、编辑和预览两类 Markdown。 [产品设计](../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../docs/plans/PAtrick-V3.0/技术调研与评审.md)。下文说明当前实现。
 
 [采集建议与批量决策](../docs/requirements/PAtrick采集建议与批量决策-产品设计.md)把来源登记与任务授权分开。GitHub 和目录先在本机提取建议，所有者勾选并确认后才启动工作。飞书私聊复用咨询队列，任务与决策分页展示。
 
