@@ -137,13 +137,13 @@ const base=[
 ]
 const bgbase=[
 [1,2,0,'一条反馈如何归类','按第一个未完成的动作归类。','比对已生效的规则，避免添加重复标准。',56],
-[0,1,1,'本机检索对比','两种方案的命中数与磁盘占用。','核对同一组问题、相同的命中口径和索引版本。',28],
-[2,2,1,'离线引用的替换方法','优先引用交付包中的同版 PDF。','对照文件名、页码和离线打开记录。',0],
+[6,1,1,'做过的工作 · 批量导出','已完成导出性能复测，见验收单 R12。','限本项目复用，不能据此推断其他版本已达标。',28],
+[5,1,1,'做过的工作 · 发布说明','已核对发布说明，见验收单 R-09。','仅用于本项目，保留原文入口。',0],
 [0,2,2,'检索方案的最终取舍','对照选择、预期和交付后的实测。','收到独立验收集和交付回执后才能归档。',-1],
 [6,0,2,'批量导出复测','三次导出均达到 10 秒内完成的目标。','案例与验收单 R12 已关联。',100]]
-const kinds=['判断标准','知识','案例'],steps=[['定位原话','比对已有标准','检查适用范围','整理候选'],['摘录内容','核对来源','检查重复','整理知识'],['关联决定','匹配交付','核实证据','归档案例']]
+const kinds=['判断标准','记忆','判断标准 · 补充案例'],steps=[['定位原话','比对已有标准','检查适用范围','整理候选'],['核对原话或回执','限定项目','去重与纠正','整理待确认记忆'],['关联决定','匹配交付','核实证据','归档案例']]
 let mode='C',work,jobs,id,page,tab,showDone,mobile,overlay,detail,raw,more,choice,custom=false,toastTimeout,pref,epoch=0,lastArchive=-1
-const titles=['统计数据','记忆','标准','知识','案例'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置']
+const titles=['统计数据','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置']
 function init(){
  epoch++;work=base.map(([name,agent,goal,stage,msg],i)=>({name,agent,goal,stage,msg:msg.map(m=>m.slice()),state:i===0?'wait':i===4?'sleep':i>4?'end':'live',draft:'',saved:'',run:0}))
  work.forEach((w,i)=>{
@@ -179,7 +179,7 @@ function jobsBody(){
  let n=count(),j=jobs[detail]
  if(!j)return '<div class="metrics"><span class="hi">'+n+' 学习中</span> · '+jobs.filter(j=>j.v<=0).length+' 等待 · '+jobs.filter(j=>j.v===100).length+' 完成'+(n?btn('fast',I('speed',15)+'快进演示','quiet'):'')+'</div>'+jobs.map((j,i)=>'<button data-detail="'+i+'" class="task"><div class="row">'+I(['rule','know','case'][j.k],18,acting(j)?'hi':'muted')+'<strong>'+j.title+'</strong>'+I('right',16,'muted')+'</div><div class="bar"><span>'+kinds[j.k]+' · '+safe(work[j.source].name)+'</span><span class="'+(acting(j)?'hi':'')+'">'+statusJob(j)+(acting(j)?' '+j.v+'%':'')+'</span></div>'+(acting(j)?bar(j):'')+'</button>').join('')+'<p class="note">覆盖所有工作的提取任务。仅在实际提取时图标转动。</p>'
  let s=Math.floor(j.v/25),w=work[j.source]
- let lines=[j.quote,j.check,['确认适用项目，检查是否有相反案例。','按来源与版本合并重复条目。','把预期和验收单中的实测结果逐条对照。'][j.k],['留作候选，评估并确认后才能生效。','保留测试条件与原文链接。','保留当时的选择、依据和结果。'][j.k]]
+ let lines=[j.quote,j.check,['确认适用项目，检查是否有相反案例。','比对已确认的记忆，矛盾时先停用。','把预期和验收单中的实测结果逐条对照。'][j.k],['留作候选，评估并确认后才能生效。','经历引用验收单，推断的偏好待本人确认。','保留当时的选择、依据和结果。'][j.k]]
  return '<div class="detail"><div class="line"><span class="hi">'+kinds[j.k]+'</span><span class="sm">来自 '+safe(w.name)+'</span></div><h3>'+j.title+'</h3><div class="row">'+statusJob(j)+'<span class="right mono hi">'+(j.v>0?j.v+'%':'')+'</span></div>'+bar(j)+'<div>'+steps[j.k].map((t,i)=>'<div class="line '+(i===s?'working hi':i>s?'muted':'')+'">'+(i<s?I('ok',19,'aqua'):'<i class="dot"></i>')+'<div><strong>'+t+(i===s?' · 进行中':'')+'</strong><p>'+safe(lines[i])+'</p></div></div>').join('')+'</div><div class="sheet">“'+safe(w.msg[j.n][3])+'”</div><div class="foot">'+btn('source','定位原始对话 '+I('jump',14),'link')+(acting(j)?btn('nextstep','推进一步 '+I('speed',15),'link'):'')+'</div><p class="note">'+(j.v<0?'还没有可核实的交付结果。工作验收后自动开始。':!j.v?'等待空闲提取位置。':j.k===0?'本次整理不会改变生效标准或执行权限。':'本机整理 · 保留原始对话和交付证据。')+'</p></div>'
 }
 function fill(){
@@ -209,15 +209,15 @@ function panel(){
  let items=[
  ['沿用本机处理的偏好','资料与索引保留在本机。外发前单独征得同意。'],
  ['交付前先拿到证据','需要可复核的产物和测试记录。只有 Agent 的完成声明时不归档。'],
- ['只写有验收记录的工作','周报草稿保留 R12、R14，试用中的事项先不计入。'],
- ['导出测试保留样本大小','300 条记录，三次运行均在 10 秒内完成。']]
+]
  if(tab===0){
  const m=work.filter(w=>w.state==='end').length,n=jobs.filter(j=>j.v===100).length
  html='<div class="chartcopy"><div><h2>分身替你处理了什么</h2><p class="hint">已按你的标准代答 3 次，避免 2 次上传资料。</p>'+btn('jobs','查看后台学习 '+I('jump',14),'link')+'</div>'+sig()+'</div><div class="numbers">'+[[work.length-m,'当前工作'],[m,'已验收'],[n,'学习完成']].map(x=>'<div><b>'+x[0]+'</b><span>'+x[1]+'</span></div>').join('')+'</div><h2>最近的交付</h2>'+work.map((w,i)=>w.state==='end'?'<button class="task" data-work="'+i+'"><div class="row">'+I('verify',19,'aqua')+'<strong>'+safe(w.name)+'</strong>'+I('right')+'</div><p class="sm">'+safe(w.summary||w.msg.at(-1)[3])+'</p></button>':'').join('')
  }else{
  let [name,body]=items[tab-1]
- html='<h2>'+head+'</h2><p class="hint">'+['','分身在本机保留的长期偏好。','候选标准需独立评估和确认，不自动生效。','可复用的方法和事实，附原始依据。','将当时的选择与最终结果放在一起。'][tab]+'</p><div class="field"><div><strong>'+name+'</strong><p>'+body+'</p></div><button data-work="'+[0,0,3,3,6][tab]+'" class="link">查看来源 '+I('jump',14)+'</button></div>'
- if(tab>=2)html+=category(tab-2).filter(j=>j.source!==6).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><div class="row"><strong>'+j.title+'</strong>'+(tab===2?'<span class="sm">候选</span>':'')+I('right')+'</div><p class="sm">'+safe(j.quote)+'</p></button>').join('')
+ html='<h2>'+head+'</h2><p class="hint">'+['','个人信息、偏好和做过的工作。只在你确认的范围内使用。','候选标准需独立评估和确认，不自动生效。'][tab]+'</p><div class="field"><div><strong>'+name+'</strong><p>'+body+'</p></div><button data-work="'+[0,0,6][tab]+'" class="link">查看来源 '+I('jump',14)+'</button></div>'
+ html+=category(tab===1?1:0).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><div class="row"><strong>'+j.title+'</strong>'+(tab===2?'<span class="sm">候选</span>':'')+I('right')+'</div><p class="sm">'+safe(j.quote)+'</p></button>').join('')
+ if(tab===2)html+='<details class="field" open><summary>交付前先拿到证据 · 案例与反例</summary>'+category(2).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><strong>'+safe(j.title)+'</strong><p class="sm">'+safe(j.quote)+'</p></button>').join('')+'</details>'
  html+='<div class="note">后台学习与本页共享记录。'+btn('jobs','查看学习任务 '+I('jump',14),'link')+'</div>'
  }
  }else{
@@ -419,7 +419,7 @@ function setup(){
  if(['rules','settings','twin'].includes(key)){page=key==='rules'?'settings':key;tab=key==='rules'?1:0}
  if(['new','jobs','plan'].includes(key))overlay=key
  if(key==='done'){work[0].answered='已选 · 增强关键词';work[0].state='end';work[0].summary='独立验收命中 18 / 20，资料未离开本机。';add(work[0],'p','c','选择增强关键词。请提交独立复测清单。');add(work[0],'c','p',work[0].summary);showDone=true}
- if(key==='case'){page='twin';tab=4}
+ if(key==='case'){page='twin';tab=2}
  if(key==='auto')id=2
  render();if(page==='work'&&!overlay)$('#sc').scrollTop=$('#sc').scrollHeight
  if(key==='fail')fail(work[id],'额度不足')

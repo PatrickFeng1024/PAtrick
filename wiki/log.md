@@ -121,3 +121,7 @@
 ## [2026-12-25] commit-sync | V3.0 产品设计与交互原型
 - **Scope**　`docs/requirements/PAtrick产品设计-V3.0.md`
 - **Summary**　双向原文对话、按步骤分配与故障接手，附设计评审、原型及导出画面。同步架构全景与文件工作区，区分设计与现状。
+
+## [2026-12-25] commit-sync | V3.0 学习范围评审
+- **Scope**　`docs/requirements/PAtrick-V3.0/学习范围评审.md`
+- **Summary**　收敛长期学习对象，明确案例、事实查证与撤回边界。同步架构全景与文件工作区，区分设计与现状。
