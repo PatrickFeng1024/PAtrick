@@ -125,3 +125,7 @@
 ## [2026-12-25] commit-sync | V3.0 学习范围评审
 - **Scope**　`docs/requirements/PAtrick-V3.0/学习范围评审.md`
 - **Summary**　收敛长期学习对象，明确案例、事实查证与撤回边界。同步架构全景与文件工作区，区分设计与现状。
+
+## [2026-12-25] commit-sync | V3.0 技术设计与评审
+- **Scope**　`docs/plans/PAtrick技术设计-V3.0.md`、`docs/plans/PAtrick-V3.0/技术调研与评审.md`、`docs/plans/PAtrick-V3.0/离线实验.md`
+- **Summary**　记录从零设计的三方案取舍、提取检索路径、独立实验和评审结论。同步架构全景与文件工作区，区分设计与现状。
