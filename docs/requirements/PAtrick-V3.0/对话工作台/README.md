@@ -1,6 +1,6 @@
 # 对话工作台 · 从提问到下一步
 
-[产品设计 `5](../../PAtrick产品设计-V3.0.md)　[可编辑 Figma](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=66-4111)　[播放收发流程](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=66%3A4110&node-id=66-4111&starting-point-node-id=66%3A4111&scaling=scale-down)
+[产品设计第 5 节 · 界面与动效](../../PAtrick产品设计-V3.0.md)　[可编辑 Figma](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=66-4111)　[播放收发流程](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=66%3A4110&node-id=66-4111&starting-point-node-id=66%3A4111&scaling=scale-down)
 
 **用户目标**　看清 Agent 刚做了什么，随时插话、停止或补充材料。第一屏让人一眼区分本人、分身和 Agent，每次操作都能知道发给谁、带走什么、允许做什么。
 

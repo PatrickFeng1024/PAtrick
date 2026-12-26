@@ -8,6 +8,10 @@
 
 ## Preview 8 · 在同一位置发送和停止
 
+[下载 Mac 预览版和校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.8) · [对话工作台原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=66-4111) · [双平台 CI](https://github.com/PatrickFeng1024/PAtrick/actions/runs/51962225920)
+
+- 从提交 `063382e8` 构建，上传后从 GitHub 下载原包并逐字节核对。ZIP 的 SHA-256 为 `ef9125f2de6d945b8f0086a40814d07c51d982b17b98ed8594d81866bfd4d6c7`。解压后通过签名检查，复测默认设置、历史与持续学习、19 组场景、宽窄窗口输入框和模拟听写，均通过。
+- 合并后 Codex 首次联网复测有来源但未返回候选，应用保留手动回答入口。按原条件复测后，Codex 和 Antigravity 均返回 3 项有来源的候选和 2 个决策选项。真实检索结果会随可用来源变化。
 - [输入框](test/desktop-composer.mjs)用解压后的应用测试普通窗口和 640 × 550 窗口。短输入从 39 px 增至 52 px，粘贴 100 行时内部滚动到末行。主按钮直径 32 px，内缩 7 px。验证 Shift + Enter、中文输入法、只读选择、附件核对和移除、空白与未报告用量。
 - [实包工作流](test/desktop-scenarios.mjs)共 19 组。新场景在合成 Codex 下手选模型，核对 640 / 2,000 tokens、按目录限制、增量正文、原位停止、补充要求和重新拟稿。修复滚动区自身透明的问题后复测通过。
 - [消息](test/chat-reading.test.mjs)、[本轮控制](test/chat-flow.test.mjs)、[草稿](test/composer-state.test.mjs)、[附件与模型](test/composer-materials.test.mjs)和[听写](test/dictation.test.mjs)覆盖异常和争用。附件为合计 32 KiB 以内的 1 至 4 份普通 UTF-8 文本，发送时明确共享，未发材料不写入草稿。
