@@ -28,11 +28,13 @@ PAtrick 是你的本地 AI 分身。理解你的偏好，使用你的判断，�
 
 **在 Mac 上体验 V3**
 
-[下载 Apple 芯片 Mac 预览版及校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.1)。应用自带运行环境。按发布页说明校验后解压打开。本版使用本机临时签名，未做 Apple 公证，macOS 可能阻止打开下载的副本。解压后第一次启动可能超过 2 秒。
+[下载 Apple 芯片 Mac 预览版及校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.2)。应用自带运行环境。按发布页说明校验后解压打开。本版使用本机临时签名，未做 Apple 公证，macOS 可能阻止打开下载的副本。解压后第一次启动可能超过 2 秒。
 
 **从源码运行**
 
 使用 Node 26，进入 [desktop/v3](desktop/v3)，依次运行 `npm ci` 和 `npm start`。可以跳过历史导入，从一张空白工作台开始。正式派工前，先登录所选 CLI，再到设置中启用。运行 `npm test` 可执行离线测试，`npm run pack:mac` 可生成本机签名测试包。
+
+在 `desktop/v3` 运行 `npm run test:acceptance`，可复测[历史学习、标准代答、方案决策和持续学习](desktop/v3/ACCEPTANCE.md)四组流程。全部使用合成数据。
 
 V3 仍在验证中，自动代答在独立评测通过前保持关闭。下文保留旧版 Web 工作台的使用说明和界面参考。
 

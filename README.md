@@ -28,11 +28,13 @@ Pair your own Feishu chat in Settings under Mobile chat, then enable decision ca
 
 **Try V3 on a Mac**
 
-[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.1). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
+[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.2). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
 
 **Run from source**
 
 Use Node 26. From [desktop/v3](desktop/v3), run `npm ci` and `npm start`. You can skip history import and explore with an empty workspace. To run a task, sign in to a supported CLI and enable it in Settings. Run `npm test` for offline tests or `npm run pack:mac` for a locally signed test build.
+
+Run `npm run test:acceptance` in `desktop/v3` to replay [four synthetic workflows](desktop/v3/ACCEPTANCE.md) covering history import, replies, decisions and ongoing learning.
 
 V3 is a development preview. Automatic answers remain off pending independent evaluation. The guide and screenshots below cover the earlier web workbench.
 

@@ -24,6 +24,7 @@ test("plan, confirm, raw answer race, no duplicate work", async () => {
         {
           status: "needs_input",
           question: "Q",
+          kind: "fact",
           options: ["A", "B"].map((title) => ({
             title,
             pros: ["p"],

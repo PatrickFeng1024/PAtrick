@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { _electron } from "playwright";
+import retrieval from "./fixtures/compare-retrieval.json" with { type: "json" };
+import language from "./fixtures/report-judgment.json" with { type: "json" };
 
 assert.ok(process.env.APP_BIN);
 const executablePath = realpathSync(resolve(process.env.APP_BIN));
@@ -195,7 +197,17 @@ rl.on("line", async (line) => {
 
     let replyObj;
     // 1. Planning phase
-    if (parsedPrompt && parsedPrompt.ownerText && parsedPrompt.scope) {
+    const retrieval = ${JSON.stringify(retrieval)};
+    const language = ${JSON.stringify(language)};
+    if (parsedPrompt?.operation === "compare-alternatives" && parsedPrompt.sources.goal === retrieval.goal) {
+      replyObj = retrieval.review;
+    } else if ([retrieval.goal,language.goal].includes(parsedPrompt?.ownerText)) {
+      replyObj = {steps:[{task:"合成资料核对",agent:"Codex",model:"gpt-synthetic-fast"}]};
+    } else if (parsedPrompt?.goal === retrieval.goal) {
+      replyObj = retrieval.issue;
+    } else if (parsedPrompt?.goal === language.goal) {
+      replyObj = language.draft;
+    } else if (parsedPrompt && parsedPrompt.ownerText && parsedPrompt.scope) {
       const filesInPlanCwd = fs.readdirSync(process.cwd());
       replyObj = {
         plan: "1. 读取规范并确认报告语言与细节\\n2. 生成交付报告到目标目录 (planCwdFiles=" + filesInPlanCwd.length + ")",
@@ -239,6 +251,7 @@ rl.on("line", async (line) => {
       if (cp.question === "本次报告使用哪种语言？" && promptText.includes("写成中文") && ctl.askSecondQuestion) {
         replyObj = {
           status: "needs_input",
+          kind: "fact",
           question: "请补充验收备注原文（测试缩进与换行直发）",
           options: [
             {
@@ -1410,7 +1423,7 @@ try {
         recordIssue(
           "ISS-06",
           "Live holdout enrollment and auto-reply are not enabled in this packaged build",
-          `Completed read-only project work with a visible suggestion ${roDraft.id} on calibrated 'report.language' question recorded holdout=undefined (no preassigned blind group), leaving evaluate.independent=0 (missing=5), '采纳此版本' unreachable, and workflow auto-reply unimplemented`,
+          `Completed read-only project work with a visible suggestion ${roDraft.id} on calibrated 'report.language' question recorded holdout=undefined (no preassigned blind group), leaving evaluate.independent=0 (missing=5), '采纳此版本' unreachable, and auto-reply disabled in the released app`,
         );
       }
 
@@ -1434,6 +1447,80 @@ try {
       assert.ok((await scope.innerText()).includes(projAlphaDir));
       await scope.getByRole("button", { name: "关闭" }).click();
       await scope.waitFor({ state: "detached" });
+    },
+  );
+
+  async function beginSynthetic(goal) {
+    await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
+    await page.getByLabel("工作要求").fill(goal);
+    await page.getByRole("button", { name: "核对首条" }).click();
+    await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
+    await page.getByRole("button", { name: "发送" }).click();
+    await page.getByRole("button", { name: "确认并开始" }).click();
+  }
+
+  await check(
+    "completed draft disagrees with project standard; release suggests and waits for owner",
+    async () => {
+      await beginSynthetic(language.goal);
+      await page
+        .getByText("交付草稿的格式与当前判断标准不一致。", { exact: true })
+        .waitFor();
+      await page
+        .locator(".choices .selected")
+        .filter({ hasText: "PAtrick 建议" })
+        .waitFor();
+      const w = (await snap(page)).works.find((w) => w.goal === language.goal);
+      assert.equal(w.advice.mode, "suggest");
+      assert.equal(w.question.fromResult, true);
+      assert.equal(w.decisions?.length ?? 0, 0);
+      await page.getByRole("button", { name: "选择中文" }).click();
+      await page.getByText("核对交付证据").waitFor();
+      const updated = (await snap(page)).works.find((x) => x.id === w.id);
+      assert.equal(updated.decisions[0].channel, "desktop");
+      assert.ok(updated.results[0].text.includes(language.answer));
+    },
+  );
+
+  await check(
+    "three researched approaches, two actionable choices and only the selected instruction in continuation",
+    async () => {
+      await beginSynthetic(retrieval.goal);
+      const card = page
+        .locator("article.card")
+        .filter({
+          has: page.getByRole("heading", { name: retrieval.issue.question }),
+        });
+      await card.getByRole("button", { name: "选择双索引" }).waitFor();
+      assert.equal(await card.locator(".choices button").count(), 2);
+      assert.deepEqual(
+        await card.locator(".choices strong").allTextContents(),
+        ["增强关键词", "双索引"],
+      );
+      const text = await card.innerText();
+      assert.match(text, /纯向量.*未满足约束/);
+      for (const r of retrieval.review.candidates) {
+        assert.ok(text.includes(r.quote));
+        if (!r.feasible) continue;
+        const item = await card
+          .locator(".choices > div")
+          .filter({ hasText: r.title })
+          .innerText();
+        assert.ok(item.includes("优点") && item.includes(r.pros[0]));
+        assert.ok(item.includes("缺点") && item.includes(r.cons[0]));
+      }
+      await card.getByRole("button", { name: "选择双索引" }).click();
+      await page.getByText("核对交付证据").waitFor();
+      const w = (await snap(page)).works.find((x) => x.goal === retrieval.goal);
+      assert.equal(w.decisions.length, 1);
+      assert.equal(w.decisions[0].research.candidates.length, 3);
+      assert.ok(
+        w.results[0].text.includes(retrieval.review.candidates[1].instruction),
+      );
+      assert.equal(
+        w.results[0].text.includes(retrieval.review.candidates[2].instruction),
+        false,
+      );
     },
   );
 

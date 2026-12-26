@@ -3,6 +3,22 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/fixtures/report-judgment.json
+  - desktop/v3/test/fixtures/history-codex.mjs
+  - desktop/v3/test/fixtures/standard-session.mjs
+  - desktop/v3/test/fixtures/compare-retrieval.json
+  - desktop/v3/test/fixtures/live-learning-env.mjs
+  - desktop/v3/test/fixtures/live-learning.mjs
+  - desktop/v3/test/fixtures/live-learning-cli.mjs
+  - desktop/v3/test/fixtures/history.mjs
+  - desktop/v3/test/desktop-acceptance-history.mjs
+  - desktop/v3/test/acceptance-judgment.test.mjs
+  - desktop/v3/test/desktop-acceptance-live-learning.mjs
+  - desktop/v3/test/acceptance-research.test.mjs
+  - desktop/v3/test/acceptance-live-learning.test.mjs
+  - desktop/v3/test/live-research.mjs
+  - desktop/v3/test/acceptance-history.test.mjs
+  - desktop/v3/research.mjs
   - desktop/v3/test/startup.test.mjs
   - desktop/v3/test/agy-index-fixture.mjs
   - desktop/v3/test/desktop-agy-history.mjs
@@ -159,3 +175,5 @@ tags: [desktop, electron, v3]
 - **A10f**　飞书重连跨过验收步骤时仍回填已核对的选项编号及答复来源
 
 - **A11f**　记录真实飞书竞答和 Mac 预览版最终回归，更新中英文试用说明
+
+- **A12**　补齐会话学习、标准代答、三方案比选及持续学习的合成验收与实包回归

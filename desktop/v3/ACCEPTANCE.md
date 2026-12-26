@@ -8,7 +8,31 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
-## 交付内容
+## Preview 2 · 四条合成验收流程
+
+在 Mac 上进入 `desktop/v3` 运行 `npm ci` 和 `npm run test:acceptance`。36 项专项测试包含在 `npm test` 中。所有样本见 [test/fixtures](test/fixtures)，不需要本人会话或账号。测试为每次运行建立临时目录，结束后删除。下方旧版实测数据保留原有日期和范围。
+
+| 目标 | 样本和入口 | 验收结果 |
+|---|---|---|
+| 历史学习 | [四个分区](test/fixtures/history.mjs) · [3 项](test/acceptance-history.test.mjs) | Codex 通过本地协议替身，Antigravity 通过合成索引。各含现有和归档记录。核对 10 条候选，剔除其他用户的内容和重复项，收录 4 条记忆、4 条标准。重启、项目隔离、来源变更、撤销和后续引用均验证。 |
+| 已有标准 | [报告语言](test/fixtures/report-judgment.json) · [13 项](test/acceptance-judgment.test.mjs) | 在临时资料库构造独立选择和验收凭据，走真实评测、采纳、重启、新建工作、续答和验收。两种 Agent 的替身都收到一次正确指令。覆盖原样提问、只有标题、带明确格式标记的草稿冲突。4 个样本、指令被改、要求授权、用户抢答都不会触发自动发送。 |
+| 没有标准 | [本地检索对照](test/fixtures/compare-retrieval.json) · [14 项](test/acceptance-research.test.mjs) | 遇到方案取舍时，当前 Agent 在独立只读会话里比较三条路线，宿主核对引文、利弊和六项评分。合成题中门槛为 17 / 20，排除只命中 15 条的纯向量方案，用户可选增强关键词、双索引或原文直答。资料不足时保留原问题，调研期间允许先答。 |
+| 持续学习 | [多轮本人输入](test/fixtures/live-learning.mjs) · [6 项](test/acceptance-live-learning.test.mjs) | 首条提交、连续直答、决定和交付凭据分开存放。两次同项目选择关联两份已验收工作。排除未发送草稿、Agent 输出、临时要求、敏感数据与重复确认。验证后续引用、限制分享、撤销和重启。 |
+
+**真实使用边界**　桌面预览版只给建议，自动代答的正向测试通过进程内受信参数运行，测试资料不能用于本人盲评。原文收录不自动授权。可执行标准需本人核对条件、范围和接收端。当前可核验的标准限于报告语言和先后顺序，草稿校验使用明确的报告语言行或“结论”“过程”标题。本人仍须验收交付物。
+
+**调研边界**　调研复用本步 Agent，只带入工作目标和它已收到的同端前序结果。无需扫描历史、目录或访问公网。宿主校验引文存在、剔除模型标记为不满足约束的选项，按六项等权总分排序。评分和可行性属于 Agent 的分析，不代表独立实测。只有一条可行时允许暂缓。没有可行项时请本人调整条件。授权申请和缺失事实单独处理。
+
+**实包**　按下方复现步骤设置 `APP_BIN` 后运行 `npm run test:acceptance:app`，依次检查首次授权、持续学习和 17 个桌面场景。打包应用须在真实样本不足时保持仅建议，ISS-06 继续记录为未验。飞书并发相关的离线测试也核对了调研后的问题版本，卡片不会附送调研资料原文。
+
+**另行实测**　以下命令会使用本机登录的 Agent 并消耗额度，只发送上表中的合成调研题。首轮材料缺少迁移和可靠性条件，Codex 返回了空候选。补充条件后，两端各自选出了增强关键词和双索引。模型输出存在波动，离线测试固定了合成输入与预期，方便回归。
+
+```sh
+PATRICK_LIVE=1 node test/live-research.mjs Codex
+PATRICK_LIVE=1 node test/live-research.mjs Antigravity
+```
+
+## Preview 1 · 交付内容
 
 | 任务 | 本轮可复核结果 | 范围与缺口 |
 |---|---|---|
@@ -20,7 +44,7 @@
 | T10 | 本人单聊、决定卡、按首个持久化的答复续办、过期卡只读、断线补偿、撤销 | 真实网络、模拟网络和实际磁盘回放分开记录。未验证所有通知跳转场景 |
 | T11 | Apple Silicon Mac 应用、ZIP 与 ASAR 摘要、签名、覆盖安装、首屏和独立复测 | 按本轮要求使用本机临时签名，不使用 Developer ID 或公证。Windows、Linux 不在本轮测试范围 |
 
-## 本轮补验
+## Preview 1 · 补验
 
 本轮 Mac arm64 包对应应用代码 `9aaf8e08`。在临时目录解压后验证签名、归档摘要和 `app.asar`，再用解压出的二进制跑测试。签名标记为 `adhoc`，没有 Team ID。覆盖前一版实包后，由 LaunchServices 启动并正常退出，复核原有合成草稿与事件库。此结果不含互联网下载后的首次打开体验。
 
@@ -158,7 +182,8 @@ installed="$(mktemp -d)"
 ditto -x -k "dist/mac/PAtrick-3.0.0-mac-arm64.zip" "$installed"
 codesign --verify --deep --strict "$installed/PAtrick.app"
 export APP_BIN="$installed/PAtrick.app/Contents/MacOS/PAtrick"
-for name in smoke flows learning agy-history move independent feishu scenarios scale
+npm run test:acceptance:app
+for name in smoke flows learning agy-history move independent feishu scale
 do
   node "test/desktop-$name.mjs" || exit 1
 done

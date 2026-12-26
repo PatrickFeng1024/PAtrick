@@ -9,7 +9,9 @@
     "start": "npm run build && electron .",
     "test": "node --test test/*.test.mjs",
     "pack:mac": "npm run build && node pack.mjs",
-    "smoke": "node test/desktop-smoke.mjs"
+    "smoke": "node test/desktop-smoke.mjs",
+    "test:acceptance": "node --test test/acceptance-*.test.mjs",
+    "test:acceptance:app": "node test/desktop-acceptance-history.mjs && node test/desktop-acceptance-live-learning.mjs && node test/desktop-scenarios.mjs"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",

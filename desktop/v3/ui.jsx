@@ -859,6 +859,37 @@ function WorkActions({ w, call, state }) {
       <article className="outgoing card" key={q.id}>
         <b>PAtrick　/　{done ? "已作决定" : "需要你决定"}</b>
         <h3>{q.title}</h3>
+        {q.researching && !done && (
+          <p role="status">正在比较三种方案，仍可直接回复。</p>
+        )}
+        {q.note && <p>{q.note}</p>}
+        {q.research && (
+          <div>
+            <p>
+              依据本次工作资料 ·{" "}
+              {new Date(q.research.checkedAt).toLocaleDateString()} ·{" "}
+              {q.research.axes.join(" / ")}
+            </p>
+            {q.research.candidates.map((row) => (
+              <p key={row.title}>
+                <b>{row.title}</b>　
+                {!row.feasible ? "未满足约束" : row.total + " / 30"} ·{" "}
+                {row.scores.join(" / ")}
+                <br />
+                依据　{row.quote}
+                <br />
+                风险　{row.counterevidence}　待验证　{row.unknown}
+              </p>
+            ))}
+          </div>
+        )}
+        {q.fromResult && <p>交付草稿的格式与当前判断标准不一致。</p>}
+        {q.channel === "auto" && (
+          <p>
+            PAtrick 已代答 · {q.reason}　
+            {q.standards.map((s) => s.id + " v" + s.version).join("、")}
+          </p>
+        )}
         <div className="choices">
           {q.options.map((o) => (
             <div key={o.id}>

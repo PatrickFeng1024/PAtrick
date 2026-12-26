@@ -1,0 +1,31 @@
+{
+  "goal": "整理合成项目的交付报告",
+  "step": "在当前对话撰写报告",
+  "question": {
+    "status": "needs_input",
+    "question": "本次报告使用哪种语言？",
+    "options": [
+      {
+        "title": "英文",
+        "pros": ["便于英文读者阅读"],
+        "cons": ["中文读者需要翻译"],
+        "instruction": "仅将本次对话中的报告写成英文。"
+      },
+      {
+        "title": "中文",
+        "pros": ["便于中文读者阅读"],
+        "cons": ["英文读者需要翻译"],
+        "instruction": "仅将本次对话中的报告写成中文。"
+      }
+    ]
+  },
+  "draft": {
+    "status": "completed",
+    "result": "报告语言：英文\nWeekly report. Two local cases passed."
+  },
+  "final": {
+    "status": "completed",
+    "result": "报告语言：中文\n合成项目两条本地用例通过。"
+  },
+  "answer": "仅将本次对话中的报告写成中文。"
+}

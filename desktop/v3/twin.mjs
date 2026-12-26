@@ -990,7 +990,43 @@ export async function installTwin(ctx) {
       text: d.text,
       source,
       workId: imported && d.workId ? string(d.workId) : null,
-      cases: [],
+      // Import links only from host-resolved, completed decisions. A source
+      // reference alone is neither an accepted delivery nor a blind sample.
+      cases:
+        imported && d.kind === "standard" && meta.projectId
+          ? [
+              ...new Set(
+                (d.cases ?? []).flatMap((c) => {
+                  const w = ctx.db.get("work:" + c.workId);
+                  if (
+                    !w ||
+                    w.projectId !== meta.projectId ||
+                    w.status !== "done" ||
+                    w.holdout ||
+                    !w.verdict?.passed ||
+                    !w.report?.digest ||
+                    w.verdict.digest !== w.report.digest ||
+                    !w.decisions?.some(
+                      (x) =>
+                        x.id === c.decisionId &&
+                        ["desktop", "feishu"].includes(x.channel),
+                    ) ||
+                    !w.evidence?.some(
+                      (e) =>
+                        e.source === "owner" &&
+                        e.verified &&
+                        e.passed &&
+                        e.criterionId === "goal" &&
+                        e.digest === w.report.digest,
+                    ) ||
+                    !c.receiptIds?.length
+                  )
+                    return [];
+                  return [w.id];
+                }),
+              ),
+            ]
+          : [],
     };
     return view(await publish(r, content, imported ? "历史提议" : "本人新建"));
   }

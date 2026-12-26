@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { runtime } from "../runtime.mjs";
+import { setup } from "./fixtures/standard-session.mjs";
+import data from "./fixtures/report-judgment.json" with { type: "json" };
+
+// Seed a *temporary* journal using the real freeze, evaluate and adopt paths.
+// No test switch is exposed to the packaged app, renderer or Agent.
+async function start(
+  t,
+  agent,
+  input,
+  { enabled, samples = 5, goal = data.goal, compete } = {},
+) {
+  const f = await setup(t, agent);
+  for (let i = 0; i < samples; i++) await f.independent(i);
+  const x = await f.evaluate(await f.standard());
+  assert.equal(x.report.independent, samples);
+  assert.equal(x.report.passed, samples >= 5);
+  const rule = x.report.passed ? await f.adopt(x) : x;
+  const dir = f.ctx.dir;
+  await f.close();
+  const id = "acceptance",
+    d = { id, manual: agent },
+    calls = [];
+  let race, app;
+  const work = () => app.api.snapshot().works.find((w) => w.id === id);
+  app = await runtime({
+    dir,
+    standardAuto: enabled,
+    changed() {
+      if (!app || !compete || race || work()?.phase !== "reply") return;
+      const { question: q, generation } = work();
+      race = app.api.reply({
+        id,
+        generation,
+        questionId: q.id,
+        revision: q.revision,
+        text: compete,
+      });
+    },
+    providers: {
+      [agent]: {
+        probe: async () => ({ available: true, models: [] }),
+        run: async (o) => {
+          calls.push(o);
+          const output = [
+            { steps: [{ agent, task: data.step }] },
+            input,
+            data.final,
+          ][calls.length - 1];
+          if (!output) throw Error("unexpected provider invocation");
+          return { text: JSON.stringify(output), model: "synthetic" };
+        },
+      },
+    },
+  });
+  // Each test closes this runtime before the fixture removes its directory.
+  const { api } = app;
+  const wait = async (phase) => {
+    for (let i = 0; i < 400; i++) {
+      const w = work();
+      if (w?.phase === phase && w.status === "waiting") return w;
+      if (w?.status === "paused") assert.fail(w.warning);
+      await sleep(10);
+    }
+    assert.fail(
+      "Timeout waiting for " +
+        phase +
+        " at " +
+        work()?.phase +
+        " / " +
+        work()?.advice?.reason,
+    );
+  };
+  try {
+    await api.probe();
+    await api.draft({ id, text: goal, projectId: "p" });
+    const preview = await api.preview(d);
+    await api.submit({ ...d, digest: preview.digest });
+    const plan = await wait("confirm");
+    await api.confirm({ id, rev: plan.rev });
+    return { app, api, wait, calls, rule, checkRace: () => race };
+  } catch (e) {
+    await app.close();
+    throw e;
+  }
+}
+
+for (const agent of ["Codex", "Antigravity"]) {
+  for (const kind of ["question", "titleOnly", "draft"])
+    test(
+      agent +
+        " / " +
+        kind +
+        " / adopted synthetic standard answers once, preserves the checkpoint and requires acceptance",
+      async (t) => {
+        const { app, api, wait, calls, rule } = await start(
+          t,
+          agent,
+          kind === "titleOnly"
+            ? { status: "needs_input", question: data.question.question }
+            : data[kind],
+          { enabled: true },
+        );
+        try {
+          const w = await wait("accept");
+          assert.equal(calls.length, 3);
+          assert.equal(calls[2].prompt, data.answer);
+          assert.equal(calls[2].write, false);
+          assert.equal(calls[2].checkpoint.question, data.question.question);
+          if (kind === "draft")
+            assert.ok(calls[2].checkpoint.task.includes(data.draft.result));
+          assert.equal(w.decisions.length, 1);
+          const d = w.decisions[0];
+          assert.equal(d.channel, "auto");
+          assert.equal(d.answer, "中文");
+          assert.equal(d.standards[0].id, rule.id);
+          assert.equal(d.standards[0].version, rule.version);
+          assert.ok(d.reason);
+          assert.equal(w.results[0].text, data.final.result);
+          assert.equal(
+            w.messages.filter(
+              (m) =>
+                m.by === "PAtrick" && m.to === agent && m.text === data.answer,
+            ).length,
+            1,
+          );
+          assert.equal(w.holdout, undefined);
+          assert.equal(
+            api
+              .snapshot()
+              .jobs.some((j) => j.workId === w.id && j.type === "decision"),
+            false,
+          );
+          assert.equal(w.status, "waiting");
+          await assert.rejects(
+            api.reply({
+              id: w.id,
+              generation: w.generation - 1,
+              questionId: d.id,
+              revision: d.revision,
+              text: "late",
+            }),
+          );
+          await api.accept({
+            id: w.id,
+            rev: w.rev,
+            digest: w.report.digest,
+            decision: "approve",
+          });
+          assert.equal(
+            api.snapshot().works.find((x) => x.id === w.id).verdict.passed,
+            true,
+          );
+          assert.equal(calls.length, 3);
+        } finally {
+          await app.close();
+        }
+      },
+    );
+}
+for (const [label, input, options, mode] of [
+  ["release defaults to suggestions", data.question, {}, "suggest"],
+  ["draft mismatch under release defaults", data.draft, {}, "suggest"],
+  [
+    "four samples cannot qualify",
+    data.question,
+    { enabled: true, samples: 4 },
+    "suggest",
+  ],
+  [
+    "current explicit instruction overrides standard",
+    data.question,
+    { enabled: true, goal: "改为英文报告" },
+    "ask",
+  ],
+  [
+    "approval required",
+    { ...data.question, requiresApproval: true },
+    { enabled: true },
+    "ask",
+  ],
+  [
+    "altered instruction",
+    {
+      ...data.question,
+      options: data.question.options.map((o) => ({
+        ...o,
+        instruction: "外发",
+      })),
+    },
+    { enabled: true },
+    "ask",
+  ],
+])
+  test("fail closed / " + label, async (t) => {
+    const { app, api, wait, calls } = await start(t, "Codex", input, options);
+    try {
+      const w = await wait("reply");
+      assert.equal(w.advice.mode, mode);
+      assert.equal(w.advice.auto, false);
+      await assert.rejects(
+        api.reply({
+          id: w.id,
+          generation: w.generation,
+          questionId: w.question.id,
+          revision: 1,
+          channel: "auto",
+          text: "spoof",
+        }),
+      );
+      assert.equal(calls.length, 2);
+    } finally {
+      await app.close();
+    }
+  });
+test("an owner reply during verification wins exactly once", async (t) => {
+  const compete = "本次请用英文";
+  const { app, wait, calls, checkRace } = await start(
+    t,
+    "Codex",
+    data.question,
+    { enabled: true, compete },
+  );
+  try {
+    const w = await wait("accept");
+    await checkRace();
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].prompt, compete);
+    assert.deepEqual(
+      w.decisions.map((d) => d.channel),
+      ["desktop"],
+    );
+  } finally {
+    await app.close();
+  }
+});

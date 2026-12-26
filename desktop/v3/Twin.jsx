@@ -504,11 +504,19 @@ function Standard({ item: x, works, run, busy }) {
                 {w?.goal || "来源不可读"} · {id}
               </summary>
               <p>
-                验收结果　{typeof w?.outcome === "string" ? w.outcome : "未知"}
+                验收结果　
+                {w?.status === "done" &&
+                w.verdict?.passed &&
+                w.report?.digest &&
+                w.verdict.digest === w.report.digest
+                  ? "已验收 · " + w.report.digest.slice(0, 8)
+                  : typeof w?.outcome === "string"
+                    ? w.outcome
+                    : "未知"}
               </p>
               {w?.messages?.map((m, i) => (
                 <pre key={i}>
-                  {m.author || m.role || "原文"}　
+                  {m.by || m.author || m.role || "原文"}　
                   {typeof m === "string"
                     ? m
                     : typeof m.text === "string"

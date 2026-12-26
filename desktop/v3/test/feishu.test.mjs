@@ -1737,6 +1737,20 @@ for (const first of ["mobile", "concurrent", "offline"]) {
                 instruction: "choose " + title,
               })),
             },
+            {
+              candidates: ["C", "A", "B"].map((title) => ({
+                title,
+                pros: ["优点"],
+                cons: ["缺点"],
+                instruction: "choose " + title,
+                feasible: title !== "C",
+                source: "goal",
+                quote: "合成验收任务",
+                scores: [5, 5, 5, 5, 5, 5],
+                counterevidence: "受空间限制",
+                unknown: "仍需复测",
+              })),
+            },
             { status: "completed", result: "完成" },
           ][calls.length - 1];
           return { text: JSON.stringify(output), output };
@@ -1780,6 +1794,18 @@ for (const first of ["mobile", "concurrent", "offline"]) {
         );
         const card = h.sent.find((m) => buttons(m.card).length === 3),
           q = work().question;
+        assert.equal(q.revision, 2);
+        assert.equal(q.research.candidates.length, 3);
+        assert.deepEqual(
+          q.options.map((o) => o.title),
+          ["A", "B"],
+        );
+        assert.equal(
+          JSON.parse(calls[2].prompt).operation,
+          "compare-alternatives",
+        );
+        assert.equal(calls[2].write, false);
+        assert.equal(JSON.stringify(card.card).includes("合成验收任务"), false);
         const args = {
           id,
           questionId: q.id,
@@ -1810,7 +1836,7 @@ for (const first of ["mobile", "concurrent", "offline"]) {
           assert.equal(channel, first === "mobile" ? "feishu" : "desktop");
         const choice = channel === "feishu" ? "A" : "B";
         assert.equal(w.decisions[0].answer, choice);
-        assert.equal(calls[2].prompt, "choose " + choice);
+        assert.equal(calls[3].prompt, "choose " + choice);
         await assert.rejects(api.reply(args));
         await h.click(card, token(card, 1));
         const terminal = h.patched.find((x) => x.message === card.message);
@@ -1820,7 +1846,7 @@ for (const first of ["mobile", "concurrent", "offline"]) {
           JSON.stringify(terminal.card),
           channel === "feishu" ? /已在飞书答复/ : /已在桌面答复/,
         );
-        assert.equal(calls.length, 3);
+        assert.equal(calls.length, 4);
         await h.mobile({ action: "revoke" });
       } finally {
         await h.close();

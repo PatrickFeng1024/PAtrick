@@ -427,6 +427,10 @@ function safe(text, min = 3) {
 function classification(text) {
   if (
     !safe(text) ||
+    // A first-person message can still quote another person's preference.
+    /(?:^|[。！？；，：\n])\s*(?:我的?)?(?:他|她|客户|同事|别人|对方)们?的?\s*(?:建议|要求|希望|偏好|喜欢|习惯|表示|认为|判断标准|决策规则|[：:])/u.test(
+      text,
+    ) ||
     /^(?:谢谢|你好|可以|好的|收到|ok|thanks|hello)[！!。\s]*$/i.test(
       text.trim(),
     ) ||
@@ -892,16 +896,57 @@ export async function installLearning(ctx) {
       )
     )
       return;
+    // Use the committed reply channel, including for option selections.
+    const work = db.get("work:" + workId);
+    const answer = work?.decisions?.find((d) => d.id === data.id);
+    if (answer && !["desktop", "feishu"].includes(answer.channel)) return;
+    // A receipt or option title must not reintroduce one-off instructions.
+    // Short labels such as 中文 can still be individual cases.
+    const classified = classification(data.text);
+    if (!classified && data.text.trim().length >= 3) return;
     const kind =
-      type === "owner"
-        ? classification(data.text)
-        : type === "decision"
-          ? "case"
-          : "memory";
+      type === "owner" ? classified : type === "decision" ? "case" : "memory";
     if (!kind || kind === "uncertain") return;
     return serial(async () => {
       const id = digest("work", projectId, workId, data.id);
       if (read(id)) return;
+      let text = data.text;
+      if (type === "owner") {
+        // Repeated confirmations within one work have different turn IDs.
+        // Keep independent works separate for source withdrawal.
+        const hash = digest(text);
+        if (
+          jobs().some(
+            (x) =>
+              x.type === "owner" &&
+              x.projectId === projectId &&
+              x.workId === workId &&
+              x.candidates[0]?.hash === hash,
+          )
+        )
+          return;
+      }
+      if (type === "receipt" && work) {
+        // review sends the original goal. Anchor the receipt to the verified
+        // delivery instead of offering the same goal as another preference.
+        const proof = work.evidence?.find(
+          (e) =>
+            e.source === "owner" &&
+            e.verified &&
+            e.passed &&
+            e.criterionId === "goal" &&
+            e.digest === work.report?.digest,
+        );
+        if (
+          !proof ||
+          work.status !== "done" ||
+          !work.verdict?.passed ||
+          work.verdict.digest !== proof.digest ||
+          work.projectId !== projectId
+        )
+          return;
+        text = "本人已验收交付版本 " + proof.digest.slice(0, 8) + "。";
+      }
       const j = newJob("PAtrick", "work", {
         id,
         workId,
@@ -915,7 +960,7 @@ export async function installLearning(ctx) {
         threadId: workId || data.id,
         turnId: data.id,
         itemId: data.id,
-        text: data.text,
+        text,
         at: j.cutoff,
       };
       const c = evidence(j, row, kind);

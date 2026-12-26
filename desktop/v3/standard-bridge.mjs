@@ -65,6 +65,10 @@ export const standardCards = immutable([
   },
 ]);
 
+export function isFormatQuestion(q) {
+  return Boolean(match(q));
+}
+
 function match(q) {
   const card = standardCards.find((c) => c.title === q?.title);
   if (
@@ -85,6 +89,14 @@ function match(q) {
   }
   if (new Set(options.values()).size !== 2) return null;
   return { card, options };
+}
+
+function explicitPreference(goal, card) {
+  return (
+    card.topic === "report.language"
+      ? /中文|英文|汉语|英语|日语|法语|德语|日文|法文|德文|双语|chinese|english|bilingual|language\s*[:=]/i
+      : /先写|在前|开头|先.{0,5}(?:结论|过程)|(?:结论|过程).{0,5}(?:前|后|先)|first|order\s*[:=]/i
+  ).test(goal);
 }
 
 function clean(w, q) {
@@ -521,6 +533,56 @@ export function installStandards(ctx) {
   ctx.twinWorks = () => rowsForTwin(ctx);
   installWitness(ctx);
 
+  // Only compare explicit format markers in a text report. A draft cannot
+  // assert its own eligibility, supply an instruction or approve a delivery.
+  ctx.formatMismatch = (w, text) => {
+    if (
+      w.blindGroup != null ||
+      w.answers?.length ||
+      w.decisions?.length ||
+      w.revisions ||
+      w.targets?.length ||
+      w.step !== w.steps.length - 1 ||
+      !/报告|周报|月报|report/i.test(w.goal) ||
+      Buffer.byteLength(text) > 8192
+    )
+      return;
+    const language = /^(?:#+\s*)?报告语言[：:] *(中文|英文) *\r?\n/.exec(
+      text.trim(),
+    );
+    const headings = [...text.matchAll(/^#{1,3} +(结论|过程) *\r?$/gm)].map(
+      (m) => m[1],
+    );
+    for (const card of standardCards) {
+      const actual =
+        card.topic === "report.language"
+          ? language && (language[1] === "中文" ? "zh" : "en")
+          : headings.length === 2 &&
+            headings[0] !== headings[1] &&
+            (headings[0] === "结论" ? "conclusion_first" : "process_first");
+      if (!actual || explicitPreference(w.goal, card)) continue;
+      const query = snapshot(
+        w,
+        {
+          id: "draft",
+          revision: 1,
+          title: card.title,
+          options: Object.values(card.options),
+        },
+        card,
+        now(),
+      );
+      const result = ctx.judge(query);
+      if (
+        result.mode === "suggest" &&
+        result.optionId !== actual &&
+        Object.hasOwn(card.options, result.optionId) &&
+        result.refs.every((r) => !w.exclude?.includes(r.id))
+      )
+        return card;
+    }
+  };
+
   ctx.advise = (work, question) => {
     try {
       const w = current(ctx, work, question);
@@ -543,6 +605,8 @@ export function installStandards(ctx) {
         } else blindFrames.delete(w);
         return ask("请本人独立选择");
       }
+      if (explicitPreference(w.goal, card))
+        return ask("请优先核对本次语言或顺序要求");
       if (!noHints(question)) return ask("问题已有其他建议，请本人核对");
       const result = ctx.judge(query);
       if (result?.mode !== "suggest")
@@ -569,7 +633,11 @@ export function installStandards(ctx) {
       const refs = result.refs;
       const auto =
         ctx.standardAuto === true &&
+        !/(?:改用|改为|[\p{Script=Han}]{1,3}语|语言|language|order|顺序|直接指定)/iu.test(
+          w.goal,
+        ) &&
         !!w.projectId &&
+        /报告|周报|月报|report/i.test(w.goal) &&
         !w.answers?.length &&
         !w.decisions?.length &&
         !w.revisions &&
