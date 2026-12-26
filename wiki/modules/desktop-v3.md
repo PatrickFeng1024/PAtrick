@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/live-reply.mjs
   - desktop/v3/test/recovery.test.mjs
   - desktop/v3/test/live-files.mjs
   - desktop/v3/test/desktop-scale.mjs
@@ -106,3 +107,5 @@ tags: [desktop, electron, v3]
 - **A06**　实时展示两端输出，撤销授权即中止请求并丢弃迟到片段
 
 - **README-V3**　中英文首页加入真实项目示例、桌面版启动说明和当前限制
+
+- **A05f**　实测两端按原文回复与追问后恢复，限制续答结果格式

@@ -148,6 +148,26 @@ export async function installWorkflow(ctx) {
             : undefined,
         model,
         checkpoint: w.checkpoint ?? undefined,
+        schema: w.checkpoint
+          ? {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                status: { type: "string", enum: ["completed", "needs_input"] },
+                result: {
+                  type: "string",
+                  description:
+                    "Deliver the completed work here, with evidence. Empty if still blocked.",
+                },
+                question: {
+                  type: "string",
+                  description:
+                    "Ask for a missing fact only when blocked. Empty on completion.",
+                },
+              },
+              required: ["status", "result", "question"],
+            }
+          : undefined,
       });
       if (!live(w) || closing) return;
       const output = parsed(result);
