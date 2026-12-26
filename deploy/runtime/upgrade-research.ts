@@ -44,6 +44,18 @@ export async function runUpgradeResearchCanary(path: string) {
       VALUES (?, ?, ?, 'directory', 'canary', 'canary', '[]', '[]', 'poll', 'none', 1, 1, 'enabled', 1, '1.0', ?, ?)`)
       .run(sourceId, account, domain, timestamp, timestamp);
     function enqueue(id: string, revisionId: string, sequence: number) {
+      // The closed-writer canary must reach the recovery gate with an approved revision.
+      const hash = sequence.toString(16).padStart(64, '0');
+      database.prepare('INSERT INTO blobs (sha256, byte_length, created_at) VALUES (?, 1, ?)').run(hash, timestamp);
+      database.prepare(`INSERT INTO source_objects (source_id, object_id, locator, trust_class, tombstone, observed_seq)
+        VALUES (?, ?, 'canary.md', 'external', 0, ?)
+        ON CONFLICT (source_id, object_id) DO UPDATE SET observed_seq=excluded.observed_seq`).run(sourceId, objectId, sequence);
+      database.prepare(`INSERT INTO source_revisions (source_id, object_id, observed_seq, revision_id, content_hash, trust_class,
+        tombstone, account_id, data_domain, schema_version, created_at) VALUES (?, ?, ?, ?, ?, 'external', 0, ?, ?, '1.0', ?)`)
+        .run(sourceId, objectId, sequence, revisionId, hash, account, domain, timestamp);
+      database.prepare(`INSERT INTO source_suggestions
+        (suggestion_id, source_id, object_id, revision_id, line, summary, category, status, updated_at)
+        VALUES (?, ?, ?, ?, 1, 'Canary', 'todo', 'approved', ?)`).run(id, sourceId, objectId, revisionId, timestamp);
       database.prepare(`INSERT INTO domain_events
         (seq, event_id, aggregate_id, aggregate_version, account_id, data_domain, schema_version, payload, created_at)
         VALUES (?, ?, ?, ?, ?, ?, '1.0', ?, ?)`).run(sequence, id, objectId, sequence, account, domain,

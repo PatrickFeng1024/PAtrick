@@ -1459,7 +1459,9 @@ export function isRuntimeMain(url: string): boolean {
 
 export function openRuntimeDatabase(path: string): SqliteDatabase {
   if (!isAbsolute(path)) throw new Error('DATABASE_PATH_INVALID');
-  return openDatabase(path);
+  // The installed controller ships a pinned native driver. Probe the same
+  // dependency that its read-only snapshots and bootstrap require.
+  return openDatabase(path, { driver: 'better-sqlite3' });
 }
 
 export async function replayUpgradeAnswerContract(path: string) {

@@ -14,6 +14,7 @@ import { buildWorkspace, createPrBuildVerifier, gitBlobSha, planPath } from '../
 import { runAttempt } from '../../packages/executor/src/wrapper.js';
 import { fixtureLauncher } from './executor-fixture.js';
 import { createSourceRegistry } from '../../packages/integrations/sources/registry.js';
+import { decideSuggestions, readSuggestions } from '../../packages/integrations/sources/suggestions.js';
 import { createBlobStore } from '../../packages/storage/src/blob-store.js';
 import { openDatabase, type SqliteDatabase } from '../../packages/storage/src/database.js';
 import { canonicalPayload, type Json } from '../../packages/contracts/src/envelope.js';
@@ -119,13 +120,25 @@ async function scene(options: { root: string; now: () => Date }, route: PilotTra
   const registry = createSourceRegistry(db, { blobs, now: () => options.now().toISOString() });
   const sourcePath = join(dir, 'source');
   mkdirSync(sourcePath);
-  writeFileSync(join(sourcePath, 'demand.md'), `Demand for ${route}\n`);
+  const demand = `Prepare a plan for ${route}`;
+  writeFileSync(join(sourcePath, 'demand.md'), `- [ ] ${demand}\n`);
   const source = await registry.enableSource({ accountId: owner.account_id, dataDomain: DOMAIN }, {
     type: 'directory', target: sourcePath, hasTriggerRule: true, excludes: [], frequency: 'poll', history: 'none',
   });
   await registry.collectSource(source.sourceId, source.configRevision);
-  const { event_id: workId } = db.prepare("SELECT event_id FROM outbox WHERE destination = 'source-work'").get() as { event_id: string };
-  const sourceRevision = workId.slice('work:'.length);
+  // Collection alone must not dispatch work, even with the legacy trigger enabled.
+  const work = db.prepare("SELECT event_id FROM outbox WHERE destination = 'source-work'");
+  if (work.get()) throw new Error('REHEARSAL_WORK_BEFORE_APPROVAL');
+  const { items } = readSuggestions(db, owner.account_id, DOMAIN, source.sourceId);
+  const [suggestion] = items;
+  if (!suggestion || items.length !== 1 || suggestion.summary !== demand || suggestion.config_revision !== source.configRevision) {
+    throw new Error('REHEARSAL_SOURCE_SUGGESTION_MISMATCH');
+  }
+  decideSuggestions(db, owner.account_id, DOMAIN, [{ ...suggestion, execute: true }], options.now().toISOString());
+  const events = work.all() as { event_id: string }[];
+  const workId = events[0]?.event_id;
+  const sourceRevision = suggestion.revision_id;
+  if (events.length !== 1 || workId !== `work:${sourceRevision}`) throw new Error('REHEARSAL_SOURCE_WORK_MISMATCH');
   await createStandardsApi(db, owner, { domain: DOMAIN, now: options.now }).seedProductDataset();
   const scope = {
     actions: ['judge', 'collect', 'publish_pr'], resources: ['work', RESOURCE],

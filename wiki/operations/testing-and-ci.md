@@ -3,6 +3,8 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-26
 sources:
+  - deploy/runtime/upgrade-research.ts
+  - tests/support/pilot-rehearsal.ts
   - tests/e2e/T15.spec.ts
   - tests/recovery/T22-sources.test.ts
   - docs/plans/PAtrick设置简化与委托恢复-技术设计.md
@@ -142,3 +144,7 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 参见：[工程不变量、锁定资产与编码红线](./invariants-and-guardrails.md)、[一键安装、CLI 与 macOS 菜单栏启动器](../modules/installer-cli-and-macos-app.md)。
 
 [V3 模块](../modules/desktop-v3.md)的本地测试在 desktop/v3 下运行 npm test。真实账号与打包验收另记。
+
+### 旧版安装回归
+
+T23 的已安装控制器在可迁移包内实际打开随包的原生数据库驱动。升级演练使用已批准的来源修订来验证恢复写入门禁。T25 演练先验证采集仅产生建议，再由本人确认生成唯一工作。Mac 测试须使用可独立迁移的 Node 26。该要求仅涉及旧控制器。
