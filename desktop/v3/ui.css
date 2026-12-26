@@ -1,6 +1,289 @@
+* {
+  box-sizing: border-box;
+}
 body {
-  background: #121416;
-  color: #f7f8fa;
-  font: 15px/1.6 system-ui;
+  background: #121417;
+  color: #f2f4f6;
+  font:
+    15px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    system-ui;
   margin: 0;
+  color-scheme: dark;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+select {
+  background: none;
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  transition:
+    background 0.18s,
+    transform 0.14s;
+}
+button:hover,
+select:hover,
+.here {
+  background: #23272d;
+}
+button:active {
+  transform: scale(0.97);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button svg,
+.line svg {
+  height: 18px;
+  width: 18px;
+  flex-shrink: 0;
+}
+input,
+textarea,
+select {
+  background: #1d2127;
+  border: 1px solid #373e48;
+  border-radius: 9px;
+  padding: 10px;
+}
+input,
+textarea {
+  display: block;
+  width: 100%;
+}
+textarea {
+  resize: vertical;
+}
+small,
+summary {
+  display: block;
+  color: #99a3b3;
+  font-size: 13px;
+}
+i {
+  flex: 1;
+}
+b,
+.learn {
+  color: #d6fc80;
+}
+.shell {
+  display: grid;
+  grid-template-columns: clamp(264px, 23vw, 332px) minmax(0, 1fr);
+  height: 100vh;
+}
+aside,
+main,
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+aside {
+  background: #0a0c0e;
+  padding: 0 18px;
+}
+.brand,
+header {
+  -webkit-app-region: drag;
+}
+.brand {
+  padding: 37px 10px 20px;
+  font-size: 21px;
+}
+.brand b {
+  border: 2px solid;
+  border-radius: 9px 12px 12px 3px;
+  padding: 0 5px;
+}
+header {
+  min-height: 86px;
+  padding: 12px 32px;
+  border-bottom: 1px solid #2c3037;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+header strong {
+  font-size: 19px;
+}
+header button {
+  -webkit-app-region: no-drag;
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.bottom {
+  padding: 15px 0;
+}
+nav,
+.pane,
+.scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+nav {
+  border-block: 1px solid #25282d;
+  padding-top: 12px;
+}
+section {
+  margin-bottom: 20px;
+}
+.work {
+  width: 100%;
+  text-align: left;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+.dot {
+  border: 1px solid #8795ac;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+.waiting {
+  border: 3px double #d6fc80;
+}
+.active,
+.learn svg {
+  animation: pulse 1.8s infinite alternate;
+  color: #90c3ff;
+  border-color: currentColor;
+}
+.paused {
+  border-color: #ffd28b;
+}
+.center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+}
+.center svg {
+  color: #d6fc80;
+  stroke-width: 1;
+}
+.pane,
+.scroll {
+  padding: 28px 5%;
+}
+.composer,
+.card {
+  background: #20232a;
+  border: 1px solid #404752;
+  border-radius: 18px;
+  padding: 18px;
+}
+.composer {
+  margin: 14px 4% 28px;
+}
+.composer:focus-within {
+  border-color: #8faa60;
+}
+.composer textarea {
+  border: none;
+  background: none;
+  outline: none;
+  min-height: 64px;
+}
+.composer .line {
+  flex-wrap: wrap;
+}
+.prime {
+  color: #0a0c0e;
+  background: #d6fc80;
+  font-weight: 600;
+}
+.prime:hover {
+  background: #c4f162;
+}
+.shade {
+  position: fixed;
+  inset: 0;
+  background: #0009;
+  display: grid;
+  place-items: center;
+  z-index: 6;
+}
+.shade form {
+  width: min(580px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: grid;
+  gap: 20px;
+  padding: 28px;
+}
+.toast,
+[role="alert"] {
+  background: #5d342d;
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+.toast {
+  position: fixed;
+  bottom: 16px;
+  right: 20px;
+  z-index: 30;
+  max-width: 78vw;
+}
+.menu {
+  display: none;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.4;
+    transform: rotate(16deg);
+  }
+}
+@media (max-width: 860px) {
+  .shell {
+    display: block;
+  }
+  main {
+    height: 100%;
+  }
+  aside {
+    display: none;
+    position: fixed;
+    height: 100%;
+    width: 270px;
+    z-index: 5;
+  }
+  .opened aside {
+    display: flex;
+  }
+  .menu {
+    display: flex;
+  }
+  .opened header {
+    padding-left: 280px;
+  }
+  header {
+    padding-left: 82px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

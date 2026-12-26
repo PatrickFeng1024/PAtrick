@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/projects.test.mjs
+  - desktop/v3/projects.mjs
   - desktop/v3/test/store.test.mjs
   - desktop/v3/writer.mjs
   - desktop/v3/journal.mjs
@@ -28,3 +30,5 @@ tags: [desktop, electron, v3]
 - **T01**　新增独立 Electron 入口、单实例和受限预加载桥
 
 - **T02**　单写线程持久化事件、内容引用与偏好，支持版本冲突和只读恢复
+
+- **T03**　按项目分组工作，接入平级目录选择、独立对话与持久草稿
