@@ -105,6 +105,9 @@ Codex 可按需读取副本。若由 Antigravity 执行，会随步骤发送副�
 回复|Reply to
 自动|Automatic
 核对首条|Review first message
+工作操作|Task controls
+只读，无法勾选修改目录|Read only. Editing is disabled.
+已中断的对话|Interrupted conversation
 核对附带内容|Review attachments
 查看分工|View assignments
 调研依据与来源|Research and sources

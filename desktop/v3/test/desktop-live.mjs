@@ -58,8 +58,10 @@ try {
   const order = process.env.REVERSE
     ? ["Antigravity", "Codex"]
     : ["Codex", "Antigravity"];
-  if (process.env.REVERSE)
-    await page.locator(".composer select").selectOption(order[0]);
+  if (process.env.REVERSE) {
+    await page.getByRole("button", { name: /^模型选择/ }).click();
+    await click(order[0] + " · 默认模型");
+  }
   await page
     .getByLabel("工作要求")
     .fill(

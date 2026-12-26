@@ -11,7 +11,7 @@ import {
   Settings,
   ScanFace,
   BrainCircuit,
-  ArrowUp,
+  Ellipsis,
   FolderPlus,
   X,
   PanelLeft,
@@ -19,6 +19,8 @@ import {
   Activity,
 } from "lucide-react";
 import "./ui.css";
+import Composer from "./Composer.jsx";
+import { draftQueue, composerMode } from "./composer-state.mjs";
 import { ChatMessage } from "./ChatMessage.jsx";
 const api = window.patrick;
 const initial = (id) => ({
@@ -51,6 +53,7 @@ function App() {
     [archive, toggle] = useState(false),
     [side, show] = useState(false);
   const preferenceDraft = useRef();
+  const replyDrafts = useRef(new Map());
   const [scope, showScope] = useState(false);
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -273,7 +276,7 @@ function App() {
         {page === "chat" ? (
           <Chat
             key={w.id + (w.reconciledRevision || "")}
-            {...{ state, w, project, call, go, notice }}
+            {...{ state, w, project, call, go, notice, replyDrafts }}
           />
         ) : (
           <Utilities {...{ state, call, page, go, project, preferenceDraft }} />
@@ -361,17 +364,19 @@ function App() {
     </div>
   );
 }
-function Directories({ scope, paths, change, call }) {
+function Directories({ scope, paths, change, call, compact = false }) {
   return (
-    <div>
+    <div className={compact ? "dock-directories" : undefined}>
       <button
         type="button"
+        title="添加目录"
+        aria-label="添加目录"
         onClick={async () =>
           change([...new Set([...paths, ...(await call("pick", { scope }))])])
         }
       >
         <FolderPlus />
-        添加目录
+        {!compact && "添加目录"}
       </button>
       {paths.map((p) => (
         <div className="line" key={p}>
@@ -640,23 +645,61 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
     </div>
   );
 }
-function Chat({ w, project, call, go, state, notice }) {
+function Chat({ w, project, call, go, state, notice, replyDrafts }) {
   const draftMode = w.status === "draft";
+  const earlier = useMemo(
+    () =>
+      w.previousTurns?.flatMap((t) =>
+        conversation(t.messages ?? [], t.decisions),
+      ) ?? [],
+    [w.previousTurns],
+  );
   const rows = useMemo(
     () => conversation(w.messages ?? [], w.decisions),
     [w.messages, w.decisions],
   );
-  const [text, set] = useState(draftMode ? w.goal : ""),
+  const [text, set] = useState(
+      draftMode ? w.goal : replyDrafts.current.get(w.id) || "",
+    ),
     [paths, change] = useState(w.roots),
-    [agent, select] = useState("auto"),
     [preview, see] = useState(),
     [exclude, omit] = useState([]),
     [targets, pick] = useState([]),
     [independentId, attest] = useState(""),
     [busy, wait] = useState(false);
-  const queue = useRef(Promise.resolve()),
-    scroll = useRef(),
+  const [choice, select] = useState({
+    manual: "auto",
+    permission: "confirm",
+    attachments: [],
+  });
+  function update(patch) {
+    see(null);
+    select((current) => ({ ...current, ...patch }));
+  }
+  const [sending, setSending] = useState(false),
+    [stopping, setStopping] = useState(false);
+  const pending = useRef(),
+    stoppingNow = useRef(false);
+  const [queue] = useState(() => draftQueue((data) => call("draft", data)));
+  const scroll = useRef(),
     follow = useRef(true);
+  const mode = composerMode(w, preview, sending, stopping);
+  const history = earlier.length > 0 && (
+    <details className="turn-history">
+      <summary>已中断的对话</summary>
+      {earlier.map((m, i) => (
+        <ChatMessage
+          key={i}
+          by={m.by}
+          to={m.to}
+          at={m.at}
+          text={m.text}
+          view={m}
+          en={state.settings.language === "en"}
+        />
+      ))}
+    </details>
+  );
   useEffect(() => {
     if (follow.current && scroll.current)
       scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -665,24 +708,65 @@ function Chat({ w, project, call, go, state, notice }) {
     see(null);
     set(value);
     if (draftMode)
-      queue.current = queue.current
-        .catch(() => {})
-        .then(() =>
-          call("draft", {
-            id: w.id,
-            projectId: w.projectId,
-            text: value,
-            roots,
-          }),
-        );
-    void queue.current.catch(() => {});
+      queue.put({ id: w.id, projectId: w.projectId, text: value, roots });
+    else if (value) replyDrafts.current.set(w.id, value);
+    else replyDrafts.current.delete(w.id);
   }
-  const req = { id: w.id, manual: agent, exclude };
-  async function send() {
-    if (busy || !text.trim()) return;
-    wait(true);
+  async function stopGeneration(generation) {
     try {
-      if (!draftMode) {
+      await call("control", { id: w.id, action: "interrupt", generation });
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      stoppingNow.current = false;
+      setStopping(false);
+    }
+  }
+  async function interrupt() {
+    if (stoppingNow.current) return;
+    stoppingNow.current = true;
+    setStopping(true);
+    // A click between dispatch and the IPC receipt belongs to that dispatch.
+    if (pending.current) {
+      pending.current.cancelled = true;
+      return;
+    }
+    await stopGeneration(w.generation);
+  }
+  async function send() {
+    if (
+      busy ||
+      pending.current ||
+      stoppingNow.current ||
+      !text.trim() ||
+      !["preview", "send"].includes(mode)
+    )
+      return;
+    const ticket = {};
+    pending.current = ticket;
+    wait(true);
+    const req = {
+      id: w.id,
+      ...choice,
+      model: choice.model || undefined,
+      exclude,
+    };
+    try {
+      if (draftMode) {
+        await queue.flush();
+        if (!preview) {
+          if (
+            !Object.keys(state.quota).length ||
+            Object.values(state.quota).some((q) => Date.now() - q.at >= 60000)
+          )
+            await call("probe");
+          see(await call("preview", req));
+          return;
+        }
+      }
+      setSending(true);
+      if (draftMode) await call("submit", { ...req, digest: preview.digest });
+      else
         await call("reply", {
           id: w.id,
           text,
@@ -690,28 +774,22 @@ function Chat({ w, project, call, go, state, notice }) {
           independent: w.independent && independentId === w.question?.id,
           questionId: w.question?.id,
           revision: w.question?.revision,
+          attachments: choice.attachments,
         });
-        set("");
-        return;
-      }
-      await queue.current;
-      if (!preview) {
-        if (
-          !Object.keys(state.quota).length ||
-          Object.values(state.quota).some((q) => Date.now() - q.at >= 60000)
-        )
-          await call("probe");
-        see(await call("preview", req));
-        return;
-      }
-      await call("submit", { ...req, digest: preview.digest });
+      replyDrafts.current.delete(w.id);
       set("");
-      see(null);
+      update({ attachments: [] });
+      follow.current = true;
+      if (ticket.cancelled) await stopGeneration((w.generation || 0) + 1);
     } catch (e) {
       notice(e.message);
       see(null);
     } finally {
+      pending.current = null;
       wait(false);
+      setSending(false);
+      setStopping(false);
+      stoppingNow.current = false;
     }
   }
   return (
@@ -733,6 +811,7 @@ function Chat({ w, project, call, go, state, notice }) {
               前往设置，选择允许的 Agent →
             </button>
           )}
+          {history}
           {preview && (
             <div className="card preview">
               <ChatMessage
@@ -744,7 +823,15 @@ function Chat({ w, project, call, go, state, notice }) {
               />
               <details className="attachment-list">
                 <summary>{preview.agent} · 核对附带内容</summary>
-                <p>{preview.reason}</p>
+                <p>
+                  {preview.reason} · {preview.model}
+                </p>
+                {choice.attachments.map((a, i) => (
+                  <details key={i}>
+                    <summary>{a.name}</summary>
+                    <pre>{a.text}</pre>
+                  </details>
+                ))}
                 {!!preview.deferred?.length && (
                   <p>
                     另有 {preview.deferred.length}{" "}
@@ -775,6 +862,7 @@ function Chat({ w, project, call, go, state, notice }) {
             follow.current = n.scrollHeight - n.scrollTop - n.clientHeight < 80;
           }}
         >
+          {history}
           {rows.map((m) => (
             <ChatMessage
               key={w.id + "-" + m.index + "-" + m.at}
@@ -822,11 +910,15 @@ function Chat({ w, project, call, go, state, notice }) {
                 执行，会随步骤发送副本中最多 32
                 份短文本（含只读目录）。仅允许改动勾选的目录，两端均可能在线处理。
               </small>
+              {w.permission === "readOnly" && (
+                <small>只读，无法勾选修改目录</small>
+              )}
               {w.roots.map((r) => (
                 <label key={r}>
                   <input
                     type="checkbox"
-                    checked={targets.includes(r)}
+                    disabled={w.permission === "readOnly"}
+                    checked={w.permission !== "readOnly" && targets.includes(r)}
                     onChange={(e) =>
                       pick(
                         e.target.checked
@@ -842,6 +934,7 @@ function Chat({ w, project, call, go, state, notice }) {
               <button
                 onClick={async () => {
                   await call("confirm", { id: w.id, rev: w.rev, reset: true });
+                  pick([]);
                   set(w.goal);
                 }}
               >
@@ -851,44 +944,41 @@ function Chat({ w, project, call, go, state, notice }) {
                 className="prime"
                 disabled={!w.steps.length}
                 onClick={() =>
-                  call("confirm", { id: w.id, rev: w.rev, targets })
+                  call("confirm", {
+                    id: w.id,
+                    rev: w.rev,
+                    targets: w.permission === "readOnly" ? [] : targets,
+                  })
                 }
               >
                 确认并开始
               </button>
             </div>
           )}
-          <WorkActions {...{ w, state, call }} />
+          <WorkActions {...{ w, state, call }} supplement={text} />
         </div>
       )}
       {!ended(w) && (
-        <div className="composer">
-          <textarea
-            aria-label="工作要求"
-            value={text}
-            disabled={!draftMode && w.phase !== "reply"}
-            onChange={(e) => draft(e.target.value)}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            autoFocus
-            placeholder={
-              draftMode
-                ? "输入工作内容和要求…"
-                : "直接回复 " + w.agent + "，按原文发送"
-            }
-          />
-          <div className="line">
-            <b>{draftMode ? "PAtrick" : "回复 " + w.agent}</b>
-            {w?.independent && w.question && (
-              <label>
+        <Composer
+          {...{
+            w,
+            state,
+            call,
+            notice,
+            text,
+            draft,
+            mode,
+            busy,
+            send,
+            interrupt,
+            choice,
+            update,
+            preview,
+          }}
+          independent={
+            w.independent &&
+            w.question && (
+              <label className="dock-independent">
                 <input
                   type="checkbox"
                   checked={independentId === w.question.id}
@@ -898,49 +988,29 @@ function Chat({ w, project, call, go, state, notice }) {
                 />
                 未参考建议，由我独立作答
               </label>
-            )}
-            {draftMode && (
-              <>
-                <select
-                  value={agent}
-                  onChange={(e) => {
-                    select(e.target.value);
-                    see(null);
-                  }}
-                >
-                  <option value="auto">自动</option>
-                  <option>Codex</option>
-                  <option>Antigravity</option>
-                </select>
-                {!project && (
-                  <Directories
-                    scope={"draft:" + w.id}
-                    paths={paths}
-                    call={call}
-                    change={(r) => {
-                      change(r);
-                      draft(text, r);
-                    }}
-                  />
-                )}
-              </>
-            )}
-            <i />
-            <button
-              className="prime"
-              onClick={send}
-              disabled={busy || !text.trim()}
-            >
-              {draftMode && !preview ? "核对首条" : "发送"}
-              <ArrowUp />
-            </button>
-          </div>
-        </div>
+            )
+          }
+          directories={
+            draftMode &&
+            !project && (
+              <Directories
+                compact
+                scope={"draft:" + w.id}
+                paths={paths}
+                call={call}
+                change={(r) => {
+                  change(r);
+                  draft(text, r);
+                }}
+              />
+            )
+          }
+        />
       )}
     </div>
   );
 }
-function WorkActions({ w, call, state }) {
+function WorkActions({ w, call, state, supplement }) {
   const q = w.question,
     [show, set] = useState(false);
   function renderQuestion(q, done) {
@@ -1100,34 +1170,45 @@ function WorkActions({ w, call, state }) {
                     "请先核对原始记录及工作副本。确认未发生外部动作后，可重新拟稿。不会自动重发。",
                   )
                 )
-                  call("control", { id: w.id, rev: w.rev, action: "redraft" });
+                  call("control", {
+                    id: w.id,
+                    rev: w.rev,
+                    action: "redraft",
+                    supplement,
+                  });
               }}
             >
               已核对，重新拟稿
             </button>
           )}
-          {w.status === "paused" ? (
+          {w.status === "paused" && (
             <button
               disabled={w.uncertain}
               onClick={() => call("control", { id: w.id, action: "resume" })}
             >
               继续
             </button>
-          ) : (
-            <button
-              onClick={() => call("control", { id: w.id, action: "pause" })}
-            >
-              暂停
-            </button>
           )}
-          <button
-            onClick={() => {
-              if (window.confirm("确认停止？已经执行的动作不会撤销。"))
-                call("control", { id: w.id, action: "stop" });
-            }}
-          >
-            停止工作
-          </button>
+          <details className="work-options">
+            <summary title="工作操作" aria-label="工作操作">
+              <Ellipsis />
+            </summary>
+            {w.status !== "paused" && (
+              <button
+                onClick={() => call("control", { id: w.id, action: "pause" })}
+              >
+                暂停
+              </button>
+            )}
+            <button
+              onClick={() => {
+                if (window.confirm("确认停止？已经执行的动作不会撤销。"))
+                  call("control", { id: w.id, action: "stop" });
+              }}
+            >
+              停止工作
+            </button>
+          </details>
         </div>
       )}
     </>

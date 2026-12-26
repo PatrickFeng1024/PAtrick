@@ -1,0 +1,335 @@
+.chat {
+  background: #15171a;
+  container: chat / size;
+}
+.chat .chat-scroll {
+  background: transparent;
+}
+.chat .composer {
+  position: relative;
+  flex: none;
+  margin: 12px 4% 28px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid #404752;
+  background: #21242a;
+  box-shadow: 0 1px 3px #0002;
+  transition: border-color 0.15s;
+}
+.chat .composer:focus-within {
+  border-color: #56616d;
+}
+.chat .composer textarea {
+  display: block;
+  field-sizing: content;
+  width: 100%;
+  padding: 4px 8px;
+  min-height: 39px;
+  max-height: min(
+    clamp(calc(8lh + 8px), calc(50cqh - 100px), calc(20lh + 8px)),
+    max(48px, calc(60cqh - 100px))
+  );
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-bottom: 4px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  resize: none;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.composer textarea::placeholder {
+  color: #959daa;
+}
+.chat .composer:has(.dock-files) textarea {
+  max-height: min(
+    clamp(calc(8lh + 8px), calc(50cqh - 100px), calc(20lh + 8px)),
+    max(48px, calc(60cqh - 170px))
+  );
+}
+.chat .composer textarea::-webkit-scrollbar {
+  width: 9px;
+}
+.chat .composer textarea::-webkit-scrollbar-thumb {
+  background: #717985;
+  border-radius: 7px;
+  border: 2px solid #21242a;
+}
+.dock-row,
+.dock-left,
+.dock-right,
+.dock-files,
+.dock-chip,
+.dock-speaking,
+.dock-independent {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.dock-row {
+  justify-content: space-between;
+  gap: 8px;
+}
+.dock-left {
+  gap: 2px;
+}
+.dock-right {
+  gap: 6px;
+  flex-shrink: 0;
+}
+.dock-row button,
+.dock-chip button {
+  justify-content: center;
+  color: #b0b7c4;
+  background: transparent;
+  gap: 5px;
+  border: 0;
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.dock-row button:is(:hover, :focus-visible, [aria-expanded="true"]),
+.dock-chip button:hover {
+  background: #ffffff12;
+  color: #f5f7fa;
+}
+.dock-row button svg,
+.dock-chip svg {
+  width: 16px;
+  height: 16px;
+}
+.dock-row .dock-picker {
+  padding: 0 6px;
+  width: auto;
+}
+.dock-picker span,
+.dock-chip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(33cqw, 282px);
+}
+.dock-row .dock-picker svg {
+  width: 14px;
+  height: 14px;
+}
+.dock-row .dock-picker svg:last-child {
+  width: 13px;
+  height: 13px;
+}
+.dock-row .dock-primary {
+  margin-left: 6px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #d6fc80;
+  color: #10150d;
+  transition:
+    background 0.15s,
+    transform 0.12s,
+    opacity 0.12s;
+}
+.dock-row .dock-primary:is(:hover, :focus-visible):not(:disabled) {
+  background: #e2ffa0;
+  color: #0a0d08;
+}
+.dock-row .dock-primary:disabled:hover {
+  background: #d6fc80;
+  color: #10150d;
+}
+.dock-row button.is-running svg {
+  width: 14px;
+  height: 14px;
+}
+.dock-row button[aria-pressed="true"],
+.dock-speaking {
+  background: #34402b;
+  color: #d6fc80;
+}
+.dock-speaking,
+.dock-independent {
+  gap: 6px;
+  font-size: 13px;
+  margin: 3px 7px 6px;
+  width: fit-content;
+}
+.dock-speaking {
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.dock-speaking svg {
+  width: 17px;
+  height: 17px;
+}
+.dock-files {
+  gap: 6px;
+  overflow: auto;
+  padding: 4px 6px 6px;
+}
+.dock-files small {
+  white-space: nowrap;
+}
+.dock-chip {
+  background: #2c3138;
+  border: 1px solid #424952;
+  border-radius: 7px;
+  flex: none;
+}
+.dock-chip button:first-child {
+  padding-left: 8px;
+  width: auto;
+}
+.dock-chip button:last-child svg {
+  width: 14px;
+  height: 14px;
+}
+.dock-pop {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 7px);
+  left: 0;
+  width: min(100%, 340px);
+  max-height: min(358px, 40cqh);
+  padding: 6px;
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid #464d58;
+  background: #24282f;
+  box-shadow: 0 9px 36px #0005;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  overscroll-behavior: contain;
+}
+.dock-pop.usage {
+  left: auto;
+  right: 65px;
+}
+.dock-pop.models {
+  left: auto;
+  right: 110px;
+}
+.dock-pop strong,
+.dock-pop p,
+.dock-pop small {
+  display: block;
+  margin: 8px 10px;
+  color: #b7bfcd;
+}
+.dock-pop button {
+  width: 100%;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border-radius: 7px;
+}
+.dock-pop button:hover {
+  background: #353b43;
+}
+.dock-pop svg {
+  color: #d6fc80;
+  width: 15px;
+  height: 15px;
+}
+.dock-pop pre {
+  margin: 10px;
+  font-size: 13px;
+}
+.dock-independent {
+  color: #bdc5cf;
+  flex-wrap: wrap;
+}
+@container chat (max-width: 670px) {
+  .dock-picker.access-trigger span {
+    display: none;
+  }
+  .dock-picker.models-trigger span {
+    max-width: 25cqw;
+  }
+  .chat .composer {
+    margin: 9px 14px 15px;
+  }
+}
+@container chat (max-width: 510px) {
+  .dock-pop.models,
+  .dock-pop.usage {
+    right: 0;
+  }
+  .dock-row {
+    gap: 2px;
+  }
+  .dock-right {
+    gap: 2px;
+  }
+  .dock-picker.models-trigger span {
+    max-width: 18cqw;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock-primary svg {
+    animation: dock-arrive 0.12s ease-out;
+  }
+  @keyframes dock-arrive {
+    from {
+      opacity: 0.5;
+      transform: scale(0.85);
+    }
+  }
+}
+
+.dock-directories {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.dock-directories .line {
+  min-width: 72px;
+  max-width: 230px;
+  white-space: nowrap;
+  overflow: auto;
+  flex-wrap: nowrap;
+  font-size: 13px;
+}
+.dock-directories .line button {
+  position: sticky;
+  right: 0;
+  background: #21242a;
+}
+.dock-directories .line svg {
+  width: 14px;
+  height: 14px;
+}
+.chat .work-options {
+  margin: 0;
+  padding: 0;
+  border: none;
+  display: flex;
+  gap: 6px;
+}
+.chat .work-options summary {
+  list-style: none;
+  width: 30px;
+  padding: 3px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.chat .work-options summary svg {
+  height: 17px;
+  width: 17px;
+}
+.chat .work-options summary:hover {
+  background: #ffffff0e;
+}
+.chat .work-options button {
+  font-size: 13px;
+  color: #bbbfc9;
+}

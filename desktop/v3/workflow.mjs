@@ -745,7 +745,7 @@ export async function installWorkflow(ctx) {
     });
     return row.id;
   }
-  api.control = async ({ id, action, rev, generation }) => {
+  api.control = async ({ id, action, rev, generation, supplement = "" }) => {
     const w = get(id);
     if (!w || !["waiting", "active", "paused"].includes(w.status))
       throw Error("工作已结束");
@@ -768,13 +768,22 @@ export async function installWorkflow(ctx) {
         rev !== w.rev
       )
         throw Error("请先停止并核对现场");
+      if (
+        typeof supplement !== "string" ||
+        w.goal.length + (supplement.trim() ? supplement.length + 2 : 0) > 65536
+      )
+        throw Error("请缩短补充要求后重试");
       const restored = await save(
         "work:" + id,
         {
           id,
           projectId: w.projectId,
           projectRev: w.projectRev,
-          goal: w.goal,
+          goal: supplement.trim() ? w.goal + "\n\n" + supplement : w.goal,
+          previousTurns: [
+            ...(w.previousTurns ?? []),
+            { messages: w.messages, decisions: w.decisions },
+          ],
           status: "draft",
           roots: w.roots,
           ids: w.ids,

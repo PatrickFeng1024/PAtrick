@@ -3,6 +3,11 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/desktop-composer.mjs
+  - desktop/v3/test/composer-state.test.mjs
+  - desktop/v3/composer.css
+  - desktop/v3/composer-state.mjs
+  - desktop/v3/Composer.jsx
   - desktop/v3/test/chat-reading.test.mjs
   - desktop/v3/chat-reading.css
   - desktop/v3/test/dictation.test.mjs
@@ -227,3 +232,5 @@ tags: [desktop, electron, v3]
 - **T3**　接入 macOS 本机听写并将原生助手和权限说明纳入签名包
 
 - **T1**　投影两端原生回复并完善流式 Markdown、代码复制与附件阅读
+
+- **T5**　实现框内收发、长输入滚动、权限模型菜单、用量环与听写回填

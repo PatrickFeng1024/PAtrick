@@ -186,27 +186,11 @@ section {
 .scroll {
   padding: 28px 5%;
 }
-.composer,
 .card {
   background: #20232a;
   border: 1px solid #404752;
   border-radius: 18px;
   padding: 18px;
-}
-.composer {
-  margin: 14px 4% 28px;
-}
-.composer:focus-within {
-  border-color: #8faa60;
-}
-.composer textarea {
-  border: none;
-  background: none;
-  outline: none;
-  min-height: 64px;
-}
-.composer .line {
-  flex-wrap: wrap;
 }
 .prime {
   color: #0a0c0e;
@@ -683,9 +667,6 @@ pre {
   height: 52px;
   border-color: #a8aad683;
 }
-.composer textarea:disabled {
-  min-height: 32px;
-}
 .chat {
   flex: 1;
 }
@@ -700,9 +681,6 @@ pre {
 }
 .center .selected {
   margin-top: 14px;
-}
-.composer textarea {
-  resize: none;
 }
 .brand {
   padding-top: 32px;

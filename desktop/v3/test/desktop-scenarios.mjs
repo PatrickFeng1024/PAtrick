@@ -1868,6 +1868,7 @@ try {
         .locator("nav .work")
         .filter({ hasText: "运行中点击暂停死锁测试" })
         .click();
+      await page.getByLabel("工作操作").click();
       await page.getByRole("button", { name: "暂停", exact: true }).click();
 
       await untilVerified(
