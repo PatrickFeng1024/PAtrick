@@ -16,6 +16,11 @@ import { readFile, writeFile, rename, lstat, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { migrateWorkspace, verifyWorkspace } from "./workspace.mjs";
 import { runtime } from "./runtime.mjs";
+import { createDictation } from "./dictation.mjs";
+const dictate = createDictation();
+function cancelDictation() {
+  void dictate({ action: "cancel" }).catch(() => {});
+}
 process.umask(0o077);
 const nvm = join(homedir(), ".nvm/versions/node");
 const extra = [
@@ -50,6 +55,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", show);
   app.on("activate", show);
   app.on("before-quit", (e) => {
+    cancelDictation();
     if (moving) return e.preventDefault();
     if (!stopping && host) {
       stopping = true;
@@ -89,6 +95,11 @@ if (!app.requestSingleInstanceLock()) {
       });
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (e) => e.preventDefault());
+      // Do not cancel on blur: the system permission prompt itself can take focus.
+      win.on("hide", cancelDictation);
+      win.on("minimize", cancelDictation);
+      win.webContents.on("render-process-gone", cancelDictation);
+      win.webContents.on("did-start-loading", cancelDictation);
       win.on("close", (e) => {
         if (!stopping) {
           e.preventDefault();
@@ -160,6 +171,14 @@ if (!app.requestSingleInstanceLock()) {
           },
         });
         if (instance.readOnly) return instance;
+        instance.api.dictate = (data) => {
+          if (
+            data?.action === "start" &&
+            (!win.isVisible() || win.isMinimized() || !win.isFocused())
+          )
+            throw Error("请先回到当前工作再开始听写");
+          return dictate(data);
+        };
         instance.api.unlock = async () => {
           caps.checked = true;
           try {

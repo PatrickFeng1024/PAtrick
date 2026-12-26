@@ -32,10 +32,18 @@ await writeFile(
     type: "module",
   }),
 );
+const appBundleId = "com.patrick.local.desktop";
+const privacy = {
+  NSMicrophoneUsageDescription:
+    "仅在你开启听写时使用麦克风，将语音转成草稿文字。",
+  NSSpeechRecognitionUsageDescription:
+    "仅在本机识别听写内容，识别结果由你确认后发送。",
+};
 const [path] = await packager({
   dir: staging,
   name: "PAtrick",
-  appBundleId: "com.patrick.local.desktop",
+  appBundleId,
+  extendInfo: privacy,
   platform: "darwin",
   arch: process.arch,
   out,
@@ -45,10 +53,54 @@ const [path] = await packager({
   electronVersion: devDependencies.electron,
   appCategoryType: "public.app-category.productivity",
 });
-await rm(staging, { recursive: true, force: true });
 const bundle = join(path, "PAtrick.app");
+const helper = join(bundle, "Contents", "Helpers", "PAtrickDictation");
+if (process.arch === "arm64") {
+  await mkdir(join(bundle, "Contents", "Helpers"), { recursive: true });
+  // Include usage descriptions in both the responsible app and the CLI's Mach-O.
+  const plist = join(staging, "Dictation.plist");
+  const id = appBundleId + ".dictation";
+  await writeFile(
+    plist,
+    JSON.stringify({
+      CFBundleIdentifier: id,
+      CFBundleName: "PAtrick",
+      CFBundleExecutable: "PAtrickDictation",
+      ...privacy,
+    }),
+  );
+  execFileSync("plutil", ["-convert", "xml1", plist]);
+  execFileSync("xcrun", [
+    "swiftc",
+    "-O",
+    "-target",
+    "arm64-apple-macosx13.0",
+    join(root, "Dictation.swift"),
+    "-o",
+    helper,
+    "-Xlinker",
+    "-sectcreate",
+    "-Xlinker",
+    "__TEXT",
+    "-Xlinker",
+    "__info_plist",
+    "-Xlinker",
+    plist,
+  ]);
+  execFileSync("codesign", [
+    "--force",
+    "--sign",
+    "-",
+    "--identifier",
+    id,
+    helper,
+  ]);
+}
+await rm(staging, { recursive: true, force: true });
 execFileSync("codesign", ["--force", "--deep", "--sign", "-", bundle]);
 execFileSync("codesign", ["--verify", "--deep", "--strict", bundle]);
+if (process.arch === "arm64")
+  execFileSync("codesign", ["--verify", "--strict", helper]);
 const zip = join(out, "PAtrick-" + version + "-mac-" + process.arch + ".zip");
 execFileSync("ditto", ["-c", "-k", "--keepParent", bundle, zip]);
 await writeFile(

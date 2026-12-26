@@ -6,6 +6,7 @@ const methods = [
   "measure",
   "pick",
   "attachments",
+  "dictate",
   "project",
   "draft",
   "preferences",
