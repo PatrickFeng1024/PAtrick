@@ -385,7 +385,7 @@ export async function installWorkflow(ctx) {
         reviewable && checkDraft && ctx.formatMismatch?.(w, output.result);
       const fixed =
         pending && standardCards.some((x) => x.title === output.question);
-      let assessment;
+      let assessment, matchIssue;
       if (
         reviewable &&
         !mismatch &&
@@ -393,15 +393,26 @@ export async function installWorkflow(ctx) {
         (!fixed || w.independent || ctx.reviewFormat?.(w, question(output)))
       ) {
         try {
-          assessment = await ctx.assess?.(w, {
+          const outcome = await ctx.assess?.(w, {
             kind: pending ? "question" : "result",
+            decision: pending && output.kind != null && output.kind !== "fact",
             text: pending ? output.question : output.result,
             ...(pending && !w.independent && Array.isArray(output.options)
               ? { choices: output.options.slice(0, 3).map((o) => o?.title) }
               : {}),
           });
-        } catch {
-          /* An unavailable reviewer cannot authorize an answer. */
+          if (outcome?.issue) matchIssue = outcome.issue;
+          else assessment = outcome;
+        } catch (error) {
+          // Never attach provider payloads or exception text to a question.
+          matchIssue =
+            error?.code === "TIMEOUT" || error?.name === "TimeoutError"
+              ? "timeout"
+              : error?.code === "QUOTA"
+                ? "quota"
+                : error?.code === "PROTOCOL"
+                  ? "invalid"
+                  : "unavailable";
         }
         if (!live(w) || closing) return;
       }
@@ -422,6 +433,8 @@ export async function installWorkflow(ctx) {
                   fromResult: true,
                 }
               : question(output);
+        if (matchIssue && !w.independent && !w.blindGroup && !fixed)
+          q.matchIssue = matchIssue;
         let forecast;
         if (w.independent) {
           q.options = [];

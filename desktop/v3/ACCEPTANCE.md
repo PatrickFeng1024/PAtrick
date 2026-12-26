@@ -6,6 +6,13 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
+## Preview 7 · 数量问题本地核对，蓝色标记本人输入
+
+- [可写工作](test/acceptance-writable.test.mjs)在审阅服务不可用的条件下核对两种不同的对象、单位和数值。分页与批量导入直接取出原文，断言零次审阅、一次续办、一次副本写入。还覆盖条件、否定、单位不符、目标覆盖、多个数值、待选择、审批和建议模式。
+- [普通标准](test/acceptance-general.test.mjs)核对审阅请求的编号范围、证据、冲突及失败分类。故障详情不应进入对话。旧版同一句提示可能对应多种原因，原始临时会话已清理，无法追认那次真实调用的具体错误。
+- [实包场景](test/desktop-scenarios.mjs)检查首条及本人追答为蓝色，Agent 透明，自动代答和决策卡分别用不同的绿色。悬停、原文、未代答原因和复制操作均在实包中核对。
+- 按下一节的命令验证 [真实可写工作](test/live-writable.mjs)。同时断言 `review.method === "exact"`、回复原文为「25 行」、两个原目录均未改变。
+
 ## Preview 6 · 所有工作按标准代答，默认只显示对话
 
 在 `desktop/v3` 执行 `npm test` 和 `npm run test:acceptance`。后者是前者的子集。打包后将 `APP_BIN` 设为解压后的可执行文件路径，再运行 `npm run test:acceptance:app`。

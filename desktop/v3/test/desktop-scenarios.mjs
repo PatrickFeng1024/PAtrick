@@ -1526,6 +1526,9 @@ try {
     },
   );
 
+  const bg = (loc) =>
+    loc.evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
+  const userBlue = "rgb(27, 65, 109)";
   await check(
     "three researched approaches, two actionable choices and only the selected instruction in continuation",
     async () => {
@@ -1537,6 +1540,13 @@ try {
         .waitFor();
       await card.getByRole("button", { name: "选择双索引" }).waitFor();
       assert.equal(await card.locator(".choices button").count(), 2);
+      assert.equal(await bg(card), "rgb(32, 45, 36)");
+      assert.equal(
+        await bg(
+          page.locator(".chat-scroll article.user .message-body").first(),
+        ),
+        userBlue,
+      );
       assert.deepEqual(
         await card.locator(".choices strong").allTextContents(),
         ["增强关键词", "双索引"],
@@ -1545,6 +1555,15 @@ try {
         await card.locator(".research-details").getAttribute("open"),
         null,
       );
+      const asked = page
+        .locator("article.incoming")
+        .filter({ hasText: retrieval.issue.question });
+      await asked.hover();
+      await asked.getByRole("button", { name: "查看原文" }).click();
+      const original = page.getByRole("dialog", { name: "原始消息" });
+      await original.getByText("为什么未自动代答").click({ timeout: 3500 });
+      assert.match(await original.innerText(), /标准|适用项/);
+      await original.getByRole("button", { name: "返回正文" }).click();
       await card.locator(".research-details summary").click();
       const text = await card.innerText();
       assert.match(text, /纯向量.*未满足约束/);
@@ -1621,8 +1640,6 @@ try {
       const last = page.locator("article.incoming").last();
       const first = page.locator(".chat-scroll article.chat-message").first();
       const auto = page.locator(".chat-scroll article.automatic");
-      const bg = (loc) =>
-        loc.evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
       const clear = "rgba(0, 0, 0, 0)";
       assert.equal(
         await first.locator(".message-body").textContent(),
@@ -1634,9 +1651,9 @@ try {
         0,
       );
       assert.equal(await page.locator(".chat-scroll .chat-message").count(), 5);
-      assert.equal(await bg(first.locator(".message-body")), clear);
+      assert.equal(await bg(first.locator(".message-body")), userBlue);
       assert.equal(await bg(last.locator(".message-body")), clear);
-      assert.notEqual(await bg(auto.locator(".message-body")), clear);
+      assert.equal(await bg(auto.locator(".message-body")), "rgb(36, 51, 38)");
       assert.notEqual(await bg(page.locator(".chat-scroll")), clear);
       await page.mouse.move(3, 3);
       const rail = last.locator(".message-tools");
@@ -1723,6 +1740,12 @@ try {
         await page.getByPlaceholder(/直接回复 Codex/).fill("25 行");
         await box.check();
         await page.getByRole("button", { name: "发送", exact: true }).click();
+        const manual = page
+          .locator(".chat-scroll article.user .message-body")
+          .last();
+        await page.getByRole("button", { name: "确认验收" }).waitFor();
+        assert.equal(await manual.innerText(), "25 行");
+        assert.equal(await bg(manual), userBlue);
         await page.getByRole("button", { name: "确认验收" }).click();
         await untilVerified(
           page,

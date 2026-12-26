@@ -32,6 +32,7 @@ async function start(t, f = standards[0], agent = "Codex") {
         response = { steps: [{ task: "核对本次要求", agent }] };
       else if (input.operation === "review-standards") {
         o.onText?.("hidden-forecast");
+        if (ctl.error) throw ctl.error;
         const x = input.standards.find((x) => x.topic === f.topic);
         response = x
           ? {
@@ -330,11 +331,47 @@ test("an Agent cannot invent an answer or supply missing facts to satisfy a rule
     ["unknown", { id: "fake" }],
     ["no-proof", { evidence: "不存在的片段" }],
     ["approval", { status: "uncertain" }],
+    [
+      "abstain",
+      { status: "none", id: "none", answer: "", evidence: "", reason: "" },
+    ],
+    ["no-id", { id: "none" }],
   ]) {
     s.ctl.review = review;
     const q = await s.begin(id, id);
     assert.equal(q.advice.mode, "ask");
+    assert.equal(
+      q.question.matchIssue,
+      id === "approval"
+        ? "uncertain"
+        : id === "abstain"
+          ? "unrelated"
+          : "invalid",
+    );
+    const schema = s.calls.at(-1).schema;
+    assert.deepEqual(schema.properties.status.enum, [
+      "answer",
+      "none",
+      "uncertain",
+    ]);
+    assert.deepEqual(schema.properties.id.enum, ["none", s.x.id]);
+    assert.equal(schema.additionalProperties, false);
   }
+  for (const [code, issue] of [
+    ["PROTOCOL", "invalid"],
+    ["TIMEOUT", "timeout"],
+    ["QUOTA", "quota"],
+    ["OTHER", "unavailable"],
+  ]) {
+    s.ctl.error = Object.assign(new Error("private received content"), {
+      code,
+    });
+    const w = await s.begin("review-" + code, "台账");
+    assert.equal(w.question.matchIssue, issue);
+    assert.equal(w.advice.mode, "ask");
+    assert.doesNotMatch(JSON.stringify(w), /private received content/);
+  }
+  s.ctl.error = null;
   s.ctl.review = {};
   await s.settings("suggest");
   const offered = await s.begin("safe", "台账");
@@ -441,4 +478,5 @@ test("active Markdown rules cannot settle conflicting choices or grant a high-ri
   const conflict = await s.begin("conflict", "数据");
   assert.equal(conflict.advice.mode, "ask");
   assert.equal(conflict.question.review, undefined);
+  assert.equal(conflict.question.matchIssue, "conflict");
 });

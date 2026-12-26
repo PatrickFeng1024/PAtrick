@@ -78,7 +78,7 @@ const Prose = memo(function Prose({ body, en }) {
   }
 });
 
-function Source({ text, en, related, decision, onClose }) {
+function Source({ text, en, related, decision, matchReason, onClose }) {
   const dialog = useRef(null);
   useEffect(() => {
     dialog.current.showModal();
@@ -104,6 +104,12 @@ function Source({ text, en, related, decision, onClose }) {
         </button>
       </div>
       <pre className="raw-message">{text}</pre>
+      {matchReason && (
+        <details>
+          <summary>{en ? "Why PAtrick paused" : "为什么未自动代答"}</summary>
+          <p>{matchReason}</p>
+        </details>
+      )}
       {decision && (
         <details>
           <summary>{en ? "Decision record" : "决定记录"}</summary>
@@ -147,6 +153,7 @@ export const ChatMessage = memo(function ChatMessage({
   en,
   streaming = false,
   view,
+  matchReason,
 }) {
   const [raw, showRaw] = useState(false);
   const { body, markdown, owner, decision, related } =
@@ -218,6 +225,7 @@ export const ChatMessage = memo(function ChatMessage({
           en={en}
           related={related}
           decision={decision}
+          matchReason={matchReason}
           onClose={() => showRaw(false)}
         />
       )}

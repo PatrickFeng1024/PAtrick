@@ -421,12 +421,19 @@ pre {
   margin-left: 0;
   font-size: 16px;
 }
+.chat-message:is(.user, .automatic) .message-body {
+  border-radius: 14px 5px 14px 14px;
+  padding: 9px 15px;
+}
+.chat-message.user .message-body {
+  background: #1b416d;
+  color: #edf6ff;
+  border: 1px solid #95caff33;
+}
 .chat-message.automatic .message-body {
   background: #243326;
-  border-radius: 14px 5px 14px 14px;
-  border: 1px solid #c3f58722;
   color: #e5f8d0;
-  padding: 9px 15px;
+  border: 1px solid #c3f58722;
 }
 .message-plain {
   white-space: pre-wrap;

@@ -118,7 +118,8 @@ try {
       assert.deepEqual(w.targets, [dirs[1]]);
       assert.equal(w.decisions?.[0]?.channel, "auto");
       assert.equal(w.decisions[0].standards[0].id, std.id);
-      assert.match(w.decisions[0].answer, /25/);
+      assert.equal(w.decisions[0].review.method, "exact");
+      assert.equal(w.decisions[0].answer, "25 行");
       assert.match(w.results.at(-1).text, /25/);
       await page.getByText("核对交付证据").waitFor();
       const body = await page
@@ -151,7 +152,9 @@ try {
     if (w?.status === "paused" || w?.status === "stopped")
       throw Error(w.warning);
     if (w?.phase === "reply" && w.advice && !w.advice.auto)
-      throw Error(w.advice.reason);
+      throw Error(
+        (w.question?.matchIssue ?? "guard") + " / " + w.advice.reason,
+      );
     await page.waitForTimeout(750);
   }
   assert.equal((await snapshot()).works[0].status, "done");

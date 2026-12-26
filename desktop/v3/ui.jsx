@@ -781,6 +781,13 @@ function Chat({ w, project, call, go, state, notice }) {
               at={m.at}
               text={m.text}
               view={m}
+              matchReason={
+                m === rows.at(-1) &&
+                w.question?.matchIssue &&
+                w.advice?.mode === "ask"
+                  ? w.advice.reason
+                  : undefined
+              }
               en={state.settings.language === "en"}
             />
           ))}

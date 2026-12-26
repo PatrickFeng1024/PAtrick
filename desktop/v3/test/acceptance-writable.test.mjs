@@ -31,6 +31,7 @@ async function job(
   run,
   {
     mode = "auto",
+    reviewError,
     goal = "整理已授权目录的表格和报告。不要执行命令或联网。",
   } = {},
 ) {
@@ -51,6 +52,7 @@ async function job(
         out = { steps: [{ agent, task: "撰写表格和报告" }] };
       else if (input?.operation === "review-standards") {
         reviews.push(o);
+        if (reviewError) throw reviewError;
         out = {
           status: input.event.kind === "question" ? "answer" : "revise",
           id: input.standards[0].id,
@@ -58,6 +60,10 @@ async function job(
           evidence: plain.trigger,
           reason: "使用表格格式标准",
         };
+      } else if (input?.operation === "compare-alternatives") {
+        assert.equal(o.write, false);
+        assert.equal(o.checkpoint, undefined);
+        out = {};
       } else {
         calls.push(o);
         out = await run(o, calls.length, { target, ref });
@@ -101,12 +107,13 @@ async function job(
     rev: x.rev,
     digest: x.diskDigest,
   });
-  const wait = async (phase) => {
+  const wait = async (phase, other) => {
     for (let i = 0; i < 400; i++) {
       const w = api.snapshot().works.find((r) => r.id === id);
       if (
         w.status === "paused" ||
-        (w.status === "waiting" && w.phase === phase)
+        (w.status === "waiting" &&
+          (w.phase === phase || (w.phase === other && !w.advice?.auto)))
       )
         return w;
       await delay(10);
@@ -298,4 +305,128 @@ test("a replaced writable copy cannot receive an automatic continuation", async 
   assert.equal(w.uncertain, true);
   assert.equal(s.calls.length, 1);
   assert.equal(w.decisions, undefined);
+});
+
+const pagination = {
+  topic: "catalog.page",
+  text: "商品列表使用每页 25 行的分页。",
+  question: "商品列表每页显示多少行？",
+  answer: "25 行",
+};
+for (const [agent, sample] of [
+  ["Codex", pagination],
+  [
+    "Antigravity",
+    {
+      topic: "import.batch",
+      text: "订单导入每批处理 42 条。",
+      question: "订单导入每批处理多少条？",
+      answer: "42 条",
+    },
+  ],
+])
+  test(
+    agent +
+      " / exact quantity survives an unavailable reviewer without a second inference",
+    async (t) => {
+      const s = await job(
+        t,
+        agent,
+        sample,
+        async (o, n) => {
+          if (n === 1)
+            return {
+              status: "needs_input",
+              kind: "fact",
+              question: sample.question,
+              options: [],
+            };
+          if (agent === "Antigravity")
+            return { ...finished, patches: [addition] };
+          await writeFile(join(o.cwd, path), addition.content, { flag: "wx" });
+          return finished;
+        },
+        {
+          goal:
+            "进行副本核对。先提问「" +
+            sample.question +
+            "」收到答复后更新副本。不要执行命令或联网。",
+          reviewError: new Error("synthetic unavailable reviewer"),
+        },
+      );
+      const w = await s.wait("accept", "reply");
+      assert.equal(w.phase, "accept", w.advice?.reason);
+      assert.equal(s.reviews.length, 0);
+      assert.equal(w.decisions[0].channel, "auto");
+      assert.equal(w.decisions[0].review.method, "exact");
+      assert.equal(s.calls.length, 2);
+      assert.equal(s.calls[1].prompt, sample.answer);
+      assert.equal(
+        await readFile(join(w.copy.cwd, path), "utf8"),
+        addition.content,
+      );
+    },
+  );
+
+for (const [label, changes, goal, question] of [
+  ["conditional", { text: "商品列表每页 25 行。促销商品除外。" }],
+  ["negated", { text: "商品列表每页不要显示 25 行。" }],
+  ["different unit", { text: "商品列表每页 25 列。" }],
+  ["different subject", { text: "订单列表每页 25 行。" }],
+  ["value is a decision", {}, undefined, { kind: "tradeoff" }],
+  ["multiple values", { text: "商品列表每页 25 行或 50 行。" }],
+  ["exception in owner goal", {}, "商品列表每页用 30 行，核对分页。"],
+  [
+    "options",
+    {},
+    undefined,
+    { options: [{ title: "每页 20 行" }, { title: "每页 50 行" }] },
+  ],
+])
+  test("exact quantity defers to contextual review / " + label, async (t) => {
+    const s = await job(
+      t,
+      "Codex",
+      { ...pagination, ...changes },
+      () => ({
+        status: "needs_input",
+        kind: "fact",
+        question: pagination.question,
+        ...question,
+      }),
+      {
+        goal: goal ?? "核对商品列表的分页。",
+        reviewError: new Error("synthetic private details"),
+      },
+    );
+    const w = await s.wait("reply");
+    assert.equal(w.advice.mode, "ask");
+    assert.equal(s.reviews.length, 1);
+    assert.equal(s.calls.length, 1);
+    assert.equal(w.question.matchIssue, "unavailable");
+    assert.doesNotMatch(JSON.stringify(w), /synthetic private details/);
+    assert.match(w.advice.reason, /未能完成标准审阅/);
+  });
+
+test("an exact answer respects suggestion mode and can never grant permission", async (t) => {
+  for (const kind of ["fact", "approval"]) {
+    const s = await job(
+      t,
+      "Codex",
+      pagination,
+      () => ({ status: "needs_input", kind, question: pagination.question }),
+      {
+        goal: "核对商品列表的分页。",
+        mode: kind === "fact" ? "suggest" : "auto",
+      },
+    );
+    const w = await s.wait("reply");
+    assert.equal(s.reviews.length, 0);
+    assert.equal(s.calls.length, 1);
+    assert.equal(w.advice.auto, false);
+    assert.equal(
+      w.advice.text,
+      kind === "fact" ? pagination.answer : undefined,
+    );
+  }
 });

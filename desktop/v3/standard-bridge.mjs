@@ -21,6 +21,18 @@ const id = (value) =>
   !!value.trim() &&
   !/[\r\n\0]/.test(value);
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
+const matchReasons = {
+  empty: "当前没有可供这个 Agent 使用的生效标准。",
+  conditions: "已有标准的适用条件未满足。",
+  unrelated: "已核对可用标准，未找到适用项。",
+  uncertain: "审阅未能确认标准适用，需要你决定。",
+  invalid: "审阅结果未通过标准原文或问题依据校验。",
+  conflict: "多条标准可能同时适用，需要你决定。",
+  timeout: "标准审阅超时，未自动发送。",
+  quota: "审阅 Agent 额度不足，未自动发送。",
+  unavailable: "本次未能完成标准审阅，请直接回复。",
+  changed: "核对期间标准或工作范围已变化。",
+};
 const ask = (reason) => ({ mode: "ask", auto: false, reason });
 function immutable(value) {
   if (value && typeof value === "object") {
@@ -541,7 +553,12 @@ export function installStandards(ctx) {
         return { ...result, auto, mode: auto ? "auto" : "suggest" };
       }
       const matched = match(question);
-      if (!matched) return ask("尚未找到能唯一回答本题的已授权标准");
+      if (!matched)
+        return ask(
+          Object.hasOwn(matchReasons, question.matchIssue)
+            ? matchReasons[question.matchIssue]
+            : "尚未找到能唯一回答本题的已授权标准",
+        );
       const { card, options } = matched;
       const at = now();
       if (!positive(at)) return ask("无法核实当前时间");
