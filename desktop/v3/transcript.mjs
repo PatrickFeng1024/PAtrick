@@ -1,10 +1,5 @@
 // Presentation only. Keep the stored transcript and the next turn byte-for-byte intact.
 const str = (x) => (typeof x === "string" ? x : "");
-const array = (x) => (Array.isArray(x) ? x : []);
-const join = (xs, separator = "\n") =>
-  array(xs).map(str).filter(Boolean).join(separator);
-const object = (x) => x && typeof x === "object" && !Array.isArray(x);
-
 // Show only a complete prefix of a top-level string during a streamed reply.
 // Do not interpret an inner object or a string inside a code sample as a reply.
 function prefix(s) {
@@ -33,9 +28,9 @@ function prefix(s) {
   return "";
 }
 
-export function transcript(text, by, { streaming = false, en = false } = {}) {
+export function transcript(text, by, { streaming = false } = {}) {
   const incoming = by === "Codex" || by === "Antigravity";
-  const original = { body: text, markdown: incoming, fields: [] };
+  const original = { body: text, markdown: incoming };
   if (!incoming && by !== "PAtrick") return original;
   const s = text
     .trim()
@@ -53,132 +48,73 @@ export function transcript(text, by, { streaming = false, en = false } = {}) {
   } catch {
     return { ...original, body: streaming ? prefix(s) : text, markdown: false };
   }
-  const fields = [];
-  const add = (zh, english, value) => {
-    if (str(value)) fields.push([en ? english : zh, value]);
-  };
-  const message = (body, markdown = false) => ({
-    body,
-    markdown,
-    fields,
-    wrapped: true,
-  });
   if (!incoming) {
-    if (
-      str(x.ownerText) &&
-      str(x.scope?.operation) &&
-      Array.isArray(x.context)
-    ) {
-      add("目录", "Folders", join(x.scope.directories, " · "));
-      add("范围", "Scope", x.scope.operation);
-      add("分工", "Assignment", x.allocation);
-      add(
-        "随附记忆与标准",
-        "Memories and rules",
-        join(
-          x.context.map((c) => c?.text),
-          "\n\n",
-        ),
-      );
-      add("独立作答", "Independent answer", x.independent);
-      add("联网调研", "Web research", x.webResearch);
-      add(
-        "可用 Agent",
-        "Available agents",
-        join(
-          array(x.capabilities).map((c) => join([c?.agent, c?.scope], " · ")),
-        ),
-      );
-      return message(x.ownerText);
-    }
+    if (str(x.ownerText) && str(x.scope?.operation) && Array.isArray(x.context))
+      return { body: x.ownerText, owner: true };
     if (
       str(x.step) &&
       Number.isSafeInteger(x.stepNumber) &&
       Array.isArray(x.approvedWriteTargets)
-    ) {
-      add("目标", "Goal", x.goal);
-      add(
-        "可修改目录",
-        "Writable folders",
-        join(x.approvedWriteTargets, " · ") || (en ? "Read only" : "只读"),
-      );
-      add(
-        "随附文件",
-        "Files",
-        join(array(x.materials?.files ?? x.materials).map((f) => f?.path)),
-      );
-      add("先前答复", "Earlier answers", join(x.ownerAnswers));
-      add(
-        "上一步结果",
-        "Previous results",
-        join(
-          array(x.previousResults).map((r) => r?.text),
-          "\n\n",
-        ),
-      );
-      return message(
-        (en ? "Step " + x.stepNumber : "第 " + x.stepNumber + " 步") +
-          " · " +
-          x.step,
-      );
-    }
-    if (
-      x.operation === "compare-alternatives" &&
-      str(x.question) &&
-      object(x.sources)
-    ) {
-      add("比较维度", "Criteria", join(x.axes, " · "));
-      for (const [key, value] of Object.entries(x.sources))
-        add(key, key, value);
-      return message(x.question);
-    }
+    )
+      return {
+        internal: true,
+        feedback: Array.isArray(x.ownerAnswers) ? str(x.ownerAnswers[0]) : "",
+      };
+    if (x.operation === "compare-alternatives" && str(x.question) && x.sources)
+      return { internal: true, research: true };
     return original;
   }
-  if (x.status === "completed" && str(x.result)) {
-    add("变更文件", "Changes", join(array(x.patches).map((p) => p?.path)));
-    return message(x.result, true);
-  }
-  if (
-    (x.status === "needs_input" && str(x.question)) ||
-    (Array.isArray(x.candidates) && !x.status)
-  ) {
-    const options = x.status ? array(x.options) : x.candidates;
-    for (const choice of options) {
-      if (!object(choice)) {
-        add("选项", "Option", choice);
-        continue;
-      }
-      add("方案", "Option", choice.title);
-      add("优点", "Pros", join(choice.pros));
-      add("缺点", "Cons", join(choice.cons));
-      add("依据", "Source", join([choice.source, choice.quote], " · "));
-      add("反证", "Counterevidence", choice.counterevidence);
-      add("待验证", "Unverified", choice.unknown);
-      add("指令", "Instruction", choice.instruction);
-    }
-    if (x.status) return message(x.question, true);
-    if (fields.length || !options.length)
-      return message(
-        options.length
-          ? en
-            ? "Alternatives"
-            : "方案比较"
-          : en
-            ? "No candidates returned"
-            : "未返回候选方案",
-      );
-  }
+  if (x.status === "completed" && str(x.result))
+    return { body: x.result, markdown: true };
+  if (x.status === "needs_input" && str(x.question))
+    return { body: x.question, markdown: true };
   if (!x.status && Array.isArray(x.steps)) {
-    x.steps.forEach((step, i) => {
-      if (str(step?.task))
-        add(
-          i + 1 + " · " + join([step.agent, step.model], " / "),
-          i + 1 + " · " + join([step.agent, step.model], " / "),
-          step.task,
-        );
-    });
-    if (fields.length || str(x.plan))
-      return message(str(x.plan) || (en ? "Plan" : "工作计划"), true);
+    const body =
+      str(x.plan) ||
+      x.steps
+        .filter((s) => str(s?.task))
+        .map((s, i) => i + 1 + ". " + s.task)
+        .join("\n");
+    if (body) return { body, markdown: true };
   }
   return { ...original, markdown: false };
+}
+
+// An owner's verbatim answer can itself look like an internal packet.
+// Align the committed answers in order before interpreting generated prompts.
+export function conversation(messages, decisions = []) {
+  const rows = [];
+  let cursor = 0;
+  let research = false;
+  for (const [index, m] of messages.entries()) {
+    const outgoing = m.by === "你" || m.by === "PAtrick";
+    const next = decisions[cursor];
+    const answer =
+      next?.options?.[next.choiceIndex]?.instruction ?? next?.answer;
+    const decision =
+      outgoing && next && m.text === answer ? decisions[cursor++] : undefined;
+    const previous = rows.at(-1);
+    if (research && !outgoing && previous) {
+      previous.related.push(m);
+      research = false;
+      continue;
+    }
+    const view = decision ? { body: m.text } : transcript(m.text, m.by);
+    if (view.internal) {
+      research = !!view.research;
+      if (view.feedback) {
+        rows.push({
+          ...m,
+          index,
+          body: view.feedback,
+          owner: true,
+          related: [],
+        });
+      } else if (previous) previous.related.push(m);
+      continue;
+    }
+    research = false;
+    rows.push({ ...m, ...view, index, decision, related: [] });
+  }
+  return rows;
 }

@@ -169,6 +169,7 @@ for (const agent of ["Codex", "Antigravity"]) {
     );
 }
 for (const [label, options] of [
+  ["formatting question in a publishing task", { goal: "整理报告并发布" }],
   ["failed optional evaluation", { samples: 4 }],
   ["passed but not adopted", { samples: 5 }],
   ["optional adoption", { samples: 5, adopt: true }],
@@ -203,10 +204,10 @@ for (const [label, input, options, mode] of [
   ["draft mismatch after opt-out", data.draft, { mode: "suggest" }, "suggest"],
   ["exposed recommendation", { ...data.question, exposed: true }, {}, "ask"],
   [
-    "high-risk task stays manual",
-    data.question,
+    "publication approval stays manual",
+    { ...data.question, kind: "approval" },
     { goal: "整理报告并发布" },
-    "suggest",
+    "ask",
   ],
   [
     "current explicit instruction overrides standard",

@@ -94,6 +94,8 @@ try {
       assert.ok(q.research.candidates.some((c) => c.source.startsWith("web-")));
       if (page) {
         const panel = page.getByLabel("互联网来源");
+        assert.ok(await panel.isHidden());
+        await page.locator(".research-details summary").click();
         await panel.waitFor();
         assert.ok(
           (await panel.innerText()).includes(q.internet.sources[0].url),

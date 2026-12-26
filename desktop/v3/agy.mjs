@@ -455,6 +455,29 @@ function stream(ctx, model, prompt, schema, onText, web) {
 // agy 1.6.4 accepts only user messages over stream-json. Use its separate
 // --agent definition for host context. Keep the frontmatter and instructions
 // fixed. No prior text may create a line, fence, mention or template directive.
+// The file packet is bounded before escaping. Its quoted form can be much
+// larger. Fit whole files to the actual checkpoint budget, never trim the
+// task, question, permissions, file contents or integrity hashes.
+export function withPatchMaterials(checkpoint, materials) {
+  const packet = { ...materials, files: [...materials.files] };
+  while (true) {
+    const candidate = {
+      ...checkpoint,
+      task:
+        checkpoint.task +
+        "\n仅在已确认的副本范围内继续，勿重做先前操作。当前材料如下。\n" +
+        JSON.stringify(packet),
+    };
+    try {
+      checkpointContext(candidate);
+      return candidate;
+    } catch (e) {
+      if (e.code !== "CHECKPOINT_UNSUPPORTED" || !packet.files.length) throw e;
+      packet.files.pop();
+      packet.omitted++;
+    }
+  }
+}
 function checkpointContext(checkpoint) {
   if (checkpoint === undefined) return "";
   const bad = () => error("INPUT", "请检查上一步任务和待答问题");

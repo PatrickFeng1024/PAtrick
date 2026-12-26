@@ -16,9 +16,9 @@ Choose both folders, send the request, and review the plan. Give write access to
 
 **Let routine calls go through. Keep the tricky ones.**
 
-If your team exports tables as CSV, PAtrick can answer “CSV” when an agent asks, or request a correction when a draft says XLSX. In read-only tasks, a matching active rule shared with that agent is enough. Evaluation and adoption are optional. Project scope, exceptions and your instructions for this task still apply.
+If your team exports tables as CSV, PAtrick can answer “CSV” when an agent asks, or request a correction when a draft says XLSX. A matching active rule shared with that agent works in both read-only and writable tasks. Agents can edit the approved working copy. Writing back to the originals still requires your approval. Evaluation and adoption are optional. Project scope, exceptions and your instructions for this task still apply.
 
-The conversation shows each agent’s plan, questions and results alongside your replies. Read Markdown tables, copy code, or open **View original** to inspect the exact message.
+The conversation shows your exact input and each agent’s replies. A green tint marks automatic replies and decision cards. Hover over a message or focus it with Tab to see who sent it and when, copy text or code, or inspect the original message.
 
 Web research is on by default. When a decision needs research, an authorized Codex or Antigravity agent can search using public keywords. Review the actual queries, links, excerpts and tradeoffs behind two options. If a search fails, the card tells you what evidence was available. Agent-supplied references still need checking.
 
@@ -36,7 +36,7 @@ Pair your own Feishu chat in Settings under Mobile chat, then enable decision ca
 
 **Try V3 on a Mac**
 
-[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.5). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
+[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.6). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
 
 **Run from source**
 

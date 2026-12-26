@@ -436,6 +436,52 @@ function unpack(input) {
   );
   return { ...s, seal };
 }
+// The plan grants write access to specific roots. Copy existence alone says
+// nothing about that grant. Keep snapshot rendering free of filesystem I/O.
+export function matchesGrant(w) {
+  if (!Array.isArray(w.roots) || !Array.isArray(w.targets)) return false;
+  if (!w.targets.length)
+    return !w.copy || w.copy.roots?.every((r) => r.target === false);
+  const s = w.copy;
+  const roots = new Set(w.roots),
+    targets = new Set(w.targets);
+  return (
+    s?.workId === w.id &&
+    s.goalDigest === hash(w.goal) &&
+    validDigest(s.seal) &&
+    Array.isArray(s.roots) &&
+    s.roots.length === roots.size &&
+    targets.size === w.targets.length &&
+    w.targets.every((path) => roots.has(path)) &&
+    s.roots.every(
+      (r) =>
+        roots.delete(r.path) &&
+        isAbsolute(r.path) &&
+        r.alias === basename(r.path) &&
+        r.target === targets.has(r.path) &&
+        nonempty(r.copyId) &&
+        nonempty(w.ids?.[r.path]) &&
+        r.id.startsWith(w.ids[r.path] + ":"),
+    )
+  );
+}
+
+// Recheck the sealed attempt and directory identities at the asynchronous
+// dispatch boundary. This deliberately does not require any edits yet.
+export async function verifyCopy(w, dir) {
+  check(matchesGrant(w), "INVALID_TARGET");
+  const s = unpack(w.copy);
+  check(
+    dirname(s.cwd) === (await fs.realpath(dir)) &&
+      basename(s.cwd).startsWith("attempt-"),
+    "INVALID_SNAPSHOT",
+  );
+  await directory(dirname(s.cwd), s.homeId);
+  await directory(s.cwd, s.cwdId);
+  for (const root of s.roots)
+    await directory(join(s.cwd, root.alias), root.copyId);
+}
+
 const byPath = (entries) => new Map(entries.map((e) => [e.path, e]));
 async function checkOrigins(s) {
   for (const root of s.roots) {

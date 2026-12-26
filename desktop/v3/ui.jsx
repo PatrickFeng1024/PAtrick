@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef } from "react";
+import { conversation } from "./transcript.mjs";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Plus,
@@ -528,7 +529,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
               <p>
                 提问或交付草稿时，当前 Agent
                 会分批核对你允许它使用的全局及项目标准。单条超过 2048
-                字节时单独发送完整条款，保留所有例外。只读工作可直接按生效标准代答，无需评测或采纳。权限、写回和验收仍由你确认。
+                字节时单独发送完整条款，保留所有例外。所有工作都可按生效标准代答，无需评测或采纳。权限、写回和验收仍由你确认。
               </p>
               {s.judgmentMode === "blind" && (
                 <p>
@@ -639,6 +640,10 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
 }
 function Chat({ w, project, call, go, state, notice }) {
   const draftMode = w.status === "draft";
+  const rows = useMemo(
+    () => conversation(w.messages ?? [], w.decisions),
+    [w.messages, w.decisions],
+  );
   const [text, set] = useState(draftMode ? w.goal : ""),
     [paths, change] = useState(w.roots),
     [agent, select] = useState("auto"),
@@ -728,54 +733,54 @@ function Chat({ w, project, call, go, state, notice }) {
           )}
           {preview && (
             <div className="card preview">
-              <b>
-                主办 {preview.agent}　·　{preview.reason}
-              </b>
               <ChatMessage
                 key={preview.digest}
                 by="PAtrick"
+                to={preview.agent}
                 text={preview.text}
                 en={state.settings.language === "en"}
               />
-              {!!preview.deferred?.length && (
-                <p>
-                  另有 {preview.deferred.length}{" "}
-                  条相关标准超出首条预算，未附在首条消息中。代答前将按授权分批核对。
-                </p>
-              )}
-              {[...preview.context, ...(preview.deferred ?? [])].map((x) => (
-                <button
-                  key={x.id}
-                  onClick={() => {
-                    omit([...exclude, x.id]);
-                    see(null);
-                  }}
-                >
-                  移除 {x.text.slice(0, 30)}
-                </button>
-              ))}
+              <details className="attachment-list">
+                <summary>{preview.agent} · 核对附带内容</summary>
+                <p>{preview.reason}</p>
+                {!!preview.deferred?.length && (
+                  <p>
+                    另有 {preview.deferred.length}{" "}
+                    条相关标准超出首条预算，未附在首条消息中。代答前将按授权分批核对。
+                  </p>
+                )}
+                {[...preview.context, ...(preview.deferred ?? [])].map((x) => (
+                  <button
+                    key={x.id}
+                    onClick={() => {
+                      omit([...exclude, x.id]);
+                      see(null);
+                    }}
+                  >
+                    移除 {x.text.slice(0, 30)}
+                  </button>
+                ))}
+              </details>
             </div>
           )}
         </div>
       ) : (
         <div
-          className="scroll"
+          className="scroll chat-scroll"
           ref={scroll}
           onScroll={(e) => {
             const n = e.currentTarget;
             follow.current = n.scrollHeight - n.scrollTop - n.clientHeight < 80;
           }}
         >
-          <small>
-            {w.reason}　{stages[w.status]}
-          </small>
-          {w.messages.map((m, i) => (
+          {rows.map((m) => (
             <ChatMessage
-              key={w.id + "-" + i + "-" + m.at}
+              key={w.id + "-" + m.index + "-" + m.at}
               by={m.by}
               to={m.to}
               at={m.at}
               text={m.text}
+              view={m}
               en={state.settings.language === "en"}
             />
           ))}
@@ -793,11 +798,14 @@ function Chat({ w, project, call, go, state, notice }) {
           {w.phase === "confirm" && (
             <div className="card">
               <h3>主办计划　·　确认前未读取文件</h3>
-              {w.steps.map((s, i) => (
-                <p key={i}>
-                  {i + 1}　{s.agent} · {s.model || "默认模型"}　{s.task}
-                </p>
-              ))}
+              <details>
+                <summary>查看分工</summary>
+                {w.steps.map((s, i) => (
+                  <p key={i}>
+                    {i + 1}　{s.agent} · {s.model || "默认模型"}　{s.task}
+                  </p>
+                ))}
+              </details>
               <p>工作副本内允许修改的目录</p>
               <small>
                 Codex 可按需读取副本。若由 Antigravity
@@ -927,55 +935,64 @@ function WorkActions({ w, call, state }) {
     [show, set] = useState(false);
   function renderQuestion(q, done) {
     return (
-      <article className="outgoing card" key={q.id}>
-        <b>PAtrick　/　{done ? "已作决定" : "需要你决定"}</b>
-        <h3>{q.title}</h3>
+      <article
+        className="outgoing card decision-card"
+        key={q.id}
+        aria-label={q.title}
+      >
+        <h3>{q.fromResult ? q.title : "需要你决定"}</h3>
         {q.researching && !done && (
           <p role="status">正在比较三种方案，仍可直接回复。</p>
         )}
-        {q.note && <p>{q.note}</p>}
+        {q.note && !q.research && <p>{q.note}</p>}
         {q.internet?.note && <p role="status">{q.internet.note}</p>}
-        {q.internet?.state === "searched" && (
-          <section aria-label="互联网来源">
-            <strong>
-              联网调研 · {q.internet.agent} ·{" "}
-              {new Date(q.internet.at).toLocaleString()}
-            </strong>
-            <p>检索词　{q.internet.queries.join(" · ")}</p>
-            {q.internet.sources.map((s) => (
-              <p key={s.key}>
-                <b>
-                  {s.key}　{s.title}
-                </b>
-                <br />
-                {s.url}
-                <br />
-                Agent 摘要　{s.excerpt}
-              </p>
-            ))}
-          </section>
-        )}
-        {q.research && (
-          <div>
-            <p>
-              {q.internet?.state === "searched"
-                ? "调研依据"
-                : "依据本次工作资料"}{" "}
-              · {new Date(q.research.checkedAt).toLocaleDateString()} ·{" "}
-              {q.research.axes.join(" / ")}
-            </p>
-            {q.research.candidates.map((row) => (
-              <p key={row.title}>
-                <b>{row.title}</b>　
-                {!row.feasible ? "未满足约束" : row.total + " / 30"} ·{" "}
-                {row.scores.join(" / ")}
-                <br />
-                依据　{row.source} · {row.quote}
-                <br />
-                风险　{row.counterevidence}　待验证　{row.unknown}
-              </p>
-            ))}
-          </div>
+        {(q.internet?.state === "searched" || q.research) && (
+          <details className="research-details">
+            <summary>调研依据与来源</summary>
+            {q.research && q.note && <p>{q.note}</p>}
+            {q.internet?.state === "searched" && (
+              <section aria-label="互联网来源">
+                <strong>
+                  联网调研 · {q.internet.agent} ·{" "}
+                  {new Date(q.internet.at).toLocaleString()}
+                </strong>
+                <p>检索词　{q.internet.queries.join(" · ")}</p>
+                {q.internet.sources.map((s) => (
+                  <p key={s.key}>
+                    <b>
+                      {s.key}　{s.title}
+                    </b>
+                    <br />
+                    {s.url}
+                    <br />
+                    Agent 摘要　{s.excerpt}
+                  </p>
+                ))}
+              </section>
+            )}
+            {q.research && (
+              <div>
+                <p>
+                  {q.internet?.state === "searched"
+                    ? "调研依据"
+                    : "依据本次工作资料"}{" "}
+                  · {new Date(q.research.checkedAt).toLocaleDateString()} ·{" "}
+                  {q.research.axes.join(" / ")}
+                </p>
+                {q.research.candidates.map((row) => (
+                  <p key={row.title}>
+                    <b>{row.title}</b>　
+                    {!row.feasible ? "未满足约束" : row.total + " / 30"} ·{" "}
+                    {row.scores.join(" / ")}
+                    <br />
+                    依据　{row.source} · {row.quote}
+                    <br />
+                    风险　{row.counterevidence}　待验证　{row.unknown}
+                  </p>
+                ))}
+              </div>
+            )}
+          </details>
         )}
         {q.fromResult && !q.review && (
           <p>交付草稿的格式与当前判断标准不一致。</p>
@@ -1004,12 +1021,6 @@ function WorkActions({ w, call, state }) {
             </button>
           </div>
         )}
-        {q.channel === "auto" && (
-          <p>
-            PAtrick 已代答 · {q.reason}　
-            {q.standards.map((s) => s.id + " v" + s.version).join("、")}
-          </p>
-        )}
         <div className="choices">
           {q.options.map((o) => (
             <div key={o.id}>
@@ -1022,7 +1033,10 @@ function WorkActions({ w, call, state }) {
               )}
               <p>优点　{o.pros.join(" · ")}</p>
               <p>缺点　{o.cons.join(" · ")}</p>
-              <small>将发送　{o.instruction}</small>
+              <details>
+                <summary>将发送</summary>
+                <p>{o.instruction}</p>
+              </details>
               {!done && (
                 <button
                   className="prime"
@@ -1042,11 +1056,7 @@ function WorkActions({ w, call, state }) {
             </div>
           ))}
         </div>
-        {done ? (
-          <p>
-            {q.channel}　·　{q.answer}
-          </p>
-        ) : (
+        {!done && (
           <>
             <button
               onClick={() =>
@@ -1064,7 +1074,6 @@ function WorkActions({ w, call, state }) {
   return (
     <>
       <Receipt w={w} call={call} />
-      {w.decisions?.map((d) => renderQuestion(d, true))}
       {q &&
         (show ? (
           <button onClick={() => set(false)}>继续决定</button>
@@ -1120,9 +1129,8 @@ function Receipt({ w, call }) {
   if (!w.report || !["accept", "done"].includes(w.phase)) return null;
   const data = { id: w.id, rev: w.rev, digest: w.report.digest };
   return (
-    <div className="card">
+    <div className="card receipt">
       <b>{w.verdict?.passed ? "已验收 · 已归档" : "核对交付证据"}</b>
-      <p>{w.goal}</p>
       {w.report.files.map((f) => (
         <p key={f.path}>
           {f.change}　{f.path}
@@ -1131,9 +1139,12 @@ function Receipt({ w, call }) {
           </small>
         </p>
       ))}
-      <small>
-        版本 {data.digest.slice(0, 18)}　{w.copy?.cwd}
-      </small>
+      <details>
+        <summary>版本与工作副本</summary>
+        <small>
+          版本 {data.digest.slice(0, 18)}　{w.copy?.cwd}
+        </small>
+      </details>
       {w.status === "waiting" ? (
         <>
           <p>请对照上方原文与实际产物核验。验收后自动归档，写回另行确认。</p>

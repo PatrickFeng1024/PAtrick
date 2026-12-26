@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useState } from "react";
-import { Check, Copy, Braces, Text } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import { Check, Copy, Braces, X } from "lucide-react";
 import { marked } from "marked";
 import { tokens } from "./Markdown.jsx";
 import { transcript } from "./transcript.mjs";
@@ -78,6 +78,67 @@ const Prose = memo(function Prose({ body, en }) {
   }
 });
 
+function Source({ text, en, related, decision, onClose }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    dialog.current.showModal();
+  }, []);
+  return (
+    <dialog
+      className="message-source"
+      ref={dialog}
+      aria-label={en ? "Original message" : "原始消息"}
+      onClose={onClose}
+    >
+      <div className="source-bar">
+        <strong>{en ? "Original message" : "原始消息"}</strong>
+        <i />
+        <CopyText
+          en={en}
+          label={en ? "Copy original" : "复制原文"}
+          value={text}
+        />
+        <button type="button" onClick={() => dialog.current.close()}>
+          {en ? "Back to message" : "返回正文"}
+          <X />
+        </button>
+      </div>
+      <pre className="raw-message">{text}</pre>
+      {decision && (
+        <details>
+          <summary>{en ? "Decision record" : "决定记录"}</summary>
+          <p>{decision.title}</p>
+          {decision.reason && <p>{decision.reason}</p>}
+          {decision.standards?.map((s) => (
+            <div key={s.id}>
+              {s.id} · v{s.version}
+            </div>
+          ))}
+          {decision.options?.map((o) => (
+            <p key={o.id}>
+              {o.title} · {o.instruction}
+            </p>
+          ))}
+          {decision.internet?.sources?.map((s) => (
+            <p key={s.key}>
+              {s.title} · {s.url}
+            </p>
+          ))}
+        </details>
+      )}
+      {related?.map((m, i) => (
+        <details key={i}>
+          <summary>
+            {en ? "Related message" : "附带消息"} · {m.by} → {m.to} ·{" "}
+            {new Date(m.at).toLocaleTimeString()}
+          </summary>
+          <pre>{m.text}</pre>
+        </details>
+      ))}
+    </dialog>
+  );
+}
+
 export const ChatMessage = memo(function ChatMessage({
   by,
   to,
@@ -85,100 +146,80 @@ export const ChatMessage = memo(function ChatMessage({
   text,
   en,
   streaming = false,
+  view,
 }) {
   const [raw, showRaw] = useState(false);
-  const view = useMemo(
-    () => transcript(text, by, { streaming, en }),
-    [text, by, en, streaming],
-  );
-  const self = by === "你";
+  const { body, markdown, owner, decision, related } =
+    view ?? transcript(text, by, { streaming });
+  const self = by === "你" || owner;
+  const automatic = decision?.channel === "auto";
   const outgoing = self || by === "PAtrick";
-  const source = raw && !streaming;
-  const canToggle = view.wrapped || view.markdown;
-  const exact = source || (!view.wrapped && !view.markdown);
-  const copy = source
-    ? text
-    : [view.body, ...view.fields.map(([k, v]) => k + "\n" + v)]
-        .filter(Boolean)
-        .join("\n\n");
+  const author = by === "你" && en ? "You" : by;
   return (
     <article
       className={[
         "chat-message",
         outgoing ? "outgoing" : "incoming",
         self ? "user" : "",
+        automatic ? "automatic" : "",
         streaming ? "streaming" : "",
       ].join(" ")}
+      tabIndex={streaming ? undefined : 0}
       aria-live="off"
     >
-      {to && (
-        <div className="message-meta">
-          <strong>{self && en ? "You" : by}</strong>
-          <span>→</span>
-          {to}
-          {streaming ? (
-            <span className="message-pulse">{en ? "Writing" : "正在输出"}</span>
-          ) : (
-            <time>{new Date(at).toLocaleTimeString()}</time>
-          )}
-        </div>
-      )}
       <div className="message-body">
-        {source ? (
-          <pre className="raw-message">{text}</pre>
+        {markdown && !streaming ? (
+          <Prose body={body} en={en} />
         ) : (
-          <>
-            {view.markdown && !streaming ? (
-              <Prose body={view.body} en={en} />
-            ) : view.body ? (
-              <div className="message-plain">{view.body}</div>
-            ) : null}
-            {!!view.fields.length && (
-              <dl>
-                {view.fields.map(([k, v], i) => (
-                  <div key={i}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </>
+          <div className="message-plain">{body}</div>
+        )}
+        {streaming && (
+          <span
+            className="message-pulse"
+            role="status"
+            aria-label={en ? "Writing" : "正在输出"}
+          />
         )}
       </div>
       {!streaming && (
-        <div className="message-actions">
-          {canToggle && (
-            <button
-              type="button"
-              onClick={() => showRaw(!raw)}
-              aria-pressed={raw}
-            >
-              {raw ? <Text /> : <Braces />}
-              {raw
-                ? en
-                  ? "Show message"
-                  : "返回正文"
-                : en
-                  ? "View original"
-                  : "查看原文"}
-            </button>
+        <div className="message-tools">
+          {to && (
+            <div className="message-meta">
+              <strong>
+                {automatic
+                  ? en
+                    ? "PAtrick auto-replied"
+                    : "PAtrick 已代答"
+                  : author}
+              </strong>
+              <span>→</span>
+              {to}
+              {at != null && <time>{new Date(at).toLocaleTimeString()}</time>}
+            </div>
           )}
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => showRaw(true)}
+          >
+            <Braces />
+            {en ? "View original" : "查看原文"}
+          </button>
           <CopyText
-            key={String(source)}
             en={en}
-            value={copy}
-            label={
-              exact
-                ? en
-                  ? "Copy original"
-                  : "复制原文"
-                : en
-                  ? "Copy text"
-                  : "复制正文"
-            }
+            label={en ? "Copy text" : "复制正文"}
+            value={body}
           />
         </div>
+      )}
+      {raw && (
+        <Source
+          text={text}
+          en={en}
+          related={related}
+          decision={decision}
+          onClose={() => showRaw(false)}
+        />
       )}
     </article>
   );

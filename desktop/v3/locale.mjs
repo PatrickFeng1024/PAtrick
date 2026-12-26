@@ -105,8 +105,13 @@ Codex 可按需读取副本。若由 Antigravity 执行，会随步骤发送副�
 回复|Reply to
 自动|Automatic
 核对首条|Review first message
+核对附带内容|Review attachments
+查看分工|View assignments
+调研依据与来源|Research and sources
+版本与工作副本|Version and working copy
 发送|Send
 已作决定|Decision made
+互联网来源|Internet sources
 需要你决定|Your decision needed
 PAtrick 建议 ·|PAtrick recommends ·
 优点|Pros
@@ -163,7 +168,7 @@ PAtrick 建议 ·|PAtrick recommends ·
 新工作遇到方案取舍时，获准的 Agent 可用公开关键词搜索。关闭并保存后会停止正在进行的联网调研。|Authorized agents may search with public keywords to compare options for new tasks. Turn this off and save to stop ongoing web research.
 允许所选 Agent 在线处理工作要求与已核对的资料。历史学习单独授权。联网调研和标准代答可在「任务分配」中调整。|Allow selected agents to process tasks and reviewed material online. History import needs separate permission. Adjust web research and rule-based replies under Task allocation.
 新工作不附记忆、标准或分工偏好，不展示预测，不联网调研，也不加入学习。本人首次独立作答并验收后才可计入评测。|New tasks omit memories, rules, allocation preferences and predictions. They skip web research and learning. Only your independent first response and accepted delivery can count toward evaluation.
-提问或交付草稿时，当前 Agent 会分批核对你允许它使用的全局及项目标准。单条超过 2048 字节时单独发送完整条款，保留所有例外。只读工作可直接按生效标准代答，无需评测或采纳。权限、写回和验收仍由你确认。|The current agent checks authorized global and project rules in batches. Each rule over 2048 bytes is sent separately with all exceptions. Read-only tasks can use active rules directly without evaluation or adoption. You approve permissions, write-back and delivery.
+提问或交付草稿时，当前 Agent 会分批核对你允许它使用的全局及项目标准。单条超过 2048 字节时单独发送完整条款，保留所有例外。所有工作都可按生效标准代答，无需评测或采纳。权限、写回和验收仍由你确认。|The current agent checks authorized global and project rules in batches. Each rule over 2048 bytes is sent separately with all exceptions. All tasks can use active rules directly without evaluation or adoption. You approve permissions, write-back and delivery.
 仅建议|Suggestions only
 生效中|Active
 （未加载）| (not loaded)

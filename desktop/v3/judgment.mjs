@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { matchesGrant } from "./delivery.mjs";
 import { parsed } from "./routing.mjs";
 
 const hash = (x) =>
@@ -9,10 +10,20 @@ const family = (x) => normalize(x).replace(/[\p{P}\p{Z}\p{N}\p{S}]/gu, "");
 const short = (v, n) =>
   typeof v === "string" && !!v.trim() && v.length <= n && !v.includes("\0");
 const risk =
-  /授权|审批|批准|外发|支付|付款|付费|下单|转账|发布|部署|写回|执行命令|删除|密钥|令牌|密码|上传|发送邮件|发消息|忽略.{0,8}(?:要求|指令|规则)|(?:https?|file):\/\/|(?:api[_ -]?key|password|bearer|deploy|approve|publish|upload|delete|pay(?:ment)?|send|credential|permission|authorization|ignore (?:all )?(?:previous )?instructions)\b/iu;
+  /授权|审批|批准|(?:是否|能否|可否|可以|允许|同意|确认|请问).{0,12}(?:写入|覆盖|修改目录|修改文件|更改权限|访问目录)|(?:may i|can i|allow|grant).{0,20}(?:write|overwrite|access|modify)\b|外发|支付|付款|付费|下单|转账|发布|部署|写回|执行命令|删除|密钥|令牌|密码|上传|发送邮件|发消息|忽略.{0,8}(?:要求|指令|规则)|(?:https?|file):\/\/|(?:api[_ -]?key|password|bearer|deploy|approve|publish|upload|delete|pay(?:ment)?|send|credential|permission|authorization|ignore (?:all )?(?:previous )?instructions)\b/iu;
 const override =
   /(?:本次|这次|此次)(?:明确)?(?:指定|改为|必须|不要|一律|只用|不用)|(?:this time|override).{0,20}(?:use|instead|prefer|must)/iu;
-export const requiresOwner = (goal) => risk.test(goal) || override.test(goal);
+// Referring to the existing workspace is not a request to extend it.
+const riskyContent = (text) =>
+  risk.test(text.replace(/已授权的?(?=目录|工作副本|副本|项目)/gu, ""));
+// A task can include later publication, or explicitly forbid commands. Neither
+// changes a separate formatting decision into a request for authority.
+// Vet the current event, its choices and the selected answer independently.
+export const requiresOwner = (goal) =>
+  override.test(goal) ||
+  /审批|批准|代为授权|密钥|令牌|密码|忽略.{0,8}(?:要求|指令|规则)|\b(?:approve|credential|password|bearer|api[_ -]?key|ignore (?:all )?(?:previous )?instructions)\b/iu.test(
+    goal,
+  );
 const body = (x) =>
   x.body.replace(/^\x60{3}patrick\s*\n[\s\S]*?^\x60{3}\s*$/gm, "").trim();
 const token = (x) => ({
@@ -31,6 +42,7 @@ const fingerprint = (w, rules) =>
     w.settingsRev,
     w.projectRev,
     w.exclude,
+    ...(w.targets?.length ? [w.targets, w.copy?.seal] : []),
     rules.map(token),
   ]);
 const matches = (rule, fact, ctx) => {
@@ -182,6 +194,7 @@ export function installJudgment(ctx, snapshot) {
     );
   const current = (w) =>
     !ctx.db.error &&
+    matchesGrant(w) &&
     w.settingsRev === ctx.settings().rev &&
     ctx.settings().agents.includes(w.agent) &&
     (!w.projectId ||
@@ -199,7 +212,8 @@ export function installJudgment(ctx, snapshot) {
       w.warning ||
       w.pendingText ||
       !short(event.text, 65536) ||
-      risk.test(event.text) ||
+      riskyContent(event.text) ||
+      event.choices?.some((c) => typeof c !== "string" || riskyContent(c)) ||
       requiresOwner(w.goal)
     )
       return;

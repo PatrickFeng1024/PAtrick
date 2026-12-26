@@ -60,6 +60,7 @@ const fakeCodexScript = `#!/usr/bin/env node
 import fs from "node:fs";
 import readline from "node:readline";
 
+let canWrite = false;
 const controlPath = ${JSON.stringify(controlFile)};
 const readControl = () => JSON.parse(fs.readFileSync(controlPath, "utf8"));
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -147,6 +148,7 @@ rl.on("line", async (line) => {
     return;
   }
   if (method === "thread/start") {
+    canWrite=params.dynamicTools?.some(t=>t.name==="write_text");
     send({
       id,
       result: {
@@ -257,6 +259,9 @@ rl.on("line", async (line) => {
     } else if (!parsedPrompt && params.additionalContext?.patrick_checkpoint) {
       // Continuation after user answered a question!
       const cp = JSON.parse(params.additionalContext.patrick_checkpoint.value);
+      if (canWrite && cp.question==="每页展示多少行？"){
+        await callTool("write-page-size","write_text",{path:"out/page-size.md",text:promptText});
+      }
       if (cp.question === "本次报告使用哪种语言？" && promptText.includes("写成中文") && ctl.askSecondQuestion) {
         replyObj = {
           status: "needs_input",
@@ -1058,7 +1063,10 @@ try {
         "```patrick",
         JSON.stringify(
           {
-            when: [["hasProject", "EQ", true]],
+            when: [
+              ["hasProject", "EQ", true],
+              ["readOnly", "EQ", true],
+            ],
             unless: [],
             choose: "zh",
           },
@@ -1122,11 +1130,15 @@ try {
 
       // Check header title clickability (ISS-09: product spec §2/§5 says clicking work header shows scope/routing details)
       const preview = page.locator(".card.preview");
-      const previewBody = await preview.locator(".message-body").innerText();
-      assert.ok(previewBody.includes(goalText));
-      assert.ok(previewBody.includes("只做计划，禁止读取文件和执行操作"));
-      assert.ok(previewBody.includes("检索工作台项目专用"));
-      assert.doesNotMatch(previewBody, /ownerText|capabilities|"request"/);
+      assert.equal(
+        await preview.locator(".message-body").textContent(),
+        goalText,
+      );
+      assert.doesNotMatch(
+        await preview.innerText(),
+        /只做计划|检索工作台项目专用|报告末尾附术语表|ownerText|capabilities/,
+      );
+      await preview.locator(".chat-message").hover();
       await preview.getByRole("button", { name: "查看原文" }).click();
       const previewPre = await preview.locator(".raw-message").textContent();
       await preview.getByRole("button", { name: "返回正文" }).click();
@@ -1145,6 +1157,7 @@ try {
       assert.ok(!previewPre.includes("全局默认：报告采用简洁列表风格"));
       assert.ok(previewPre.includes("报告末尾附术语表"));
 
+      await preview.locator(".attachment-list summary").click();
       // Remove the optional memory chip in UI and verify re-preview excludes it without re-filling
       await page
         .locator(".card.preview button")
@@ -1154,10 +1167,14 @@ try {
         throw new Error(await page.locator(".toast").innerText());
       await page.getByRole("button", { name: "核对首条" }).click();
       await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
-      const previewPreAfterExclude = await page
-        .locator(".card.preview .message-body")
-        .innerText();
-      assert.ok(!previewPreAfterExclude.includes("报告末尾附术语表"));
+      await preview.locator(".chat-message").hover();
+      await preview.getByRole("button", { name: "查看原文" }).click();
+      assert.ok(
+        !(await preview.locator(".raw-message").textContent()).includes(
+          "报告末尾附术语表",
+        ),
+      );
+      await preview.getByRole("button", { name: "返回正文" }).click();
 
       // Send first message -> Planning phase
       await page.getByRole("button", { name: "发送" }).click();
@@ -1179,14 +1196,16 @@ try {
       await targetCheckbox.check();
       await page.getByRole("button", { name: "确认并开始" }).click();
 
-      // Step 1 asks calibrated "本次报告使用哪种语言？" 2-option decision card
+      // This rule explicitly requires readOnly. The writable job still needs an owner choice.
       await page
-        .getByRole("heading", { name: "本次报告使用哪种语言？" })
+        .locator("article.incoming .message-body")
+        .filter({ hasText: "本次报告使用哪种语言？" })
         .waitFor();
-
-      // Note: because targets=[projOutDir] (targets.length === 1), standard-bridge clean() requires targets.length === 0
-      // for report-format advice. Verify both pros & cons are rendered, "稍后决定" -> "继续决定" works,
-      // and clicking option "选择中文" sends instruction and locks card read-only!
+      await page.getByRole("heading", { name: "需要你决定" }).waitFor();
+      assert.equal(
+        await page.getByText("本次报告使用哪种语言？", { exact: true }).count(),
+        1,
+      );
       await page.getByText("优点　便于中文读者阅读").waitFor();
       await page.getByText("缺点　英文读者需要翻译").waitFor();
       await page.getByRole("button", { name: "稍后决定" }).click();
@@ -1223,11 +1242,9 @@ try {
         /问题已关闭|收件人已变/,
       );
 
-      // Second question arrives: test verbatim direct reply with indentation, newlines, code & punctuation!
       await page
-        .getByRole("heading", {
-          name: "请补充验收备注原文（测试缩进与换行直发）",
-        })
+        .locator("article.incoming .message-body")
+        .filter({ hasText: "请补充验收备注原文" })
         .waitFor();
       const verbatimReply =
         "  第一行保留前导空格\n    if (offline === true) {\n      return '17/20 — 达标!';\n    }\n末尾标点？！  ";
@@ -1475,12 +1492,18 @@ try {
     },
   );
 
-  async function beginSynthetic(goal) {
+  async function beginSynthetic(goal, writable = false) {
     await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
     await page.getByLabel("工作要求").fill(goal);
     await page.getByRole("button", { name: "核对首条" }).click();
     await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
     await page.getByRole("button", { name: "发送" }).click();
+    if (writable)
+      await page
+        .locator(".card label")
+        .filter({ hasText: projOutDir })
+        .locator("input")
+        .check();
     await page.getByRole("button", { name: "确认并开始" }).click();
   }
 
@@ -1507,15 +1530,22 @@ try {
     "three researched approaches, two actionable choices and only the selected instruction in continuation",
     async () => {
       await beginSynthetic(retrieval.goal);
-      const card = page.locator("article.card").filter({
-        has: page.getByRole("heading", { name: retrieval.issue.question }),
-      });
+      const card = page.locator("article.card");
+      await page
+        .locator("article.incoming .message-body")
+        .filter({ hasText: retrieval.issue.question })
+        .waitFor();
       await card.getByRole("button", { name: "选择双索引" }).waitFor();
       assert.equal(await card.locator(".choices button").count(), 2);
       assert.deepEqual(
         await card.locator(".choices strong").allTextContents(),
         ["增强关键词", "双索引"],
       );
+      assert.equal(
+        await card.locator(".research-details").getAttribute("open"),
+        null,
+      );
+      await card.locator(".research-details summary").click();
       const text = await card.innerText();
       assert.match(text, /纯向量.*未满足约束/);
       for (const r of retrieval.review.candidates) {
@@ -1573,7 +1603,7 @@ try {
       );
       assert.ok(!x.report && !x.adopted);
       const directGoal = "合成分页 · 未评测";
-      await beginSynthetic(directGoal);
+      await beginSynthetic(directGoal, true);
       await page.getByText("核对交付证据").waitFor();
       const direct = (await snap(page)).works.find(
         (w) => w.goal === directGoal,
@@ -1581,7 +1611,57 @@ try {
       assert.equal(direct.decisions[0].channel, "auto");
       assert.equal(direct.decisions[0].answer, "25 行");
       assert.equal(direct.decisions[0].standards[0].id, x.id);
+      assert.deepEqual(direct.targets, [projOutDir]);
+      assert.equal(
+        readFileSync(join(direct.copy.cwd, "out", "page-size.md"), "utf8"),
+        "25 行",
+      );
+      assert.equal(existsSync(join(projOutDir, "page-size.md")), false);
+      assert.equal(direct.writeback, undefined);
       const last = page.locator("article.incoming").last();
+      const first = page.locator(".chat-scroll article.chat-message").first();
+      const auto = page.locator(".chat-scroll article.automatic");
+      const bg = (loc) =>
+        loc.evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
+      const clear = "rgba(0, 0, 0, 0)";
+      assert.equal(
+        await first.locator(".message-body").textContent(),
+        directGoal,
+      );
+      assert.equal(await auto.locator(".message-body").textContent(), "25 行");
+      assert.equal(
+        await page.locator(".chat-scroll .outgoing.card").count(),
+        0,
+      );
+      assert.equal(await page.locator(".chat-scroll .chat-message").count(), 5);
+      assert.equal(await bg(first.locator(".message-body")), clear);
+      assert.equal(await bg(last.locator(".message-body")), clear);
+      assert.notEqual(await bg(auto.locator(".message-body")), clear);
+      assert.notEqual(await bg(page.locator(".chat-scroll")), clear);
+      await page.mouse.move(3, 3);
+      const rail = last.locator(".message-tools");
+      await rail.waitFor({ state: "hidden" });
+      assert.equal(
+        await last.locator(".message-code button").isVisible(),
+        false,
+      );
+      const height = () =>
+        page.locator(".chat-scroll").evaluate((el) => el.scrollHeight);
+      const beforeHeight = await height();
+      await last.hover();
+      await rail.waitFor();
+      assert.ok((await rail.innerText()).includes("Codex"));
+      assert.ok((await rail.innerText()).includes("PAtrick"));
+      assert.match(await rail.locator("time").innerText(), /\d+:\d+/);
+      assert.equal(beforeHeight, await height());
+      await page.mouse.move(3, 3);
+      await rail.waitFor({ state: "hidden" });
+      await page.keyboard.press("Tab");
+      await last.focus();
+      await rail.waitFor();
+      await last.blur();
+      await last.hover();
+
       assert.equal(
         await last.locator(".message-body strong").innerText(),
         "25 行",
@@ -1626,6 +1706,8 @@ try {
       });
       await last.getByRole("button", { name: "返回正文" }).click();
       await last.locator(".message-prose").waitFor();
+      await page.mouse.move(3, 3);
+      await rail.waitFor({ state: "hidden" });
       await settings("blind");
       const byGoal = async (goal) =>
         (await snap(page, false)).works.find((w) => w.goal === goal);
@@ -1666,6 +1748,7 @@ try {
       assert.equal(final.decisions[0].channel, "auto");
       assert.equal(final.decisions[0].answer, "25 行");
       assert.ok(final.results[0].text.includes("25 行"));
+      await page.locator("article.automatic").hover();
       await page
         .getByText(/PAtrick 已代答/)
         .first()

@@ -6,6 +6,16 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
+## Preview 6 · 所有工作按标准代答，默认只显示对话
+
+在 `desktop/v3` 执行 `npm test` 和 `npm run test:acceptance`。后者是前者的子集。打包后将 `APP_BIN` 设为解压后的可执行文件路径，再运行 `npm run test:acceptance:app`。
+
+- [可写工作](test/acceptance-writable.test.mjs)覆盖 Codex 和 Antigravity 的提问、草稿纠偏、一般标准及固定选项、有效副本、限定目录、一次性补丁、审批与冲突。只读条件仍按真实状态判断。
+- [对话展示](test/acceptance-transcript.test.mjs)和[桌面场景](test/desktop-scenarios.mjs)检查首条只显示本人原文、附带内容可核对和移除，悬停与键盘焦点显示操作，移开隐藏，布局高度不变。对普通消息透明背景、代答底色、完整原文及复制内容逐一断言。
+- 真实账号验收需明确授权。分别运行 `PATRICK_LIVE=1 node test/live-writable.mjs Codex` 和 `PATRICK_LIVE=1 node test/live-writable.mjs Antigravity`。实包只选择两个临时目录，仅允许修改 out 副本。确认未评测的标准自动回答分页数量，执行端将 25 写入该副本。验收后，参考文件和两个原目录均不变。
+
+以下为先前版本的验收记录。
+
 ## Preview 5 · 直接代答与对话正文
 
 在 `desktop/v3` 运行 `npm test`（303 项）与 `npm run test:acceptance`（其中 86 项）。打包后将 `APP_BIN` 指向新解压的 Mac 可执行文件，运行 `npm run test:acceptance:app`。
@@ -14,7 +24,7 @@
 - [对话展示](test/acceptance-transcript.test.mjs)覆盖两端计划、提问、调研、交付、转义字符分片、未知格式、原文保留及外部资源隔离。
 - [实包工作流](test/desktop-scenarios.mjs)在评测前实际收到「25 行」，另有评测样本不足的报告标准自动要求纠偏。比对首条预览和完整回执，核对缩进、代码、表格、复制正文与复制原文。剪贴板和 Agent 均使用隔离替身。
 
-以下为历次版本验收记录。代答条件以 Preview 5 为准。
+以下为更早版本记录。
 
 ## Preview 4 · 默认开启联网调研和自动代答
 

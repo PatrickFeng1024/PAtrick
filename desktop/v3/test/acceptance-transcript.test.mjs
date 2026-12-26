@@ -32,69 +32,102 @@ test("Agent envelopes display the complete original payload once, including fenc
     );
   }
 });
-test("Preview, step and research use only the matching outgoing envelope and keep permissions visible", () => {
-  const first = make(
-    {
-      ownerText: "  goal\n",
-      context: [{ text: "25 行" }],
-      scope: { operation: "只计划", directories: ["A", "B"] },
-      allocation: "分工原文",
-      request: "protocol",
-    },
+test("Only the original goal, questions, replies and results appear. Details stay accessible without altering the journal", async () => {
+  const { conversation } = await import("../transcript.mjs");
+  const make = (by, x) => ({
+    by,
+    text: typeof x === "string" ? x : JSON.stringify(x),
+  });
+  const initial = make("PAtrick", {
+    ownerText: "  设计\n列表  ",
+    scope: { operation: "计划" },
+    context: [{ text: "偏好" }],
+    allocation: "policy",
+  });
+  const prompt = make("PAtrick", {
+    step: "问问题",
+    stepNumber: 1,
+    approvedWriteTargets: ["a"],
+    ownerAnswers: [],
+  });
+  const request = make(
     "PAtrick",
+    researchRequest({ goal: "设计" }, { title: "位置？" }),
   );
-  assert.equal(first.body, "  goal\n");
+  const messages = [
+    initial,
+    make("Codex", {
+      plan: "实现列表",
+      steps: [{ agent: "Antigravity", task: "问问题" }],
+    }),
+    prompt,
+    make("Antigravity", {
+      status: "needs_input",
+      question: "位置？",
+      options: [{ title: "右边" }],
+    }),
+    request,
+    make("Antigravity", { candidates: [{ title: "选择" }] }),
+    make("PAtrick", "底部"),
+    make("Antigravity", {
+      status: "completed",
+      result: "结束",
+      patches: [{ path: "a" }],
+    }),
+  ];
+  const before = JSON.stringify(messages);
+  const rows = conversation(messages, [{ channel: "auto", answer: "底部" }]);
   assert.deepEqual(
-    first.fields.map((x) => x[1]),
-    ["A · B", "只计划", "分工原文", "25 行"],
+    rows.map((x) => x.body),
+    ["  设计\n列表  ", "实现列表", "位置？", "底部", "结束"],
   );
-  const step = make(
-    {
-      step: "检查",
-      stepNumber: 1,
-      approvedWriteTargets: [],
-      materials: { files: [{ path: "a.md", content: "not the title" }] },
-    },
-    "PAtrick",
-  );
-  assert.match(step.body, /检查/);
-  assert.deepEqual(
-    step.fields.map((x) => x[1]),
-    ["只读", "a.md"],
-  );
-  const review = transcript(
-    researchRequest({ goal: "设计" }, { title: "选什么？" }),
-    "PAtrick",
-  );
-  assert.equal(review.body, "选什么？");
-  assert.equal(review.fields.at(-1)[1], "设计");
+  assert.equal(rows[3].decision.channel, "auto");
+  assert.equal(rows[0].owner, true);
+  assert.equal(rows[0].text, initial.text);
+  assert.ok(rows.flatMap((x) => x.related ?? []).includes(prompt));
+  assert.ok(rows.flatMap((x) => x.related ?? []).includes(request));
+  assert.equal(before, JSON.stringify(messages));
 });
-test("Plans, questions, choices and evidence show up as prose and labeled fields", () => {
-  const plan = make({
-    plan: "完成计划",
-    steps: [{ agent: "Codex", model: "sample", task: "复核" }],
-  });
-  assert.equal(plan.body, "完成计划");
-  assert.match(plan.fields[0][0], /Codex \/ sample/);
-  assert.equal(plan.fields[0][1], "复核");
-  const option = {
-    title: "轻量",
-    pros: ["快"],
-    cons: ["窄"],
-    quote: "测试依据",
-    instruction: "按原文执行",
-  };
-  const question = make({
-    status: "needs_input",
-    question: "哪一种？",
-    options: [option],
-  });
-  assert.equal(question.body, "哪一种？");
+test("Instructions chosen by the owner, multiline input and revision feedback survive without classifying them as automatic", async () => {
+  const { conversation } = await import("../transcript.mjs");
+  const input = '  {"stepNumber":1,"step":"raw","approvedWriteTargets":[]}\n';
+  const msgs = [
+    { by: "你", text: input },
+    { by: "PAtrick", text: "第二项的原文" },
+    {
+      by: "PAtrick",
+      text: JSON.stringify({
+        step: "x",
+        stepNumber: 1,
+        approvedWriteTargets: [],
+        ownerAnswers: ["请修订原文"],
+      }),
+    },
+  ];
+  const rows = conversation(msgs, [
+    { channel: "desktop", answer: input },
+    {
+      channel: "desktop",
+      answer: "第二项",
+      choiceIndex: 1,
+      options: [{}, { instruction: "第二项的原文" }],
+    },
+  ]);
   assert.deepEqual(
-    question.fields.map((x) => x[1]),
-    ["轻量", "快", "窄", "测试依据", "按原文执行"],
+    rows.map((x) => x.body),
+    [input, "第二项的原文", "请修订原文"],
   );
-  assert.deepEqual(make({ candidates: [option] }).fields, question.fields);
+  assert.equal(rows[1].decision.channel, "desktop");
+  assert.ok(rows.every((x) => x.decision?.channel !== "auto"));
+  assert.equal(
+    make({
+      steps: [
+        { agent: "Codex", task: "设计" },
+        { agent: "Antigravity", task: "验收" },
+      ],
+    }).body,
+    "1. 设计\n2. 验收",
+  );
 });
 test("Partial JSON cannot flash metadata, incomplete character escapes or nested fake results", () => {
   const stream = (s) => transcript(s, "Antigravity", { streaming: true }).body;

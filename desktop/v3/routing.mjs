@@ -1,3 +1,4 @@
+import { verifyCopy } from "./delivery.mjs";
 import { basename, join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { hash } from "./journal.mjs";
@@ -50,6 +51,7 @@ export async function verify(ctx, w) {
   const ids = await roots(w.roots, ctx.dir);
   if (JSON.stringify(ids) !== JSON.stringify(w.ids))
     throw Error("目录身份已改变，请重新确认");
+  if (w.copy && w.targets?.length) await verifyCopy(w, ctx.dir);
 }
 export const msg = (by, text, to) => ({ by, text, to, at: Date.now() });
 export function installRouting(ctx) {
@@ -401,6 +403,7 @@ export function installRouting(ctx) {
       w.settingsRev !== settings().rev ||
       !w.steps?.length ||
       (w.projectId && db.get("project:" + w.projectId)?.rev !== w.projectRev) ||
+      !Array.isArray(targets) ||
       targets.some((r) => !w.roots.includes(r))
     )
       throw Error("计划或授权已变化");

@@ -5,6 +5,7 @@ import {
   independentSample,
   requiresOwner,
 } from "./judgment.mjs";
+import { matchesGrant } from "./delivery.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 
@@ -122,9 +123,7 @@ function clean(w, q) {
     !w.override &&
     !w.editing &&
     !w.cancelled &&
-    Array.isArray(w.targets) &&
-    w.targets.length === 0 &&
-    Array.isArray(w.roots) &&
+    matchesGrant(w) &&
     Array.isArray(w.steps) &&
     w.steps.length > 0 &&
     Array.isArray(w.allowed) &&
@@ -239,6 +238,7 @@ const noHints = (q) =>
   !q.training;
 function blind(w, q) {
   return (
+    !w.targets.length &&
     id(w.blindGroup) &&
     w.projectId !== null &&
     !w.holdout &&
@@ -293,6 +293,7 @@ function verified(w, h) {
   if (
     !d ||
     !f ||
+    w.targets?.length ||
     !id(w.blindGroup) ||
     !id(w.projectId) ||
     !positive(h.at) ||
@@ -473,7 +474,7 @@ export function installStandards(ctx) {
       w.answers?.length ||
       w.decisions?.length ||
       w.revisions ||
-      w.targets?.length ||
+      !matchesGrant(w) ||
       w.step !== w.steps.length - 1 ||
       !/报告|周报|月报|report/i.test(w.goal) ||
       Buffer.byteLength(text) > 8192
@@ -518,7 +519,7 @@ export function installStandards(ctx) {
   ctx.advise = (work, question) => {
     try {
       const w = current(ctx, work, question);
-      if (!w) return ask("问题、收件人或只读授权需要重新核对");
+      if (!w) return ask("问题、收件人或目录授权需要重新核对");
       const mode = ctx.settings().judgmentMode;
       if (w.independent || (mode === "blind" && w.blindGroup == null))
         return ask("请本人独立作答");

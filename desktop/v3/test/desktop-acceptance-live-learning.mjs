@@ -70,7 +70,10 @@ try {
   await button("发送").click();
   await button("确认并开始").click();
   for (const [question, text] of replies) {
-    await page.getByRole("heading", { name: question, exact: true }).waitFor();
+    await page
+      .locator("article.incoming .message-body")
+      .filter({ hasText: question })
+      .waitFor();
     await input.fill(text);
     await button("发送").click();
   }

@@ -7,7 +7,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { probe, run } from "../agy.mjs";
+import { probe, run, withPatchMaterials } from "../agy.mjs";
 
 const model = "gemini-4-carbon-low",
   other = "gemini-helium-medium";
@@ -467,5 +467,31 @@ test("a finish-only reply delivers text once and callback errors cannot fabricat
       },
     }),
     { code: "PROTOCOL" },
+  );
+});
+
+test("quoted follow-up material fits without splitting files or relaxing authorization", () => {
+  const cp = { task: "处理 out", question: "列数？" };
+  const keep = {
+    path: "out/table.md",
+    content: "保留内容",
+    before: "a".repeat(64),
+  };
+  const materials = {
+    targets: ["out"],
+    files: [keep, { path: "reference/source.txt", content: "<".repeat(14000) }],
+    omitted: 1,
+  };
+  const next = withPatchMaterials(cp, materials);
+  assert.deepEqual(JSON.parse(next.task.split("\n").at(-1)), {
+    targets: ["out"],
+    files: [keep],
+    omitted: 2,
+  });
+  assert.equal(next.question, cp.question);
+  assert.equal(materials.files.length, 2);
+  assert.throws(
+    () => withPatchMaterials({ ...cp, task: "x".repeat(65536) }, materials),
+    { code: "CHECKPOINT_UNSUPPORTED" },
   );
 });

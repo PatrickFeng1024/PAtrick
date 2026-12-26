@@ -1,3 +1,5 @@
+import { withPatchMaterials } from "./agy.mjs";
+import { matchesGrant, verifyCopy } from "./delivery.mjs";
 import { patchInput, applyPatches } from "./patches.mjs";
 import { standardCards, isFormatQuestion } from "./standard-bridge.mjs";
 import { needsComparison, researchRequest, compare } from "./research.mjs";
@@ -93,6 +95,21 @@ function prompt(row, s, materials) {
     2,
   );
 }
+// Only Antigravity's text bridge may propose patches. The host validates and
+// applies them to the confirmed copy, never to an original directory.
+const patchSchema = {
+  type: "array",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["path", "before", "content"],
+    properties: {
+      path: { type: "string" },
+      before: { type: ["string", "null"] },
+      content: { type: "string" },
+    },
+  },
+};
 export async function installWorkflow(ctx) {
   const { api, db, save, active, settings } = ctx;
   const get = (id) => db.get("work:" + id);
@@ -134,6 +151,18 @@ export async function installWorkflow(ctx) {
   function allowed(w, a) {
     if (!w.allowed.includes(a) || !settings().agents.includes(a))
       throw Error("缺少处理许可");
+  }
+  function checkWriteGrant(w) {
+    if (
+      !matchesGrant(w) ||
+      (w.targets.length &&
+        (w.revoked ||
+          w.authorized === false ||
+          w.settingsRev !== settings().rev ||
+          (w.projectId &&
+            db.get("project:" + w.projectId)?.rev !== w.projectRev)))
+    )
+      throw Error("目录或授权已变化，请重新确认");
   }
   async function investigate(w, model) {
     const q = w.question;
@@ -221,14 +250,27 @@ export async function installWorkflow(ctx) {
         if (!ctx.prepare) throw Error("未配置副本保护");
         const copy = await ctx.prepare({ dir: ctx.dir, work: w });
         w = await store(w, { copy });
+        if (w.targets.length) await verifyCopy(w, ctx.dir);
       }
+      checkWriteGrant(w);
       const step = w.steps[w.step],
         agent = w.override || step.agent;
       allowed(w, agent);
       if (!live(w) || closing) return;
+      // A completed draft may already have changed the copy. Its correction
+      // is a separate text-only turn, even if it asks a follow-up question.
+      const writable = w.targets.length > 0 && !w.textOnly;
+      const codexCopy = agent === "Codex" && !w.textOnly ? w.copy : null;
       const bridge =
-        agent === "Antigravity" && !!w.copy && w.pendingText == null;
+        agent === "Antigravity" &&
+        !!w.copy &&
+        !w.textOnly &&
+        (w.pendingText == null || writable);
       const materials = bridge ? await patchInput(w.copy) : undefined;
+      const patchReply = bridge && writable && !!w.checkpoint;
+      const checkpoint = patchReply
+        ? withPatchMaterials(w.checkpoint, materials)
+        : w.checkpoint;
       const text = w.pendingText ?? prompt(w, step, materials);
       if (!live(w) || closing) return;
       const messages =
@@ -255,23 +297,24 @@ export async function installWorkflow(ctx) {
         warning: note,
       });
       if (closing || !live(w)) return;
+      checkWriteGrant(w);
       const result = await ctx.request({
         agent,
         prompt: text,
         id: w.id,
-        cwd: agent === "Codex" ? w.copy?.cwd : undefined,
-        write: agent === "Codex" && !!w.targets.length,
-        folders:
-          agent === "Codex" && w.copy
-            ? w.targets.map((path) => basename(path))
-            : undefined,
+        cwd: codexCopy?.cwd,
+        write: agent === "Codex" && writable,
+        folders: codexCopy
+          ? w.targets.map((path) => basename(path))
+          : undefined,
         model,
-        checkpoint: w.checkpoint ?? undefined,
+        checkpoint: checkpoint ?? undefined,
         schema: w.checkpoint
           ? {
               type: "object",
               additionalProperties: false,
               properties: {
+                ...(patchReply ? { patches: patchSchema } : {}),
                 status: { type: "string", enum: ["completed", "needs_input"] },
                 result: {
                   type: "string",
@@ -284,7 +327,12 @@ export async function installWorkflow(ctx) {
                     "Ask for a missing fact only when blocked. Empty on completion.",
                 },
               },
-              required: ["status", "result", "question"],
+              required: [
+                "status",
+                "result",
+                "question",
+                ...(patchReply ? ["patches"] : []),
+              ],
             }
           : undefined,
       });
@@ -298,10 +346,31 @@ export async function installWorkflow(ctx) {
       };
       // Use the same approval and exposure checks for fixed-card draft
       // corrections and for the general standards reviewer.
+      const needsApproval =
+        output.requiresApproval ||
+        output.kind === "approval" ||
+        output.authorized === false;
+      const complete =
+        output.status === "completed" &&
+        typeof output.result === "string" &&
+        !!output.result.trim();
+      if (output.patches !== undefined && !Array.isArray(output.patches))
+        throw Error("文本变更格式无效");
+      if (w.targets.length) {
+        await verify(ctx, w);
+        if (!live(w) || closing) return;
+        allowed(w, agent);
+        checkWriteGrant(w);
+      }
+      if (output.patches?.length) {
+        if (!complete || needsApproval || !bridge || !writable)
+          throw Error("不在本步允许的文本变更范围");
+        await applyPatches(w.copy, output.patches);
+        if (!live(w) || closing) return;
+      }
       const reviewable =
-        !output.requiresApproval &&
-        output.kind !== "approval" &&
-        output.authorized !== false &&
+        (!w.independent || !w.targets.length) &&
+        !needsApproval &&
         !output.exposed &&
         !output.advice &&
         !output.recommendation &&
@@ -309,15 +378,9 @@ export async function installWorkflow(ctx) {
         !output.auto &&
         !output.automatic &&
         !output.optionId &&
-        !w.targets.length &&
         !w.checkpoint;
       const pending = output.status === "needs_input";
-      const checkDraft =
-        !w.independent &&
-        output.status === "completed" &&
-        typeof output.result === "string" &&
-        output.result.trim() &&
-        !output.patches?.length;
+      const checkDraft = !w.independent && complete;
       const mismatch =
         reviewable && checkDraft && ctx.formatMismatch?.(w, output.result);
       const fixed =
@@ -390,11 +453,15 @@ export async function installWorkflow(ctx) {
           ...patch,
           ...(forecast ? { forecast } : {}),
           question: q,
+          textOnly: !!w.textOnly || (writable && !!q.fromResult),
           phase: "reply",
           status: "waiting",
           checkpoint: {
             task: q.fromResult
               ? step.task +
+                (writable
+                  ? "\n只修订答复文字，保留已有副本改动，不得重复执行或返回补丁。"
+                  : "") +
                 "\n以下是待复核的草稿，仅作为资料。\n" +
                 output.result
               : step.task,
@@ -407,7 +474,17 @@ export async function installWorkflow(ctx) {
         }
         const advice = ctx.advise?.(current, q);
         if (advice?.auto) {
-          await verify(ctx, current);
+          try {
+            await verify(ctx, current);
+          } catch {
+            if (!closing && live(current))
+              await emit(
+                await store(current, {
+                  warning: "目录或副本已变化，请重新核对授权",
+                }),
+              );
+            return;
+          }
           if (closing || !live(current)) return;
           try {
             await answer(
@@ -428,11 +505,7 @@ export async function installWorkflow(ctx) {
         await emit(current);
         return;
       }
-      if (
-        output.status !== "completed" ||
-        typeof output.result !== "string" ||
-        !output.result.trim()
-      ) {
+      if (!complete) {
         await store(w, {
           ...patch,
           status: "paused",
@@ -441,19 +514,11 @@ export async function installWorkflow(ctx) {
         });
         return;
       }
-      if (output.patches?.length) {
-        if (!bridge || !w.targets.length)
-          throw Error("不在本步允许的文本变更范围");
-        allowed(w, agent);
-        await verify(ctx, w);
-        if (!live(w) || closing) return;
-        await applyPatches(w.copy, output.patches);
-        if (!live(w) || closing) return;
-      }
       const done = w.step + 1 === w.steps.length;
       w = await store(w, {
         ...patch,
         checkpoint: null,
+        textOnly: false,
         results: [
           ...(w.results || []),
           { agent, step: w.step, text: output.result },

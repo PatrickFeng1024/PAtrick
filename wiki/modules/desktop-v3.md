@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/acceptance-writable.test.mjs
+  - desktop/v3/test/live-writable.mjs
   - desktop/v3/test/acceptance-transcript.test.mjs
   - desktop/v3/transcript.mjs
   - desktop/v3/Markdown.jsx
@@ -197,3 +199,5 @@ tags: [desktop, electron, v3]
 - **A14**　默认开启联网调研与已采纳标准的自动代答，保留用户偏好
 
 - **A15**　按生效标准直接代答，分开展示对话正文与原始回执
+
+- **A16**　在只读和可写工作中按标准代答，精简对话并按需显示消息操作
