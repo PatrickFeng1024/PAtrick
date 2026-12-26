@@ -38,8 +38,15 @@ const card = (title, ...elements) => ({
   header: { title: plain(title), template: "green" },
   body: { elements },
 });
-const notice = () =>
-  card("PAtrick", line("有一项工作待处理，请回到工作台查看。"));
+const notice = (done) =>
+  card(
+    "PAtrick",
+    line(
+      done
+        ? "工作状态已更新，请回到工作台查看。"
+        : "有一项工作待处理，请回到工作台查看。",
+    ),
+  );
 const closed = (text) => card("PAtrick · 只读", line(text));
 
 // Only short display fields are eligible. Never partially redact a trade-off
@@ -92,15 +99,15 @@ function localOnly(w) {
     (w.status === "waiting" && w.phase && w.phase !== "reply")
   );
 }
+function displayableId(id) {
+  return (
+    identifier(id) &&
+    id.length <= 40 &&
+    !/secret|token|password|^sk[-_]|^gh[pousr]_/i.test(id)
+  );
+}
 function render(work, mode, keys = {}) {
-  if (
-    mode !== "cards" ||
-    localOnly(work) ||
-    !identifier(work.id) ||
-    work.id.length > 40 ||
-    /secret|token|password|^sk[-_]|^gh[pousr]_/i.test(work.id)
-  )
-    return;
+  if (mode !== "cards" || localOnly(work) || !displayableId(work.id)) return;
   const title = "工作 " + work.id + " · " + statuses[work.status];
   const q = work.question;
   if (work.status === "waiting") {
@@ -154,6 +161,17 @@ function version(w) {
     w.status === "waiting" ? w.question : null,
     localOnly(w),
   ]);
+}
+// Match the core's decision key. Never persist the answer, the option IDs or
+// the raw question in a mobile receipt. A claim alone is not a decision.
+const decisionKey = (q) => hash([q.id, q.revision]);
+function answerSource(row, w) {
+  if (!row.decision || !Array.isArray(w?.decisions)) return;
+  const decision = w.decisions.find(
+    (d) => d && decisionKey(d) === row.decision,
+  );
+  if (decision?.channel === "desktop") return "已在桌面答复";
+  if (decision?.channel === "feishu") return "已在飞书答复";
 }
 function outboundDenied(w) {
   return w?.allowFeishu === false || w?.allowOutbound === false;
@@ -210,6 +228,10 @@ async function connectSdk(ctx, session, handlers, allowed) {
   async function request(options) {
     const url = new URL(options.url);
     const discovery = url.pathname === "/callback/ws/endpoint";
+    const token =
+      url.pathname === "/open-apis/auth/v3/tenant_access_token/internal";
+    if (!discovery && session.creation)
+      session.creation.enteredTransport = true;
     if (
       !allowed() ||
       session.stage === "changing" ||
@@ -220,6 +242,10 @@ async function connectSdk(ctx, session, handlers, allowed) {
       url.password
     )
       throw Error();
+    // The SDK first POSTs for a token, then issues the message request.
+    // Beyond this boundary an interrupted create has an unknown outcome.
+    if (!discovery && !token && session.creation)
+      session.creation.attempted = true;
     const response = await sdk.defaultHttpInstance.request({
       ...options,
       signal: session.abort.signal,
@@ -265,6 +291,8 @@ async function connectSdk(ctx, session, handlers, allowed) {
     // An unpaired user needs an immediate actionable failure. Once bound,
     // restore subsequent disconnects through the SDK's reconnect loop.
     autoReconnect: Boolean(session.owner),
+    handshakeTimeoutMs: 15_000,
+    wsConfig: { pingTimeout: 15 },
     onReady: handlers.ready,
     onReconnected: handlers.ready,
     onReconnecting: handlers.offline,
@@ -340,6 +368,7 @@ export async function installFeishu(ctx) {
     return {
       secure: secure(ctx),
       configured: !!config()?.sealed,
+      resumePending: canResume(),
       rev: config()?.rev ?? 0,
       stage: s?.stage ?? "idle",
       link: s?.link ?? "offline",
@@ -416,11 +445,39 @@ export async function installFeishu(ctx) {
 
   // Retirement only removes controls from an existing message. Recheck
   // outbound policy even when token acquisition races a local revocation.
-  async function retire(s, row, text) {
-    s.checkWork = () => {
-      const w = latest(row.id);
-      return enabled(s) && (!w || (w.id === row.id && !outboundDenied(w)));
-    };
+  function outcome(s, row) {
+    const w = latest(row.id);
+    if (!enabled(s) || outboundDenied(w) || (w && w.id !== row.id)) return;
+    if (s.mode === "cards" && row.shared && w && !w.archived && !localOnly(w)) {
+      const source = answerSource(row, w);
+      if (w.status === "stopped" || w.status === "failed") {
+        const state = w.status === "stopped" ? "工作已停止" : "工作未达标";
+        return (source ? source + "。" : "") + state + "。请在工作台查看。";
+      }
+      if (eligible(w)) {
+        const result =
+          source ??
+          (row.state === "claimed" && row.stamp === version(w)
+            ? "请求已收到，请在工作台核对最终结果"
+            : "此版本已结束");
+        const label =
+          displayableId(row.id) && !row.id.includes(s.secret)
+            ? "工作 " + row.id + " · "
+            : "";
+        return (
+          label +
+          result +
+          "。更新时" +
+          statuses[w.status] +
+          "，详情请回工作台查看。"
+        );
+      }
+    }
+    return "此卡片已失效，请在工作台查看。";
+  }
+  async function retire(s, row) {
+    const text = outcome(s, row);
+    s.checkWork = () => !!text && outcome(s, row) === text;
     try {
       if (!s.checkWork()) throw Error();
       await patch(s, row.message, closed(text));
@@ -439,9 +496,14 @@ export async function installFeishu(ctx) {
     // A work item can leave the workflow while the socket is offline. Drop
     // its callback authority immediately, even if the remote PATCH must wait.
     if (!eligible(w) || w.id !== id) {
+      if (row?.state === "pending") {
+        await writeCard(s, key, { id, rev: row.rev, state: "blocked" });
+        return;
+      }
       if (!row?.message || row.state === "closed" || row.state === "blocked")
         return;
       s.messages.delete(row.message);
+      s.invalidated.delete(row.message);
       if (outboundDenied(w) || (w && w.id !== id)) {
         await writeCard(s, key, {
           ...row,
@@ -456,10 +518,13 @@ export async function installFeishu(ctx) {
           ...row,
           state: "retiring",
           keys: {},
-          shared: false,
+          shared:
+            row.shared &&
+            !w?.archived &&
+            ["stopped", "failed"].includes(w?.status),
         });
       if (!online(s) || !enabled(s)) return;
-      await retire(s, row, "此卡片已失效，请在工作台查看。");
+      await retire(s, row);
       if (enabled(s) && readCard(s, key)?.rev === row.rev)
         await writeCard(s, key, {
           ...row,
@@ -470,23 +535,30 @@ export async function installFeishu(ctx) {
       return;
     }
     const stamp = version(w);
+    if (
+      row?.message &&
+      row.state === "sent" &&
+      (row.stamp !== stamp || s.invalidated.has(row.message))
+    ) {
+      s.messages.delete(row.message);
+      row = await writeCard(s, key, { ...row, state: "retiring", keys: {} });
+      s.invalidated.delete(row.message);
+    }
     if (!online(s)) {
       if (!row) await writeCard(s, key, { id, state: "pending" });
       return;
     }
+    // A reconnect may race a live core transaction. Its claim is not yet
+    // an outcome. The submitter schedules reconciliation again on settlement.
     if (
-      row?.message &&
-      row.state !== "closed" &&
-      (row.stamp !== stamp ||
-        row.state === "claimed" ||
-        row.state === "retiring")
-    ) {
-      const text =
-        row.state === "claimed"
-          ? "请求已收到，请在工作台核对最终结果。"
-          : "此版本已结束，请在工作台查看最新进度与决定来源。";
+      row?.state === "claimed" &&
+      row.stamp === stamp &&
+      s.claims.has(row.message)
+    )
+      return;
+    if (row?.message && ["claimed", "retiring"].includes(row.state)) {
       try {
-        await retire(s, row, text);
+        await retire(s, row);
       } catch {
         report(s, "旧卡片更新失败，旧按钮已失效。重新连接后将重试更新。");
         // A stale card must not block a newer decision.
@@ -495,7 +567,13 @@ export async function installFeishu(ctx) {
         if (!db.get(retryKey))
           await ctx.save(
             retryKey,
-            { scope: s.scope, id, message: row.message },
+            {
+              scope: s.scope,
+              id,
+              message: row.message,
+              shared: row.shared,
+              decision: row.decision,
+            },
             0,
           );
       }
@@ -520,7 +598,7 @@ export async function installFeishu(ctx) {
     let content = render(w, s.mode, keys);
     const shared = !!content && !JSON.stringify(content).includes(s.secret);
     if (!shared) {
-      content = notice();
+      content = notice(w.status === "done");
       for (const name of Object.keys(keys)) delete keys[name];
     }
     const uuid = randomUUID();
@@ -531,6 +609,9 @@ export async function installFeishu(ctx) {
       state: "sending",
       keys,
       shared,
+      ...(shared && w.status === "waiting"
+        ? { decision: decisionKey(w.question) }
+        : {}),
     });
     if (
       !enabled(s) ||
@@ -548,14 +629,26 @@ export async function installFeishu(ctx) {
       const now = latest(id);
       return enabled(s) && eligible(now) && version(now) === stamp;
     };
+    const creation = { enteredTransport: false, attempted: false };
+    s.creation = creation;
     try {
       const message = await send(s, content, uuid);
+      creation.attempted = true;
       if (enabled(s)) {
         await writeCard(s, key, { ...row, message, state: "sent" });
         s.messages.set(message, id);
       }
+    } catch (error) {
+      if (
+        creation.enteredTransport &&
+        !creation.attempted &&
+        enabled(s) &&
+        readCard(s, key)?.rev === row.rev
+      )
+        await writeCard(s, key, { id, rev: row.rev, state: "pending" });
+      throw error;
     } finally {
-      s.checkWork = undefined;
+      s.creation = s.checkWork = undefined;
     }
   }
   function queue(s, task) {
@@ -567,7 +660,22 @@ export async function installFeishu(ctx) {
   }
   const enqueue = (s, id) => queue(s, () => reconcile(s, id));
   ctx.onWork = (work) => {
-    if (typeof work?.id === "string") return enqueue(current, work.id);
+    const s = current;
+    if (typeof work?.id !== "string" || !enabled(s)) return;
+    // Observe the committed version now, even if a slow outbound queue would
+    // otherwise see only the final state of a change followed by a rollback.
+    const row = readCard(s, keyFor(work.id));
+    // The host can notify late after learning has settled. Only the journal
+    // can tell whether this notification is already superseded.
+    const now = latest(work.id);
+    if (
+      row?.state === "sent" &&
+      (!eligible(now) || version(now) !== row.stamp)
+    ) {
+      s.messages.delete(row.message);
+      s.invalidated.add(row.message);
+    }
+    return enqueue(s, work.id);
   };
 
   const canCommand = (s) => enabled(s) && online(s) && s.mode === "cards";
@@ -589,7 +697,7 @@ export async function installFeishu(ctx) {
       !eligible(w) ||
       w.id !== id ||
       localOnly(w) ||
-      !identifier(id) ||
+      !displayableId(id) ||
       id.includes(s.secret)
     )
       return;
@@ -769,6 +877,9 @@ export async function installFeishu(ctx) {
     }
   }
   function match(s, e) {
+    // The SDK also accepts older surfaces with both IDs at the root.
+    // Never mix the two shapes or accept conflicting identifiers.
+    const context = e.context ?? e;
     return (
       online(s) &&
       s.owner &&
@@ -778,17 +889,20 @@ export async function installFeishu(ctx) {
       e.operator?.open_id === s.owner.open &&
       (e.operator.tenant_key === undefined ||
         e.operator.tenant_key === s.owner.tenant) &&
-      e.context?.open_chat_id === s.owner.chat &&
-      identifier(e.context.open_message_id) &&
+      context.open_chat_id === s.owner.chat &&
+      identifier(context.open_message_id) &&
+      (e.open_chat_id === undefined ||
+        e.open_chat_id === context.open_chat_id) &&
+      (e.open_message_id === undefined ||
+        e.open_message_id === context.open_message_id) &&
       e.action?.tag === "button" &&
       identifier(e.action.value?.key)
     );
   }
   async function action(s, event) {
-    const started = Date.now();
     if (!match(s, event)) return stale();
     const token = event.action.value.key;
-    const message = event.context.open_message_id;
+    const message = (event.context ?? event).open_message_id;
     if (
       s.stage === "testing" &&
       s.probe?.message === message &&
@@ -810,12 +924,22 @@ export async function installFeishu(ctx) {
     if (
       row?.message !== message ||
       row.state !== "sent" ||
+      !Object.values(row.keys ?? {}).includes(token)
+    )
+      return stale();
+    if (
       !eligible(w) ||
       localOnly(w) ||
       w.id !== workId ||
       version(w) !== row.stamp
-    )
+    ) {
+      // Some host transitions do not notify onWork. A verified old button
+      // can request reconciliation, never a command.
+      s.messages.delete(message);
+      s.invalidated.add(message);
+      enqueue(s, workId);
       return stale();
+    }
     const { id, generation, question: q } = w;
     let submit;
     if (w.status === "waiting" && canDecide(q) && !w.requiresApproval) {
@@ -851,8 +975,8 @@ export async function installFeishu(ctx) {
     // Journal CAS claims this card and event. The core alone arbitrates the
     // cross-channel first answer. Identical concurrent operations can both
     // get the same successful journal receipt, so allow one claimant per card.
-    if (s.claims.has(key)) return stale();
-    s.claims.add(key);
+    if (s.claims.has(message)) return stale();
+    s.claims.add(message);
     try {
       await writeCard(
         s,
@@ -861,35 +985,36 @@ export async function installFeishu(ctx) {
         "feishu:" + hash([s.scope, event.event_id]),
       );
     } catch {
+      s.claims.delete(message);
       return stale();
+    }
+    function conflict() {
+      const now = latest(id);
+      if (!canCommand(s) || !eligible(now) || now.id !== id || localOnly(now))
+        return;
+      const source = answerSource(row, now);
+      if (source) return toast(source + "，此卡片已失效。", "warning");
+    }
+    try {
+      const now = latest(id);
+      if (
+        !enabled(s) ||
+        !online(s) ||
+        !eligible(now) ||
+        version(now) !== row.stamp
+      )
+        return conflict() ?? stale();
+      const result = await submit();
+      if (result?.ok === false) return conflict() ?? stale();
+      return toast("已提交，请在工作台查看处理结果。", "success");
+    } catch {
+      return (
+        conflict() ?? toast("未能确认处理结果，请回工作台核对。", "warning")
+      );
     } finally {
-      s.claims.delete(key);
+      s.claims.delete(message);
+      enqueue(s, id);
     }
-    async function apply() {
-      try {
-        const now = latest(id);
-        if (
-          !enabled(s) ||
-          !online(s) ||
-          !eligible(now) ||
-          version(now) !== row.stamp
-        )
-          return stale();
-        const result = await submit();
-        if (result?.ok === false) return stale();
-        return toast("已提交，请在工作台查看处理结果。", "success");
-      } catch {
-        return toast("未能确认处理结果，请回工作台核对。", "warning");
-      } finally {
-        enqueue(s, id);
-      }
-    }
-    // This provisional toast confirms receipt, never the decision.
-    return boundedAck(
-      apply(),
-      toast("已收到请求，正在核对工作状态。"),
-      started,
-    );
   }
 
   async function boundedAck(operation, fallback, started = Date.now()) {
@@ -920,6 +1045,7 @@ export async function installFeishu(ctx) {
       stage: data.owner ? "verified" : "pairing",
       outbound: Promise.resolve(),
       messages: new Map(),
+      invalidated: new Set(),
       claims: new Set(),
     });
     if (!s.owner) {
@@ -945,7 +1071,12 @@ export async function installFeishu(ctx) {
         if (row.scope !== s.scope || !row.id || row.state === "blocked")
           continue;
         const w = latest(row.id);
-        if (row.state === "sent" && eligible(w) && row.stamp === version(w))
+        if (
+          row.state === "sent" &&
+          !s.invalidated.has(row.message) &&
+          eligible(w) &&
+          row.stamp === version(w)
+        )
           s.messages.set(row.message, row.id);
         enqueue(s, row.id);
       }
@@ -957,7 +1088,7 @@ export async function installFeishu(ctx) {
               return;
             const key = RETRY + hash([s.scope, retry.message]);
             if (db.get(key)?.rev !== retry.rev) return;
-            await retire(s, retry, "此版本已结束，请在工作台查看最新进度。");
+            await retire(s, retry);
             if (enabled(s)) await ctx.save(key, { closed: true }, retry.rev);
           })
           .catch(() => report(s, "旧卡片更新失败，请在工作台查看最新状态。"));
@@ -978,7 +1109,13 @@ export async function installFeishu(ctx) {
           report(s, "正在重连，仍可在工作台操作。");
         },
         message: (e) => message(s, e),
-        action: (e) => action(s, e).catch(() => stale()),
+        // Include the durable claim in the acknowledgement deadline. The
+        // provisional toast only confirms receipt, never a winning decision.
+        action: (e) =>
+          boundedAck(
+            action(s, e).catch(() => stale()),
+            toast("已收到请求，正在核对工作状态。"),
+          ),
       },
       () => live(s),
     ).catch(failed);
@@ -1008,15 +1145,36 @@ export async function installFeishu(ctx) {
       throw Error();
     start({ appId, secret, owner, scope, mode, since });
   }
+  // The Electron host unlocks its credential store after runtime installation.
+  // Both an explicit host hook and the settings pane may signal this transition.
+  function canResume() {
+    return (
+      !stopped &&
+      !changing &&
+      !current &&
+      !problem &&
+      !!config()?.sealed &&
+      available()
+    );
+  }
+  function resume() {
+    if (!canResume()) return;
+    try {
+      restore();
+    } catch {
+      problem = "无法解密原绑定，请检查系统凭据库或撤销后重新配对。";
+    }
+  }
   ctx.api.mobile = async (data = {}) => {
     if (stopped) throw Error("飞书连接已关闭");
     const s = current;
-    if (data.action === "status") return view();
+    if (data.action === "resume") resume();
+    if (data.action === "status" || data.action === "resume") return view();
     if (data.action === "revoke") {
+      changing = true;
       stop();
       problem = "";
       changed();
-      changing = true;
       try {
         await writes;
         if (config()?.sealed)
@@ -1089,11 +1247,5 @@ export async function installFeishu(ctx) {
     stop();
     await writes;
   });
-  if (config()?.sealed && available()) {
-    try {
-      restore();
-    } catch {
-      problem = "无法解密原绑定，请检查系统凭据库或撤销后重新配对。";
-    }
-  }
+  resume();
 }

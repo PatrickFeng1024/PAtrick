@@ -174,6 +174,7 @@ if (!app.requestSingleInstanceLock()) {
           } catch {
             caps.secure = false;
           }
+          if (caps.secure) await instance.api.mobile({ action: "resume" });
           return caps.secure;
         };
         instance.api.moveWorkspace = async ({ rev }) => {

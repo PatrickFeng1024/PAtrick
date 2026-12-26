@@ -1,4 +1,4 @@
-import { useInsertionEffect, useState } from "react";
+import { useEffect, useInsertionEffect, useState } from "react";
 import { Check, Copy, Radio, ShieldCheck } from "lucide-react";
 
 // The host CSP allows self-hosted styles only. A constructed sheet keeps
@@ -135,6 +135,13 @@ export default function Feishu({ state, call }) {
       setBusy(false);
     }
   }
+  // Unlock refreshes the snapshot. Resume only an existing, verified binding.
+  useEffect(() => {
+    if (!m.resumePending) return;
+    void call("mobile", { action: "resume" }).catch(() =>
+      setError("操作未完成，请核对连接和配对状态后再试。"),
+    );
+  }, [m.resumePending, m.rev]);
   const online = m.link === "online";
   const idle = !m.configured && m.stage === "idle";
   const verified = m.stage === "verified";

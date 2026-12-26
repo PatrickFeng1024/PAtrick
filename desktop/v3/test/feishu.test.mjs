@@ -1173,3 +1173,522 @@ test("a slow progress response does not block acknowledgement and is not replaye
   assert.equal(calls, 1);
   await h.close();
 });
+
+test("unlock resumes a sealed binding once, never before consent or after revocation or restore", async () => {
+  const first = await setup();
+  await first.bind();
+  await first.update(work());
+  const item = first.sent.at(-1);
+  await first.close();
+  for (const restored of [true, false]) {
+    const caps = { secure: false, platform: "darwin" };
+    const h = await setup({
+      records: new Map(first.records),
+      ctx: { caps, restored },
+    });
+    let reads = 0;
+    const decrypt = h.ctx.safeStorage.decryptString;
+    h.ctx.safeStorage.decryptString = (data) => {
+      reads++;
+      return decrypt(data);
+    };
+    const resume = () => h.mobile({ action: "resume" });
+    await resume();
+    assert.equal(reads, 0);
+    assert.equal(h.sockets.length, 0);
+    caps.secure = true;
+    await Promise.all([resume(), resume()]);
+    assert.equal(reads, restored ? 0 : 1);
+    assert.equal(h.sockets.length, restored ? 0 : 1);
+    if (!restored) {
+      assert.equal(h.state().mode, "cards");
+      assert.equal(h.sent.length, 0);
+      await h.click(item);
+      assert.equal(h.replies.length, 1);
+    }
+    await h.mobile({ action: "revoke" });
+    await resume();
+    assert.equal(h.sockets.length, restored ? 0 : 1);
+    await h.close();
+  }
+});
+
+test("offline changes burn old authority even when the exact question returns before reconnect", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  h.socket().options.onReconnecting();
+  await h.update(work({ status: "done", question: null }));
+  const row = h.ctx.db.all("feishu:card:")[0];
+  assert.equal(row.state, "retiring");
+  assert.deepEqual(row.keys, {});
+  assert.equal(h.patched.length, 1);
+  await h.update(work());
+  h.socket().options.onReconnected();
+  await h.click(item);
+  assert.equal(h.replies.length, 0);
+  await until(() => h.patched.length === 2);
+  assert.equal(buttons(h.patched.at(-1).card).length, 0);
+  await h.close();
+});
+
+test("offline desktop decision survives PATCH failure and restart with a safe, read-only outcome", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const old = h.sent.at(-1);
+  h.socket().options.onReconnecting();
+  await h.update(
+    work({
+      status: "done",
+      generation: 4,
+      question: null,
+      decisions: [
+        { ...question(), channel: "desktop", answer: "private answer" },
+        { ...question(), revision: 3, channel: "feishu", answer: "later" },
+      ],
+    }),
+  );
+  h.failPatch = true;
+  h.socket().options.onReconnected();
+  await until(() => h.ctx.db.all("feishu:card:")[0].message !== old.message);
+  await until(() => h.ctx.db.all("feishu:card:")[0].state === "sent");
+  assert.equal(h.sent.length, 3);
+  assert.equal(buttons(h.sent.at(-1).card).length, 0);
+  await h.close();
+  const next = await setup({ records: h.records });
+  await until(() => next.patched.length === 1);
+  const { message, card } = next.patched[0];
+  assert.equal(message, old.message);
+  assert.equal(buttons(card).length, 0);
+  assert.match(JSON.stringify(card), /W-104.*桌面.*已完成/);
+  assert.doesNotMatch(
+    JSON.stringify([card, h.ctx.db.all("feishu:")]),
+    /发布|private|question-1|internal-one|later|synthetic/,
+  );
+  await next.click(old);
+  assert.equal(next.sent.length + next.replies.length, 0);
+  await next.close();
+});
+
+test("real workflow arbitrates opposite answers at commit, one winner across eight deliveries", async () => {
+  const { installWorkflow } = await import("../workflow.mjs");
+  for (const winner of ["desktop", "feishu"]) {
+    const h = await setup();
+    await h.bind();
+    const w = work({
+      phase: "reply",
+      agent: "Codex",
+      allowed: ["Codex"],
+      messages: [],
+    });
+    await h.update(w);
+    const card = h.sent.at(-1);
+    const { ctx } = h;
+    const save = ctx.save;
+    const gate = Promise.withResolvers();
+    const commits = [];
+    const attempts = [];
+    ctx.save = async (key, row, rev, op) => {
+      if (op?.startsWith("answer:")) {
+        const actor = row.decisions[0].channel;
+        attempts.push({ actor, at: performance.now() });
+        if (actor !== winner) await gate.promise;
+        const stored = await save(key, row, rev, op);
+        commits.push({ actor, at: performance.now() });
+        gate.resolve();
+        return stored;
+      }
+      return save(key, row, rev, op);
+    };
+    ctx.settings = () => ({ agents: ["Codex"] });
+    ctx.active = new Map();
+    await installWorkflow(ctx);
+    const launches = [];
+    ctx.execute = (row) => launches.push(row.pendingText);
+    const mobile = () => h.click(card, token(card, 1));
+    const desktop = () =>
+      ctx.api.reply({
+        id: w.id,
+        generation: w.generation,
+        questionId: w.question.id,
+        revision: w.question.revision,
+        optionId: w.question.options[0].id,
+      });
+    const loser = winner === "desktop" ? mobile() : desktop();
+    await until(() => attempts.length === 1);
+    const race = await Promise.allSettled([
+      loser,
+      winner === "desktop" ? desktop() : mobile(),
+      ...Array.from({ length: 6 }, mobile),
+    ]);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(
+      commits.map((x) => x.actor),
+      [winner],
+    );
+    assert.equal(ctx.db.get("work:" + w.id).decisions.length, 1);
+    assert.deepEqual(launches, [
+      w.question.options[winner === "desktop" ? 0 : 1].instruction,
+    ]);
+    assert.equal(
+      race.filter((r) => r.value?.toast?.type === "success").length,
+      winner === "desktop" ? 0 : 1,
+    );
+    await until(() => h.patched.length >= 2);
+    const retired = h.patched.find((x) => x.message === card.message).card;
+    assert.equal(buttons(retired).length, 0);
+    assert.match(
+      JSON.stringify(retired),
+      winner === "desktop" ? /桌面.*答复/ : /飞书.*答复/,
+    );
+    assert.doesNotMatch(JSON.stringify(retired), /发布|private|instruction/);
+    if (winner === "desktop") assert.match(race[0].value.toast.content, /桌面/);
+    await Promise.all(ctx.dispose.map((dispose) => dispose()));
+  }
+});
+
+test("loss during SDK token acquisition retries only a provably unposted card", async () => {
+  const h = await setup();
+  await h.bind();
+  const { options } = h.socket();
+  const transport = h.ctx.feishuSdk.defaultHttpInstance;
+  const original = transport.request;
+  transport.request = async (req) => {
+    if (req.url.endsWith("/tenant_access_token/internal")) {
+      options.onReconnecting();
+      throw Error(appSecret);
+    }
+    return original(req);
+  };
+  await h.update(work());
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.ctx.db.all("feishu:card:")[0].state, "pending");
+  transport.request = original;
+  options.onReconnected();
+  await until(() => h.ctx.db.all("feishu:card:")[0].state === "sent");
+  assert.equal(h.sent.length, 2);
+  assert.equal(options.autoReconnect, true);
+  assert.ok(options.handshakeTimeoutMs > 0);
+  assert.ok(options.wsConfig.pingTimeout > 0);
+  await h.close();
+});
+
+test("reconnect during an unresolved core reply waits for a committed outcome", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const old = h.sent.at(-1);
+  const gate = Promise.withResolvers();
+  h.reply = async () => {
+    await gate.promise;
+    await h.update(
+      work({
+        status: "active",
+        question: null,
+        generation: 4,
+        decisions: [{ ...question(), channel: "feishu", answer: "private" }],
+      }),
+    );
+  };
+  const click = h.click(old);
+  await until(() => h.replies.length === 1);
+  h.socket().options.onReconnecting();
+  h.socket().options.onReconnected();
+  await h.update(work());
+  await h.click(old);
+  assert.equal(h.replies.length, 1);
+  gate.resolve();
+  await click;
+  assert.equal(h.patched.length, 2);
+  assert.match(JSON.stringify(h.patched.at(-1).card), /飞书.*答复/);
+  await h.close();
+});
+
+test("a valid stale click reconciles a missed host notification without submitting", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const old = h.sent.at(-1);
+  h.records.set("work:W-104", work({ status: "stopped", generation: 4 }));
+  await h.click(old, "wrong");
+  await tick();
+  assert.equal(h.patched.length, 1);
+  assert.equal((await h.click(old)).toast.type, "warning");
+  await until(() => h.patched.length === 2);
+  assert.match(JSON.stringify(h.patched[1].card), /已停止/);
+  assert.equal(h.replies.length, 0);
+  assert.equal(h.sent.length, 2);
+  await h.close();
+});
+
+test("SDK v2 context and legacy top-level message IDs must agree and belong to the owner", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  const ids = { open_message_id: item.message, open_chat_id: owner.chat };
+  await h.click(item, undefined, { open_message_id: "om_wrong" });
+  await h.click(item, undefined, { open_chat_id: "oc_wrong" });
+  await h.click(item, undefined, {
+    context: undefined,
+    ...ids,
+    open_chat_id: "oc_wrong",
+  });
+  assert.equal(h.replies.length, 0);
+  await h.click(item, undefined, { context: undefined, ...ids });
+  assert.equal(h.replies.length, 1);
+  await h.close();
+});
+
+test("a slow journal claim has a bounded callback and cannot win after a desktop answer", async (t) => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const old = h.sent.at(-1);
+  const gate = Promise.withResolvers();
+  const save = h.ctx.save;
+  let entered = false;
+  h.ctx.save = async (...args) => {
+    if (args[1].state === "claimed") {
+      entered = true;
+      await gate.promise;
+    }
+    return save(...args);
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let ack;
+  const click = h.click(old).then((response) => {
+    ack = response;
+  });
+  await until(() => entered);
+  t.mock.timers.tick(1900);
+  await tick();
+  const early = ack?.toast.type;
+  h.records.set(
+    "work:W-104",
+    work({
+      status: "done",
+      question: null,
+      generation: 4,
+      decisions: [{ ...question(), channel: "desktop", answer: "private" }],
+    }),
+  );
+  gate.resolve();
+  await click;
+  await until(() => h.patched.length === 2);
+  assert.equal(early, "info");
+  assert.match(JSON.stringify(h.patched[1].card), /桌面.*答复/);
+  assert.equal(h.replies.length, 0);
+  await h.close();
+});
+
+test("the installed SDK frames a v2 action and returns our toast without opening a socket", async (t) => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  const { options, dispatch } = h.socket();
+  let frame, discovery;
+  // Stop at synthetic endpoint discovery. No WS address is supplied, and
+  // connect/sendMessage are replaced even if the SDK changes its retry path.
+  class OfflineWS extends sdk.WSClient {
+    connect() {
+      throw new Error("unexpected connection");
+    }
+    sendMessage(packet) {
+      frame = JSON.parse(Buffer.from(packet.payload).toString());
+    }
+  }
+  const original = h.ctx.feishuSdk.defaultHttpInstance.request;
+  h.ctx.feishuSdk.defaultHttpInstance.request = async (req) => {
+    if (!req.url.endsWith("/callback/ws/endpoint")) return original(req);
+    discovery = req;
+    return { code: 403, data: {}, msg: "offline" };
+  };
+  const ws = new OfflineWS({ ...options, autoReconnect: false, onError() {} });
+  t.after(async () => {
+    ws.close({ force: true });
+    await h.close();
+  });
+  await ws.start({ eventDispatcher: dispatch });
+  await until(() => ws.getConnectionStatus().state === "failed");
+  assert.equal(discovery.data.AppID, appId);
+  assert.equal(discovery.data.AppSecret, appSecret);
+  assert.equal(discovery.maxRedirects, 0);
+  assert.equal(discovery.proxy, false);
+  const event = {
+    schema: "2.0",
+    header: {
+      event_type: "card.action.trigger",
+      tenant_key: owner.tenant,
+      app_id: appId,
+      event_id: "sdk_frame_1",
+    },
+    event: {
+      operator: { open_id: owner.open, tenant_key: owner.tenant },
+      context: { open_chat_id: owner.chat, open_message_id: item.message },
+      action: {
+        tag: "button",
+        value: { key: token(item, 2) },
+        form_value: { answer: "  synthetic answer " },
+      },
+    },
+  };
+  await ws.handleEventData({
+    headers: Object.entries({
+      message_id: "packet",
+      type: "event",
+      sum: "1",
+      seq: "0",
+    }).map(([key, value]) => ({ key, value })),
+    payload: Buffer.from(JSON.stringify(event)),
+  });
+  assert.equal(h.replies[0].text, "  synthetic answer ");
+  assert.equal(frame.code, 200);
+  const ack = JSON.parse(Buffer.from(frame.data, "base64").toString());
+  assert.equal(ack.toast.type, "success");
+  assert.doesNotMatch(JSON.stringify(ack), /synthetic|private|internal/);
+});
+
+test("late workflow notification cannot burn a newer live decision", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work({ phase: "reply", generation: 6, rev: 8 }));
+  const latest = h.sent.at(-1);
+  await h.ctx.onWork(work({ status: "active", generation: 5, rev: 7 }));
+  await h.click(latest);
+  assert.equal(h.replies.length, 1);
+  assert.equal(h.replies[0].generation, 6);
+  await h.close();
+});
+
+test("a queued transient work transition invalidates the original button before reconnect", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const first = h.sent.at(-1);
+  h.socket().options.onReconnecting();
+  const changed = h.update(work({ status: "paused" }));
+  const back = h.update(work());
+  h.socket().options.onReconnected();
+  await h.click(first);
+  await Promise.all([changed, back]);
+  assert.equal(h.replies.length, 0);
+  assert.equal(h.patched.at(-1).message, first.message);
+  assert.equal(buttons(h.patched.at(-1).card).length, 0);
+  await h.close();
+});
+
+test("settings effect requests resume on the unlocked snapshot even without a new host hook", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL("../Feishu.jsx", import.meta.url))],
+    bundle: true,
+    jsx: "automatic",
+    platform: "node",
+    format: "cjs",
+    external: ["react", "lucide-react"],
+    write: false,
+  });
+  const mod = { exports: {} };
+  const hooks = {
+    useState: (value) => [value, () => {}],
+    useInsertionEffect() {},
+    useEffect: (effect) => effect(),
+  };
+  new Function("module", "require", result.outputFiles[0].text)(mod, (name) =>
+    name === "react" ? hooks : require(name),
+  );
+  const first = await setup();
+  await first.bind();
+  await first.close();
+  const caps = { platform: "darwin", checked: false, secure: false };
+  const h = await setup({ records: first.records, ctx: { caps } });
+  const calls = [];
+  const render = () =>
+    mod.exports.default({
+      state: { mobile: h.state(), caps },
+      call: async (name, data) => {
+        calls.push([name, data]);
+        return h.ctx.api[name](data);
+      },
+    });
+  render();
+  assert.equal(calls.length, 0);
+  Object.assign(caps, { checked: true, secure: true });
+  render();
+  render();
+  assert.deepEqual(calls, [["mobile", { action: "resume" }]]);
+  assert.equal(h.state().link, "online");
+  await h.close();
+});
+
+test("terminal PATCH respects notice mode and a policy change during credential refresh", async () => {
+  const h = await setup();
+  await h.bind("notice");
+  await h.update(work());
+  await h.update(work({ status: "done", question: null }));
+  assert.doesNotMatch(
+    JSON.stringify([h.patched, h.sent]),
+    /W-104|发布|已完成|桌面答复/,
+  );
+  await h.configure("cards");
+  await h.update(work());
+  await h.close();
+  const next = await setup({ records: h.records });
+  const transport = next.ctx.feishuSdk.defaultHttpInstance;
+  const original = transport.request;
+  transport.request = async (req) => {
+    const response = await original(req);
+    if (req.url.endsWith("/tenant_access_token/internal"))
+      next.records.set("work:W-104", work({ allowOutbound: false }));
+    return response;
+  };
+  await next.update(work({ status: "done", question: null }));
+  assert.equal(next.sent.length + next.patched.length, 0);
+  assert.equal(next.requests.length, 1);
+  await next.close();
+});
+
+test("a withdrawn offline pending reminder cannot escape through a later reconnect", async () => {
+  const h = await setup();
+  await h.bind();
+  h.socket().options.onReconnecting();
+  await h.update(work());
+  assert.equal(h.ctx.db.all("feishu:card:")[0].state, "pending");
+  await h.update(work({ allowFeishu: false }));
+  assert.equal(h.ctx.db.all("feishu:card:")[0].state, "blocked");
+  h.records.set("work:W-104", work());
+  h.socket().options.onReconnected();
+  await tick();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.patched.length, 1);
+  await h.close();
+});
+
+test("a disconnect after cached token lookup but before the POST remains retryable", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const { options } = h.socket();
+  const cache = options.cache;
+  const get = cache.get.bind(cache);
+  cache.get = async (...args) => {
+    const value = await get(...args);
+    options.onReconnecting();
+    return value;
+  };
+  await h.update(work({ id: "W-205" }));
+  const receipt = () =>
+    h.ctx.db.all("feishu:card:").find((r) => r.id === "W-205");
+  assert.equal(receipt().state, "pending");
+  assert.equal(h.sent.length, 2);
+  cache.get = get;
+  options.onReconnected();
+  await until(() => receipt().state === "sent");
+  assert.equal(h.sent.length, 3);
+  await h.close();
+});
