@@ -37,6 +37,7 @@ const stages = {
 };
 const ended = (w) => ["done", "stopped", "failed"].includes(w.status);
 import Learning from "./Learning.jsx";
+import Twin from "./Twin.jsx";
 function App() {
   const [state, set] = useState(),
     [page, go] = useState("chat"),
@@ -322,6 +323,9 @@ function Utilities({ state, call, page, go, project }) {
   };
   return (
     <div className="pane">
+      {page === "twin" && (
+        <Twin state={state} call={call} projectId={project?.id} close={exit} />
+      )}
       {page === "jobs" && (
         <Learning mode="jobs" state={state} call={call} close={exit} />
       )}

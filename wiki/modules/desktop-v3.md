@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/twin.test.mjs
+  - desktop/v3/Twin.jsx
+  - desktop/v3/twin.mjs
+  - desktop/v3/twin.css
   - desktop/v3/test/learning.test.mjs
   - desktop/v3/learning.mjs
   - desktop/v3/Learning.jsx
@@ -60,3 +64,5 @@ tags: [desktop, electron, v3]
 - **T07**　隔离多目录副本、核验成果版本与证据，单独批准写回并记录回执
 
 - **T08**　接入首次来源授权、历史批次、工作回执学习与后台进度
+
+- **T09**　接入分身统计、分层 Markdown 记忆和判断标准、版本评测与来源撤回
