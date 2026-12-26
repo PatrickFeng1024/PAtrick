@@ -1,8 +1,10 @@
 ---
 title: "双模 AI 执行底座与配额直报"
 category: concepts
-updated: 2026-12-18
+updated: 2026-12-26
 sources:
+  - docs/requirements/PAtrick-V3.0/设计评审.md
+  - docs/requirements/PAtrick产品设计-V3.0.md
   - apps/service/src/feishu-chat.ts
   - apps/service/src/local-execution.ts
   - apps/service/src/local-runtime.ts
@@ -27,6 +29,8 @@ tags: [executor, pi-agent, acp, pi-rpc, quota, worktree]
 工作与咨询通过 [local-setup.ts](../../apps/service/src/local-setup.ts) 读取当前配置。[local-execution.ts](../../apps/service/src/local-execution.ts) 统一后端类型、就绪检查、调用参数、用量记录和配额错误。每次调用按工作或咨询单独记账，取消信号随调用传递。
 
 [work-orchestrator.ts](../../apps/service/src/work-orchestrator.ts) 负责工作目录、批准范围与交付校验。[local-consultation-backend.ts](../../apps/service/src/local-consultation-backend.ts) 保留只读咨询、对话上下文和局部输出回调。共用适配器不会把工作权限传给咨询。
+
+**V3.0 设计目标（待实现）**　[方案 A](../../docs/requirements/PAtrick产品设计-V3.0.md)复用已登录的 Codex 和 Antigravity。新工作自动分配只选一次主办，按可比余量优先、并列或不可比轮换。主办决定分步模型和委托对象，PAtrick 管授权、资料与回执。首条带授权片段，后续本人直发保留原文。历史读取和交给 Agent 处理分别授权。下文记录现有实现。
 
 ## 1. 四类后端适配路径
 
