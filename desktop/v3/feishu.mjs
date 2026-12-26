@@ -56,7 +56,9 @@ function displayable(text) {
     typeof text === "string" &&
     text.trim().length > 0 &&
     text.length <= 120 &&
-    /^[\p{Script=Han}a-zA-Z0-9 ，。、：！？；（）“”‘’(),!?%+-]+$/u.test(text) &&
+    /^[\p{Script=Han}a-zA-Z0-9 ，。、：！？；（）“”‘’「」·(),!?%+-]+$/u.test(
+      text,
+    ) &&
     !/(?:[a-z0-9-]{17}|\d{7}|secret|token|passw|api[ -]?key|bearer|private key|http|授权|批准|权限|凭据|密码|口令|密钥|令牌|验证码|机密|敏感|身份证|账号|银行卡|手机号|私钥|删除文件|付款|转账|执行命令)/i.test(
       text,
     )
@@ -170,8 +172,22 @@ function answerSource(row, w) {
   const decision = w.decisions.find(
     (d) => d && decisionKey(d) === row.decision,
   );
-  if (decision?.channel === "desktop") return "已在桌面答复";
-  if (decision?.channel === "feishu") return "已在飞书答复";
+  if (!decision || !["desktop", "feishu"].includes(decision.channel)) return;
+  const source =
+    decision.channel === "desktop" ? "已在桌面答复" : "已在飞书答复";
+  // Only label the frozen option actually displayed on this message. Free-text
+  // replies (including one equal to a title) are never echoed or inferred.
+  const i = decision.choiceIndex;
+  if (
+    (i === 0 || i === 1) &&
+    row.optionsHash &&
+    Array.isArray(decision.options) &&
+    row.optionsHash === hash(decision.options) &&
+    decision.options[i]?.title === decision.answer &&
+    displayable(decision.answer)
+  )
+    return source + "，已选 " + (i === 0 ? "A" : "B");
+  return source;
 }
 function outboundDenied(w) {
   return w?.allowFeishu === false || w?.allowOutbound === false;
@@ -448,8 +464,20 @@ export async function installFeishu(ctx) {
   function outcome(s, row) {
     const w = latest(row.id);
     if (!enabled(s) || outboundDenied(w) || (w && w.id !== row.id)) return;
-    if (s.mode === "cards" && row.shared && w && !w.archived && !localOnly(w)) {
+    if (s.mode === "cards" && row.shared && w && !w.archived) {
       const source = answerSource(row, w);
+      // A local acceptance step can overtake reconciliation while offline.
+      // Retire the previously shared question without disclosing the next step.
+      if (localOnly(w)) {
+        if (
+          source &&
+          w.phase === "accept" &&
+          !w.requiresApproval &&
+          !w.uncertain
+        )
+          return source + "。此问题已结束，后续请回工作台查看。";
+        return "此卡片已失效，请在工作台查看。";
+      }
       if (w.status === "stopped" || w.status === "failed") {
         const state = w.status === "stopped" ? "工作已停止" : "工作未达标";
         return (source ? source + "。" : "") + state + "。请在工作台查看。";
@@ -573,6 +601,7 @@ export async function installFeishu(ctx) {
               message: row.message,
               shared: row.shared,
               decision: row.decision,
+              optionsHash: row.optionsHash,
             },
             0,
           );
@@ -610,7 +639,10 @@ export async function installFeishu(ctx) {
       keys,
       shared,
       ...(shared && w.status === "waiting"
-        ? { decision: decisionKey(w.question) }
+        ? {
+            decision: decisionKey(w.question),
+            optionsHash: hash(w.question.options),
+          }
         : {}),
     });
     if (

@@ -1795,6 +1795,7 @@ for (const first of ["mobile", "concurrent", "offline"]) {
         } else {
           h.socket().options.onReconnecting();
           await api.reply(args);
+          await wait(() => work().phase === "accept");
           h.socket().options.onReconnected();
         }
         await wait(
@@ -1814,6 +1815,7 @@ for (const first of ["mobile", "concurrent", "offline"]) {
         await h.click(card, token(card, 1));
         const terminal = h.patched.find((x) => x.message === card.message);
         assert.equal(buttons(terminal.card).length, 0);
+        assert.ok(JSON.stringify(terminal.card).includes("已选 " + choice));
         assert.match(
           JSON.stringify(terminal.card),
           channel === "feishu" ? /已在飞书答复/ : /已在桌面答复/,
@@ -1871,3 +1873,32 @@ for (const variant of ["valid", "wrong message", "revoked", "failed receipt"]) {
     }
   });
 }
+
+test("late acceptance receipts disclose only the channel and an authenticated option label", async () => {
+  for (const variant of ["typed", "option", "modified"]) {
+    const h = await setup();
+    try {
+      await h.bind();
+      const q = question();
+      await h.update(work({ question: q }));
+      const message = h.sent.at(-1).message;
+      h.socket().options.onReconnecting();
+      const decision = { ...q, channel: "desktop", answer: q.options[0].title };
+      if (variant !== "typed") decision.choiceIndex = 0;
+      if (variant === "modified") decision.options[1].instruction = "changed";
+      await h.update(
+        work({ question: null, phase: "accept", decisions: [decision] }),
+      );
+      h.socket().options.onReconnected();
+      await until(() => h.patched.some((m) => m.message === message));
+      const text = JSON.stringify(
+        h.patched.find((m) => m.message === message).card,
+      );
+      assert.match(text, /已在桌面答复/);
+      assert.equal(text.includes("已选 A"), variant === "option");
+      assert.doesNotMatch(text, /发布|private|instruction|changed/);
+    } finally {
+      await h.close();
+    }
+  }
+});

@@ -296,6 +296,7 @@ export async function installWorkflow(ctx) {
     const answered = {
       ...q,
       answer: option?.title || raw,
+      ...(option ? { choiceIndex: q.options.indexOf(option) } : {}),
       channel: channel || "desktop",
     };
     const row = await store(
