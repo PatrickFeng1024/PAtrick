@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/desktop-independent.mjs
+  - desktop/v3/test/locale.test.mjs
+  - desktop/v3/locale.mjs
   - desktop/v3/test/budget.test.mjs
   - desktop/v3/budget.mjs
   - desktop/v3/test/workspace.test.mjs
@@ -118,3 +121,5 @@ tags: [desktop, electron, v3]
 - **A02b**　切换个人工作区前关闭写入并核对文件与版本，保留原目录
 
 - **A02c**　按本地容量限制新草稿、学习与副本，保留撤回和恢复通道
+
+- **A03b**　支持中英文界面切换并修复跨标签保存，加入独立验收脚本

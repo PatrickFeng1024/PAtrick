@@ -1,3 +1,4 @@
+import localePlugin from "./locale.mjs";
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync } from "node:fs";
 process.chdir(import.meta.dirname);
@@ -22,6 +23,7 @@ await build({
 });
 await build({
   ...common,
+  plugins: [localePlugin()],
   entryPoints: ["ui.jsx"],
   platform: "browser",
   jsx: "automatic",

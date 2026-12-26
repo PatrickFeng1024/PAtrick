@@ -415,7 +415,7 @@ async function flows() {
   await button("任务分配").click();
   await page.locator(".pane textarea").fill(policy);
   await button("保存设置").click();
-  await button("已保存").waitFor();
+  await button("Saved").waitFor();
   const settings = (await state()).settings;
   assert.deepEqual(settings, {
     ...prefs,
@@ -425,7 +425,20 @@ async function flows() {
     capacity: 512,
     policy,
   });
+  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  await page.reload();
+  await page.getByLabel("Task request").waitFor();
+  await button("Settings", page.locator("aside")).click();
+  assert.equal(await page.getByLabel("Language").inputValue(), "en");
+  await page.getByLabel("Language").selectOption("zh");
+  await button("Save settings").click();
+  await button("已保存").waitFor();
   await button("← 返回对话").click();
+  await page
+    .locator("nav .work")
+    .filter({ hasText: blank.goal })
+    .first()
+    .click();
   assert.equal(await input().inputValue(), blank.goal);
   pass("settings round-trip without authorizing an agent");
 
@@ -448,7 +461,7 @@ async function flows() {
   assert.deepEqual(await state(), beforeReload);
   await openDraft(refreshed, renamed);
   await button("设置", page.locator("aside")).click();
-  assert.equal(await page.getByLabel("语言").inputValue(), "en");
+  assert.equal(await page.getByLabel("语言").inputValue(), "zh");
   assert.equal(await page.getByLabel(/首条记忆上限/).inputValue(), "4096");
   assert.equal(await page.getByLabel(/最大占用空间/).inputValue(), "512");
   await button("任务分配").click();

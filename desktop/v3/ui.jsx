@@ -511,7 +511,8 @@ function Utilities({ state, call, page, go, project }) {
               })}
             </>
           )}
-          {!["移动聊天配置", "历史会话"].includes(tab) && (
+          {(!["移动聊天配置", "历史会话"].includes(tab) ||
+            JSON.stringify(state.settings) !== JSON.stringify(s)) && (
             <button
               className="prime"
               onClick={async () => {
