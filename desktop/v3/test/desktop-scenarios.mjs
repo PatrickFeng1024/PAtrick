@@ -1288,7 +1288,7 @@ try {
   );
 
   await check(
-    "verify Judgment Standard holdout & auto-reply architectural gaps (ISS-06 & ISS-07) and header scope click gap (ISS-08)",
+    "exclude an exposed suggestion from blind evaluation and open the work scope from its title",
     async () => {
       // The visible suggestion disqualifies this example as an independent label. Answer the
       // report.language question to test if holdout samples are ever recorded for Standard evaluation!
@@ -1427,21 +1427,13 @@ try {
         .locator("main > header strong")
         .innerText();
       await page.locator("main > header strong").click();
-      const dialogsOrPopovers = await page
-        .locator(".shade, [role='dialog']")
-        .count();
       assert.match(headerStrong, /独立留出样本只读调研/);
-      await page
-        .getByRole("dialog", { name: "本次工作范围" })
-        .getByRole("button", { name: "关闭" })
-        .click();
-      if (headerStrong === "检索工作台" && dialogsOrPopovers === 0) {
-        recordIssue(
-          "ISS-07",
-          "Work header only displays project name instead of work title/step and is non-interactive (cannot inspect confirmed scope/routing details)",
-          `Header rendered "${headerStrong}" with 0 scope/routing detail popovers on click (violates product spec §2 '点击工作标题可查看本次实际范围' & §5 header specification)`,
-        );
-      }
+      const scope = page.getByRole("dialog", { name: "本次工作范围" });
+      await scope.waitFor();
+      assert.ok((await scope.innerText()).includes(projOutDir));
+      assert.ok((await scope.innerText()).includes(projAlphaDir));
+      await scope.getByRole("button", { name: "关闭" }).click();
+      await scope.waitFor({ state: "detached" });
     },
   );
 
