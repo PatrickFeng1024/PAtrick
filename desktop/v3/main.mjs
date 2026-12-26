@@ -12,6 +12,9 @@ import { homedir } from "node:os";
 import { join, delimiter } from "node:path";
 import { pathToFileURL } from "node:url";
 import { trusted, capabilities } from "./policy.mjs";
+import { readFile, writeFile, rename, lstat, realpath } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { migrateWorkspace, verifyWorkspace } from "./workspace.mjs";
 import { runtime } from "./runtime.mjs";
 process.umask(0o077);
 const nvm = join(homedir(), ".nvm/versions/node");
@@ -29,6 +32,8 @@ process.env.PATH = [process.env.PATH, ...extra].filter(Boolean).join(delimiter);
 app.setName("PAtrick");
 if (process.env.PATRICK_V3_HOME)
   app.setPath("userData", process.env.PATRICK_V3_HOME);
+let moving = false,
+  inflight = 0;
 let win,
   stopping = false,
   host;
@@ -45,6 +50,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", show);
   app.on("activate", show);
   app.on("before-quit", (e) => {
+    if (moving) return e.preventDefault();
     if (!stopping && host) {
       stopping = true;
       e.preventDefault();
@@ -94,68 +100,170 @@ if (!app.requestSingleInstanceLock()) {
       // Never do it on the offline startup path.
       const caps = capabilities(process.platform, false, null);
       caps.checked = false;
-      host = await runtime({
-        dir: app.getPath("userData"),
-        caps,
-        safeStorage,
-        notify(id) {
-          if (Notification.isSupported() && !win.isFocused()) {
-            const n = new Notification({
-              title: "PAtrick",
-              body: "有工作需要你确认",
-            });
-            n.on("click", () => {
-              show();
-              win.webContents.send("change", { focus: id });
-            });
-            n.show();
+      const profile = app.getPath("userData");
+      const pointer = join(profile, "patrick-workspace.json");
+      let binding = { dir: profile, previous: [] };
+      if (existsSync(pointer)) {
+        const st = await lstat(pointer);
+        if (!st.isFile() || st.nlink !== 1 || st.size > 65536)
+          throw Error("个人工作区配置不可用");
+        binding = JSON.parse(await readFile(pointer, "utf8"));
+        const target = await lstat(binding.dir, { bigint: true });
+        if (
+          !target.isDirectory() ||
+          [target.dev, target.ino, target.birthtimeNs].join(":") !==
+            binding.id ||
+          (await realpath(binding.dir)) !== binding.dir ||
+          !existsSync(join(binding.dir, "events.db"))
+        )
+          throw Error("个人工作区已移动或被替换");
+      }
+      const startHost = async (config) => {
+        const instance = await runtime({
+          dir: config.dir,
+          previous: config.previous,
+          caps,
+          safeStorage,
+          notify(id) {
+            if (Notification.isSupported() && !win.isFocused()) {
+              const n = new Notification({
+                title: "PAtrick",
+                body: "有工作需要你确认",
+              });
+              n.on("click", () => {
+                show();
+                win.webContents.send("change", { focus: id });
+              });
+              n.show();
+            }
+          },
+          changed: () => {
+            if (!moving && !stopping) win.webContents.send("change", {});
+          },
+          async pick(files = false) {
+            return (
+              await dialog.showOpenDialog(win, {
+                properties: [
+                  files ? "openFile" : "openDirectory",
+                  "multiSelections",
+                ],
+              })
+            ).filePaths;
+          },
+        });
+        instance.api.unlock = async () => {
+          caps.checked = true;
+          try {
+            const encrypted = await safeStorage.isAsyncEncryptionAvailable();
+            const backend =
+              process.platform === "linux"
+                ? safeStorage.getSelectedStorageBackend()
+                : null;
+            caps.secure = capabilities(
+              process.platform,
+              encrypted,
+              backend,
+            ).secure;
+          } catch {
+            caps.secure = false;
           }
-        },
-        changed: () => {
-          if (!stopping) win.webContents.send("change", {});
-        },
-        async pick(files = false) {
-          return (
-            await dialog.showOpenDialog(win, {
-              properties: [
-                files ? "openFile" : "openDirectory",
-                "multiSelections",
-              ],
-            })
-          ).filePaths;
-        },
-      });
-      host.api.unlock = async () => {
-        caps.checked = true;
-        try {
-          const encrypted = await safeStorage.isAsyncEncryptionAvailable();
-          const backend =
-            process.platform === "linux"
-              ? safeStorage.getSelectedStorageBackend()
-              : null;
-          caps.secure = capabilities(
-            process.platform,
-            encrypted,
-            backend,
-          ).secure;
-        } catch {
-          caps.secure = false;
-        }
-        return caps.secure;
+          return caps.secure;
+        };
+        instance.api.moveWorkspace = async ({ rev }) => {
+          const state = instance.api.snapshot({ compact: true });
+          if (
+            inflight !== 1 ||
+            state.error ||
+            state.learning ||
+            state.settings.rev !== rev ||
+            state.works.some((w) => w.status === "active")
+          )
+            throw Error("请等待任务停止并保存设置后重试");
+          moving = true;
+          let closed = false,
+            candidate;
+          try {
+            const selection = await dialog.showOpenDialog(win, {
+              properties: ["openDirectory", "createDirectory"],
+            });
+            if (selection.canceled || !selection.filePaths[0]) return false;
+            const to = selection.filePaths[0];
+            const { response } = await dialog.showMessageBox(win, {
+              type: "question",
+              buttons: ["取消", "复制并切换"],
+              defaultId: 0,
+              cancelId: 0,
+              message: "复制个人资料至空目录并切换？",
+              detail:
+                to +
+                "\n原目录会保留备份。如有与旧路径绑定的工作副本，本次切换会取消。",
+            });
+            if (response !== 1) return false;
+            await instance.close();
+            closed = true;
+            const receipt = await migrateWorkspace({
+              from: binding.dir,
+              to,
+              expectedSettingsRev: rev,
+              maxBytes: Math.floor(state.settings.capacity * 1024 ** 2),
+            });
+            await verifyWorkspace(receipt);
+            const next = {
+              dir: receipt.dir,
+              id: receipt.id,
+              previous: [...binding.previous, binding.dir],
+            };
+            const tmp = pointer + "." + randomUUID();
+            await writeFile(tmp, JSON.stringify(next), {
+              flag: "wx",
+              mode: 0o600,
+              flush: true,
+            });
+            candidate = await startHost(next);
+            if (candidate.api.snapshot({ compact: true }).error)
+              throw Error("新目录校验未通过");
+            await rename(tmp, pointer);
+            binding = next;
+            host = candidate;
+            return true;
+          } catch (error) {
+            if (candidate) await candidate.close();
+            if (closed) host = await startHost(binding);
+            throw Error(
+              "未切换，原目录保留。请检查空目录、访问权限和历史副本。" +
+                (error.code || ""),
+              { cause: error },
+            );
+          } finally {
+            moving = false;
+          }
+        };
+        return instance;
       };
+      host = await startHost(binding);
       ipcMain.handle("patrick", async (e, name, data = {}) => {
         if (
           !trusted(e.sender, e.senderFrame, win.webContents, url) ||
           !Object.hasOwn(host.api, name) ||
-          stopping
+          stopping ||
+          moving
         )
           throw Error("拒绝未授权的请求");
-        return host.api[name](data);
+        inflight++;
+        try {
+          return await host.api[name](data);
+        } finally {
+          inflight--;
+        }
       });
       await win.loadFile(entry);
     })
     .catch((e) => {
       console.error(e);
+      dialog.showErrorBox(
+        "PAtrick",
+        "工作区未能安全打开。请检查原目录、权限与磁盘空间。",
+      );
       app.exit(1);
     });
 }

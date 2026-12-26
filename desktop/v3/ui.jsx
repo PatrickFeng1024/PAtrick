@@ -396,6 +396,14 @@ function Utilities({ state, call, page, go, project }) {
                 </select>
               </label>
               <p>个人工作区　{state.dir}</p>
+              <button
+                onClick={async () => {
+                  if (await call("moveWorkspace", { rev: s.rev }))
+                    globalThis.location.reload();
+                }}
+              >
+                切换个人工作区
+              </button>
               <p>
                 {state.caps.secure
                   ? "系统凭据库可用"

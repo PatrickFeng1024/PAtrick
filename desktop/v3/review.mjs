@@ -11,7 +11,11 @@ import { realpath } from "node:fs/promises";
 export function installDelivery(ctx) {
   const { api, db, save } = ctx;
   ctx.prepare = async ({ dir, work }) =>
-    prepare({ dir: await realpath(dir), work });
+    prepare({
+      dir: await realpath(dir),
+      work,
+      privateRoots: ctx.previous || [],
+    });
   const inspection = async (w) =>
     w.copy
       ? inspect(w.copy)

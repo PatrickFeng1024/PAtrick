@@ -44,6 +44,7 @@ export function installProjects(ctx) {
   };
   ctx.selected = async (paths, old, scope) => {
     const ids = await roots(paths, dir);
+    for (const previous of ctx.previous || []) await roots(paths, previous);
     for (const [path, identity] of Object.entries(ids)) {
       if (
         old?.ids[path] !== identity &&

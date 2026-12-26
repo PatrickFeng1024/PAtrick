@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/workspace.test.mjs
+  - desktop/v3/test/desktop-move.mjs
+  - desktop/v3/workspace.mjs
   - desktop/v3/test/live-reply.mjs
   - desktop/v3/test/recovery.test.mjs
   - desktop/v3/test/live-files.mjs
@@ -109,3 +112,5 @@ tags: [desktop, electron, v3]
 - **README-V3**　中英文首页加入真实项目示例、桌面版启动说明和当前限制
 
 - **A05f**　实测两端按原文回复与追问后恢复，限制续答结果格式
+
+- **A02b**　切换个人工作区前关闭写入并核对文件与版本，保留原目录

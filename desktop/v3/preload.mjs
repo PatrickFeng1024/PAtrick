@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 const methods = [
   "snapshot",
   "unlock",
+  "moveWorkspace",
   "pick",
   "project",
   "draft",
