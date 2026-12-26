@@ -5,6 +5,12 @@ import { setImmediate as tick } from "node:timers/promises";
 import * as sdk from "@larksuiteoapi/node-sdk";
 import { build } from "esbuild";
 import { installFeishu } from "../feishu.mjs";
+import { runtime } from "../runtime.mjs";
+import { openJournal } from "../journal.mjs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 
 const appId = "cli_0123456789abcdef";
 const appSecret = "synthetic-secret-do-not-log";
@@ -190,8 +196,17 @@ async function setup(options = {}) {
     },
     ...options.ctx,
   };
-  const mobile = (data) => ctx.api.mobile(data);
-  const state = () => ctx.views[0]().mobile;
+  const host = options.runtime
+    ? await runtime({
+        ...options.runtime,
+        changed() {},
+        feishuSdk: ctx.feishuSdk,
+        safeStorage: ctx.safeStorage,
+        caps: ctx.caps,
+      })
+    : null;
+  const mobile = (data) => (host?.api ?? ctx.api).mobile(data);
+  const state = () => (host ? host.api.snapshot() : ctx.views[0]()).mobile;
   const socket = () => sockets.at(-1);
   const emit = (type, body, header = {}, ws = socket()) =>
     ws.dispatch.invoke(
@@ -279,8 +294,9 @@ async function setup(options = {}) {
     records.set("work:" + w.id, w);
     await ctx.onWork(w);
   };
-  await installFeishu(ctx);
+  if (!host) await installFeishu(ctx);
   return Object.assign(mock, {
+    host,
     ctx,
     state,
     mobile,
@@ -293,7 +309,7 @@ async function setup(options = {}) {
     configure,
     bind,
     update,
-    close: () => ctx.dispose[0](),
+    close: () => (host ? host.close() : ctx.dispose[0]()),
   });
 }
 
@@ -1692,3 +1708,166 @@ test("a disconnect after cached token lookup but before the POST remains retryab
   assert.equal(h.sent.length, 3);
   await h.close();
 });
+
+for (const first of ["mobile", "concurrent", "offline"]) {
+  test(
+    "SDK to real journal and workflow, opposing decisions and restart: " +
+      first,
+    async (t) => {
+      const dir = await mkdtemp(join(tmpdir(), "patrick-mobile-journal-"));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      const calls = [];
+      const fake = {
+        probe: async () => ({
+          available: true,
+          windows: [[300, 90]],
+          models: [],
+        }),
+        run: async (input) => {
+          calls.push(input);
+          const output = [
+            { steps: [{ agent: "Codex", task: "确认路径" }] },
+            {
+              status: "needs_input",
+              question: "应如何处理？",
+              options: ["A", "B"].map((title) => ({
+                title,
+                pros: ["优点"],
+                cons: ["缺点"],
+                instruction: "choose " + title,
+              })),
+            },
+            { status: "completed", result: "完成" },
+          ][calls.length - 1];
+          return { text: JSON.stringify(output), output };
+        },
+      };
+      const h = await setup({ runtime: { dir, providers: { Codex: fake } } });
+      const api = h.host.api,
+        id = "case",
+        draft = { id, manual: "Codex" };
+      const work = () => api.snapshot().works[0];
+      const wait = async (predicate) => {
+        for (let i = 0; i < 500; i++) {
+          if (predicate()) return;
+          await delay(8);
+        }
+        assert.fail("workflow timeout");
+      };
+      let channel;
+      try {
+        await api.preferences({
+          ...api.snapshot().settings,
+          agents: ["Codex"],
+          policy: "Assign",
+        });
+        await api.probe();
+        await api.draft({ id, text: "合成验收任务" });
+        const p = await api.preview(draft);
+        await api.submit({ ...draft, digest: p.digest });
+        await wait(() => work().phase === "confirm");
+        await h.connect();
+        await h.pair();
+        await h.probe();
+        await h.click(h.sent.at(-1));
+        await wait(() => h.state().stage === "verified");
+        await h.configure("cards");
+        await api.confirm({ id, rev: work().rev });
+        await wait(
+          () =>
+            work().phase === "reply" &&
+            h.sent.some((m) => buttons(m.card).length === 3),
+        );
+        const card = h.sent.find((m) => buttons(m.card).length === 3),
+          q = work().question;
+        const args = {
+          id,
+          questionId: q.id,
+          generation: work().generation,
+          revision: q.revision,
+          optionId: q.options[1].id,
+        };
+        if (first === "concurrent")
+          await Promise.allSettled([h.click(card), api.reply(args)]);
+        else if (first === "mobile") {
+          const ack = await h.click(card);
+          assert.equal(ack.toast.type, "success", JSON.stringify(ack));
+        } else {
+          h.socket().options.onReconnecting();
+          await api.reply(args);
+          h.socket().options.onReconnected();
+        }
+        await wait(
+          () =>
+            work().results?.length === 1 &&
+            h.patched.some((x) => x.message === card.message),
+        );
+        const w = work();
+        assert.equal(w.decisions.length, 1);
+        channel = w.decisions[0].channel;
+        if (first !== "concurrent")
+          assert.equal(channel, first === "mobile" ? "feishu" : "desktop");
+        const choice = channel === "feishu" ? "A" : "B";
+        assert.equal(w.decisions[0].answer, choice);
+        assert.equal(calls[2].prompt, "choose " + choice);
+        await assert.rejects(api.reply(args));
+        await h.click(card, token(card, 1));
+        const terminal = h.patched.find((x) => x.message === card.message);
+        assert.equal(buttons(terminal.card).length, 0);
+        assert.match(
+          JSON.stringify(terminal.card),
+          channel === "feishu" ? /已在飞书答复/ : /已在桌面答复/,
+        );
+        assert.equal(calls.length, 3);
+        await h.mobile({ action: "revoke" });
+      } finally {
+        await h.close();
+      }
+      const db = await openJournal(dir);
+      try {
+        assert.equal(db.error, "");
+        const w = db.get("work:" + id);
+        assert.equal(w.decisions.length, 1);
+        assert.equal(w.decisions[0].channel, channel);
+        assert.equal(w.results.length, 1);
+      } finally {
+        await db.close();
+      }
+    },
+  );
+}
+
+for (const variant of ["valid", "wrong message", "revoked", "failed receipt"]) {
+  test("a click beats the create receipt: " + variant, async () => {
+    const h = await setup(),
+      gate = Promise.withResolvers();
+    try {
+      await h.bind();
+      const save = h.ctx.save;
+      h.ctx.save = async (key, row, ...rest) => {
+        if (row.state === "sent") {
+          await gate.promise;
+          if (variant === "failed receipt") throw Error("write failed");
+        }
+        return save(key, row, ...rest);
+      };
+      const sending = h.update(work());
+      await until(() => h.sent.length === 2);
+      const card = { ...h.sent.at(-1) };
+      if (variant === "wrong message") card.message = "om_different";
+      const early = h.click(card);
+      await tick();
+      assert.deepEqual(h.replies, []);
+      if (variant === "revoked") await h.mobile({ action: "revoke" });
+      gate.resolve();
+      await sending;
+      const response = await early;
+      const valid = variant === "valid";
+      assert.equal(response.toast.type, valid ? "success" : "warning");
+      assert.equal(h.replies.length, valid ? 1 : 0);
+    } finally {
+      gate.resolve();
+      await h.close();
+    }
+  });
+}

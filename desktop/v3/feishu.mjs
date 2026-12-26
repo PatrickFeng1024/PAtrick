@@ -629,7 +629,14 @@ export async function installFeishu(ctx) {
       const now = latest(id);
       return enabled(s) && eligible(now) && version(now) === stamp;
     };
-    const creation = { enteredTransport: false, attempted: false };
+    // Feishu can deliver a button event before the corresponding POST has
+    // returned its message ID. Wait only for this card's opaque controls.
+    const creation = {
+      enteredTransport: false,
+      attempted: false,
+      controls: new Set(Object.values(keys)),
+      receipt: Promise.withResolvers(),
+    };
     s.creation = creation;
     try {
       const message = await send(s, content, uuid);
@@ -649,6 +656,7 @@ export async function installFeishu(ctx) {
       throw error;
     } finally {
       s.creation = s.checkWork = undefined;
+      creation.receipt.resolve();
     }
   }
   function queue(s, task) {
@@ -916,6 +924,11 @@ export async function installFeishu(ctx) {
       return toast("已收到确认，正在验证卡片更新。");
     }
     if (!enabled(s) || s.mode !== "cards") return stale();
+    const sending = s.creation;
+    if (!s.messages.has(message) && sending?.controls.has(token)) {
+      await sending.receipt.promise;
+      if (!match(s, event) || !enabled(s) || s.mode !== "cards") return stale();
+    }
     const workId = s.messages.get(message);
     if (!workId) return stale();
     const key = keyFor(workId);
