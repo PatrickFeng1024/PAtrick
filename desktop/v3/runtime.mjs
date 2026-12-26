@@ -4,6 +4,7 @@ import { installRouting } from "./routing.mjs";
 import * as Codex from "./codex.mjs";
 import { installWorkflow } from "./workflow.mjs";
 import { installDelivery } from "./review.mjs";
+import { installLearning } from "./learning.mjs";
 export async function runtime(env) {
   const db = await openJournal(env.dir);
   const api = {};
@@ -36,6 +37,30 @@ export async function runtime(env) {
   installRouting(ctx);
   installDelivery(ctx);
   await installWorkflow(ctx);
+  ctx.reason = async ({ agent, prompt, signal }) => {
+    const provider = ctx.providers[agent];
+    if (!provider || ctx.busy()) throw Error("等待空闲");
+    const status = await provider.probe();
+    if (!status.available || status.blocked || ctx.busy())
+      throw Error("该端不可用");
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const cwd = await mkdtemp(ctx.dir + "/study-");
+    try {
+      return (
+        await provider.run({
+          cwd,
+          agent,
+          model: status.model,
+          write: false,
+          signal,
+          prompt,
+        })
+      ).text;
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  };
+  await installLearning(ctx);
   api.preferences = async (data) => {
     const old = settings();
     if (

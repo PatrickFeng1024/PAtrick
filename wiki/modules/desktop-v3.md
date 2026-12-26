@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/learning.test.mjs
+  - desktop/v3/learning.mjs
+  - desktop/v3/Learning.jsx
+  - desktop/v3/learning.css
   - desktop/v3/test/delivery.test.mjs
   - desktop/v3/review.mjs
   - desktop/v3/delivery.mjs
@@ -54,3 +58,5 @@ tags: [desktop, electron, v3]
 - **T06**　接入已确认的逐步委托、双选决策卡、原文续答和首答冲突裁决
 
 - **T07**　隔离多目录副本、核验成果版本与证据，单独批准写回并记录回执
+
+- **T08**　接入首次来源授权、历史批次、工作回执学习与后台进度

@@ -36,6 +36,7 @@ const stages = {
   failed: "未达标",
 };
 const ended = (w) => ["done", "stopped", "failed"].includes(w.status);
+import Learning from "./Learning.jsx";
 function App() {
   const [state, set] = useState(),
     [page, go] = useState("chat"),
@@ -69,6 +70,16 @@ function App() {
     });
   }, []);
   if (!state) return <main className="center">PAtrick</main>;
+  if (!state.settings.onboarded && !state.error)
+    return (
+      <div className="welcome">
+        <Learning
+          state={state}
+          call={call}
+          close={() => call("preferences", state.settings)}
+        />
+      </div>
+    );
   const { projects, works } = state,
     w = works.find((o) => o.id === selected.id) || selected,
     project = projects.find((p) => p.id === w.projectId);
@@ -311,6 +322,9 @@ function Utilities({ state, call, page, go, project }) {
   };
   return (
     <div className="pane">
+      {page === "jobs" && (
+        <Learning mode="jobs" state={state} call={call} close={exit} />
+      )}
       <button onClick={exit}>← 返回对话</button>
       {page === "settings" && (
         <>
@@ -332,6 +346,9 @@ function Utilities({ state, call, page, go, project }) {
             ))}
           </div>
           <h2>{tab}</h2>
+          {tab === "历史会话" && (
+            <Learning mode="history" state={state} call={call} close={exit} />
+          )}
           {tab === "偏好" && (
             <>
               <label>

@@ -14,6 +14,7 @@ const app = await _electron.launch({
 try {
   const page = await app.firstWindow({ timeout: 12000 });
   page.setDefaultTimeout(10000);
+  await page.getByRole("button", { name: "跳过，直接开工" }).last().click();
   await page.getByText("今天想完成什么？").waitFor();
   assert.equal(
     await page.evaluate(() => typeof globalThis.require),

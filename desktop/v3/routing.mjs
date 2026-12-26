@@ -215,6 +215,16 @@ export function installRouting(ctx) {
         "assign",
       );
       if (auto) last = v.agent;
+      void ctx
+        .learn?.({
+          id: w.id + "-goal",
+          workId: w.id,
+          projectId: w.projectId,
+          text: w.goal,
+          kind: "owner",
+          source: w.id,
+        })
+        .catch(() => {});
       planning(row, v).catch(() => {});
       return row.id;
     });

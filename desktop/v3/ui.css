@@ -429,3 +429,13 @@ pre {
   width: 86%;
   background: #222b25;
 }
+.welcome {
+  height: 100vh;
+  overflow: auto;
+  padding: 36px 6%;
+}
+.welcome input[type="radio"],
+.pane input[type="radio"] {
+  width: auto;
+  display: inline;
+}
