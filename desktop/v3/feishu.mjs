@@ -262,7 +262,9 @@ async function connectSdk(ctx, session, handlers, allowed) {
   session.client = new sdk.Client(options);
   session.ws = new sdk.WSClient({
     ...options,
-    autoReconnect: true,
+    // An unpaired user needs an immediate actionable failure. Once bound,
+    // restore subsequent disconnects through the SDK's reconnect loop.
+    autoReconnect: Boolean(session.owner),
     onReady: handlers.ready,
     onReconnected: handlers.ready,
     onReconnecting: handlers.offline,

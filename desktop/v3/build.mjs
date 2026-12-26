@@ -18,7 +18,7 @@ await build({
   external: ["electron"],
   outExtension: { ".js": ".mjs" },
   banner: {
-    js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);",
+    js: "import {createRequire} from 'node:module';const require=createRequire(import.meta.url);const __dirname=import.meta.dirname;",
   },
 });
 await build({

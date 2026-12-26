@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/desktop-feishu.mjs
   - desktop/v3/test/desktop-independent.mjs
   - desktop/v3/test/locale.test.mjs
   - desktop/v3/locale.mjs
@@ -123,3 +124,5 @@ tags: [desktop, electron, v3]
 - **A02c**　按本地容量限制新草稿、学习与副本，保留撤回和恢复通道
 
 - **A03b**　支持中英文界面切换并修复跨标签保存，加入独立验收脚本
+
+- **A10b**　修复实包飞书 SDK 初始化和首次断网提示，验证取消配对时凭据不外泄
