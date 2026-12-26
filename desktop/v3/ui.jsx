@@ -354,7 +354,19 @@ function Utilities({ state, call, page, go, project }) {
           {tab === "历史会话" && (
             <Learning mode="history" state={state} call={call} close={exit} />
           )}
-          {tab === "移动聊天配置" && <Feishu state={state} call={call} />}
+          {tab === "移动聊天配置" && (
+            <>
+              {!state.caps.secure && (
+                <div className="card">
+                  <p>
+                    连接飞书需要系统凭据库。仅在你点击后请求访问，系统可能会提示解锁。
+                  </p>
+                  <button onClick={() => call("unlock")}>启用系统凭据库</button>
+                </div>
+              )}
+              <Feishu state={state} call={call} />
+            </>
+          )}
           {tab === "偏好" && (
             <>
               <label>
@@ -368,7 +380,13 @@ function Utilities({ state, call, page, go, project }) {
                 </select>
               </label>
               <p>个人工作区　{state.dir}</p>
-              <p>{state.caps.secure ? "系统凭据库可用" : "凭据库受限"}</p>
+              <p>
+                {state.caps.secure
+                  ? "系统凭据库可用"
+                  : state.caps.checked
+                    ? "凭据库受限"
+                    : "系统凭据库尚未启用"}
+              </p>
               {[
                 ["memory", "首条记忆上限（字节）"],
                 ["capacity", "最大占用空间（MB）"],

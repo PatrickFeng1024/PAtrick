@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 const methods = [
   "snapshot",
+  "unlock",
   "pick",
   "project",
   "draft",

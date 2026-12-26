@@ -75,7 +75,10 @@ if (!app.requestSingleInstanceLock()) {
           nodeIntegration: false,
           contextIsolation: true,
           webviewTag: false,
-          devTools: !app.isPackaged,
+          devTools:
+            !app.isPackaged ||
+            (!!process.env.PATRICK_V3_HOME &&
+              app.commandLine.hasSwitch("remote-debugging-port")),
         },
       });
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -87,13 +90,10 @@ if (!app.requestSingleInstanceLock()) {
           else win.minimize();
         }
       });
-      const caps = capabilities(
-        process.platform,
-        safeStorage.isEncryptionAvailable(),
-        process.platform === "linux"
-          ? safeStorage.getSelectedStorageBackend()
-          : null,
-      );
+      // Reading the Keychain may require an interactive password prompt.
+      // Never do it on the offline startup path.
+      const caps = capabilities(process.platform, false, null);
+      caps.checked = false;
       host = await runtime({
         dir: app.getPath("userData"),
         caps,
@@ -125,6 +125,24 @@ if (!app.requestSingleInstanceLock()) {
           ).filePaths;
         },
       });
+      host.api.unlock = async () => {
+        caps.checked = true;
+        try {
+          const encrypted = await safeStorage.isAsyncEncryptionAvailable();
+          const backend =
+            process.platform === "linux"
+              ? safeStorage.getSelectedStorageBackend()
+              : null;
+          caps.secure = capabilities(
+            process.platform,
+            encrypted,
+            backend,
+          ).secure;
+        } catch {
+          caps.secure = false;
+        }
+        return caps.secure;
+      };
       ipcMain.handle("patrick", async (e, name, data = {}) => {
         if (
           !trusted(e.sender, e.senderFrame, win.webContents, url) ||
