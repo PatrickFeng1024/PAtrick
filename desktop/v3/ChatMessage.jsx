@@ -3,8 +3,17 @@ import { Check, Copy, Braces, X } from "lucide-react";
 import { marked } from "marked";
 import { tokens } from "./Markdown.jsx";
 import { transcript } from "./transcript.mjs";
+import reading from "./chat-reading.css" with { type: "text" };
 
-function CopyText({ value, label, en }) {
+// Keep the standalone server renderer free of CSS output files. Only adopt
+// the bundled stylesheet, never message text or model-provided styles.
+if (typeof document !== "undefined" && document.adoptedStyleSheets) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(reading);
+  document.adoptedStyleSheets.push(sheet);
+}
+
+function CopyText({ value, label, en, compact }) {
   const [result, set] = useState("");
   useEffect(() => {
     if (result) {
@@ -20,29 +29,61 @@ function CopyText({ value, label, en }) {
       set("failed");
     }
   }
+  const state =
+    result === "ok"
+      ? en
+        ? "Copied"
+        : "已复制"
+      : result === "failed"
+        ? en
+          ? "Select and copy manually"
+          : "请选中文字复制"
+        : label;
   return (
-    <button type="button" title={label} aria-label={label} onClick={copy}>
+    <button
+      type="button"
+      className={compact ? "copy-paragraph" : undefined}
+      title={state}
+      aria-label={compact ? state : label}
+      onClick={copy}
+    >
       {result === "ok" ? <Check /> : <Copy />}
-      <span aria-live="polite">
-        {result === "ok"
-          ? en
-            ? "Copied"
-            : "已复制"
-          : result === "failed"
-            ? en
-              ? "Select and copy manually"
-              : "请选中文字复制"
-            : label}
-      </span>
+      {!compact && <span aria-live="polite">{state}</span>}
     </button>
   );
 }
 
-const Prose = memo(function Prose({ body, en }) {
+const languages = new Map([
+  ["js", "JavaScript"],
+  ["ts", "TypeScript"],
+  ["py", "Python"],
+  ["sh", "Shell"],
+  ["md", "Markdown"],
+  ["json", "JSON"],
+  ["sql", "SQL"],
+  ["html", "HTML"],
+  ["css", "CSS"],
+]);
+function language(info, en) {
+  const tag = info?.trim().split(/\s+/, 1)[0];
+  return tag ? (languages.get(tag.toLowerCase()) ?? tag) : en ? "Code" : "代码";
+}
+
+const Prose = memo(function Prose({ body, en, streaming }) {
   try {
     return (
       <div className="message-prose">
         {tokens(marked.lexer(body, { gfm: true, breaks: true }), {
+          paragraph: streaming
+            ? undefined
+            : (value) => (
+                <CopyText
+                  compact
+                  value={value}
+                  label={en ? "Copy paragraph" : "复制段落"}
+                  en={en}
+                />
+              ),
           link: (t, i) => (
             <span key={i} className="message-url">
               {t.type === "image" && (en ? "Image · " : "图片 · ")}
@@ -57,13 +98,15 @@ const Prose = memo(function Prose({ body, en }) {
           ),
           code: (t, i) => (
             <div className="message-code" key={i}>
+              <span className="code-language">{language(t.lang, en)}</span>
               <div>
-                <span>{t.lang || (en ? "Code" : "代码")}</span>
-                <CopyText
-                  value={t.text}
-                  label={en ? "Copy code" : "复制代码"}
-                  en={en}
-                />
+                {!streaming && (
+                  <CopyText
+                    value={t.text}
+                    label={en ? "Copy code" : "复制代码"}
+                    en={en}
+                  />
+                )}
               </div>
               <pre>
                 <code>{t.text}</code>
@@ -77,6 +120,36 @@ const Prose = memo(function Prose({ body, en }) {
     return <div className="message-plain">{body}</div>;
   }
 });
+
+// Lex only the stable prefix as it changes. Keep the unfinished block as
+// literal text: a blank line inside an open code fence isn't a boundary.
+function GrowingProse({ body, en }) {
+  let fence = "",
+    end = 0,
+    start = 0;
+  for (;;) {
+    const newline = body.indexOf("\n", start);
+    if (newline < 0) break;
+    const line = body.slice(start, newline);
+    start = newline + 1;
+    const marker = /^ {0,3}(\x60{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) {
+        fence = "";
+        end = start;
+      }
+    } else if (marker) fence = marker;
+    else if (!line.trim()) end = start;
+  }
+  return (
+    <>
+      {end > 0 && <Prose body={body.slice(0, end)} en={en} streaming />}
+      {end < body.length && (
+        <div className="message-plain">{body.slice(end)}</div>
+      )}
+    </>
+  );
+}
 
 function Source({ text, en, related, decision, matchReason, onClose }) {
   const dialog = useRef(null);
@@ -174,9 +247,19 @@ export const ChatMessage = memo(function ChatMessage({
       tabIndex={streaming ? undefined : 0}
       aria-live="off"
     >
+      {view?.attachments?.map((file, index) => (
+        <details key={index} className="sent-file">
+          <summary>{file.name}</summary>
+          <pre>{file.text}</pre>
+        </details>
+      ))}
       <div className="message-body">
-        {markdown && !streaming ? (
-          <Prose body={body} en={en} />
+        {markdown ? (
+          streaming ? (
+            <GrowingProse body={body} en={en} />
+          ) : (
+            <Prose body={body} en={en} />
+          )
         ) : (
           <div className="message-plain">{body}</div>
         )}

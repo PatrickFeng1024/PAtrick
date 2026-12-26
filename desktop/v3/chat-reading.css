@@ -1,0 +1,179 @@
+/* Keep the author, source and action rails owned by ui.css. */
+.chat-message.outgoing:not(.user) .message-body {
+  background: #243326;
+  color: #e5f8d0;
+  border: 1px solid #c3f58722;
+  border-radius: 14px 5px 14px 14px;
+  padding: 9px 15px;
+}
+.chat-message.outgoing.user .message-body {
+  background: #1b416d;
+}
+.chat-message.incoming .message-body {
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.6;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.chat-message .message-prose {
+  min-width: 0;
+}
+.message-prose strong {
+  color: #f7f9fc;
+}
+.message-prose h2 {
+  font-size: 1.2857em;
+}
+.message-prose h3 {
+  font-size: 1.143em;
+}
+.message-prose h4 {
+  font-size: 1.071em;
+}
+.message-prose :is(ul, ol) {
+  padding-inline-start: 1.65em;
+}
+.message-prose li + li {
+  margin-block-start: 0.32em;
+}
+.message-prose li :is(ol, ul, p) {
+  margin-block: 0.3em;
+}
+.message-prose li[data-task] {
+  list-style: none;
+}
+.message-prose .md-check {
+  margin-inline-start: -1.4em;
+  color: var(--ink);
+}
+.message-prose blockquote {
+  border-left: 3px solid #556472;
+  padding-inline-start: 1em;
+  color: #bac7d4;
+}
+.message-prose :is(blockquote, li) > :first-child {
+  margin-top: 0;
+}
+.message-prose :is(blockquote, li) > :last-child {
+  margin-bottom: 0;
+}
+.message-prose :not(pre) > code {
+  background: #ffffff0e;
+  border-radius: 4px;
+  padding: 1px 4px;
+  box-decoration-break: clone;
+  font-size: 0.91em;
+  line-height: 1;
+}
+.message-prose hr {
+  border: 0;
+  border-top: 1px solid #ffffff24;
+  margin: 1em 0;
+}
+
+/* Reserve button space so hover or keyboard focus never reflows text. */
+.message-prose > p {
+  position: relative;
+  padding-inline-end: 28px;
+}
+.chat-message .copy-paragraph {
+  position: absolute;
+  inset: 0 0 auto auto;
+  padding: 4px;
+  border-radius: 5px;
+  color: #a4afbd;
+  visibility: hidden;
+}
+.message-prose > p:hover .copy-paragraph,
+.chat-message:is(:focus-visible, :has(:focus-visible)) .copy-paragraph {
+  visibility: visible;
+}
+.message-prose .message-code,
+.message-prose .md-table {
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid #ffffff20;
+  border-radius: 8px;
+  margin-inline: 0;
+}
+.message-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 0;
+  overflow: hidden;
+  background: #1b1f24;
+}
+.code-language {
+  min-width: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #b4bfcc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.message-code > div {
+  padding-inline-end: 5px;
+}
+.message-code pre {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border-top: 1px solid #ffffff14;
+  padding: 10px 12px;
+  tab-size: 4;
+  background: #13161a;
+  overflow-x: auto;
+  white-space: pre;
+}
+.message-code pre code {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.message-prose .md-table {
+  overflow-x: auto;
+}
+.message-prose .md-table table {
+  min-width: 100%;
+  font-size: 0.93em;
+  font-variant-numeric: tabular-nums;
+}
+.message-prose .md-table :is(th, td) {
+  vertical-align: top;
+  border: 0;
+  padding: 7px 12px;
+  min-width: 72px;
+  overflow-wrap: break-word;
+}
+.message-prose .md-table th {
+  background: #ffffff0c;
+  color: #e9eff5;
+  font-weight: 600;
+}
+.message-prose .md-table td {
+  border-top: 1px solid #ffffff19;
+}
+.message-prose .md-table [data-align="right"] {
+  text-align: right;
+}
+.message-prose .md-table [data-align="center"] {
+  text-align: center;
+}
+.streaming .message-prose + .message-plain {
+  margin-top: 0.65em;
+}
+.streaming .message-pulse {
+  min-height: 12px;
+}
+
+.chat-message .sent-file {
+  max-width: min(460px, 100%);
+  margin: 0 0 5px auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.sent-file pre {
+  max-height: 13rem;
+  overflow: auto;
+}

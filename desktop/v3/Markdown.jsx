@@ -1,5 +1,5 @@
 // Render only React text and formatting elements. No URL becomes an attribute.
-export function tokens(parts, { code, link }) {
+export function tokens(parts, { code, link, paragraph }) {
   return parts?.map((t, i) => {
     const children = t.tokens ? tokens(t.tokens, { code, link }) : t.text;
     switch (t.type) {
@@ -8,7 +8,12 @@ export function tokens(parts, { code, link }) {
         return <H key={i}>{children}</H>;
       }
       case "paragraph":
-        return <p key={i}>{children}</p>;
+        return (
+          <p key={i}>
+            {children}
+            {paragraph?.(t.text)}
+          </p>
+        );
       case "strong":
         return <strong key={i}>{children}</strong>;
       case "em":
@@ -22,15 +27,29 @@ export function tokens(parts, { code, link }) {
         return (
           <List key={i} start={t.ordered ? t.start : undefined}>
             {t.items.map((a, j) => (
-              <li key={j}>{tokens(a.tokens, { code, link })}</li>
+              <li key={j} data-task={a.task || undefined}>
+                {tokens(a.tokens, { code, link })}
+              </li>
             ))}
           </List>
         );
       }
+      case "checkbox":
+        return (
+          <span key={i} className="md-check">
+            {t.checked ? "☑ " : "☐ "}
+          </span>
+        );
       case "table": {
         const row = (cells, Tag) =>
           cells.map((cell, j) => (
-            <Tag key={j}>{tokens(cell.tokens, { code, link })}</Tag>
+            <Tag
+              key={j}
+              scope={Tag === "th" ? "col" : undefined}
+              data-align={cell.align}
+            >
+              {tokens(cell.tokens, { code, link })}
+            </Tag>
           ));
         return (
           <div key={i} className="md-table">
