@@ -30,9 +30,14 @@ assert.equal(
   "Run from desktop/v3",
 );
 const { _electron } = require("playwright");
-const electron = require("electron");
+const binary = process.env.APP_BIN && realpathSync(process.env.APP_BIN);
+const electron = binary || require("electron");
+const appRoot = binary
+  ? join(binary, "../../Resources/app.asar")
+  : join(cwd, "dist");
 const build = () => {
   const h = createHash("sha256");
+  if (binary) return h.update(readFileSync(appRoot)).digest("hex").slice(0, 16);
   for (const name of [
     "main.mjs",
     "writer.mjs",
@@ -112,16 +117,18 @@ async function rejected(method, data, expected) {
 
 async function launch(env, args) {
   app = await _electron.launch({
+    ...(binary ? { executablePath: binary } : {}),
     artifactsDir: folder("artifacts"),
     cwd,
     args,
     env,
     timeout: 20000,
   });
+  assert.equal(await app.evaluate(({ app }) => app.isPackaged), !!binary);
   page = await app.firstWindow({ timeout: 12000 });
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.waitForURL(pathToFileURL(join(cwd, "dist/index.html")).href);
+  await page.waitForURL(pathToFileURL(join(appRoot, "index.html")).href);
   await page.waitForFunction(() => !!globalThis.patrick?.snapshot);
   assert.equal((await snapshot()).dir, env.PATRICK_V3_HOME);
   assert.equal(
@@ -280,7 +287,7 @@ async function flows() {
     LANG: "en_US.UTF-8",
   };
   const args = [
-    ".",
+    ...(binary ? [] : ["."]),
     "--user-data-dir=" + profile,
     "--use-mock-keychain",
     "--password-store=basic",
@@ -499,7 +506,7 @@ async function flows() {
             win.destroy();
           }
         },
-        { file, preload: join(cwd, "dist", "preload.cjs") },
+        { file, preload: join(appRoot, "preload.cjs") },
       );
       assert.match(denied, /拒绝未授权/);
     },

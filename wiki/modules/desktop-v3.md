@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/recovery.test.mjs
   - desktop/v3/test/live-files.mjs
   - desktop/v3/test/desktop-scale.mjs
   - desktop/v3/test/bridge.test.mjs
@@ -99,3 +100,5 @@ tags: [desktop, electron, v3]
 - **A09**　把适用标准的建议放回原决策卡，隔离评测样本和副本清单
 
 - **T11b**　缩短事件重放与热检索耗时，补齐规模实验和同名文件双端验收
+
+- **A02**　强制中断写入线程并注入磁盘满，验证安装包本体与未知回执保护
