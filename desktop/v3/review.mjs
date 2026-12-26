@@ -120,14 +120,15 @@ export function installDelivery(ctx) {
       "accepted:" + id + ":" + rev,
     );
     await ctx.onWork?.(row);
-    await ctx.learn?.({
-      id: id + "-receipt",
-      workId: id,
-      projectId: w.projectId,
-      text: w.goal,
-      kind: "receipt",
-      source: id,
-    });
+    if (!w.independent)
+      await ctx.learn?.({
+        id: id + "-receipt",
+        workId: id,
+        projectId: w.projectId,
+        text: w.goal,
+        kind: "receipt",
+        source: id,
+      });
     return row.id;
   };
   api.deliver = async ({ id, rev, digest }) => {

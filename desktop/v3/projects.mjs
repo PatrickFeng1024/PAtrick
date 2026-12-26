@@ -123,6 +123,8 @@ export function installProjects(ctx) {
       .filter((w) => w.status !== "draft" || !!w.goal?.trim())
       .map((w) => {
         const { copy, ...view } = w;
+        delete view.forecast;
+        delete view.independentAnswer;
         if (copy) view.copy = { cwd: copy.cwd };
         if (w.question && w.status === "waiting")
           view.advice = ctx.advise?.(w, w.question);

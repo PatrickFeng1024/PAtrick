@@ -107,11 +107,15 @@ export function installRouting(ctx) {
     schema,
     signal,
     checkpoint,
+    searchQuery,
+    reviewer = false,
     onText,
   }) => {
     if (!providers[agent] || !settings().agents.includes(agent))
       throw Error("该端没有处理许可");
     const c = new AbortController();
+    c.reviewer = reviewer;
+    c.searching = searchQuery != null;
     if (active.has(id)) throw Error("正在处理上一轮");
     active.set(id, c);
     c.signal.addEventListener(
@@ -142,6 +146,29 @@ export function installRouting(ctx) {
         }, 80);
     };
     try {
+      if (c.searching) {
+        if (
+          !settings().onlineResearch ||
+          write ||
+          cwd ||
+          checkpoint ||
+          typeof providers[agent].search !== "function"
+        )
+          throw Error("未授权联网调研");
+        const receipt = await providers[agent].search({
+          query: searchQuery,
+          model,
+          signal: AbortSignal.any([
+            c.signal,
+            AbortSignal.timeout(180000),
+            ...(signal ? [signal] : []),
+          ]),
+        });
+        c.signal.throwIfAborted();
+        if (!settings().onlineResearch || !settings().agents.includes(agent))
+          throw Error("联网许可已撤销");
+        return receipt;
+      }
       if (!cwd) tmp = await mkdtemp(join(dir, "isolated-"));
       const result = await providers[agent].run({
         prompt,
@@ -151,7 +178,7 @@ export function installRouting(ctx) {
         folders,
         schema,
         checkpoint,
-        onText: stream,
+        onText: reviewer ? undefined : stream,
         signal: AbortSignal.any([
           c.signal,
           AbortSignal.timeout(600000),
@@ -184,7 +211,11 @@ export function installRouting(ctx) {
       throw Error("项目已改变，请重新核对目录并编辑要求");
     await verify(ctx, w);
     const { agent, reason } = route(quota, s.agents, manual, last);
-    const context = (await ctx.recall?.({ ...w, agent, exclude })) || [];
+    const blind = s.judgmentMode === "blind";
+    const deferred = [];
+    const context = blind
+      ? []
+      : (await ctx.recall?.({ ...w, agent, exclude, deferred })) || [];
     const first = {
       ownerText: w.goal,
       scope: {
@@ -192,7 +223,16 @@ export function installRouting(ctx) {
         operation: "只做计划，禁止读取文件和执行操作",
       },
       context: context.filter((x) => !exclude.includes(x.id)),
-      allocation: s.policy || "由主办自行安排",
+      ...(blind
+        ? { independent: "本人独立作答。计划和提问不得暗示、列举或推荐答案。" }
+        : {}),
+      ...(s.onlineResearch && !blind
+        ? {
+            webResearch:
+              "遇到重大取舍时允许用脱敏的公开关键词进行独立互联网搜索。",
+          }
+        : {}),
+      allocation: blind ? "由主办自行安排" : s.policy || "由主办自行安排",
       capabilities: s.agents
         .filter((a) => quota[a]?.available)
         .map((a) => ({
@@ -215,6 +255,7 @@ export function installRouting(ctx) {
     return {
       text,
       context: first.context,
+      deferred,
       agent,
       reason,
       model,
@@ -226,6 +267,7 @@ export function installRouting(ctx) {
           agent,
           model,
           quota[agent].account,
+          deferred,
           exclude,
         ]),
       ),
@@ -252,6 +294,9 @@ export function installRouting(ctx) {
           agent: v.agent,
           allowed: s.agents,
           settingsRev: s.rev,
+          independent: s.judgmentMode === "blind",
+          onlineResearch:
+            s.onlineResearch === true && s.judgmentMode !== "blind",
           reason: v.reason,
           autoAt: auto ? db.seq + 1 : 0,
           exclude: d.exclude,
@@ -263,16 +308,17 @@ export function installRouting(ctx) {
         "assign",
       );
       if (auto) last = v.agent;
-      void ctx
-        .learn?.({
-          id: w.id + "-goal",
-          workId: w.id,
-          projectId: w.projectId,
-          text: w.goal,
-          kind: "owner",
-          source: w.id,
-        })
-        .catch(() => {});
+      if (!row.independent)
+        void ctx
+          .learn?.({
+            id: w.id + "-goal",
+            workId: w.id,
+            projectId: w.projectId,
+            text: w.goal,
+            kind: "owner",
+            source: w.id,
+          })
+          .catch(() => {});
       const task = planning(row, v)
         .catch((e) => console.warn("plan:", e.message))
         .finally(() => planningTasks.delete(task));

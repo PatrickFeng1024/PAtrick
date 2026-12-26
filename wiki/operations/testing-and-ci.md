@@ -143,7 +143,7 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 
 参见：[工程不变量、锁定资产与编码红线](./invariants-and-guardrails.md)、[一键安装、CLI 与 macOS 菜单栏启动器](../modules/installer-cli-and-macos-app.md)。
 
-[V3 模块](../modules/desktop-v3.md)在 `desktop/v3` 下运行 `npm test`。`npm run test:acceptance` 单跑四组合成验收，覆盖历史学习、报告判断、方案调研和持续学习。Mac 解包后设置 `APP_BIN` 运行 `npm run test:acceptance:app`。真实账号调用与合成回放分开，实名盲评不能使用合成标签。详见[桌面验收记录](../../desktop/v3/ACCEPTANCE.md)。
+[V3 模块](../modules/desktop-v3.md)在 `desktop/v3` 下运行 `npm test`。`npm run test:acceptance` 运行合成验收，覆盖历史与持续学习、通用标准、独立作答、代答及联网调研的证据校验。设置 `PATRICK_LIVE=1` 后可按验收记录运行 `test/live-internet.mjs`，仅用于获准的真实账号和公开测试题。Mac 解包后设置 `APP_BIN` 运行 `npm run test:acceptance:app`。真实账号调用与合成回放分开，实名盲评不能使用合成标签。详见[桌面验收记录](../../desktop/v3/ACCEPTANCE.md)。
 
 ### 旧版安装回归
 

@@ -3,6 +3,14 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/fixtures/standards-any.mjs
+  - desktop/v3/test/codex-search.test.mjs
+  - desktop/v3/test/agy-search.test.mjs
+  - desktop/v3/test/acceptance-internet.test.mjs
+  - desktop/v3/test/acceptance-general.test.mjs
+  - desktop/v3/test/live-internet.mjs
+  - desktop/v3/internet.mjs
+  - desktop/v3/judgment.mjs
   - desktop/v3/test/fixtures/report-judgment.json
   - desktop/v3/test/fixtures/history-codex.mjs
   - desktop/v3/test/fixtures/standard-session.mjs
@@ -177,3 +185,5 @@ tags: [desktop, electron, v3]
 - **A11f**　记录真实飞书竞答和 Mac 预览版最终回归，更新中英文试用说明
 
 - **A12**　补齐会话学习、标准代答、三方案比选及持续学习的合成验收与实包回归
+
+- **A13**　联网调研、通用标准代答及独立评测验收

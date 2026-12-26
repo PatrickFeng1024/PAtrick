@@ -1,5 +1,6 @@
 // Host only. Install after Twin. Neither hook is an IPC endpoint or a sender.
 // An answer must go through the workflow's existing first-answer transaction.
+import { installJudgment, independentSample } from "./judgment.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 
@@ -386,6 +387,10 @@ function rowsForTwin(ctx) {
     groups.set(key, w.holdout.group);
   }
   return rows.map((w) => {
+    if (w.independent) {
+      const sample = !trained.has(w.id) && independentSample(w);
+      return { ...w, holdout: sample || undefined };
+    }
     const h = w.holdout;
     if (!h) return w;
     let valid = false;
@@ -415,8 +420,7 @@ function passed(r) {
     r.kind !== "standard" ||
     r.reviewed !== true ||
     r.pending ||
-    !r.projectId ||
-    r.global ||
+    (!r.projectId && !r.global) ||
     !Array.isArray(r.batch) ||
     new Set(r.batch).size !== r.batch.length ||
     !r.batch.every(hex) ||
@@ -453,9 +457,12 @@ function evidenceSet(ctx, r, topic, rows = ctx.twinWorks()) {
   const samples = rows
     .filter(
       (w) =>
-        w.projectId === r.projectId &&
         w.holdout?.topic === topic &&
-        !(w.holdout.at > version.at),
+        (w.holdout.general
+          ? w.holdout.general.id === r.id &&
+            w.holdout.general.version === version.version &&
+            w.holdout.general.digest === version.digest
+          : w.projectId === r.projectId && !(w.holdout.at > version.at)),
     )
     .map((w) => [w.id, w.rev, w.holdout, w.verdict?.digest, w.evidence])
     .sort(([a], [b]) => a.localeCompare(b));
@@ -469,12 +476,8 @@ function installWitness(ctx) {
     const before = ctx.db.get("item:" + data.id);
     if (!before?.report?.passed) return item(data);
     const candidates = ctx.twinWorks();
-    const prior = new Map(
-      standardCards.map(({ topic }) => [
-        topic,
-        evidenceSet(ctx, before, topic, candidates),
-      ]),
-    );
+    const topic = (await item({ ...data, action: "read" })).topic;
+    const prior = evidenceSet(ctx, before, topic, candidates);
     const adopted = await item(data);
     const r = ctx.db.get("item:" + data.id);
     if (
@@ -482,12 +485,13 @@ function installWitness(ctx) {
       r.rev === before.rev + 1 &&
       passed(r) &&
       r.report.id === data.reportId &&
-      prior.get(adopted.topic) === evidenceSet(ctx, r, adopted.topic)
+      adopted.topic === topic &&
+      prior === evidenceSet(ctx, r, adopted.topic)
     ) {
       const key = proofKey(r.id);
       await ctx.save(
         key,
-        { version: checker, item: hash(r), evidence: prior.get(adopted.topic) },
+        { version: checker, item: hash(r), evidence: prior },
         ctx.db.get(key)?.rev ?? 0,
         undefined,
         "standard.adoption",
@@ -504,7 +508,9 @@ function qualified(ctx, w, topic, ref) {
   return (
     r?.id === ref.id &&
     r.rev === ref.rev &&
-    r.projectId === w.projectId &&
+    (r.global ||
+      r.projectId === w.projectId ||
+      r.shared?.includes(w.projectId)) &&
     v?.version === ref.version &&
     v.digest === ref.digest &&
     passed(r) &&
@@ -517,11 +523,12 @@ function qualified(ctx, w, topic, ref) {
 }
 
 /**
- * Call once after installTwin. Set standardAuto only in the trusted host.
+ * Call once after installTwin. Only the saved setting or a trusted test host can enable automation.
  * Before display call advise on the committed waiting/reply work. An opaque
  * work.blindGroup is the host's prior attestation of a sealed, unexposed
  * lineage (including near duplicates), never a client or Agent parameter.
- * Without this attestation no sample is collected. A blind decision must not
+ * Ordinary Markdown uses a separate precommitted forecast and an owner
+ * attestation on a suggestion-free work. A blind decision must not
  * enter ctx.learn. For automatic candidates, call advise again at dispatch,
  * check the same option and refs, and retain the normal approval and CAS gates.
  */
@@ -532,6 +539,16 @@ export function installStandards(ctx) {
   const blindFrames = new WeakMap();
   ctx.twinWorks = () => rowsForTwin(ctx);
   installWitness(ctx);
+  installJudgment(ctx, snapshot);
+  ctx.reviewFormat = (w, q) => {
+    const card = standardCards.find((c) => c.title === q.title);
+    return (
+      card &&
+      match(q) &&
+      !explicitPreference(w.goal, card) &&
+      !(ctx.rulesFor?.(w) ?? []).some((x) => x.topic === card.topic && x.rule)
+    );
+  };
 
   // Only compare explicit format markers in a text report. A draft cannot
   // assert its own eligibility, supply an instruction or approve a delivery.
@@ -587,8 +604,27 @@ export function installStandards(ctx) {
     try {
       const w = current(ctx, work, question);
       if (!w) return ask("问题、收件人或只读授权需要重新核对");
+      if (w.independent) return ask("请本人独立作答");
+      const automatic =
+        ctx.standardAuto === true || ctx.settings().judgmentMode === "auto";
+      if (question.review && noHints(question) && w.blindGroup == null) {
+        const result = ctx.checkAssessment(w, question);
+        if (!result) return ask("标准或依据已变化，请重新核对");
+        const auto =
+          automatic &&
+          result.fresh &&
+          !w.revisions &&
+          !w.answers?.length &&
+          !w.decisions?.some(
+            (d) =>
+              d.channel !== "auto" ||
+              d.standards?.some((ref) => ref.id === result.refs[0].id),
+          ) &&
+          result.refs.every((ref) => qualified(ctx, w, result.topic, ref));
+        return { ...result, auto, mode: auto ? "auto" : "suggest" };
+      }
       const matched = match(question);
-      if (!matched) return ask("问题或选项不属于已核准的报告格式");
+      if (!matched) return ask("尚未找到能唯一回答本题的已授权标准");
       const { card, options } = matched;
       const at = now();
       if (!positive(at)) return ask("无法核实当前时间");
@@ -632,11 +668,10 @@ export function installStandards(ctx) {
         return ask("选项、引用或事实无法复核");
       const refs = result.refs;
       const auto =
-        ctx.standardAuto === true &&
+        automatic &&
         !/(?:改用|改为|[\p{Script=Han}]{1,3}语|语言|language|order|顺序|直接指定)/iu.test(
           w.goal,
         ) &&
-        !!w.projectId &&
         /报告|周报|月报|report/i.test(w.goal) &&
         !w.answers?.length &&
         !w.decisions?.length &&

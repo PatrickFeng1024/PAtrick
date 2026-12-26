@@ -608,7 +608,7 @@ function Standard({ item: x, works, run, busy }) {
         )}
         <div className="tw-line">
           <button
-            disabled={busy || !x.rule || !!x.problem}
+            disabled={busy || !!x.problem}
             onClick={() => run("evaluate")}
           >
             评测当前版本

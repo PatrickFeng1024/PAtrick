@@ -199,7 +199,14 @@ rl.on("line", async (line) => {
     // 1. Planning phase
     const retrieval = ${JSON.stringify(retrieval)};
     const language = ${JSON.stringify(language)};
-    if (parsedPrompt?.operation === "compare-alternatives" && parsedPrompt.sources.goal === retrieval.goal) {
+    if (parsedPrompt?.operation === "review-standards") {
+      const paging=parsedPrompt.standards.find(row=>row.topic==="paging.size");
+      replyObj=paging && parsedPrompt.event.text.includes("每页")?{status:"answer",id:paging.id,answer:"25 行",evidence:"每页",reason:"每页沿用已确认的标准"}:{status:"none"};
+    } else if (parsedPrompt?.ownerText?.startsWith("合成分页")) {
+      replyObj={steps:[{task:"确认每页数量",agent:"Codex",model:"gpt-synthetic-fast"}]};
+    } else if (parsedPrompt?.goal?.startsWith("合成分页")){
+      replyObj={status:"needs_input",question:"每页展示多少行？",kind:"fact"};
+    } else if (parsedPrompt?.operation === "compare-alternatives" && parsedPrompt.sources.goal === retrieval.goal) {
       replyObj = retrieval.review;
     } else if ([retrieval.goal,language.goal].includes(parsedPrompt?.ownerText)) {
       replyObj = {steps:[{task:"合成资料核对",agent:"Codex",model:"gpt-synthetic-fast"}]};
@@ -952,7 +959,7 @@ try {
 
   // =========================================================================
   // PHASE 4: Agent Probe, Memory Limit Clamping Bug (ISS-04), Full E2E Flow,
-  //          Standard Auto-Reply/Holdout Bugs (ISS-05 & ISS-06), Revisions &
+  //          Standard auto-reply and holdout checks, Revisions &
   //          Unreachable '未达标' (ISS-07), Pause/Restart Deadlock (ISS-08)
   // =========================================================================
   await check(
@@ -1419,14 +1426,6 @@ try {
       });
       assert.equal(wDone.holdout, undefined);
       assert.equal(evaluated.report.independent, 0);
-      if (wDone.holdout === undefined && evaluated.report.independent === 0) {
-        recordIssue(
-          "ISS-06",
-          "Live holdout enrollment and auto-reply are not enabled in this packaged build",
-          `Completed read-only project work with a visible suggestion ${roDraft.id} on calibrated 'report.language' question recorded holdout=undefined (no preassigned blind group), leaving evaluate.independent=0 (missing=5), '采纳此版本' unreachable, and auto-reply disabled in the released app`,
-        );
-      }
-
       // Check header title clickability & work scope detail view (product spec §2 & §5)
       await page
         .locator("nav button")
@@ -1486,11 +1485,9 @@ try {
     "three researched approaches, two actionable choices and only the selected instruction in continuation",
     async () => {
       await beginSynthetic(retrieval.goal);
-      const card = page
-        .locator("article.card")
-        .filter({
-          has: page.getByRole("heading", { name: retrieval.issue.question }),
-        });
+      const card = page.locator("article.card").filter({
+        has: page.getByRole("heading", { name: retrieval.issue.question }),
+      });
       await card.getByRole("button", { name: "选择双索引" }).waitFor();
       assert.equal(await card.locator(".choices button").count(), 2);
       assert.deepEqual(
@@ -1524,6 +1521,81 @@ try {
     },
   );
 
+  await check(
+    "blind choices → adopted Markdown standard → real automatic continuation in the packaged app",
+    async () => {
+      const original = (await snap(page, false)).settings;
+      const settings = async (mode) =>
+        call(page, "preferences", {
+          ...(await snap(page, false)).settings,
+          judgmentMode: mode,
+        });
+      const item = (x, action, data = {}) =>
+        call(page, "item", {
+          id: x.id,
+          action,
+          rev: x.rev,
+          digest: x.diskDigest,
+          ...data,
+        });
+      const x = await item(
+        await call(page, "item", {
+          action: "create",
+          kind: "standard",
+          topic: "paging.size",
+          text: "分页列表每页使用 25 行。",
+          agents: ["Codex"],
+          global: true,
+        }),
+        "confirm",
+      );
+      await settings("blind");
+      const byGoal = async (goal) =>
+        (await snap(page, false)).works.find((w) => w.goal === goal);
+      for (const subject of ["商品", "账本", "发票", "客户", "库存"]) {
+        const goal = "合成分页 · " + subject;
+        await beginSynthetic(goal);
+        const box = page.getByLabel("未参考建议，由我独立作答");
+        await box.waitFor();
+        const pending = await byGoal(goal);
+        assert.equal(pending.advice.mode, "ask");
+        assert.equal(pending.forecast, undefined);
+        assert.equal(pending.question.review, undefined);
+        await page.getByPlaceholder(/直接回复 Codex/).fill("25 行");
+        await box.check();
+        await page.getByRole("button", { name: "发送", exact: true }).click();
+        await page.getByRole("button", { name: "确认验收" }).click();
+        await untilVerified(
+          page,
+          async (id) =>
+            (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
+              ?.status === "done",
+          pending.id,
+        );
+      }
+      const scored = await item(x, "evaluate");
+      assert.equal(scored.report.independent, 5);
+      assert.equal(scored.report.current.correct, 5);
+      assert.ok(scored.report.passed);
+      const adopted = await item(scored, "adopt", {
+        reportId: scored.report.id,
+      });
+      await settings("auto");
+      const goal = "合成分页 · 目录";
+      await beginSynthetic(goal);
+      await page.getByText("核对交付证据").waitFor();
+      const final = await byGoal(goal);
+      assert.equal(final.decisions[0].channel, "auto");
+      assert.equal(final.decisions[0].answer, "25 行");
+      assert.ok(final.results[0].text.includes("25 行"));
+      await page
+        .getByText(/PAtrick 已代答/)
+        .first()
+        .waitFor();
+      await item(adopted, "disable");
+      await settings(original.judgmentMode);
+    },
+  );
   await check(
     "unauthorized out-of-target write by agent is blocked by copy isolation",
     async () => {
@@ -1778,7 +1850,7 @@ console.log(
 
 if (
   results.unexpectedFailures.length > 0 ||
-  results.issuesVerified.some((issue) => issue.id !== "ISS-06")
+  results.issuesVerified.length > 0
 ) {
   process.exitCode = 1;
 }

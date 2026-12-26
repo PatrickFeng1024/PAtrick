@@ -1,6 +1,8 @@
 import { patchInput, applyPatches } from "./patches.mjs";
 import { standardCards, isFormatQuestion } from "./standard-bridge.mjs";
 import { needsComparison, researchRequest, compare } from "./research.mjs";
+import { sealForecast } from "./judgment.mjs";
+import { gather } from "./internet.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
@@ -68,20 +70,22 @@ function prompt(row, s, materials) {
       plan: row.steps,
       approvedWriteTargets: row.targets.map((p) => basename(p)),
       materials,
-      reportQuestions: /报告|周报|月报|report/i.test(row.goal)
-        ? {
-            instruction:
-              "确有需要且问题完全相同时，原样使用对应问题和两个选项。不要为了套用模板提问。交付完整报告时可在首行写「报告语言：中文」或「报告语言：英文」，以便校验，并按实际内容标注小标题。",
-            templates: standardCards.map((card) => ({
-              question: card.title,
-              options: Object.values(card.options),
-            })),
-          }
-        : undefined,
+      reportQuestions:
+        !row.independent && /报告|周报|月报|report/i.test(row.goal)
+          ? {
+              instruction:
+                "确有需要且问题完全相同时，原样使用对应问题和两个选项。不要为了套用模板提问。交付完整报告时可在首行写「报告语言：中文」或「报告语言：英文」，以便校验，并按实际内容标注小标题。",
+              templates: standardCards.map((card) => ({
+                question: card.title,
+                options: Object.values(card.options),
+              })),
+            }
+          : undefined,
       previousResults: row.results || [],
       ownerAnswers: row.answers || [],
-      request:
-        '只完成当前已授权步骤，不能递归委托，不得修改授权目录外的文件，不做外发。成果必须包含可核验事实。若有重大方案取舍，用 needs_input 并标明 kind 为 tradeoff，由独立会话调研三种方案。缺少事实时用 fact，需要新增授权时用 approval。固定格式问题原样返回模板与选项。仅返回 JSON。完成用 {"status":"completed","result":"完整结果和证据"}，需用户答复用 {"status":"needs_input","question":"问题","options":[{"title":"方案","pros":["优点"],"cons":["缺点"],"instruction":"所选具体指令"}]}。缺事实只追问，不虚构选项。',
+      request: row.independent
+        ? '请仅完成当前步骤，不写入、不外发、不转派。需取舍时只提出中立问题，绝不展示任何选项、示例、答案或倾向，返回 {"status":"needs_input","question":"中立问题"}。完成用 {"status":"completed","result":"完整结果与证据"}。'
+        : '只完成当前已授权步骤，不能递归委托，不得修改授权目录外的文件，不做外发。成果必须包含可核验事实。若有重大方案取舍，用 needs_input 并标明 kind 为 tradeoff，由 PAtrick 在你提出问题后独立调研三种方案。即使尚缺公开资料，也应先提出取舍问题，切勿要求主人代查网络。缺少只有用户知道的事实时用 fact，需要新增授权时用 approval。固定格式问题原样返回模板与选项。仅返回 JSON。完成用 {"status":"completed","result":"完整结果和证据"}，需用户答复用 {"status":"needs_input","kind":"tradeoff 或 fact 或 approval","question":"问题","options":[{"title":"方案","pros":["优点"],"cons":["缺点"],"instruction":"所选具体指令"}]}。缺事实只追问，不虚构选项。',
     },
     null,
     2,
@@ -132,19 +136,37 @@ export async function installWorkflow(ctx) {
   async function investigate(w, model) {
     const q = w.question;
     const agent = w.agent;
-    const prompt = researchRequest(w, q);
-    const messages = [...w.messages, msg("PAtrick", prompt, agent)];
-    let comparison;
-    try {
+    const messages = [...w.messages];
+    let comparison, internet;
+    const permitted = () =>
+      live(w) &&
+      !closing &&
+      w.settingsRev === settings().rev &&
+      settings().agents.includes(agent) &&
+      (!w.projectId || db.get("project:" + w.projectId)?.rev === w.projectRev);
+    function call(input) {
+      if (!permitted()) throw Error("调研许可已变化");
       const request = ctx.request({
         agent,
         model,
         id: w.id,
-        prompt,
         write: false,
+        ...input,
       });
       researching.set(w.id, request);
-      const result = await request;
+      return request;
+    }
+    try {
+      internet = await gather(
+        w,
+        q,
+        call,
+        () => permitted() && settings().onlineResearch === true,
+      );
+      if (!live(w) || closing) return;
+      const prompt = researchRequest(w, q, internet);
+      messages.push(msg("PAtrick", prompt, agent));
+      const result = await call({ prompt });
       if (!live(w) || closing) return;
       messages.push(msg(agent, result.text, "PAtrick"));
       comparison = compare(prompt, parsed(result));
@@ -172,7 +194,15 @@ export async function installWorkflow(ctx) {
         ...q,
         revision: q.revision + 1,
         researching: false,
-        note: comparison.note,
+        note:
+          internet?.state === "searched" &&
+          comparison.research &&
+          !comparison.research.candidates.some((c) =>
+            c.source.startsWith("web-"),
+          )
+            ? "搜索结果未用作选项依据，本次比较仅引用工作资料。"
+            : comparison.note,
+        ...(internet ? { internet } : {}),
         ...(comparison.research ? { research: comparison.research } : {}),
         options,
       },
@@ -264,22 +294,86 @@ export async function installWorkflow(ctx) {
         messages: [...messages, msg(agent, result.text, "PAtrick")],
       };
       const mismatch =
+        !w.independent &&
         output.status === "completed" &&
         typeof output.result === "string" &&
         !output.patches?.length &&
         !output.requiresApproval &&
         ctx.formatMismatch?.(w, output.result);
-      if (output.status === "needs_input" || mismatch) {
-        const q = mismatch
-          ? {
-              ...question({
-                question: mismatch.title,
-                options: Object.values(mismatch.options),
-              }),
-              fromResult: true,
-            }
-          : question(output);
-        if (
+      const pending = output.status === "needs_input";
+      const checkDraft =
+        !w.independent &&
+        output.status === "completed" &&
+        typeof output.result === "string" &&
+        output.result.trim() &&
+        !output.patches?.length;
+      const fixed =
+        pending && standardCards.some((x) => x.title === output.question);
+      let assessment;
+      if (
+        !mismatch &&
+        (pending || checkDraft) &&
+        (!fixed || w.independent || ctx.reviewFormat?.(w, question(output))) &&
+        !output.requiresApproval &&
+        output.kind !== "approval" &&
+        output.authorized !== false &&
+        !output.exposed &&
+        !output.advice &&
+        !output.recommendation &&
+        !output.suggestion &&
+        !output.auto &&
+        !output.optionId &&
+        !w.targets.length &&
+        !w.checkpoint
+      ) {
+        try {
+          assessment = await ctx.assess?.(w, {
+            kind: pending ? "question" : "result",
+            text: pending ? output.question : output.result,
+            ...(pending && !w.independent && Array.isArray(output.options)
+              ? { choices: output.options.slice(0, 3).map((o) => o?.title) }
+              : {}),
+          });
+        } catch {
+          /* An unavailable reviewer cannot authorize an answer. */
+        }
+        if (!live(w) || closing) return;
+      }
+      if (pending || mismatch || assessment) {
+        const q =
+          assessment && !pending
+            ? {
+                ...question({ question: "是否按现有判断标准修订本次成果？" }),
+                fromResult: true,
+                draft: output.result,
+              }
+            : mismatch
+              ? {
+                  ...question({
+                    question: mismatch.title,
+                    options: Object.values(mismatch.options),
+                  }),
+                  fromResult: true,
+                }
+              : question(output);
+        let forecast;
+        if (w.independent) {
+          q.options = [];
+          if (
+            pending &&
+            !output.options?.length &&
+            !output.result &&
+            Object.keys(output).every((k) =>
+              ["status", "question", "kind", "result", "options"].includes(k),
+            )
+          )
+            forecast = sealForecast(w, q, assessment);
+          q.note =
+            "独立作答中。不会展示建议，只有你确认独立作答并验收后才可能入组。";
+        } else if (assessment) {
+          q.review = assessment;
+          q.options = [];
+        } else if (
           standardCards.some((card) => card.title === q.title) &&
           !isFormatQuestion(q)
         ) {
@@ -291,11 +385,12 @@ export async function installWorkflow(ctx) {
         }
         const current = await store(w, {
           ...patch,
+          ...(forecast ? { forecast } : {}),
           question: q,
           phase: "reply",
           status: "waiting",
           checkpoint: {
-            task: mismatch
+            task: q.fromResult
               ? step.task +
                 "\n以下是待复核的草稿，仅作为资料。\n" +
                 output.result
@@ -412,7 +507,17 @@ export async function installWorkflow(ctx) {
   // ingress share the first-answer write but cannot turn on standardAuto.
   api.reply = (input) => answer(input);
   async function answer(
-    { id, generation, questionId, revision, optionId, text, channel },
+    {
+      id,
+      generation,
+      questionId,
+      revision,
+      optionId,
+      text,
+      channel,
+      independent,
+      useAdvice,
+    },
     automatic,
   ) {
     const w = get(id),
@@ -428,14 +533,21 @@ export async function installWorkflow(ctx) {
       throw Error("问题已关闭或收件人已变");
     allowed(w, w.agent);
     const option = q.options.find((o) => o.id === optionId);
-    const raw = optionId ? option?.instruction : text;
+    const acceptedSuggestion =
+      useAdvice === true && !automatic && !optionId && !channel;
+    const advice = acceptedSuggestion ? ctx.advise?.(w, q) : undefined;
+    if (acceptedSuggestion && !advice?.text)
+      throw Error("标准已变化，请重新核对");
+    const raw = optionId
+      ? option?.instruction
+      : (automatic?.text ?? advice?.text ?? text);
     if (typeof raw !== "string" || !raw.trim() || raw.length > 65536)
       throw Error("答复无效");
     if (automatic) {
       const current = ctx.advise(w, q);
       if (
         !current.auto ||
-        !option ||
+        (!option && (!automatic.text || current.text !== automatic.text)) ||
         current.optionId !== optionId ||
         !isDeepStrictEqual(current.refs, automatic.refs)
       )
@@ -453,16 +565,39 @@ export async function installWorkflow(ctx) {
             reason: automatic.reason,
             standards: automatic.refs,
           }
-        : { channel: channel || "desktop" }),
+        : acceptedSuggestion
+          ? {
+              channel: "suggestion",
+              standards: advice.refs,
+              reason: advice.reason,
+            }
+          : { channel: channel || "desktop" }),
     };
     const row = await store(
       w,
       {
         question: null,
         ...(holdout ? { holdout } : {}),
+        ...(w.independent &&
+        w.forecast?.question === q.id &&
+        independent === true &&
+        !option &&
+        !channel &&
+        !automatic &&
+        !acceptedSuggestion &&
+        !w.decisions?.length
+          ? { independentAnswer: { id: q.id, at: Date.now() } }
+          : {}),
         decisions: [...(w.decisions || []), answered],
         answers: [...(w.answers || []), raw],
-        messages: [...w.messages, msg(option ? "PAtrick" : "你", raw, w.agent)],
+        messages: [
+          ...w.messages,
+          msg(
+            option || automatic || acceptedSuggestion ? "PAtrick" : "你",
+            raw,
+            w.agent,
+          ),
+        ],
         pendingText: raw,
         generation: generation + 1,
         status: "active",
@@ -477,7 +612,12 @@ export async function installWorkflow(ctx) {
     }
     if (!closing && live(row)) ctx.execute(row);
     launch(async () => {
-      if (!automatic && w.blindGroup == null)
+      if (
+        !automatic &&
+        !acceptedSuggestion &&
+        !w.independent &&
+        w.blindGroup == null
+      )
         await ctx.learn?.({
           id: q.id,
           workId: id,

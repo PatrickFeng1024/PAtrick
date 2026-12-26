@@ -511,6 +511,42 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                 onChange={(e) => update({ policy: e.target.value })}
               />
               <p>自动选择剩余比例最高的主办，并列或不可比时轮换。</p>
+              <h3>判断与调研</h3>
+              <label>
+                标准代答
+                <select
+                  aria-label="标准代答"
+                  value={s.judgmentMode ?? "suggest"}
+                  onChange={(e) => update({ judgmentMode: e.target.value })}
+                >
+                  <option value="suggest">仅建议，由我确认</option>
+                  <option value="blind">独立作答，积累评测样本</option>
+                  <option value="auto">自动代答已评测并采纳的标准</option>
+                </select>
+              </label>
+              <p>
+                提问或交付草稿时，当前 Agent
+                会分批核对你允许它使用的全局及项目标准。单条超过 2048
+                字节时单独发送完整条款，保留所有例外。代答只发送文字，权限、写回和验收仍由你确认。
+              </p>
+              {s.judgmentMode === "blind" && (
+                <p>
+                  新工作不附记忆、标准或分工偏好，不展示预测，不联网调研，也不加入学习。本人首次独立作答并验收后才可计入评测。
+                </p>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="允许联网调研"
+                  checked={s.onlineResearch === true}
+                  onChange={(e) => update({ onlineResearch: e.target.checked })}
+                />
+                允许联网调研
+              </label>
+              <p>
+                仅对新工作生效。遇到需要比较的方案时，授权的 Agent
+                可向搜索服务发送提炼的公开关键词。敏感或无依据的查询会被拦截。关闭后停止正在进行的调研。
+              </p>
             </>
           )}
           {tab === "Agent 检查与更新" && (
@@ -598,6 +634,7 @@ function Chat({ w, project, call, go, state, notice }) {
     [preview, see] = useState(),
     [exclude, omit] = useState([]),
     [targets, pick] = useState([]),
+    [independentId, attest] = useState(""),
     [busy, wait] = useState(false);
   const queue = useRef(Promise.resolve()),
     scroll = useRef(),
@@ -632,6 +669,7 @@ function Chat({ w, project, call, go, state, notice }) {
           id: w.id,
           text,
           generation: w.generation,
+          independent: w.independent && independentId === w.question?.id,
           questionId: w.question?.id,
           revision: w.question?.revision,
         });
@@ -683,7 +721,13 @@ function Chat({ w, project, call, go, state, notice }) {
                 主办 {preview.agent}　·　{preview.reason}
               </b>
               <pre>{preview.text}</pre>
-              {preview.context.map((x) => (
+              {!!preview.deferred?.length && (
+                <p>
+                  另有 {preview.deferred.length}{" "}
+                  条相关标准超出首条预算，未附在首条消息中。代答前将按授权分批核对。
+                </p>
+              )}
+              {[...preview.context, ...(preview.deferred ?? [])].map((x) => (
                 <button
                   key={x.id}
                   onClick={() => {
@@ -810,6 +854,18 @@ function Chat({ w, project, call, go, state, notice }) {
           />
           <div className="line">
             <b>{draftMode ? "PAtrick" : "回复 " + w.agent}</b>
+            {w?.independent && w.question && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={independentId === w.question.id}
+                  onChange={(e) =>
+                    attest(e.target.checked ? w.question.id : "")
+                  }
+                />
+                未参考建议，由我独立作答
+              </label>
+            )}
             {draftMode && (
               <>
                 <select
@@ -863,11 +919,34 @@ function WorkActions({ w, call, state }) {
           <p role="status">正在比较三种方案，仍可直接回复。</p>
         )}
         {q.note && <p>{q.note}</p>}
+        {q.internet?.note && <p role="status">{q.internet.note}</p>}
+        {q.internet?.state === "searched" && (
+          <section aria-label="互联网来源">
+            <strong>
+              联网调研 · {q.internet.agent} ·{" "}
+              {new Date(q.internet.at).toLocaleString()}
+            </strong>
+            <p>检索词　{q.internet.queries.join(" · ")}</p>
+            {q.internet.sources.map((s) => (
+              <p key={s.key}>
+                <b>
+                  {s.key}　{s.title}
+                </b>
+                <br />
+                {s.url}
+                <br />
+                Agent 摘要　{s.excerpt}
+              </p>
+            ))}
+          </section>
+        )}
         {q.research && (
           <div>
             <p>
-              依据本次工作资料 ·{" "}
-              {new Date(q.research.checkedAt).toLocaleDateString()} ·{" "}
+              {q.internet?.state === "searched"
+                ? "调研依据"
+                : "依据本次工作资料"}{" "}
+              · {new Date(q.research.checkedAt).toLocaleDateString()} ·{" "}
               {q.research.axes.join(" / ")}
             </p>
             {q.research.candidates.map((row) => (
@@ -876,14 +955,40 @@ function WorkActions({ w, call, state }) {
                 {!row.feasible ? "未满足约束" : row.total + " / 30"} ·{" "}
                 {row.scores.join(" / ")}
                 <br />
-                依据　{row.quote}
+                依据　{row.source} · {row.quote}
                 <br />
                 风险　{row.counterevidence}　待验证　{row.unknown}
               </p>
             ))}
           </div>
         )}
-        {q.fromResult && <p>交付草稿的格式与当前判断标准不一致。</p>}
+        {q.fromResult && !q.review && (
+          <p>交付草稿的格式与当前判断标准不一致。</p>
+        )}
+        {!done && w.advice?.text && (
+          <div className="selected">
+            <strong>PAtrick 建议 · {w.advice.topic}</strong>
+            <p>{w.advice.reason}</p>
+            <pre>{w.advice.text}</pre>
+            <small>
+              依据　{q.review.evidence} · 标准版本 {q.review.ref.version}
+            </small>
+            <button
+              className="prime"
+              onClick={() =>
+                call("reply", {
+                  id: w.id,
+                  generation: w.generation,
+                  questionId: q.id,
+                  revision: q.revision,
+                  useAdvice: true,
+                })
+              }
+            >
+              按标准回复
+            </button>
+          </div>
+        )}
         {q.channel === "auto" && (
           <p>
             PAtrick 已代答 · {q.reason}　

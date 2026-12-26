@@ -39,6 +39,8 @@ export async function runtime(env) {
       policy: "",
       memory: 2048,
       capacity: 1024,
+      onlineResearch: false,
+      judgmentMode: "suggest",
       agents: [],
     };
   ctx.settings = settings;
@@ -118,6 +120,9 @@ export async function runtime(env) {
   api.preferences = async (data) => {
     const old = settings();
     if (
+      !["suggest", "blind", "auto"].includes(data.judgmentMode ?? "suggest") ||
+      (data.onlineResearch !== undefined &&
+        typeof data.onlineResearch !== "boolean") ||
       typeof data.policy !== "string" ||
       data.policy.length > 4096 ||
       !["en", "zh"].includes(data.language) ||
@@ -137,6 +142,8 @@ export async function runtime(env) {
         ...old,
         language: data.language,
         policy: data.policy,
+        onlineResearch: data.onlineResearch === true,
+        judgmentMode: data.judgmentMode ?? "suggest",
         memory: data.memory,
         capacity: data.capacity,
         agents: data.agents,
@@ -145,6 +152,9 @@ export async function runtime(env) {
       data.rev,
     );
     ctx.abortDisabled(saved.agents);
+    for (const controller of ctx.active.values()) {
+      if (controller.reviewer || controller.searching) controller.abort();
+    }
     return saved;
   };
   return {

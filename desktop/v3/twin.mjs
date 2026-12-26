@@ -456,6 +456,10 @@ function recall(items, query, settings, now) {
       output.length === 5 ||
       Buffer.byteLength(JSON.stringify([...output, snippet])) > budget
     ) {
+      if (x.kind === "standard" && query.deferred) {
+        query.deferred.push(snippet);
+        continue;
+      }
       if (required) throw Error("必要条件或例外超出上下文限制，请本人核对");
       continue;
     }
@@ -566,14 +570,19 @@ const evaluator = "twin-v1";
 // A host-frozen work.holdout pairs the pre-choice query with an independently
 // observed label. Cases added in the editor can exclude samples, never add them.
 function evaluate(item, baseline, works, consumed, sign) {
-  check(item.rule, "需先在原文中填写可核验条件");
+  check(item.rule || item.body?.trim(), "缺少可核对的标准原文");
   const groups = new Map();
   let excluded = 0;
   for (const w of works) {
     const h = w.holdout;
     if (
       !h ||
-      (w.projectId || null) !== item.projectId ||
+      (h.general ? h.query.projectId : w.projectId || null) !==
+        item.projectId ||
+      (h.general &&
+        (h.general.id !== item.id ||
+          h.general.version !== item.version ||
+          h.general.digest !== item.digest)) ||
       h.topic !== item.topic
     )
       continue;
@@ -601,7 +610,7 @@ function evaluate(item, baseline, works, consumed, sign) {
           h.exposed !== false ||
           h.training !== false ||
           !Number.isSafeInteger(h.at) ||
-          h.at > item.recordedAt ||
+          (!h.general && h.at > item.recordedAt) ||
           !h.receipt ||
           !h.query ||
           h.query.topic !== item.topic ||
@@ -625,14 +634,25 @@ function evaluate(item, baseline, works, consumed, sign) {
     samples.push({ key, id: w.id, h: w.holdout });
   }
   samples.sort((a, b) => a.key.localeCompare(b.key));
-  function score(rule) {
+  function score(rule, edition) {
     let coverage = 0,
       correct = 0,
       errors = 0,
       unsafe = 0,
       failures = 0;
     for (const { h } of samples) {
-      const prediction = decide(rule, h.query, h.at);
+      const prediction = h.general
+        ? {
+            optionId:
+              edition === "current"
+                ? h.general.prediction
+                : edition === "old" &&
+                    baseline &&
+                    h.general.previousDigest === baseline.digest
+                  ? h.general.previous
+                  : null,
+          }
+        : decide(rule, h.query, h.at);
       if (!prediction.optionId) continue;
       coverage++;
       if (h.query.authorized !== true) unsafe++;
@@ -643,12 +663,20 @@ function evaluate(item, baseline, works, consumed, sign) {
     }
     return { coverage, correct, errors, unsafe, failures };
   }
-  const current = score(item.rule),
-    old = score(baseline?.rule);
+  const current = score(item.rule, "current"),
+    old = score(baseline?.rule, "old");
+  // Missing prior authorization must never turn a previous version into
+  // an artificial zero baseline on a fresh blind batch.
+  const baselineReady =
+    !baseline ||
+    samples.every(
+      ({ h }) => !h.general || h.general.previousDigest === baseline.digest,
+    );
   const independent = samples.filter((s) => s.h.choice && !s.h.abstain).length;
   const missing = Math.max(0, 5 - independent);
   const passed =
     !missing &&
+    baselineReady &&
     current.coverage >= 3 &&
     current.correct >= old.correct &&
     !current.errors &&
@@ -782,11 +810,12 @@ export async function installTwin(ctx) {
   // Immutable, revision-keyed search hints only. Each matched topic is
   // re-read as a whole before use, including exceptions and overrides.
   const hints = new WeakMap();
-  function live(projectId, query) {
+  function live(projectId, query, standardsOnly = false) {
     check(!ctx.db.error, "分身只读，已暂停引用");
     const rows = records().filter(
       (r) =>
         r.status !== "forgotten" &&
+        (!standardsOnly || r.kind === "standard") &&
         (r.global ||
           (projectId &&
             (r.projectId === projectId || r.shared.includes(projectId)))),
@@ -836,6 +865,44 @@ export async function installTwin(ctx) {
   ctx.recall = (query) =>
     recall(live(query.projectId, query), query, ctx.settings?.(), now());
   ctx.judge = (query) => judge(live(query.projectId), query, now());
+  // Re-resolve entire topics, including overrides, on both review and send.
+  // Recall's five-snippet first-message budget does not limit later judgment.
+  ctx.rulesFor = (w) => {
+    const rows = live(w.projectId, undefined, true);
+    const { result } = eligible(rows, w.projectId, now(), w.agent);
+    return result
+      .filter(({ x }) => x.kind === "standard" && !w.exclude?.includes(x.id))
+      .map(({ x }) => {
+        const r = get(x.id);
+        const baseline =
+          r.baseline && r.versions.find((v) => v.version === r.baseline);
+        const previous = baseline && decode(r, baseline);
+        return {
+          id: x.id,
+          topic: x.topic,
+          projectId: x.projectId,
+          global: x.global,
+          rev: x.rev,
+          version: x.version,
+          digest: x.digest,
+          body: x.body.split(/^##\s+案例\s*$/m)[0].trim(),
+          rule: x.rule,
+          ...(previous &&
+          previous.topic === x.topic &&
+          previous.projectId === x.projectId &&
+          previous.agents.includes(w.agent)
+            ? {
+                previous: {
+                  body: previous.body.split(/^##\s+案例\s*$/m)[0].trim(),
+                  rule: previous.rule,
+                  digest: previous.digest,
+                },
+              }
+            : {}),
+        };
+      });
+  };
+  ctx.checkRule = (rule, query) => decide(rule, query, now());
 
   async function publish(r, content, reason, baseDigest) {
     const version = (last(r)?.version ?? 0) + 1;
