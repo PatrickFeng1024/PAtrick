@@ -2,10 +2,15 @@ import { build } from "esbuild";
 import { copyFileSync, mkdirSync } from "node:fs";
 process.chdir(import.meta.dirname);
 mkdirSync("dist", { recursive: true });
-const common = {absWorkingDir:import.meta.dirname, bundle: true, outdir: "dist", logLevel: "warning" };
+const common = {
+  absWorkingDir: import.meta.dirname,
+  bundle: true,
+  outdir: "dist",
+  logLevel: "warning",
+};
 await build({
   ...common,
-  entryPoints: ["main.mjs"],
+  entryPoints: ["main.mjs", "writer.mjs"],
   platform: "node",
   target: "node24",
   format: "esm",
@@ -23,4 +28,12 @@ await build({
   define: { "process.env.NODE_ENV": '"production"' },
   minify: true,
 });
-await build({...common,entryPoints:["preload.mjs"],platform:"node",external:["electron"],format:"cjs",outExtension:{".js":".cjs"}});for (const f of ["index.html"]) copyFileSync(f, "dist/" + f);
+await build({
+  ...common,
+  entryPoints: ["preload.mjs"],
+  platform: "node",
+  external: ["electron"],
+  format: "cjs",
+  outExtension: { ".js": ".cjs" },
+});
+for (const f of ["index.html"]) copyFileSync(f, "dist/" + f);

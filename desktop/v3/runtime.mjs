@@ -1,3 +1,77 @@
-export async function runtime({ caps }) {
-  return { api: { snapshot: () => ({ caps }) }, close() {} };
+import { openJournal } from "./journal.mjs";
+export async function runtime(env) {
+  const db = await openJournal(env.dir);
+  const api = {};
+  const views = [],
+    dispose = [];
+  const ctx = {
+    ...env,
+    db,
+    api,
+    views,
+    dispose,
+    async save(...args) {
+      const v = await db.save(...args);
+      env.changed();
+      return v;
+    },
+  };
+  const settings = () =>
+    db.get("settings") || {
+      rev: 0,
+      language: "zh",
+      policy: "",
+      memory: 2048,
+      capacity: 1024,
+      agents: [],
+    };
+  ctx.settings = settings;
+  api.preferences = async (data) => {
+    const old = settings();
+    if (
+      typeof data.policy !== "string" ||
+      data.policy.length > 4096 ||
+      !["en", "zh"].includes(data.language) ||
+      !Array.isArray(data.agents) ||
+      data.agents.some((a) => !["Codex", "Antigravity"].includes(a)) ||
+      !(
+        data.memory >= 128 &&
+        data.memory <= 65536 &&
+        data.capacity >= 10 &&
+        data.capacity <= 102400
+      )
+    )
+      throw Error("检查设置范围");
+    return ctx.save(
+      "settings",
+      {
+        ...old,
+        language: data.language,
+        policy: data.policy,
+        memory: data.memory,
+        capacity: data.capacity,
+        agents: data.agents,
+        onboarded: true,
+      },
+      data.rev,
+    );
+  };
+  api.snapshot = () =>
+    Object.assign(
+      {
+        seq: db.seq,
+        error: db.error,
+        caps: env.caps,
+        dir: env.dir,
+        settings: settings(),
+      },
+      ...views.map((f) => f()),
+    );
+  return {
+    api,
+    async close() {
+      for (const fn of dispose) await fn();
+      await db.close();
+    },
+  };
 }
