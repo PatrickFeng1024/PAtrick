@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/delivery.test.mjs
+  - desktop/v3/review.mjs
+  - desktop/v3/delivery.mjs
   - desktop/v3/test/workflow.test.mjs
   - desktop/v3/workflow.mjs
   - desktop/v3/test/codex.test.mjs
@@ -49,3 +52,5 @@ tags: [desktop, electron, v3]
 - **A05a**　收紧 Codex 副本和版本校验，补充越界与续答测试
 
 - **T06**　接入已确认的逐步委托、双选决策卡、原文续答和首答冲突裁决
+
+- **T07**　隔离多目录副本、核验成果版本与证据，单独批准写回并记录回执

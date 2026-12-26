@@ -745,6 +745,7 @@ function WorkActions({ w, call, state }) {
   }
   return (
     <>
+      <Receipt w={w} call={call} />
       {w.decisions?.map((d) => renderQuestion(d, true))}
       {q &&
         (show ? (
@@ -782,3 +783,62 @@ function WorkActions({ w, call, state }) {
   );
 }
 createRoot(document.getElementById("root")).render(<App />);
+function Receipt({ w, call }) {
+  const [notes, edit] = useState("");
+  if (!w.report || !["accept", "done"].includes(w.phase)) return null;
+  const data = { id: w.id, rev: w.rev, digest: w.report.digest };
+  return (
+    <div className="card">
+      <b>{w.verdict?.passed ? "已验收 · 已归档" : "核对交付证据"}</b>
+      <p>{w.goal}</p>
+      {w.report.files.map((f) => (
+        <p key={f.path}>
+          {f.change}　{f.path}
+          <small>
+            {f.before} → {f.after}
+          </small>
+        </p>
+      ))}
+      <small>
+        版本 {data.digest.slice(0, 18)}　{w.copy?.cwd}
+      </small>
+      {w.status === "waiting" ? (
+        <>
+          <p>请对照上方原文与实际产物核验。验收后自动归档，写回另行确认。</p>
+          <textarea
+            placeholder="未通过的条件与修改要求"
+            value={notes}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <button
+            disabled={!notes.trim() || w.revisions >= 2}
+            onClick={() =>
+              call("accept", { ...data, decision: "revise", feedback: notes })
+            }
+          >
+            要求修订
+          </button>
+          <button
+            className="prime"
+            onClick={() => call("accept", { ...data, decision: "approve" })}
+          >
+            确认验收
+          </button>
+        </>
+      ) : w.writeback ? (
+        <p>{w.writeback === "sent" ? "已写回原件" : "请先核对写回结果"}</p>
+      ) : (
+        w.report.files.length > 0 && (
+          <button
+            onClick={() => {
+              if (window.confirm("将上述改动写回已确认的原目录？"))
+                call("deliver", data);
+            }}
+          >
+            授权写回
+          </button>
+        )
+      )}
+    </div>
+  );
+}
