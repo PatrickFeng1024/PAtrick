@@ -216,11 +216,7 @@ function App() {
         {page === "chat" ? (
           <Chat key={w.id} {...{ state, w, project, call, go, notice }} />
         ) : (
-          <div className="pane">
-            <button onClick={() => go("chat")}>返回对话</button>
-            <p>{state.dir}</p>
-            <p>{state.caps.secure ? "凭据库可用" : "凭据库受限"}</p>
-          </div>
+          <Utilities {...{ state, call, page, go, project }} />
         )}
       </main>
       {editing && (
@@ -304,61 +300,384 @@ function Directories({ paths, change, call }) {
     </div>
   );
 }
-function Chat({ w, project, call }) {
-  const [text, set] = useState(w.goal),
+function Utilities({ state, call, page, go, project }) {
+  const [tab, set] = useState("偏好"),
+    [s, edit] = useState(state.settings),
+    [saved, save] = useState(false);
+  const exit = () => go("chat");
+  const update = (data) => {
+    save(false);
+    edit({ ...s, ...data });
+  };
+  return (
+    <div className="pane">
+      <button onClick={exit}>← 返回对话</button>
+      {page === "settings" && (
+        <>
+          <div className="tabs">
+            {[
+              "偏好",
+              "任务分配",
+              "Agent 检查与更新",
+              "移动聊天配置",
+              "历史会话",
+            ].map((t) => (
+              <button
+                key={t}
+                onClick={() => set(t)}
+                className={tab === t ? "selected" : ""}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <h2>{tab}</h2>
+          {tab === "偏好" && (
+            <>
+              <label>
+                语言
+                <select
+                  value={s.language}
+                  onChange={(e) => update({ language: e.target.value })}
+                >
+                  <option value="zh">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <p>个人工作区　{state.dir}</p>
+              <p>{state.caps.secure ? "系统凭据库可用" : "凭据库受限"}</p>
+              {[
+                ["memory", "首条记忆上限（字节）"],
+                ["capacity", "最大占用空间（MB）"],
+              ].map(([key, label]) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    type="number"
+                    value={s[key]}
+                    onChange={(e) => update({ [key]: Number(e.target.value) })}
+                  />
+                </label>
+              ))}
+            </>
+          )}
+          {tab === "任务分配" && (
+            <>
+              <p>这段话将随首条消息发送。主办根据任务选择模型，安排每一步。</p>
+              <textarea
+                rows={6}
+                placeholder="调研用 Antigravity，实施优先 Codex，交回主办复核。"
+                value={s.policy}
+                onChange={(e) => update({ policy: e.target.value })}
+              />
+              <p>自动选择剩余比例最高的主办，并列或不可比时轮换。</p>
+            </>
+          )}
+          {tab === "Agent 检查与更新" && (
+            <>
+              <p>
+                允许所选 Agent
+                在线处理本次工作要求与已核对的随附资料。历史学习单独授权。
+              </p>
+              <button onClick={() => call("probe")}>刷新状态</button>
+              {["Codex", "Antigravity"].map((a) => {
+                const q = state.quota[a];
+                return (
+                  <div className="card" key={a}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={s.agents.includes(a)}
+                        onChange={(e) =>
+                          update({
+                            agents: e.target.checked
+                              ? [...s.agents, a]
+                              : s.agents.filter((x) => x !== a),
+                          })
+                        }
+                      />
+                      允许 {a}
+                    </label>
+                    <small>
+                      {q
+                        ? [
+                            q.version,
+                            q.available ? "可用" : "受限",
+                            q.reason,
+                            q.model,
+                            new Date(q.at).toLocaleTimeString(),
+                          ].join(" · ")
+                        : "待检查"}
+                    </small>
+                    {q?.windows?.map(([m, v]) => (
+                      <span key={m}>
+                        {m / 60} 小时剩 {v}%　
+                      </span>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          )}
+          {!["移动聊天配置", "历史会话"].includes(tab) && (
+            <button
+              className="prime"
+              onClick={async () => {
+                edit(await call("preferences", s));
+                save(true);
+              }}
+            >
+              {saved ? "已保存" : "保存设置"}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+function Chat({ w, project, call, go, state, notice }) {
+  const draftMode = w.status === "draft";
+  const [text, set] = useState(draftMode ? w.goal : ""),
     [paths, change] = useState(w.roots),
-    [agent, select] = useState("auto");
-  const queue = useRef(Promise.resolve());
+    [agent, select] = useState("auto"),
+    [preview, see] = useState(),
+    [exclude, omit] = useState([]),
+    [targets, pick] = useState([]),
+    [busy, wait] = useState(false);
+  const queue = useRef(Promise.resolve()),
+    scroll = useRef(),
+    follow = useRef(true);
+  useEffect(() => {
+    if (follow.current && scroll.current)
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [w.rev]);
   function draft(value, roots = paths) {
+    see(null);
     set(value);
-    queue.current = queue.current
-      .catch(() => {})
-      .then(() =>
-        call("draft", { id: w.id, projectId: w.projectId, text: value, roots }),
-      );
+    if (draftMode)
+      queue.current = queue.current
+        .catch(() => {})
+        .then(() =>
+          call("draft", {
+            id: w.id,
+            projectId: w.projectId,
+            text: value,
+            roots,
+          }),
+        );
+  }
+  const req = { id: w.id, manual: agent, exclude };
+  async function send() {
+    if (busy || !text.trim()) return;
+    wait(true);
+    try {
+      if (!draftMode) {
+        await call("reply", {
+          id: w.id,
+          text,
+          generation: w.generation,
+          questionId: w.question?.id,
+          revision: w.question?.revision,
+        });
+        set("");
+        return;
+      }
+      await queue.current;
+      if (!preview) {
+        if (!Object.keys(state.quota).length) await call("probe");
+        see(await call("preview", req));
+        return;
+      }
+      await call("submit", { ...req, digest: preview.digest });
+      set("");
+      see(null);
+    } catch (e) {
+      notice(e.message);
+      see(null);
+    } finally {
+      wait(false);
+    }
   }
   return (
     <div className="chat">
-      <div className="center">
-        <Activity size={74} />
-        <h1>今天想完成什么？</h1>
-        <small>
-          {project?.name || "无项目"}　/　{(project?.roots || paths).length}{" "}
-          个目录
-        </small>
-      </div>
-      <div className="composer">
-        <textarea
-          aria-label="工作要求"
-          value={text}
-          onChange={(e) => draft(e.target.value)}
-          autoFocus
-          placeholder="输入工作内容和要求…"
-        />
-        <div className="line">
-          <b>PAtrick</b>
-          <select value={agent} onChange={(e) => select(e.target.value)}>
-            <option value="auto">自动</option>
-            <option>Codex</option>
-            <option>Antigravity</option>
-          </select>
-          {!project && (
-            <Directories
-              paths={paths}
-              call={call}
-              change={(r) => {
-                change(r);
-                draft(text, r);
-              }}
-            />
+      {draftMode ? (
+        <div className="center scroll">
+          <div className="wave">
+            {Array.from({ length: 38 }, (_, k) => (
+              <em key={k} />
+            ))}
+          </div>
+          <h1>{preview ? "首条消息预览" : "今天想完成什么？"}</h1>
+          <small>
+            {project?.name || "无项目"}　/　{(project?.roots || paths).length}{" "}
+            个目录
+          </small>
+          {!state.settings.agents.length && (
+            <button className="selected" onClick={() => go("settings")}>
+              前往设置，选择允许的 Agent →
+            </button>
           )}
-          <i />
-          <button className="prime" disabled>
-            <ArrowUp />
-          </button>
+          {preview && (
+            <div className="card preview">
+              <b>
+                主办 {preview.agent}　·　{preview.reason}
+              </b>
+              <pre>{preview.text}</pre>
+              {preview.context.map((x) => (
+                <button
+                  key={x.id}
+                  onClick={() => {
+                    omit([...exclude, x.id]);
+                    see(null);
+                  }}
+                >
+                  移除 {x.text.slice(0, 30)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      ) : (
+        <div
+          className="scroll"
+          ref={scroll}
+          onScroll={(e) => {
+            const n = e.currentTarget;
+            follow.current = n.scrollHeight - n.scrollTop - n.clientHeight < 80;
+          }}
+        >
+          <small>
+            {w.reason}　{stages[w.status]}
+          </small>
+          {w.messages.map((m, i) => (
+            <article
+              key={i}
+              className={
+                ["你", "PAtrick"].includes(m.by) ? "outgoing" : "incoming"
+              }
+            >
+              <small>
+                {m.by}　→　{m.to}　{new Date(m.at).toLocaleTimeString()}
+              </small>
+              <pre>{m.text}</pre>
+            </article>
+          ))}
+          {w.warning && <p role="alert">{w.warning}</p>}
+          {w.phase === "confirm" && (
+            <div className="card">
+              <h3>主办计划　·　确认前未读取文件</h3>
+              {w.steps.map((s, i) => (
+                <p key={i}>
+                  {i + 1}　{s.agent} · {s.model || "默认模型"}　{s.task}
+                </p>
+              ))}
+              <p>工作副本内允许修改的目录</p>
+              {w.roots.map((r) => (
+                <label key={r}>
+                  <input
+                    type="checkbox"
+                    checked={targets.includes(r)}
+                    onChange={(e) =>
+                      pick(
+                        e.target.checked
+                          ? [...targets, r]
+                          : targets.filter((x) => x !== r),
+                      )
+                    }
+                  />
+                  {r}
+                </label>
+              ))}
+              <small>确认后允许读取所列目录，写回原件需另行确认。</small>
+              <button
+                onClick={async () => {
+                  await call("confirm", { id: w.id, rev: w.rev, reset: true });
+                  set(w.goal);
+                }}
+              >
+                修改要求
+              </button>
+              <button
+                className="prime"
+                disabled={!w.steps.length}
+                onClick={() =>
+                  call("confirm", { id: w.id, rev: w.rev, targets })
+                }
+              >
+                确认并开始
+              </button>
+            </div>
+          )}
+          <WorkActions {...{ w, state, call }} />
+        </div>
+      )}
+      {!ended(w) && (
+        <div className="composer">
+          <textarea
+            aria-label="工作要求"
+            value={text}
+            disabled={!draftMode && w.phase !== "reply"}
+            onChange={(e) => draft(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            autoFocus
+            placeholder={
+              draftMode
+                ? "输入工作内容和要求…"
+                : "直接回复 " + w.agent + "，按原文发送"
+            }
+          />
+          <div className="line">
+            <b>{draftMode ? "PAtrick" : "回复 " + w.agent}</b>
+            {draftMode && (
+              <>
+                <select
+                  value={agent}
+                  onChange={(e) => {
+                    select(e.target.value);
+                    see(null);
+                  }}
+                >
+                  <option value="auto">自动</option>
+                  <option>Codex</option>
+                  <option>Antigravity</option>
+                </select>
+                {!project && (
+                  <Directories
+                    paths={paths}
+                    call={call}
+                    change={(r) => {
+                      change(r);
+                      draft(text, r);
+                    }}
+                  />
+                )}
+              </>
+            )}
+            <i />
+            <button
+              className="prime"
+              onClick={send}
+              disabled={busy || !text.trim()}
+            >
+              {draftMode && !preview ? "核对首条" : "发送"}
+              <ArrowUp />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+function WorkActions() {
+  return null;
 }
 createRoot(document.getElementById("root")).render(<App />);

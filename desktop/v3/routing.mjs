@@ -1,0 +1,324 @@
+import { basename, join } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { hash } from "./journal.mjs";
+import { roots } from "./projects.mjs";
+const order = ["Codex", "Antigravity"];
+export function route(quota, allowed, manual, last, now = Date.now()) {
+  const ids = order.filter(
+    (k) =>
+      allowed.includes(k) &&
+      quota[k]?.available &&
+      !quota[k].blocked &&
+      !quota[k].windows?.some(([, v]) => v === 0),
+  );
+  if (!ids.length) throw Error("请在设置中检查 Agent 并允许处理工作资料");
+  if (manual !== "auto") {
+    if (!ids.includes(manual)) throw Error("指定的 Agent 未授权或不可用");
+    return { agent: manual, reason: "本人指定" };
+  }
+  if (ids.length === 1) return { agent: ids[0], reason: "唯一可用" };
+  const pair = ids.map((k) => quota[k]);
+  const comparable =
+    pair.every(
+      (o) =>
+        o.windows?.length &&
+        o.at <= now &&
+        now - o.at < 60000 &&
+        o.windows.every(
+          ([m, v]) => m > 0 && Number.isFinite(v) && v >= 0 && v <= 100,
+        ),
+    ) &&
+    pair[0].windows.map((a) => a[0]).join() ===
+      pair[1].windows.map((a) => a[0]).join();
+  if (comparable) {
+    const [a, b] = pair.map((q) =>
+      Math.min(...q.windows.map((w) => Math.round(w[1] * 100))),
+    );
+    if (a !== b)
+      return {
+        agent: ids[a > b ? 0 : 1],
+        reason:
+          "最低余量 · Codex " + a / 100 + "% / Antigravity " + b / 100 + "%",
+      };
+  }
+  return {
+    agent: ids[last === ids[0] ? 1 : 0],
+    reason: comparable ? "余量并列，按顺序轮换" : "额度不可比，已轮换",
+  };
+}
+export async function verify(ctx, w) {
+  const ids = await roots(w.roots, ctx.dir);
+  if (JSON.stringify(ids) !== JSON.stringify(w.ids))
+    throw Error("目录身份已改变，请重新确认");
+}
+export const msg = (by, text, to) => ({ by, text, to, at: Date.now() });
+export function installRouting(ctx) {
+  const { db, api, settings, dir, save } = ctx;
+  const quota = (ctx.quota = {}),
+    active = (ctx.active = new Map()),
+    providers = ctx.providers || {};
+  ctx.busy = () => active.size > 0;
+  const update = new Map();
+  api.probe = async () => {
+    await Promise.all(
+      Object.entries(providers).map(async ([k, provider]) => {
+        if (!update.has(k))
+          update.set(
+            k,
+            Promise.resolve()
+              .then(() => provider.probe())
+              .catch((e) => ({ available: false, reason: e.message }))
+              .then((o) => {
+                quota[k] = { ...o, at: Date.now() };
+                ctx.changed();
+              })
+              .finally(() => update.delete(k)),
+          );
+        await update.get(k);
+      }),
+    );
+    return quota;
+  };
+  ctx.views.push(() => ({ quota }));
+  ctx.dispose.push(() => {
+    for (const c of active.values()) c.abort();
+  });
+  ctx.request = async ({
+    id,
+    agent,
+    prompt,
+    model,
+    cwd,
+    write = false,
+    schema,
+    signal,
+    onText,
+  }) => {
+    if (!providers[agent] || !settings().agents.includes(agent))
+      throw Error("该端没有处理许可");
+    const c = new AbortController();
+    if (active.has(id)) throw Error("正在处理上一轮");
+    active.set(id, c);
+    let tmp;
+    try {
+      if (!cwd) tmp = await mkdtemp(join(dir, "isolated-"));
+      return await providers[agent].run({
+        prompt,
+        model,
+        cwd: cwd || tmp,
+        write,
+        schema,
+        onText,
+        signal: AbortSignal.any([
+          c.signal,
+          AbortSignal.timeout(600000),
+          ...(signal ? [signal] : []),
+        ]),
+      });
+    } finally {
+      active.delete(id);
+      if (tmp) await rm(tmp, { force: true, recursive: true });
+    }
+  };
+  let last = db
+    .all("work:")
+    .filter((w) => w.autoAt)
+    .sort((a, b) => b.autoAt - a.autoAt)[0]?.initial;
+  let serial = Promise.resolve();
+  const work = (id) => db.get("work:" + id);
+  api.preview = async ({ id, manual = "auto", exclude = [] }) => {
+    const w = work(id),
+      s = settings();
+    if (w?.status !== "draft" || !w.goal.trim())
+      throw Error("请先填写工作要求");
+    const project = w.projectId && db.get("project:" + w.projectId);
+    if (project && w.projectRev !== project.rev)
+      throw Error("项目已改变，请重新核对目录并编辑要求");
+    await verify(ctx, w);
+    const { agent, reason } = route(quota, s.agents, manual, last);
+    const context = (await ctx.recall?.({ ...w, agent, exclude })) || [];
+    const first = {
+      ownerText: w.goal,
+      scope: {
+        directories: w.roots.map((r) => basename(r)),
+        operation: "只做计划，禁止读取文件和执行操作",
+      },
+      context: context.filter((x) => !exclude.includes(x.id)),
+      allocation: s.policy || "由主办自行安排",
+      capabilities: s.agents
+        .filter((a) => quota[a]?.available)
+        .map((a) => ({ agent: a, models: quota[a].models || [] })),
+      request:
+        "你是主办 " +
+        agent +
+        '。请用中文描述目标、步骤与验收办法，按分工自行选择后续每步的 Agent 和模型。仅输出 JSON {"plan":"可读计划与验收条件","steps":[{"task":"任务","agent":"' +
+        agent +
+        '","model":""}]}。缺项在计划中指出。不要执行。',
+    };
+    const text = JSON.stringify(first, null, 2),
+      model = quota[agent].model;
+    return {
+      text,
+      context: first.context,
+      agent,
+      reason,
+      model,
+      digest: hash(
+        JSON.stringify([
+          w.rev,
+          text,
+          s.rev,
+          agent,
+          model,
+          quota[agent].account,
+          exclude,
+        ]),
+      ),
+    };
+  };
+  api.submit = (d) => {
+    const run = serial.then(async () => {
+      const v = await api.preview(d);
+      if (d.digest !== v.digest)
+        throw Error("收件人或随附资料已变，请重新预览");
+      const w = work(d.id),
+        s = settings();
+      if (w.status !== "draft") throw Error("正在处理");
+      const auto = d.manual === "auto";
+      const row = await save(
+        "work:" + d.id,
+        {
+          ...w,
+          status: "active",
+          generation: 1,
+          phase: "plan",
+          lead: v.agent,
+          initial: v.agent,
+          agent: v.agent,
+          allowed: s.agents,
+          settingsRev: s.rev,
+          reason: v.reason,
+          autoAt: auto ? db.seq + 1 : 0,
+          exclude: d.exclude,
+          context: v.context,
+          messages: [msg("PAtrick", v.text, v.agent)],
+        },
+        w.rev,
+        "first:" + d.id,
+        "assign",
+      );
+      if (auto) last = v.agent;
+      planning(row, v).catch(() => {});
+      return row.id;
+    });
+    serial = run.catch(() => {});
+    return run;
+  };
+  async function planning(row, v) {
+    const key = "work:" + row.id;
+    try {
+      const r = await ctx.request({
+        id: row.id,
+        agent: v.agent,
+        prompt: v.text,
+        model: v.model,
+      });
+      const obj = parsed(r);
+      const steps = Array.isArray(obj.steps)
+        ? obj.steps
+            .filter(
+              (x) =>
+                x && typeof x.task === "string" && typeof x.agent === "string",
+            )
+            .map(({ agent, task, model }) => ({
+              agent,
+              task,
+              model: typeof model === "string" ? model : "",
+            }))
+        : [];
+      const valid =
+        steps.length > 0 &&
+        steps.length <= 12 &&
+        steps.every((x) => row.allowed.includes(x.agent));
+      await save(
+        key,
+        {
+          ...row,
+          status: "waiting",
+          model: r.model,
+          session: r.session,
+          steps: valid ? steps : [],
+          phase: "confirm",
+          messages: [...row.messages, msg(v.agent, r.text, "PAtrick")],
+          warning: valid ? "" : "计划格式或参与端不可用，请修改要求后重试。",
+        },
+        row.rev,
+      );
+      ctx.notify?.(row.id);
+    } catch (e) {
+      if (work(row.id)?.rev === row.rev)
+        await save(
+          key,
+          { ...row, status: "paused", warning: e.message },
+          row.rev,
+        );
+    }
+  }
+  api.confirm = async ({ id, rev, targets = [], reset = false }) => {
+    const w = work(id),
+      key = "work:" + id;
+    if (!w || w.rev !== rev || w.phase !== "confirm") throw Error("确认已失效");
+    if (reset)
+      return save(
+        key,
+        {
+          ...w,
+          status: "draft",
+          phase: "",
+          warning: "",
+          steps: [],
+          messages: [],
+        },
+        rev,
+      );
+    await verify(ctx, w);
+    if (
+      w.settingsRev !== settings().rev ||
+      !w.steps?.length ||
+      (w.projectId && db.get("project:" + w.projectId)?.rev !== w.projectRev) ||
+      targets.some((r) => !w.roots.includes(r))
+    )
+      throw Error("计划或授权已变化");
+    if (!ctx.execute) throw Error("此端尚不支持执行");
+    const row = await save(
+      key,
+      {
+        ...w,
+        status: "active",
+        phase: "execute",
+        targets: [...new Set(targets)],
+        step: 0,
+        generation: w.generation + 1,
+      },
+      rev,
+      "confirm:" + id + ":" + rev,
+    );
+    ctx.execute(row);
+    return row.id;
+  };
+}
+export function parsed(r) {
+  try {
+    return (
+      r.output ||
+      JSON.parse(
+        r.text
+          .trim()
+          .replace(/^\x60{3}(?:json)?/i, "")
+          .replace(/\x60{3}$/, ""),
+      )
+    );
+  } catch {
+    return {};
+  }
+}
