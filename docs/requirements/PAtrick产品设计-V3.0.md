@@ -15,7 +15,7 @@
 
 [学习范围评审](PAtrick-V3.0/学习范围评审.md) · [记忆](PAtrick-V3.0/交互原型.html#memory) · [判断标准与案例](PAtrick-V3.0/交互原型.html#standard) · [新建项目](PAtrick-V3.0/交互原型.html#project) · [项目内对话](PAtrick-V3.0/交互原型.html#chat) · [无项目对话](PAtrick-V3.0/交互原型.html#solo)
 
-本文描述产品目标。Figma 和离线 HTML 用模拟数据演示桌面应用的界面与操作，未接入真实 Agent、账号或飞书。本次更新首条消息、选人和委托规则。旧图中的分配预览和确认时点以本文为准。
+本文描述产品目标。Figma 和离线 HTML 用模拟数据演示桌面应用的界面与操作，未接入真实 Agent、账号或飞书。Figma 已更新[首条消息预览](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)、[主办与协作](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=22-5154)和[授权归纳](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=48-6420)。旧版离线示例与静态截图的分配预览和确认时点以本文为准。
 
 ## 1　交代一次，换个 AI 也能接着做
 
