@@ -439,3 +439,58 @@ test("manual update check fetches npm metadata only", async (t) => {
   assert.deepEqual(await checkUpdate(), { latest: "0.180.1" });
   assert.equal(fetch.mock.callCount(), 1);
 });
+
+test("reject native tool activity and mismatched dynamic requests", async (t) => {
+  const f = await fixture(t);
+  f.events = [
+    {
+      method: "item/started",
+      params: { ...ids, item: { type: "commandExecution" } },
+    },
+    finish([message("ignored")]),
+  ];
+  await assert.rejects(f.run(), { code: "ISOLATION" });
+  if (process.platform !== "darwin") return;
+  const stale = call("other");
+  stale.params.turnId = "wrong";
+  f.events = [stale, finish([message("ignored")])];
+  await assert.rejects(f.run({ write: true }), { code: "ISOLATION" });
+  assert.deepEqual(await readdir(f.cwd), []);
+});
+
+test("pre-abort and malformed checkpoint do not launch", async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(f.run({ signal: AbortSignal.abort() }), {
+    name: "AbortError",
+  });
+  await assert.rejects(f.run({ checkpoint: { task: "only" } }), TypeError);
+  assert.equal(f.launches.length, 0);
+});
+
+test("CLI discovery is explicit and never auto-upgrades", async (t) => {
+  await fixture(t);
+  process.env.PATRICK_CODEX_PATH = "relative-binary";
+  const state = await probe();
+  assert.equal(state.available, false);
+  assert.match(state.reason, /未找到/);
+});
+
+test(
+  "overwrite truncates existing UTF-8 text without changing binary files",
+  { skip: process.platform !== "darwin" },
+  async (t) => {
+    const f = await fixture(t);
+    await writeFile(join(f.cwd, "hello"), "long old greeting");
+    const binary = Buffer.from([0, 255]);
+    await writeFile(join(f.cwd, "asset"), binary);
+    f.events = [
+      call("hello", "write_text", { text: "你好" }),
+      call("asset", "write_text", { text: "do not write" }, 2),
+      finish([message("ok")]),
+    ];
+    await f.run({ write: true });
+    assert.equal(await readFile(join(f.cwd, "hello"), "utf8"), "你好");
+    assert.deepEqual(await readFile(join(f.cwd, "asset")), binary);
+    assert.equal(f.calls.find((m) => m.id === "rpc2").result.success, false);
+  },
+);

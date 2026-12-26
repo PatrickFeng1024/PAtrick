@@ -6,10 +6,11 @@ import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants as fs, promises as files } from "node:fs";
 import os, { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 const object = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+const verifiedVersion = "0.180.0";
 const id = (value) =>
   typeof value === "string" && /^[a-zA-Z0-9._:-]{1,160}$/.test(value);
 class AdapterError extends Error {}
@@ -68,12 +69,16 @@ const disabled = [
   "image_generation",
   "daemon_updates",
 ];
+async function authDirectory() {
+  const path = resolve(process.env.CODEX_HOME || join(homedir(), ".codex"));
+  return files.realpath(path).catch(() => path);
+}
 async function launch(root) {
   const home = join(root, "home"),
     cwd = join(root, "empty");
   await files.mkdir(home);
   await files.mkdir(cwd);
-  const original = resolve(process.env.CODEX_HOME || join(homedir(), ".codex"));
+  const original = await authDirectory();
   const auth = join(original, "auth.json");
   await files.symlink(auth, join(home, "auth.json"));
   const dirs = [
@@ -154,6 +159,7 @@ async function* frames(stream) {
     while ((end = pending.indexOf("\n")) >= 0) {
       const line = pending.slice(0, end);
       pending = pending.slice(end + 1);
+      if (line.length > 4 * 1024 * 1024) throw protocol();
       if (!line.trim()) continue;
       let value;
       try {
@@ -288,12 +294,12 @@ async function discover(rpc, state, requested) {
   if (login.account?.type !== "chatgpt")
     throw failure("LOGIN", "请先用 ChatGPT 登录 Codex CLI（文件凭据）");
   const workspace = login.workspaceRouting?.chatgptAccountId;
-  if (login.userId || login.account.email)
+  if (login.userId)
     state.account = createHash("sha256")
       .update(
         JSON.stringify([
           "patrick-codex-v1",
-          login.userId || login.account.email,
+          login.userId,
           workspace ?? login.account.workspaceName,
         ]),
       )
@@ -454,12 +460,14 @@ export async function probe() {
         });
         Object.assign(state, limits(snapshot, workspace, state.model));
       } catch (e) {
-        if (e.code === "LOGIN") throw e;
+        if (["LOGIN", "ISOLATION"].includes(e.code)) throw e;
         if (e.code === "QUOTA" || e.code === "RATE_LIMIT") state.blocked = true;
       } finally {
         clearTimeout(deadline);
       }
       if (state.blocked) state.reason = "Codex 额度或用量限制暂时阻止使用";
+      else if (version !== verifiedVersion)
+        state.reason = "此版本仅支持隔离问答，未验证写入和续答";
       else if (!state.windows.length) state.reason = "Codex 额度暂不可比";
     });
   } catch (e) {
@@ -557,7 +565,23 @@ async function turn(rpc, thread, options, copy, signal) {
         onText?.(p.delta);
       }
     }
-    if (method === "item/completed") complete(p.item);
+    if (method === "item/started" || method === "item/completed") {
+      if (
+        [
+          "commandExecution",
+          "fileChange",
+          "mcpToolCall",
+          "collabAgentToolCall",
+          "webSearch",
+          "imageGeneration",
+          "hookPrompt",
+        ].includes(p.item?.type) ||
+        (p.item?.type === "dynamicToolCall" &&
+          (!copy || !tools.some((t) => t.name === p.item.tool)))
+      )
+        throw isolation();
+      if (method === "item/completed") complete(p.item);
+    }
     if (method !== "turn/completed") continue;
     rpc.setActive(null);
     if (p.turn?.id !== turnId) throw protocol();
@@ -570,6 +594,8 @@ async function turn(rpc, thread, options, copy, signal) {
     );
     if (!last?.text.trim()) throw protocol();
     const result = { text: last.text, model: thread.model, session: threadId };
+    // outputSchema constrains generation. The caller must still validate the
+    // business schema, step identity and permissions before consuming output.
     if (schema) {
       try {
         result.output = JSON.parse(last.text);
@@ -613,6 +639,7 @@ export async function run({
     checkpoint = { task: checkpoint.task, question: checkpoint.question };
   }
   const expiry = new AbortController();
+  const startup = setTimeout(() => expiry.abort(timeout()), 30000);
   const deadline = setTimeout(() => expiry.abort(timeout()), 15 * 60 * 1000);
   const bound = AbortSignal.any([signal, expiry.signal]);
   try {
@@ -622,14 +649,16 @@ export async function run({
     const result = await withServer(bound, async (rpc, empty, version) => {
       // An older server may silently ignore additionalContext. Only accept
       // combinations verified with a synthetic question and a raw answer.
-      if (checkpoint && version !== "0.180.0")
+      if (checkpoint && version !== verifiedVersion)
         throw failure(
           "CHECKPOINT_UNSUPPORTED",
           "此 Codex 版本未验证独立续答上下文，未发送答复",
         );
+      if (write && version !== verifiedVersion) throw isolation();
       const state = { models: [], model: "" };
       await discover(rpc, state, model);
       const thread = await start(rpc, empty, state.model, write, !!checkpoint);
+      clearTimeout(startup);
       return turn(
         rpc,
         thread,
@@ -644,6 +673,7 @@ export async function run({
     bound.throwIfAborted();
     throw publicError(e);
   } finally {
+    clearTimeout(startup);
     clearTimeout(deadline);
   }
 }
@@ -693,16 +723,21 @@ function toolResult(success, text) {
   return { success, contentItems: [{ type: "inputText", text }] };
 }
 async function workspace(cwd, signal) {
-  if (process.platform !== "darwin" || !(await files.lstat(cwd)).isDirectory())
+  if (
+    process.platform !== "darwin" ||
+    !(await files.lstat(resolve(cwd))).isDirectory()
+  )
     throw isolation();
   const root = await files.realpath(cwd);
+  const temp = await files.realpath(tmpdir());
+  if ([dirname(root), homedir(), process.cwd(), temp].includes(root))
+    throw isolation();
+  const authRoot = await authDirectory();
   if (
-    [
-      dirname(root),
-      homedir(),
-      process.cwd(),
-      await files.realpath(tmpdir()),
-    ].includes(root)
+    root === authRoot ||
+    root.startsWith(authRoot + sep) ||
+    authRoot.startsWith(root + sep) ||
+    temp.startsWith(root + sep)
   )
     throw isolation();
   const original = await files.stat(root, { bigint: true });
@@ -728,6 +763,14 @@ async function workspace(cwd, signal) {
       writing = name === "write_text";
     if (!(listing && args.path === ".") && !args.path.split("/").every(allowed))
       throw isolation();
+    if (
+      writing &&
+      (typeof args.text !== "string" ||
+        args.text.includes("\0") ||
+        !args.text.isWellFormed() ||
+        Buffer.byteLength(args.text) > maxText)
+    )
+      throw isolation();
     const path = join(root, args.path);
     const flags = noLinks | fs.O_NONBLOCK | (listing ? fs.O_DIRECTORY : 0);
     let handle;
@@ -735,19 +778,14 @@ async function workspace(cwd, signal) {
       try {
         handle = await files.open(
           path,
-          flags | (writing ? fs.O_WRONLY : fs.O_RDONLY),
+          flags | (writing ? fs.O_RDWR : fs.O_RDONLY),
         );
       } catch (e) {
         if (e.code !== "ENOENT" || !writing) throw e;
-        if (
-          typeof args.text !== "string" ||
-          Buffer.byteLength(args.text) > maxText
-        )
-          throw isolation();
         await verify();
         handle = await files.open(
           path,
-          flags | fs.O_WRONLY | fs.O_CREAT | fs.O_EXCL,
+          flags | fs.O_RDWR | fs.O_CREAT | fs.O_EXCL,
           0o600,
         );
       }
@@ -767,21 +805,28 @@ async function workspace(cwd, signal) {
       }
       if (!stat.isFile() || stat.nlink !== 1n) throw isolation();
       if (stat.size > maxText) return toolResult(false, "File too large");
-      if (writing) {
-        if (
-          typeof args.text !== "string" ||
-          Buffer.byteLength(args.text) > maxText
-        )
-          throw isolation();
-        await verify();
-        await handle.truncate(0);
-        await handle.writeFile(args.text);
-        await handle.sync();
-        return toolResult(true, "Saved in copy");
-      }
       const bytes = await handle.readFile();
       if (bytes.includes(0) || !isUtf8(bytes))
         return toolResult(false, "Expected UTF-8 text");
+      if (writing) {
+        await verify();
+        // readFile advanced the descriptor offset. Use positional writes.
+        const data = Buffer.from(args.text);
+        let offset = 0;
+        while (offset < data.length) {
+          const { bytesWritten } = await handle.write(
+            data,
+            offset,
+            data.length - offset,
+            offset,
+          );
+          if (!bytesWritten) throw isolation();
+          offset += bytesWritten;
+        }
+        await handle.truncate(data.length);
+        await handle.sync();
+        return toolResult(true, "Saved in copy");
+      }
       return toolResult(true, bytes.toString());
     } catch (e) {
       if (e.code === "ENOENT")
