@@ -2,6 +2,7 @@ import { openJournal } from "./journal.mjs";
 import { installProjects } from "./projects.mjs";
 import { installRouting } from "./routing.mjs";
 import * as Codex from "./codex.mjs";
+import { installWorkflow } from "./workflow.mjs";
 export async function runtime(env) {
   const db = await openJournal(env.dir);
   const api = {};
@@ -32,6 +33,7 @@ export async function runtime(env) {
   ctx.settings = settings;
   installProjects(ctx);
   installRouting(ctx);
+  await installWorkflow(ctx);
   api.preferences = async (data) => {
     const old = settings();
     if (

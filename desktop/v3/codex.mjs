@@ -715,7 +715,7 @@ function allowed(name) {
   return (
     name.length &&
     !name.startsWith(".") &&
-    ![...name].some(c=>c.charCodeAt(0)<32 || c===':' || c==='\\') &&
+    ![...name].some((c) => c.charCodeAt(0) < 32 || c === ":" || c === "\\") &&
     !["node_modules", "auth.json", "credentials"].includes(name.toLowerCase())
   );
 }

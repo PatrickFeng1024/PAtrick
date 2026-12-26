@@ -690,7 +690,95 @@ function Chat({ w, project, call, go, state, notice }) {
     </div>
   );
 }
-function WorkActions() {
-  return null;
+function WorkActions({ w, call, state }) {
+  const q = w.question,
+    [show, set] = useState(false);
+  function renderQuestion(q, done) {
+    return (
+      <article className="outgoing card" key={q.id}>
+        <b>PAtrick　/　{done ? "已作决定" : "需要你决定"}</b>
+        <h3>{q.title}</h3>
+        <div className="choices">
+          {q.options.map((o) => (
+            <div key={o.id}>
+              <strong>{o.title}</strong>
+              <p>优点　{o.pros.join(" · ")}</p>
+              <p>缺点　{o.cons.join(" · ")}</p>
+              <small>将发送　{o.instruction}</small>
+              {!done && (
+                <button
+                  className="prime"
+                  onClick={() =>
+                    call("reply", {
+                      id: w.id,
+                      generation: w.generation,
+                      questionId: q.id,
+                      revision: q.revision,
+                      optionId: o.id,
+                    })
+                  }
+                >
+                  选择{o.title}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {done ? (
+          <p>
+            {q.channel}　·　{q.answer}
+          </p>
+        ) : (
+          <>
+            <button
+              onClick={() =>
+                document.querySelector(".composer textarea")?.focus()
+              }
+            >
+              自己回复
+            </button>
+            <button onClick={() => set(true)}>稍后决定</button>
+          </>
+        )}
+      </article>
+    );
+  }
+  return (
+    <>
+      {w.decisions?.map((d) => renderQuestion(d, true))}
+      {q &&
+        (show ? (
+          <button onClick={() => set(false)}>继续决定</button>
+        ) : (
+          renderQuestion(q, w.status !== "waiting")
+        ))}
+      {!ended(w) && (
+        <div className="line">
+          {w.status === "paused" ? (
+            <button
+              disabled={w.uncertain}
+              onClick={() => call("control", { id: w.id, action: "resume" })}
+            >
+              继续
+            </button>
+          ) : (
+            <button
+              onClick={() => call("control", { id: w.id, action: "pause" })}
+            >
+              暂停
+            </button>
+          )}
+          <button
+            onClick={() => {
+              if (window.confirm("确认停止？已经执行的动作不会撤销。"))
+                call("control", { id: w.id, action: "stop" });
+            }}
+          >
+            停止工作
+          </button>
+        </div>
+      )}
+    </>
+  );
 }
 createRoot(document.getElementById("root")).render(<App />);

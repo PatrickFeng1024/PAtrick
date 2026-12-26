@@ -410,3 +410,22 @@ pre {
 .brand {
   padding-top: 32px;
 }
+.choices {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.choices > div {
+  flex: 1;
+  min-width: min(220px, 100%);
+  padding: 14px;
+  background: #13171a;
+  border-radius: 12px;
+}
+.choices .prime {
+  margin-top: 12px;
+}
+.outgoing.card {
+  width: 86%;
+  background: #222b25;
+}
