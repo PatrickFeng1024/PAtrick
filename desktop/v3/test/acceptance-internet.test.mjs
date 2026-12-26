@@ -82,6 +82,7 @@ async function start(t, options = {}) {
       return { text: JSON.stringify(out) };
     },
   };
+  if (options.localOnly) delete provider.search;
   const { api, close } = await runtime({
     dir,
     changed() {},
@@ -95,9 +96,10 @@ async function start(t, options = {}) {
     api.preferences({
       ...api.snapshot().settings,
       agents: [agent],
-      onlineResearch,
+      ...(onlineResearch === undefined ? {} : { onlineResearch }),
     });
-  await settings(options.online ?? true);
+  await settings(options.online);
+  assert.equal(api.snapshot().settings.onlineResearch, options.online ?? true);
   await api.probe();
   async function wait(fn) {
     for (let i = 0; i < 400; i++) {
@@ -155,7 +157,8 @@ for (const agent of ["Codex", "Antigravity"])
     },
   );
 for (const [label, opts, count, state] of [
-  ["off by default", { online: false }, 0, undefined],
+  ["provider lacks search capability", { localOnly: true }, 0, "unavailable"],
+  ["explicitly turned off", { online: false }, 0, undefined],
   ["owner forbids external search", { extra: "不要联网" }, 0, "blocked"],
   ["sensitive query", { query: "秘密账号 pass123" }, 0, "blocked"],
   [
@@ -185,6 +188,11 @@ for (const [label, opts, count, state] of [
     const f = await start(t, opts);
     const w = await f.wait((w) => w.question?.revision === 2);
     assert.equal(f.search.length, count);
+    if (opts.localOnly)
+      assert.deepEqual(
+        f.calls.map((c) => JSON.parse(c.prompt).operation),
+        [undefined, undefined, "compare-alternatives"],
+      );
     assert.equal(w.question.internet?.state, state);
     assert.equal(w.question.options.length, 2);
     assert.ok(

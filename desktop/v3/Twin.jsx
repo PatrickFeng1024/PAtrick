@@ -40,14 +40,18 @@ const place = (x, projects) =>
       ? projects.find((p) => p.id === x.projectId)?.name || x.projectId
       : "待认领";
 const term = (x) => (x.until != null ? `至 ${x.validUntil}` : "长期");
-function status(x) {
+function status(x, mode) {
   if (x.problem) return x.problem;
   if (x.status === "disabled") return "已停用";
   if (x.expired) return "已到期";
   if (x.status === "candidate") return "待核对";
   if (x.future) return "未生效";
   if (x.blocked) return x.blocked;
-  if (x.kind === "standard") return x.adopted ? "已采纳 · 仅建议" : "仅建议";
+  if (x.kind === "standard") {
+    if (mode === "blind") return "独立作答";
+    if (!x.adopted) return "仅建议";
+    return mode === "auto" ? "已采纳 · 可代答" : "已采纳 · 仅建议";
+  }
   return "生效中";
 }
 function filterItem(x, f) {
@@ -395,7 +399,7 @@ function TextPanel({
               <summary>如何写可核验的条件</summary>
               <p>
                 按下列格式写入一组条件、例外和稳定选项 ID。支持
-                EQ、IN、GTE、LTE。没有结构化条件的标准只能作为参考。
+                EQ、IN、GTE、LTE。普通 Markdown 标准也可评测并采纳。
               </p>
               <pre>{example}</pre>
             </details>
@@ -603,7 +607,7 @@ function Standard({ item: x, works, run, busy }) {
         ) : (
           <p>
             至少 5 个独立选择，覆盖 3
-            次，无错误、越权或未解释的失败。当前仅提供建议。
+            次，无错误、越权或未解释的失败。评测通过后仍需本人采纳。
           </p>
         )}
         <div className="tw-line">
@@ -749,7 +753,13 @@ export default function Twin({ state, call, projectId, close }) {
       <header className="tw-line">
         <div className="tw-heading">
           <h2>我的分身</h2>
-          <small>本机资料 · 仅建议</small>
+          <small>
+            {state.settings?.judgmentMode === "auto"
+              ? "本机资料 · 自动代答已开启"
+              : state.settings?.judgmentMode === "blind"
+                ? "本机资料 · 独立作答"
+                : "本机资料 · 仅建议"}
+          </small>
         </div>
         <div className="tw-stats">
           {Object.entries(labels).map(([k, label]) => (
@@ -881,7 +891,7 @@ export default function Twin({ state, call, projectId, close }) {
                 </small>
                 <small>
                   {drafts[x.id] ? "有草稿 · " : ""}
-                  {status(x)}
+                  {status(x, state.settings?.judgmentMode)}
                 </small>
               </button>
             ))}
@@ -909,7 +919,9 @@ export default function Twin({ state, call, projectId, close }) {
           {item ? (
             <>
               <div className="tw-line">
-                <span className="tw-badge">{status(item)}</span>
+                <span className="tw-badge">
+                  {status(item, state.settings?.judgmentMode)}
+                </span>
                 <small>
                   v{item.version} · {place(item, projects)} ·{" "}
                   {item.topic || "未归类"}

@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/acceptance-defaults.test.mjs
+  - desktop/v3/test/desktop-defaults.mjs
   - desktop/v3/test/fixtures/standards-any.mjs
   - desktop/v3/test/codex-search.test.mjs
   - desktop/v3/test/agy-search.test.mjs
@@ -187,3 +189,5 @@ tags: [desktop, electron, v3]
 - **A12**　补齐会话学习、标准代答、三方案比选及持续学习的合成验收与实包回归
 
 - **A13**　联网调研、通用标准代答及独立评测验收
+
+- **A14**　默认开启联网调研与已采纳标准的自动代答，保留用户偏好

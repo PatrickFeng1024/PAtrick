@@ -103,6 +103,13 @@ function Consent({ run, pending, welcome, close }) {
           找回以前的偏好和取舍。核对后再加入记忆或判断标准，旧指令不会执行。
         </p>
       </div>
+      {welcome && (
+        <p>
+          授权 Agent
+          后，新工作默认允许用公开关键词联网调研，并按已评测通过且已采纳的标准自动代答。可在「设置
+          → 任务分配」关闭。
+        </p>
+      )}
       <fieldset disabled={pending}>
         <legend>选择这次允许读取的来源</legend>
         {[

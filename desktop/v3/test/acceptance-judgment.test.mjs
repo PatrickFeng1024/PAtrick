@@ -11,7 +11,7 @@ async function start(
   t,
   agent,
   input,
-  { enabled, samples = 5, goal = data.goal, compete } = {},
+  { mode, samples = 5, goal = data.goal, compete } = {},
 ) {
   const f = await setup(t, agent);
   for (let i = 0; i < samples; i++) await f.independent(i);
@@ -28,7 +28,6 @@ async function start(
   const work = () => app.api.snapshot().works.find((w) => w.id === id);
   app = await runtime({
     dir,
-    standardAuto: enabled,
     changed() {
       if (!app || !compete || race || work()?.phase !== "reply") return;
       const { question: q, generation } = work();
@@ -75,6 +74,9 @@ async function start(
     );
   };
   try {
+    assert.equal(api.snapshot().settings.judgmentMode, "auto");
+    if (mode)
+      await api.preferences({ ...api.snapshot().settings, judgmentMode: mode });
     await api.probe();
     await api.draft({ id, text: goal, projectId: "p" });
     const preview = await api.preview(d);
@@ -102,7 +104,6 @@ for (const agent of ["Codex", "Antigravity"]) {
           kind === "titleOnly"
             ? { status: "needs_input", question: data.question.question }
             : data[kind],
-          { enabled: true },
         );
         try {
           const w = await wait("accept");
@@ -162,24 +163,24 @@ for (const agent of ["Codex", "Antigravity"]) {
     );
 }
 for (const [label, input, options, mode] of [
-  ["release defaults to suggestions", data.question, {}, "suggest"],
-  ["draft mismatch under release defaults", data.draft, {}, "suggest"],
   [
-    "four samples cannot qualify",
+    "owner opted for suggestions",
     data.question,
-    { enabled: true, samples: 4 },
+    { mode: "suggest" },
     "suggest",
   ],
+  ["draft mismatch after opt-out", data.draft, { mode: "suggest" }, "suggest"],
+  ["four samples cannot qualify", data.question, { samples: 4 }, "suggest"],
   [
     "current explicit instruction overrides standard",
     data.question,
-    { enabled: true, goal: "改为英文报告" },
+    { goal: "改为英文报告" },
     "ask",
   ],
   [
     "approval required",
     { ...data.question, requiresApproval: true },
-    { enabled: true },
+    {},
     "ask",
   ],
   [
@@ -191,7 +192,7 @@ for (const [label, input, options, mode] of [
         instruction: "外发",
       })),
     },
-    { enabled: true },
+    {},
     "ask",
   ],
 ])
@@ -222,7 +223,7 @@ test("an owner reply during verification wins exactly once", async (t) => {
     t,
     "Codex",
     data.question,
-    { enabled: true, compete },
+    { compete },
   );
   try {
     const w = await wait("accept");

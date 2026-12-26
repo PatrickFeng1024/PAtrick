@@ -199,7 +199,9 @@ rl.on("line", async (line) => {
     // 1. Planning phase
     const retrieval = ${JSON.stringify(retrieval)};
     const language = ${JSON.stringify(language)};
-    if (parsedPrompt?.operation === "review-standards") {
+    if (parsedPrompt?.operation === "prepare-public-query") {
+      replyObj={query:""};
+    } else if (parsedPrompt?.operation === "review-standards") {
       const paging=parsedPrompt.standards.find(row=>row.topic==="paging.size");
       replyObj=paging && parsedPrompt.event.text.includes("每页")?{status:"answer",id:paging.id,answer:"25 行",evidence:"每页",reason:"每页沿用已确认的标准"}:{status:"none"};
     } else if (parsedPrompt?.ownerText?.startsWith("合成分页")) {
@@ -1580,7 +1582,8 @@ try {
       const adopted = await item(scored, "adopt", {
         reportId: scored.report.id,
       });
-      await settings("auto");
+      assert.equal(original.judgmentMode, "auto");
+      await settings(original.judgmentMode);
       const goal = "合成分页 · 目录";
       await beginSynthetic(goal);
       await page.getByText("核对交付证据").waitFor();
@@ -1593,7 +1596,6 @@ try {
         .first()
         .waitFor();
       await item(adopted, "disable");
-      await settings(original.judgmentMode);
     },
   );
   await check(

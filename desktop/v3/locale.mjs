@@ -149,6 +149,22 @@ PAtrick 建议 ·|PAtrick recommends ·
 已到期|Expired
 未生效|Not yet active
 已采纳 · 仅建议|Adopted · Suggestions only
+已采纳 · 可代答|Adopted · Eligible for auto-reply
+本机资料 · 自动代答已开启|Local data · Auto-reply on
+本机资料 · 独立作答|Local data · Independent answers
+独立作答|Independent answers
+判断与调研|Decisions and research
+标准代答|Rule-based replies
+仅建议，由我确认|Suggest only, let me confirm
+独立作答，积累评测样本|Answer independently to collect evaluation cases
+自动代答已评测并采纳的标准|Auto-reply using evaluated and adopted rules
+允许联网调研|Allow web research
+恢复默认值（开启联网调研和自动代答）|Restore defaults (enable web research and automatic replies)
+授权 Agent 后，新工作默认允许用公开关键词联网调研，并按已评测通过且已采纳的标准自动代答。可在「设置 → 任务分配」关闭。|Once you authorize an agent, new tasks allow public keyword searches and automatic replies using rules that passed evaluation and were adopted. Turn these off in Settings → Task allocation.
+新工作遇到方案取舍时，获准的 Agent 可用公开关键词搜索。关闭并保存后会停止正在进行的联网调研。|Authorized agents may search with public keywords to compare options for new tasks. Turn this off and save to stop ongoing web research.
+允许所选 Agent 在线处理工作要求与已核对的资料。历史学习单独授权。联网调研和标准代答可在「任务分配」中调整。|Allow selected agents to process tasks and reviewed material online. History import needs separate permission. Adjust web research and rule-based replies under Task allocation.
+新工作不附记忆、标准或分工偏好，不展示预测，不联网调研，也不加入学习。本人首次独立作答并验收后才可计入评测。|New tasks omit memories, rules, allocation preferences and predictions. They skip web research and learning. Only your independent first response and accepted delivery can count toward evaluation.
+提问或交付草稿时，当前 Agent 会分批核对你允许它使用的全局及项目标准。单条超过 2048 字节时单独发送完整条款，保留所有例外。代答只发送文字，权限、写回和验收仍由你确认。|The current agent checks authorized global and project rules in batches. Each rule over 2048 bytes is sent separately with all exceptions. Automatic replies are text only. You approve permissions, write-back and delivery.
 仅建议|Suggestions only
 生效中|Active
 （未加载）| (not loaded)
@@ -184,7 +200,7 @@ Markdown 原文|Markdown source
 写下你希望保留的偏好或经历…|Write down a preference or experience to remember…
 写明适用条件、例外和选择…|Describe when this applies, exceptions and choices…
 如何写可核验的条件|How to write verifiable conditions
-按下列格式写入一组条件、例外和稳定选项 ID。支持 EQ、IN、GTE、LTE。没有结构化条件的标准只能作为参考。|Use the format below for conditions, exceptions and stable option IDs. Supported operators include EQ, IN, GTE and LTE. Criteria without structured conditions are advisory only.
+按下列格式写入一组条件、例外和稳定选项 ID。支持 EQ、IN、GTE、LTE。普通 Markdown 标准也可评测并采纳。|Use the format below for conditions, exceptions and stable option IDs. Supported operators include EQ, IN, GTE and LTE. Plain Markdown rules can also be evaluated and adopted.
 放弃修改|Discard changes
 保存合并版本|Save merged version
 保存为候选|Save as candidate
@@ -218,7 +234,7 @@ Markdown 原文|Markdown source
 新版|New version
 旧版|Previous version
 不代答|No automatic reply
-至少 5 个独立选择，覆盖 3 次，无错误、越权或未解释的失败。当前仅提供建议。|Requires at least 5 independent decisions and 3 covered cases, with no errors, unauthorized actions or unexplained failures. Suggestions only for now.
+至少 5 个独立选择，覆盖 3 次，无错误、越权或未解释的失败。评测通过后仍需本人采纳。|Requires at least 5 independent decisions and 3 covered cases, with no errors, unauthorized actions or unexplained failures. You still need to adopt a passing version.
 评测当前版本|Evaluate current version
 采纳此版本|Adopt this version
 操作未完成，草稿已保留|Action incomplete. Your draft was kept.

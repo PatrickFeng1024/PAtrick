@@ -2,13 +2,19 @@
 
 2026-12-26 · macOS 27.3.1 (26C91) · Apple Silicon arm64
 
-**Mac 预览版**　Apple 芯片，本机临时签名，未公证。新解压后首次启动可能超过 2 秒。联网调研默认关闭，标准代答默认「仅建议」。个人真实盲评仍未验。测试全程使用独立目录，不把合成选择计入真实评测。
+**Mac 预览版**　Apple 芯片，本机临时签名，未公证。新解压后首次启动可能超过 2 秒。联网调研和标准代答默认开启，保留已保存的偏好。个人真实盲评仍未验。测试全程使用独立目录，不把合成选择计入真实评测。
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
-## Preview 3 · 联网调研与任意主题的标准
+## Preview 4 · 默认开启联网调研和自动代答
 
-在 `desktop/v3` 运行 `npm ci`、`npm test` 和 `npm run test:acceptance`。专项验收共 62 项，均离线执行，包含下方 Preview 2 的 36 项。打包后把解压的可执行文件路径设为 `APP_BIN`，运行 `npm run test:acceptance:app`。
+- [设置回归](test/acceptance-defaults.test.mjs)检查新资料库、旧设置缺字段、仅关闭一项、独立作答、关闭后重启和非法或过期请求。应用只补缺失字段，保留已有选择。Preview 3 在引导时也会保存旧默认值，如需启用新默认值，进入「设置 → 任务分配」点「恢复默认值」并保存。
+- [实包设置测试](test/desktop-defaults.mjs)核对首次提示、默认勾选、两次重启和恢复默认值。开启开关不会授权任何 Agent，不自动导入历史或采纳标准。独立作答仍禁止联网和代答。
+- [标准验收](test/acceptance-judgment.test.mjs)使用实际默认模式验证两端提问与成果纠偏，覆盖主动切换为仅建议、未达评测门槛与授权限制。[联网验收](test/acceptance-internet.test.mjs)覆盖不支持搜索的 Agent 直接按工作资料比较。真实搜索脚本仅授权测试 Agent，不额外开启联网开关。
+
+## 联网调研与任意主题的标准
+
+在 `desktop/v3` 运行 `npm ci`、`npm test` 和 `npm run test:acceptance`。专项验收共 70 项，均离线执行，包含下方 Preview 2 的 36 项。打包后把解压的可执行文件路径设为 `APP_BIN`，运行 `npm run test:acceptance:app`。
 
 | 待验行为 | 验收方法 |
 |---|---|
@@ -17,7 +23,7 @@
 | 联网和降级 | [调研流程](test/acceptance-internet.test.mjs)覆盖公开词过滤、关闭、断网、缺回执、引用、抢答、撤权。[Codex](test/codex-search.test.mjs) 和 [Antigravity](test/agy-search.test.mjs) 的协议测试验证搜索事件和工具边界。 |
 | 真实公开搜索 | [实机脚本](test/live-internet.mjs)用 W3C WCAG 版本选择题检查真实搜索、来源、三条有引文的路线、两项选择。Codex 的来源来自工具结果。Antigravity 能核对搜索事件，链接与摘录由 Agent 自报，可能包含搜索服务跳转地址。两者均不保证网页事实正确。 |
 
-以下命令会消耗本机账号额度，并对公开合成题联网。指定 `APP_BIN` 时从实包界面启用选项、发起工作并检查卡片。去掉该变量可直接测运行时。没有合格回执、材料不足或模型返回格式不符时，实测会报错，应用保留人工选择。
+以下命令会消耗本机账号额度，并对公开合成题联网。指定 `APP_BIN` 时从实包界面验证两项默认值、发起工作并检查卡片。去掉该变量可直接测运行时。没有合格回执、材料不足或模型返回格式不符时，实测会报错，应用保留人工选择。
 
 ```sh
 export APP_BIN="/path/to/PAtrick.app/Contents/MacOS/PAtrick"

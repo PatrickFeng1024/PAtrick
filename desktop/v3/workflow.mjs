@@ -162,6 +162,7 @@ export async function installWorkflow(ctx) {
         q,
         call,
         () => permitted() && settings().onlineResearch === true,
+        typeof ctx.providers?.[agent]?.search === "function",
       );
       if (!live(w) || closing) return;
       const prompt = researchRequest(w, q, internet);

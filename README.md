@@ -16,9 +16,9 @@ Choose both folders, send the request, and review the plan. Give write access to
 
 **Let routine calls go through. Keep the tricky ones.**
 
-Suppose your team uses CSV for exports. PAtrick can apply that rule when an agent asks, or ask for a correction when a draft says XLSX. It checks approved Markdown rules across topics, including project overrides and exceptions. Suggestions are the default. For automatic text replies, collect at least five independent, accepted choices, pass evaluation, adopt that version and turn on automatic replies under **Settings → Task allocation**.
+Suppose your team uses CSV for exports. PAtrick can apply that rule when an agent asks, or ask for a correction when a draft says XLSX. It checks approved Markdown rules across topics, including project overrides and exceptions. Automatic replies are on by default for approved, evaluated rules. To qualify a version, collect at least five independent choices with accepted outcomes, pass evaluation and adopt it. Until then PAtrick can suggest a reply for you to confirm.
 
-When a decision needs research, enable web research in the same panel. Codex or Antigravity can search using public keywords. Review the actual queries, links, excerpts and tradeoffs behind two options. If a search fails, the card tells you what evidence was available. Agent-supplied references still need checking.
+Web research is on by default. When a decision needs research, an authorized Codex or Antigravity agent can search using public keywords. Review the actual queries, links, excerpts and tradeoffs behind two options. If a search fails, the card tells you what evidence was available. Agent-supplied references still need checking.
 
 **What stays with you**
 
@@ -34,7 +34,7 @@ Pair your own Feishu chat in Settings under Mobile chat, then enable decision ca
 
 **Try V3 on a Mac**
 
-[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.3). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
+[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.4). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
 
 **Run from source**
 
@@ -42,7 +42,7 @@ Use Node 26. From [desktop/v3](desktop/v3), run `npm ci` and `npm start`. You ca
 
 Run `npm run test:acceptance` in `desktop/v3` to replay [four synthetic workflows](desktop/v3/ACCEPTANCE.md) covering history import, replies, decisions and ongoing learning.
 
-V3 is a development preview. Web research and automatic replies are opt-in. Approval and delivery sign-off stay with you. The guide and screenshots below cover the earlier web workbench.
+V3 is a development preview. Change either default in **Settings → Task allocation**. Upgrades keep saved choices. To use both new defaults, choose **Restore defaults** in that panel and save. Approval and delivery sign-off stay with you. The guide and screenshots below cover the earlier web workbench.
 
 ---
 

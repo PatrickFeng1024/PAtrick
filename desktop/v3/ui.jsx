@@ -516,7 +516,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                 标准代答
                 <select
                   aria-label="标准代答"
-                  value={s.judgmentMode ?? "suggest"}
+                  value={s.judgmentMode}
                   onChange={(e) => update({ judgmentMode: e.target.value })}
                 >
                   <option value="suggest">仅建议，由我确认</option>
@@ -544,16 +544,26 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                 允许联网调研
               </label>
               <p>
-                仅对新工作生效。遇到需要比较的方案时，授权的 Agent
-                可向搜索服务发送提炼的公开关键词。敏感或无依据的查询会被拦截。关闭后停止正在进行的调研。
+                新工作遇到方案取舍时，获准的 Agent
+                可用公开关键词搜索。关闭并保存后会停止正在进行的联网调研。
               </p>
+              {(s.judgmentMode !== "auto" || !s.onlineResearch) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    update({ onlineResearch: true, judgmentMode: "auto" })
+                  }
+                >
+                  恢复默认值（开启联网调研和自动代答）
+                </button>
+              )}
             </>
           )}
           {tab === "Agent 检查与更新" && (
             <>
               <p>
                 允许所选 Agent
-                在线处理本次工作要求与已核对的随附资料。历史学习单独授权。
+                在线处理工作要求与已核对的资料。历史学习单独授权。联网调研和标准代答可在「任务分配」中调整。
               </p>
               <button onClick={() => call("probe")}>刷新状态</button>
               {["Codex", "Antigravity"].map((a) => {

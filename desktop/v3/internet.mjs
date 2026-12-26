@@ -67,13 +67,15 @@ export function citation(raw) {
   };
 }
 
-export async function gather(w, q, call, stillAuthorized) {
+export async function gather(w, q, call, stillAuthorized, supportsSearch) {
   const fallback = {
     state: "unavailable",
     sources: [],
     note: "未取得可核对的互联网来源，本次只比较工作资料。",
   };
   if (!w.onlineResearch || !stillAuthorized()) return;
+  // Local-only providers should go straight to comparing supplied evidence.
+  if (!supportsSearch) return fallback;
   if (
     /(?:禁止|不要|不允许|不可|无需|不得|不能|不)(?:外发|联网|上网|使用外网)|仅限本地|离线完成|no (?:internet|web|network)|offline only/i.test(
       w.goal,

@@ -83,7 +83,11 @@ async function start(t, agent, review) {
     await close();
     await rm(dir, { force: true, recursive: true });
   });
-  await api.preferences({ ...api.snapshot().settings, agents: [agent] });
+  await api.preferences({
+    ...api.snapshot().settings,
+    agents: [agent],
+    onlineResearch: false,
+  });
   await api.probe();
   const id = "comparison",
     d = { id, manual: agent };

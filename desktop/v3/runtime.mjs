@@ -32,17 +32,19 @@ export async function runtime(env) {
       return v;
     },
   };
-  const settings = () =>
-    db.get("settings") || {
-      rev: 0,
-      language: "zh",
-      policy: "",
-      memory: 2048,
-      capacity: 1024,
-      onlineResearch: false,
-      judgmentMode: "suggest",
-      agents: [],
-    };
+  // Apply new defaults per missing field, including pre-Preview 3 journals.
+  // Never rewrite stored preferences or the revision of an in-flight work.
+  const settings = () => ({
+    rev: 0,
+    language: "zh",
+    policy: "",
+    memory: 2048,
+    capacity: 1024,
+    onlineResearch: true,
+    judgmentMode: "auto",
+    agents: [],
+    ...db.get("settings"),
+  });
   ctx.settings = settings;
   api.snapshot = ({ compact = false } = {}) =>
     Object.assign(
@@ -119,10 +121,13 @@ export async function runtime(env) {
   await installFeishu(ctx);
   api.preferences = async (data) => {
     const old = settings();
+    const {
+      onlineResearch = old.onlineResearch,
+      judgmentMode = old.judgmentMode,
+    } = data;
     if (
-      !["suggest", "blind", "auto"].includes(data.judgmentMode ?? "suggest") ||
-      (data.onlineResearch !== undefined &&
-        typeof data.onlineResearch !== "boolean") ||
+      !["suggest", "blind", "auto"].includes(judgmentMode) ||
+      typeof onlineResearch !== "boolean" ||
       typeof data.policy !== "string" ||
       data.policy.length > 4096 ||
       !["en", "zh"].includes(data.language) ||
@@ -142,8 +147,8 @@ export async function runtime(env) {
         ...old,
         language: data.language,
         policy: data.policy,
-        onlineResearch: data.onlineResearch === true,
-        judgmentMode: data.judgmentMode ?? "suggest",
+        onlineResearch,
+        judgmentMode,
         memory: data.memory,
         capacity: data.capacity,
         agents: data.agents,

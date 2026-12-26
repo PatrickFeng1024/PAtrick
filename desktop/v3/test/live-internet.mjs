@@ -34,10 +34,9 @@ try {
     await click("Agent 检查与更新");
     await page.getByLabel("允许 " + agent).check();
     await click("任务分配");
-    assert.equal(await page.getByLabel("标准代答").inputValue(), "suggest");
+    assert.equal(await page.getByLabel("标准代答").inputValue(), "auto");
     const consent = page.getByLabel("允许联网调研");
-    assert.equal(await consent.isChecked(), false);
-    await consent.check();
+    assert.equal(await consent.isChecked(), true);
     await click("保存设置");
     await page.getByRole("button", { name: "已保存" }).waitFor();
     await click("← 返回对话");
@@ -51,7 +50,6 @@ try {
       ...api.snapshot().settings,
       agents: [agent],
       policy: "仅安排一步。执行阶段先只向本人提出取舍问题。",
-      onlineResearch: true,
     });
     await api.probe();
     const d = { id, manual: agent };
