@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/feishu.test.mjs
+  - desktop/v3/feishu.mjs
+  - desktop/v3/Feishu.jsx
   - desktop/v3/test/twin.test.mjs
   - desktop/v3/Twin.jsx
   - desktop/v3/twin.mjs
@@ -66,3 +69,5 @@ tags: [desktop, electron, v3]
 - **T08**　接入首次来源授权、历史批次、工作回执学习与后台进度
 
 - **T09**　接入分身统计、分层 Markdown 记忆和判断标准、版本评测与来源撤回
+
+- **T10**　接入飞书本人配对、密钥加密、长连接、决策回调和状态回填

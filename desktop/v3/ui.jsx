@@ -38,6 +38,7 @@ const stages = {
 const ended = (w) => ["done", "stopped", "failed"].includes(w.status);
 import Learning from "./Learning.jsx";
 import Twin from "./Twin.jsx";
+import Feishu from "./Feishu.jsx";
 function App() {
   const [state, set] = useState(),
     [page, go] = useState("chat"),
@@ -353,6 +354,7 @@ function Utilities({ state, call, page, go, project }) {
           {tab === "历史会话" && (
             <Learning mode="history" state={state} call={call} close={exit} />
           )}
+          {tab === "移动聊天配置" && <Feishu state={state} call={call} />}
           {tab === "偏好" && (
             <>
               <label>

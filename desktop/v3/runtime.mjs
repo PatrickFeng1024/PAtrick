@@ -6,6 +6,7 @@ import { installWorkflow } from "./workflow.mjs";
 import { installDelivery } from "./review.mjs";
 import { installLearning } from "./learning.mjs";
 import { installTwin } from "./twin.mjs";
+import { installFeishu } from "./feishu.mjs";
 export async function runtime(env) {
   const db = await openJournal(env.dir);
   const api = {};
@@ -63,6 +64,7 @@ export async function runtime(env) {
   };
   await installLearning(ctx);
   await installTwin(ctx);
+  await installFeishu(ctx);
   api.preferences = async (data) => {
     const old = settings();
     if (

@@ -1,0 +1,794 @@
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+import { setImmediate as tick } from "node:timers/promises";
+import * as sdk from "@larksuiteoapi/node-sdk";
+import { build } from "esbuild";
+import { installFeishu } from "../feishu.mjs";
+
+const appId = "cli_0123456789abcdef";
+const appSecret = "synthetic-secret-do-not-log";
+const owner = {
+  open: "ou_self123",
+  chat: "oc_owner123",
+  tenant: "tenant_1234567",
+};
+const question = () => ({
+  id: "question-1",
+  revision: 2,
+  title: "选择发布方式",
+  options: [
+    {
+      id: "internal-one",
+      title: "分批发布",
+      pros: ["风险低", "容易回退"],
+      cons: ["时间较长"],
+      instruction: "private instruction A",
+    },
+    {
+      id: "internal-two",
+      title: "一次发布",
+      pros: ["耗时少"],
+      cons: ["回退较慢"],
+      instruction: "private instruction B",
+    },
+  ],
+});
+const work = (fields = {}) => ({
+  id: "W-104",
+  rev: 1,
+  generation: 3,
+  status: "waiting",
+  goal: "/Users/synthetic/private",
+  agent: "do not send",
+  question: question(),
+  ...fields,
+});
+const buttons = (card) =>
+  card.body.elements
+    .flatMap((e) => (e.tag === "form" ? e.elements : [e]))
+    .filter((e) => e.tag === "button");
+const token = (sent, n = 0) => buttons(sent.card)[n].behaviors[0].value.key;
+async function until(condition) {
+  for (let i = 0; i < 80; i++) {
+    if (condition()) return;
+    await tick();
+  }
+  assert.fail("expected asynchronous transition");
+}
+
+// Use the installed SDK's real event normalization, token manager, create
+// and patch serialization. The fake socket and HTTP adapter have no network.
+async function setup(options = {}) {
+  const records = options.records ?? new Map(),
+    ops = new Set(),
+    sockets = [],
+    requests = [],
+    sent = [],
+    patched = [],
+    replies = [],
+    controls = [];
+  let sequence = 0;
+  const mock = { records, sent, patched, replies, controls, sockets, requests };
+  class WSClient {
+    constructor(params) {
+      this.options = params;
+      sockets.push(this);
+    }
+    start({ eventDispatcher }) {
+      this.dispatch = eventDispatcher;
+      this.options.onReady();
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+  const ctx = {
+    api: {
+      reply: async (args) => {
+        replies.push(args);
+        return mock.reply?.(args);
+      },
+      control: async (args) => {
+        controls.push(args);
+      },
+    },
+    views: [],
+    dispose: [],
+    changed() {},
+    caps: { platform: "darwin", secure: true },
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (text) => Buffer.from([...text].reverse().join("")),
+      decryptString: (bytes) => [...bytes.toString()].reverse().join(""),
+    },
+    feishuSdk: {
+      ...sdk,
+      WSClient,
+      defaultHttpInstance: {
+        async request(req) {
+          const url = new URL(req.url);
+          assert.equal(url.origin, "https://open.feishu.cn");
+          assert.equal(req.maxRedirects, 0);
+          assert.equal(req.signal.aborted, false);
+          requests.push(url.pathname);
+          if (url.pathname.endsWith("/tenant_access_token/internal")) {
+            assert.equal(req.data.app_secret, appSecret);
+            return {
+              code: 0,
+              tenant_access_token: "synthetic-access",
+              expire: 7200,
+            };
+          }
+          assert.equal(req.headers.Authorization, "Bearer synthetic-access");
+          if (
+            req.method === "POST" &&
+            url.pathname === "/open-apis/im/v1/messages"
+          ) {
+            assert.equal(req.params.receive_id_type, "chat_id");
+            assert.equal(req.data.receive_id, owner.chat);
+            assert.equal(req.data.msg_type, "interactive");
+            const item = {
+              message: "om_" + (sent.length + 1),
+              card: JSON.parse(req.data.content),
+            };
+            sent.push(item);
+            if (mock.failPost) throw Error(appSecret);
+            return {
+              code: 0,
+              data: { chat_id: owner.chat, message_id: item.message },
+            };
+          }
+          assert.equal(req.method, "PATCH");
+          const item = {
+            message: url.pathname.split("/").at(-1),
+            card: JSON.parse(req.data.content),
+          };
+          patched.push(item);
+          return mock.failPatch ? { code: 999, msg: appSecret } : { code: 0 };
+        },
+      },
+    },
+    db: {
+      get: (key) => records.get(key),
+      all: (prefix) =>
+        [...records].filter(([k]) => k.startsWith(prefix)).map(([, v]) => v),
+    },
+    async save(key, row, expected = 0, op) {
+      await tick();
+      if (
+        mock.readonly ||
+        (records.get(key)?.rev ?? 0) !== expected ||
+        (op && ops.has(op))
+      )
+        throw Error("conflict");
+      if (op) ops.add(op);
+      const stored = structuredClone({ ...row, rev: expected + 1 });
+      records.set(key, stored);
+      return stored;
+    },
+    ...options.ctx,
+  };
+  const mobile = (data) => ctx.api.mobile(data);
+  const state = () => ctx.views[0]().mobile;
+  const socket = () => sockets.at(-1);
+  const emit = (type, body, header = {}, ws = socket()) =>
+    ws.dispatch.invoke(
+      {
+        schema: "2.0",
+        header: {
+          event_type: type,
+          event_id: "ev_" + ++sequence,
+          tenant_key: owner.tenant,
+          app_id: appId,
+          ...header,
+        },
+        event: body,
+      },
+      { needCheck: false },
+    );
+  const pair = (code = state().code, patch = {}, header = {}) =>
+    emit(
+      "im.message.receive_v1",
+      {
+        sender: {
+          sender_type: "user",
+          tenant_key: owner.tenant,
+          sender_id: { open_id: owner.open },
+        },
+        message: {
+          message_id: "om_pair",
+          message_type: "text",
+          chat_type: "p2p",
+          chat_id: owner.chat,
+          content: JSON.stringify({ text: code }),
+        },
+        ...patch,
+      },
+      header,
+    );
+  const click = (item, key = token(item), patch = {}, header = {}, ws) =>
+    emit(
+      "card.action.trigger",
+      {
+        operator: { open_id: owner.open, tenant_key: owner.tenant },
+        context: { open_chat_id: owner.chat, open_message_id: item.message },
+        action: { tag: "button", value: { key } },
+        ...patch,
+      },
+      header,
+      ws,
+    );
+  const connect = () => mobile({ action: "connect", appId, appSecret });
+  const probe = () => mobile({ action: "test", candidate: state().candidate });
+  const configure = (mode) =>
+    mobile({ action: "configure", mode, rev: state().rev });
+  const bind = async (mode = "cards") => {
+    await connect();
+    await pair();
+    await probe();
+    await click(sent.at(-1));
+    await until(() => state().stage === "verified");
+    if (mode !== "off") await configure(mode);
+  };
+  const update = async (w) => {
+    records.set("work:" + w.id, w);
+    await ctx.onWork(w);
+  };
+  await installFeishu(ctx);
+  return Object.assign(mock, {
+    ctx,
+    state,
+    mobile,
+    socket,
+    pair,
+    click,
+    connect,
+    probe,
+    configure,
+    bind,
+    update,
+    close: () => ctx.dispose[0](),
+  });
+}
+
+test("no network or credentials before explicit connect, no insecure storage fallback", async () => {
+  const h = await setup();
+  assert.equal(h.sockets.length, 0);
+  await h.update(work());
+  assert.equal(h.requests.length, 0);
+  await assert.rejects(
+    h.mobile({ action: "connect", appId: "cli_invalid", appSecret }),
+  );
+  await assert.rejects(h.mobile({ action: "callback" }));
+  h.ctx.caps.platform = "linux";
+  h.ctx.safeStorage.getSelectedStorageBackend = () => "basic_text";
+  await assert.rejects(h.connect());
+  assert.equal(h.state().secure, false);
+  assert.equal(h.sockets.length, 0);
+});
+
+test("one-time DM pairing, desktop recipient check, test send + owner click + patch required", async () => {
+  const h = await setup();
+  await h.connect();
+  const { code } = h.state();
+  assert.match(code, /^[A-F0-9]{16}$/);
+  await h.pair("wrong");
+  await h.pair(code, {}, { app_id: "cli_other" });
+  await h.pair(code, {}, { tenant_key: "other" });
+  await h.pair(code, {
+    message: {
+      message_id: "om_group",
+      chat_type: "group",
+      chat_id: owner.chat,
+      message_type: "text",
+      content: JSON.stringify({ text: code }),
+    },
+  });
+  await h.pair(code, {
+    sender: {
+      sender_type: "app",
+      tenant_key: owner.tenant,
+      sender_id: { open_id: owner.open },
+    },
+  });
+  assert.equal(h.state().stage, "pairing");
+  await h.pair();
+  const candidate = h.state().candidate;
+  await h.pair(code, {
+    sender: {
+      sender_type: "user",
+      tenant_key: owner.tenant,
+      sender_id: { open_id: "ou_other" },
+    },
+  });
+  assert.equal(h.state().candidate, candidate);
+  assert.equal(h.state().code, undefined);
+  assert.equal(h.sent.length, 0);
+  await assert.rejects(h.mobile({ action: "test", candidate: "wrong" }));
+  await h.probe();
+  const probe = h.sent[0];
+  assert.equal(h.state().configured, false);
+  await h.update(work());
+  assert.equal(h.sent.length, 1);
+  await h.click(probe, undefined, { operator: { open_id: "other" } });
+  await h.click(probe, "wrong");
+  assert.equal(h.patched.length, 0);
+  h.failPatch = true;
+  await h.click(probe);
+  await until(() => h.state().stage === "candidate");
+  assert.equal(h.state().configured, false);
+  h.failPatch = false;
+  await h.probe();
+  await h.click(probe);
+  assert.equal(h.state().stage, "testing");
+  await h.click(h.sent[1]);
+  await until(() => h.state().stage === "verified");
+  assert.equal(h.state().mode, "off");
+  await h.update(work());
+  assert.equal(h.sent.length, 2);
+  assert.ok(h.records.get("feishu:binding").sealed);
+  const visible = JSON.stringify([
+    h.state(),
+    [...h.records],
+    h.sent,
+    h.patched,
+  ]);
+  for (const value of [code, appSecret, owner.open, owner.chat, owner.tenant])
+    assert.ok(!visible.includes(value));
+  await h.close();
+});
+
+test("two complete options, opaque IDs, exact reply contract, first click wins", async () => {
+  const h = await setup();
+  await h.bind();
+  const w = work();
+  await h.update(w);
+  await h.update(w);
+  assert.equal(h.sent.length, 2);
+  const item = h.sent[1],
+    body = JSON.stringify(item.card);
+  assert.equal(buttons(item.card).length, 3);
+  for (const o of w.question.options) {
+    for (const field of [o.title, ...o.pros, ...o.cons])
+      assert.ok(body.includes(field));
+    for (const field of [o.id, o.instruction, w.goal, w.agent, w.question.id])
+      assert.ok(!body.includes(field));
+  }
+  await h.pair("选择 B");
+  assert.equal(h.replies.length, 0);
+  const clicks = await Promise.all([
+    h.click(item),
+    h.click(item, token(item, 1)),
+  ]);
+  assert.equal(clicks.filter((c) => c.toast.type === "success").length, 1);
+  assert.deepEqual(h.replies, [
+    {
+      id: w.id,
+      generation: 3,
+      questionId: "question-1",
+      revision: 2,
+      optionId: "internal-one",
+      channel: "feishu",
+    },
+  ]);
+  await h.click(item);
+  assert.equal(h.replies.length, 1);
+  await until(() => h.patched.length === 2);
+  assert.equal(buttons(h.patched[1].card).length, 0);
+  await h.close();
+});
+
+test("mismatched app, tenant, open ID, chat, message, event and forged action cannot decide", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  for (const header of [
+    { app_id: "other" },
+    { tenant_key: "other" },
+    { event_id: "" },
+  ])
+    await h.click(item, undefined, {}, header);
+  for (const patch of [
+    { operator: { open_id: "ou_other" } },
+    { operator: { open_id: owner.open, tenant_key: "other" } },
+    { context: { open_message_id: item.message, open_chat_id: "oc_other" } },
+    { context: { open_chat_id: owner.chat, open_message_id: "other" } },
+    { action: { tag: "button", value: { optionId: "internal-two" } } },
+  ])
+    await h.click(item, undefined, patch);
+  await h.click(item, "wrong");
+  assert.equal(h.replies.length, 0);
+  const text = "  先验证样例\n再发布。  ";
+  const form = (answer) =>
+    h.click(item, undefined, {
+      action: {
+        tag: "button",
+        value: { key: token(item, 2) },
+        form_value: { answer },
+      },
+    });
+  await form(" ");
+  await form("a".repeat(8001));
+  assert.equal(h.replies.length, 0);
+  await form(text);
+  assert.equal(h.replies[0].text, text);
+  assert.ok(!("optionId" in h.replies[0]));
+  assert.ok(!JSON.stringify([...h.records]).includes("先验证样例"));
+  await h.close();
+});
+
+test("unsafe or incomplete terms remove every business field and button, consent can shrink", async () => {
+  const h = await setup();
+  await h.bind();
+  for (const value of [
+    "",
+    "/Users/foo/key",
+    "C:\\data\\doc",
+    "api key",
+    "\u0060\u0060\u0060code",
+    "https://example.org",
+    "申请权限",
+    "sk-secret",
+    "alice@example.org",
+  ]) {
+    const w = work({ id: "W-" + h.sent.length });
+    w.question.options[1].cons = [value];
+    await h.update(w);
+    const item = h.sent.at(-1);
+    assert.equal(buttons(item.card).length, 0);
+    assert.doesNotMatch(JSON.stringify(item.card), /发布|W-|Users/);
+  }
+  await h.update(work({ allowOutbound: false }));
+  const before = h.sent.length;
+  await h.configure("notice");
+  await h.update(work());
+  assert.equal(h.sent.length, before + 1);
+  assert.equal(buttons(h.sent.at(-1).card).length, 0);
+  assert.doesNotMatch(JSON.stringify(h.sent.at(-1)), /W-104|发布/);
+  await h.configure("off");
+  await h.update(work({ status: "done" }));
+  assert.equal(h.sent.length, before + 1);
+  await h.close();
+});
+
+test("pairing expires, old session callbacks and stale recipient confirmations are ignored", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const h = await setup();
+  await h.connect();
+  await h.pair();
+  const { candidate } = h.state();
+  t.mock.timers.tick(600001);
+  assert.equal(h.state().stage, "idle");
+  await h.connect();
+  await h.pair();
+  await assert.rejects(h.mobile({ action: "test", candidate }));
+  assert.equal(h.sent.length, 0);
+  await h.close();
+});
+
+test("frozen generation, revision, decision contents, and desktop winner invalidate old actions", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  for (const w of [
+    work({ generation: 4 }),
+    work({ status: "done" }),
+    work({ question: { ...question(), id: "q2" } }),
+    work({ question: { ...question(), revision: 3 } }),
+    work({ allowFeishu: false }),
+    work(),
+  ]) {
+    if (
+      w.status === "waiting" &&
+      w.question.revision === 2 &&
+      w.question.id === "question-1" &&
+      w.generation === 3 &&
+      w.allowFeishu !== false
+    )
+      w.question.options[1].cons = ["需要长时间回退"];
+    h.records.set("work:" + w.id, w);
+    await h.click(item);
+  }
+  assert.equal(h.replies.length, 0);
+  await h.update(work({ generation: 4 }));
+  const next = h.sent.at(-1);
+  assert.notEqual(next.message, item.message);
+  await h.click(item);
+  assert.equal(h.replies.length, 0);
+  h.reply = async () => {
+    throw Error("desktop won");
+  };
+  const result = await h.click(next);
+  assert.equal(result.toast.type, "warning");
+  await h.click(next);
+  assert.equal(h.replies.length, 1);
+  await h.close();
+});
+
+test("offline updates reconcile latest state, control buttons call only pause and resume", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const waiting = h.sent.at(-1);
+  h.socket().options.onReconnecting();
+  await h.update(work({ status: "paused" }));
+  await h.update(work({ status: "active", generation: 5 }));
+  await h.click(waiting);
+  assert.equal(h.replies.length, 0);
+  assert.equal(h.sent.length, 2);
+  h.socket().options.onReconnected();
+  await until(() => h.sent.length === 3);
+  const active = h.sent.at(-1);
+  await until(() =>
+    [...h.records.values()].some((v) => v.message === active.message),
+  );
+  assert.equal(h.patched.at(-1).message, waiting.message);
+  const header = { event_id: "stable_event" };
+  await h.click(active, undefined, {}, header);
+  await h.update(work({ status: "paused", generation: 5 }));
+  const paused = h.sent.at(-1);
+  await h.click(paused, undefined, {}, header);
+  assert.equal(h.controls.length, 1);
+  await h.click(paused);
+  assert.deepEqual(h.controls, [
+    { id: "W-104", action: "pause" },
+    { id: "W-104", action: "resume" },
+  ]);
+  await h.update(work({ status: "done", generation: 5 }));
+  assert.equal(buttons(h.sent.at(-1).card).length, 0);
+  assert.match(JSON.stringify(h.sent.at(-1)), /已完成/);
+  await h.close();
+});
+
+test("connection restore uses encrypted configuration; replay, revoked cards and old sockets fail closed", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  await h.close();
+  assert.equal(h.socket().closed, true);
+  const restored = await setup({ records: h.records, ctx: { restored: true } });
+  assert.equal(restored.sockets.length, 0);
+  await restored.close();
+  const next = await setup({ records: h.records });
+  assert.equal(next.state().mode, "cards");
+  await next.click(item, undefined, {}, {}, h.socket());
+  assert.equal(h.replies.length, 0);
+  await next.click(item);
+  assert.equal(next.replies.length, 1);
+  await next.update(work({ id: "W-222" }));
+  const fresh = next.sent.at(-1);
+  const oldSocket = next.socket();
+  await next.mobile({ action: "revoke" });
+  assert.equal(next.state().configured, false);
+  assert.equal(oldSocket.closed, true);
+  await next.click(fresh);
+  assert.equal(next.replies.length, 1);
+  await next.bind();
+  await next.click(fresh, undefined, {}, {}, oldSocket);
+  await next.click(fresh);
+  assert.equal(next.replies.length, 1);
+  await next.close();
+});
+
+test("uncertain send never replays; a failed callback patch is retried as read-only on reconnect", async () => {
+  const h = await setup();
+  await h.bind();
+  h.failPost = true;
+  await h.update(work());
+  assert.ok(!h.state().issue.includes(appSecret));
+  assert.ok(h.state().issue);
+  h.failPost = false;
+  h.socket().options.onReconnected();
+  await h.update(work());
+  assert.equal(h.sent.length, 2);
+  await h.update(work({ id: "W-222" }));
+  const item = h.sent.at(-1);
+  h.failPatch = true;
+  await h.click(item);
+  await until(() => h.patched.length === 2);
+  await tick();
+  h.failPatch = false;
+  h.socket().options.onReconnected();
+  await until(() => h.patched.length === 3);
+  assert.equal(h.patched.at(-1).message, item.message);
+  assert.equal(buttons(h.patched.at(-1).card).length, 0);
+  await h.click(item);
+  assert.equal(h.replies.length, 1);
+  await h.close();
+});
+
+test("revocation during callback claim and journal write failure cannot submit", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  h.readonly = true;
+  await h.click(item);
+  assert.equal(h.replies.length, 0);
+  h.readonly = false;
+  const pending = h.click(item);
+  await h.mobile({ action: "revoke" });
+  await pending;
+  assert.equal(h.replies.length, 0);
+  await h.close();
+});
+
+test("React 19 automatic JSX builds for the sandboxed desktop renderer without Node SDK", async () => {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL("../Feishu.jsx", import.meta.url))],
+    bundle: true,
+    jsx: "automatic",
+    platform: "browser",
+    write: false,
+    metafile: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  assert.ok(result.outputFiles[0].contents.length > 0);
+  assert.ok(
+    !Object.keys(result.metafile.inputs).some((name) =>
+      name.includes("node-sdk"),
+    ),
+  );
+});
+
+test("a replaced card with a failed PATCH is still closed after restart without creating a duplicate", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const old = h.sent.at(-1);
+  h.failPatch = true;
+  await h.update(work({ question: { ...question(), revision: 3 } }));
+  const current = h.sent.at(-1);
+  assert.notEqual(old.message, current.message);
+  await h.click(old);
+  assert.equal(h.replies.length, 0);
+  await h.close();
+  const next = await setup({ records: h.records });
+  await until(() => next.patched.length === 1);
+  assert.equal(next.patched[0].message, old.message);
+  assert.equal(buttons(next.patched[0].card).length, 0);
+  assert.equal(next.sent.length, 0);
+  await next.click(current);
+  assert.equal(next.replies[0].revision, 3);
+  await next.close();
+});
+
+test("corrupt or unavailable credential store never opens a socket; revocation still works", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.close();
+  for (const available of [true, false]) {
+    const next = await setup({
+      records: new Map(h.records),
+      ctx: {
+        safeStorage: {
+          isEncryptionAvailable: () => available,
+          decryptString() {
+            throw Error(appSecret);
+          },
+        },
+      },
+    });
+    assert.equal(next.sockets.length, 0);
+    assert.equal(next.state().configured, true);
+    await assert.rejects(
+      next.mobile({ action: "retry" }),
+      (e) => !e.message.includes(appSecret),
+    );
+    assert.ok(!JSON.stringify(next.state()).includes(appSecret));
+    await next.mobile({ action: "revoke" });
+    assert.equal(next.state().configured, false);
+    await next.close();
+  }
+});
+
+test("outbound policy is rechecked after tenant token acquisition before sending work", async () => {
+  const h = await setup();
+  await h.bind();
+  const original = h.ctx.feishuSdk.defaultHttpInstance.request;
+  h.ctx.feishuSdk.defaultHttpInstance.request = async (req) => {
+    const response = await original(req);
+    if (req.url.endsWith("/tenant_access_token/internal"))
+      h.records.set("work:W-104", work({ allowOutbound: false }));
+    return response;
+  };
+  await h.update(work());
+  assert.equal(h.sent.length, 1);
+  assert.equal(
+    h.requests.at(-1),
+    "/open-apis/auth/v3/tenant_access_token/internal",
+  );
+  await h.close();
+});
+
+test("an earlier permission scope cannot decide after disabling and re-enabling detailed cards", async () => {
+  const h = await setup();
+  await h.bind();
+  const rev = h.state().rev;
+  await h.update(work());
+  const item = h.sent.at(-1);
+  await h.configure("off");
+  await assert.rejects(h.mobile({ action: "configure", mode: "cards", rev }));
+  await h.configure("cards");
+  await h.click(item);
+  assert.equal(h.replies.length, 0);
+  await h.update(work());
+  const current = h.sent.at(-1);
+  assert.notEqual(current.message, item.message);
+  await h.click(current);
+  assert.equal(h.replies.length, 1);
+  await h.close();
+});
+
+test("discovery is restricted to Feishu HTTPS and returned socket endpoints must use trusted WSS", async () => {
+  const h = await setup();
+  let calls = 0;
+  let target = "wss://open.feishu.cn/ws/v2";
+  h.ctx.feishuSdk.defaultHttpInstance.request = async (req) => {
+    calls++;
+    assert.equal(req.maxRedirects, 0);
+    return { code: 0, data: { URL: target } };
+  };
+  await h.connect();
+  const { httpInstance } = h.socket().options;
+  const url = "https://open.feishu.cn/callback/ws/endpoint";
+  await assert.rejects(
+    httpInstance.request({ url: "http://open.feishu.cn/callback/ws/endpoint" }),
+  );
+  await assert.rejects(
+    httpInstance.request({ url: "https://other.invalid/callback/ws/endpoint" }),
+  );
+  assert.equal(calls, 0);
+  await httpInstance.request({ url });
+  for (target of [
+    "ws://open.feishu.cn/ws",
+    "wss://open.feishu.cn.other.invalid/ws",
+    "wss://open.feishu.cn:1234/ws",
+  ])
+    await assert.rejects(httpInstance.request({ url }));
+  await h.close();
+  await assert.rejects(httpInstance.request({ url }));
+  assert.equal(calls, 4);
+});
+
+test("slow core receives a single command and the callback only acknowledges receipt", async (t) => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Promise.withResolvers();
+  h.reply = () => pending.promise;
+  const result = h.click(item);
+  await until(() => h.replies.length === 1);
+  t.mock.timers.tick(1900);
+  assert.equal((await result).toast.type, "info");
+  await h.click(item);
+  assert.equal(h.replies.length, 1);
+  pending.resolve();
+  await until(() => h.patched.length === 2);
+  await h.close();
+});
+
+test("simultaneous redelivery of the same SDK event cannot share a successful journal receipt", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const item = h.sent.at(-1);
+  const save = h.ctx.save;
+  const inflight = new Map();
+  h.ctx.save = (key, row, expected, op) => {
+    if (!op) return save(key, row, expected, op);
+    if (!inflight.has(op)) inflight.set(op, save(key, row, expected, op));
+    return inflight.get(op);
+  };
+  const deliver = () =>
+    h.click(item, undefined, {}, { event_id: "redelivery" });
+  await Promise.all([deliver(), deliver(), deliver()]);
+  assert.equal(h.replies.length, 1);
+  await h.close();
+});
