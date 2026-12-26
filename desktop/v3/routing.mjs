@@ -327,7 +327,7 @@ export function installRouting(ctx) {
       if (work(row.id)?.rev === row.rev)
         await save(
           key,
-          { ...row, status: "paused", warning: e.message },
+          { ...row, status: "paused", uncertain: true, warning: e.message },
           row.rev,
         );
     }

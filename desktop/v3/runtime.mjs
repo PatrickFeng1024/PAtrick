@@ -11,7 +11,7 @@ import { installStandards } from "./standard-bridge.mjs";
 import { installTwin } from "./twin.mjs";
 import { installFeishu } from "./feishu.mjs";
 export async function runtime(env) {
-  const db = await openJournal(env.dir);
+  const db = await openJournal(env.dir, env.onPreview);
   const api = {};
   const views = [],
     dispose = [];

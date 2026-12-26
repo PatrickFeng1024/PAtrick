@@ -328,10 +328,39 @@ export async function installWorkflow(ctx) {
     });
     return row.id;
   };
-  api.control = async ({ id, action }) => {
+  api.control = async ({ id, action, rev }) => {
     const w = get(id);
     if (!w || !["waiting", "active", "paused"].includes(w.status))
       throw Error("工作已结束");
+    if (action === "redraft") {
+      if (
+        w.status !== "paused" ||
+        !w.uncertain ||
+        active.has(id) ||
+        rev !== w.rev
+      )
+        throw Error("请先停止并核对现场");
+      const restored = await save(
+        "work:" + id,
+        {
+          id,
+          projectId: w.projectId,
+          projectRev: w.projectRev,
+          goal: w.goal,
+          status: "draft",
+          roots: w.roots,
+          ids: w.ids,
+          autoAt: w.autoAt,
+          initial: w.initial,
+          messages: [],
+          generation: w.generation + 1,
+          reconciledRevision: w.rev,
+        },
+        w.rev,
+      );
+      await ctx.onWork?.(restored);
+      return restored.id;
+    }
     if (action === "resume" && w.status === "paused") {
       if (w.uncertain || active.has(id))
         throw Error("执行状态未知，不自动重发");

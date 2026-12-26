@@ -133,6 +133,24 @@ test("live text is temporary, revoking an Agent interrupts planning and drops la
     assert.ok(stopped);
     emit("late");
     assert.equal(api.snapshot().streaming[id], undefined);
+    let paused;
+    for (let i = 0; i < 100; i++) {
+      paused = api.snapshot().works[0];
+      if (paused.status === "paused" && paused.uncertain) break;
+      await sleep(10);
+    }
+    assert.equal(paused.uncertain, true);
+    await assert.rejects(api.control({ id, action: "resume" }), /状态未知/);
+    await assert.rejects(
+      api.control({ id, action: "redraft", rev: paused.rev - 1 }),
+      /核对现场/,
+    );
+    await api.control({ id, action: "redraft", rev: paused.rev });
+    const restored = api.snapshot().works[0];
+    assert.equal(restored.status, "draft");
+    assert.equal(restored.goal, "preview");
+    assert.equal(restored.generation, paused.generation + 1);
+    assert.equal(restored.agent, undefined);
   } finally {
     await app.close();
     rmSync(dir, { recursive: true, force: true });

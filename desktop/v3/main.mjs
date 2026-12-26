@@ -118,9 +118,15 @@ if (!app.requestSingleInstanceLock()) {
         )
           throw Error("个人工作区已移动或被替换");
       }
+      let preview, loading;
       const startHost = async (config) => {
         const instance = await runtime({
           dir: config.dir,
+          onPreview(titles) {
+            if (host || moving || stopping || loading) return;
+            preview = { preview: titles, seq: -1 };
+            loading = win.loadFile(entry);
+          },
           previous: config.previous,
           caps,
           safeStorage,
@@ -138,7 +144,8 @@ if (!app.requestSingleInstanceLock()) {
             }
           },
           changed: () => {
-            if (!moving && !stopping) win.webContents.send("change", {});
+            if (host && !moving && !stopping)
+              win.webContents.send("change", {});
           },
           async pick(files = false) {
             return (
@@ -240,15 +247,17 @@ if (!app.requestSingleInstanceLock()) {
         };
         return instance;
       };
-      host = await startHost(binding);
       ipcMain.handle("patrick", async (e, name, data = {}) => {
         if (
           !trusted(e.sender, e.senderFrame, win.webContents, url) ||
-          !Object.hasOwn(host.api, name) ||
+          (host
+            ? !Object.hasOwn(host.api, name)
+            : !preview || name !== "snapshot") ||
           stopping ||
           moving
         )
           throw Error("拒绝未授权的请求");
+        if (!host) return preview;
         inflight++;
         try {
           return await host.api[name](data);
@@ -256,7 +265,12 @@ if (!app.requestSingleInstanceLock()) {
           inflight--;
         }
       });
-      await win.loadFile(entry);
+      host = await startHost(binding);
+      preview = null;
+      if (loading) {
+        await loading;
+        win.webContents.send("change", {});
+      } else await win.loadFile(entry);
     })
     .catch((e) => {
       console.error(e);

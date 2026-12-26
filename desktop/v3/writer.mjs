@@ -21,7 +21,10 @@ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,owner TEXT NOT NULL,sc
 function decode(r) {
   const { v, ref } = JSON.parse(r.payload);
   if (v !== 1 || !/^[a-f0-9]{64}$/.test(ref)) throw Error("未知记录版本");
-  const text = readFileSync(join(blobs, ref), "utf8");
+  const path = join(blobs, ref);
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.nlink !== 1) throw Error("内容校验失败");
+  const text = readFileSync(path, "utf8");
   if (hash(text) !== ref) throw Error("内容校验失败");
   return {
     key: r.stream,
@@ -49,7 +52,32 @@ function load() {
       refs.add(p.ref);
       current.set(row.stream, row);
     }
-    for (const r of current.values()) rows.push(decode(r));
+    const historic = new Set(refs);
+    const preview = [];
+    for (const r of current.values()) {
+      const record = decode(r);
+      historic.delete(JSON.parse(r.payload).ref);
+      rows.push(record);
+      if (record.key.startsWith("work:") && record.value.goal?.trim())
+        preview.push({
+          seq: r.seq,
+          goal: record.value.goal.slice(0, 100),
+          status: record.value.status,
+        });
+    }
+    // Allow reading validated titles only. The writer never accepts a command
+    // or boots background services until all historical objects are checked.
+    if (historic.size > 4096 && preview.length) {
+      parentPort.postMessage({
+        preview: preview.sort((a, b) => b.seq - a.seq).slice(0, 50),
+      });
+    }
+    for (const ref of historic) {
+      const path = join(blobs, ref);
+      const st = lstatSync(path);
+      if (!st.isFile() || st.nlink !== 1 || hash(readFileSync(path)) !== ref)
+        throw Error("内容校验失败");
+    }
     for (const name of files)
       if (/^[a-f0-9]{64}$/.test(name) && !refs.has(name))
         unlinkSync(join(blobs, name));

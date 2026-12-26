@@ -240,7 +240,7 @@ section {
 }
 .toast {
   position: fixed;
-  bottom: 16px;
+  top: 70px;
   right: 20px;
   z-index: 30;
   max-width: 78vw;

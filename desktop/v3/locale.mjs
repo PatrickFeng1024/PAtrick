@@ -60,7 +60,14 @@ Agent 检查与更新|Agent checks and updates
 系统凭据库可用|System credential store available
 凭据库受限|Credential store restricted
 系统凭据库尚未启用|System credential store not enabled
-首条记忆上限（字节）|First-message memory limit (bytes)
+首条记忆上限（字节，单次发送最多 2048）|Memory limit in bytes (maximum 2048 per request)
+本次工作范围|Work scope
+没有授权工作目录|No folders authorized
+允许修改副本|Can edit copy
+只读|Read only
+尚未确认|Pending confirmation
+结束为未达标|Finish as unsuccessful
+已核对，重新拟稿|Reopen as draft after checking
 最大占用空间（MB）|Storage limit (MB)
 这段话将随首条消息发送。主办根据任务选择模型，安排每一步。|These instructions accompany the first message. The lead chooses models and plans each step.
 调研用 Antigravity，实施优先 Codex，交回主办复核。|Use Antigravity for research, prefer Codex for implementation and return to the lead for review.
@@ -89,6 +96,8 @@ Codex 可按需读取副本。若由 Antigravity 执行，会随步骤发送副�
 确认后允许读取所列目录，写回原件需另行确认。|Confirming allows the listed directories to be read. Updating originals requires separate confirmation.
 修改要求|Edit request
 确认并开始|Confirm and start
+最近的工作|Recent work
+正在核对历史记录。完成后即可操作。|Checking past records. Controls will be available when this finishes.
 工作要求|Task request
 输入工作内容和要求…|Describe the task and requirements…
 直接回复|Reply directly to

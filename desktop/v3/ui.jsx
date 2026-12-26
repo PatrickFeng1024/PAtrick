@@ -47,6 +47,8 @@ function App() {
     [err, notice] = useState(""),
     [archive, toggle] = useState(false),
     [side, show] = useState(false);
+  const preferenceDraft = useRef();
+  const [scope, showScope] = useState(false);
   const pageRef = useRef(page);
   pageRef.current = page;
   const refresh = async () => {
@@ -56,12 +58,13 @@ function App() {
     set((old) => (old && old.seq > data.seq ? old : data));
   };
   const call = async (method, data) => {
+    notice("");
     try {
       const result = await api[method](data);
       await refresh();
       return result;
     } catch (e) {
-      notice(e.message);
+      if (method !== "item") notice(e.message);
       throw e;
     }
   };
@@ -79,6 +82,19 @@ function App() {
     });
   }, []);
   if (!state) return <main className="center">PAtrick</main>;
+  if (state.preview)
+    return (
+      <main className="pane" aria-busy="true">
+        <h2>最近的工作</h2>
+        <p role="status">正在核对历史记录。完成后即可操作。</p>
+        {state.preview.map((t) => (
+          <p key={t.seq}>
+            <small>{stages[t.status]}　</small>
+            {t.goal}
+          </p>
+        ))}
+      </main>
+    );
   if (!state.settings.onboarded && !state.error)
     return (
       <div className="welcome">
@@ -211,9 +227,19 @@ function App() {
             <PanelLeft />
           </button>
           <div>
-            <strong>
+            <strong
+              role={page === "chat" ? "button" : undefined}
+              tabIndex={page === "chat" ? 0 : undefined}
+              onClick={() => page === "chat" && showScope(true)}
+              onKeyDown={(e) => {
+                if (page === "chat" && (e.key === "Enter" || e.key === " "))
+                  showScope(true);
+              }}
+            >
               {page === "chat"
-                ? project?.name || "无项目"
+                ? w.agent
+                  ? w.goal.slice(0, 30) + " · " + (project?.name || "无项目")
+                  : project?.name || "无项目"
                 : { settings: "设置", twin: "分身", jobs: "学习任务" }[page]}
             </strong>
             <small>
@@ -241,11 +267,41 @@ function App() {
         </header>
         {state.error && <div role="alert">{state.error}</div>}
         {page === "chat" ? (
-          <Chat key={w.id} {...{ state, w, project, call, go, notice }} />
+          <Chat
+            key={w.id + (w.reconciledRevision || "")}
+            {...{ state, w, project, call, go, notice }}
+          />
         ) : (
-          <Utilities {...{ state, call, page, go, project }} />
+          <Utilities {...{ state, call, page, go, project, preferenceDraft }} />
         )}
       </main>
+      {scope && (
+        <div className="shade">
+          <section className="card" role="dialog" aria-label="本次工作范围">
+            <h2>本次工作范围</h2>
+            <p>{w.goal}</p>
+            <p>{w.reason}</p>
+            {w.steps?.map((step, i) => (
+              <p key={i}>
+                {i + 1} · {step.agent} · {step.model || "默认模型"}　{step.task}
+              </p>
+            ))}
+            {!(w.roots || project?.roots)?.length && <p>没有授权工作目录</p>}
+            {(w.roots || project?.roots)?.map((r) => (
+              <p key={r}>
+                {w.targets?.includes(r)
+                  ? "允许修改副本"
+                  : w.copy
+                    ? "只读"
+                    : "尚未确认"}
+                　{r}
+              </p>
+            ))}
+            {w.copy && <p>{w.copy.cwd}</p>}
+            <button onClick={() => showScope(false)}>关闭</button>
+          </section>
+        </div>
+      )}
       {editing && (
         <div className="shade">
           <form
@@ -328,14 +384,19 @@ function Directories({ scope, paths, change, call }) {
     </div>
   );
 }
-function Utilities({ state, call, page, go, project }) {
+function Utilities({ state, call, page, go, project, preferenceDraft }) {
   const [tab, set] = useState("偏好"),
-    [s, edit] = useState(state.settings),
+    [s, edit] = useState(() =>
+      preferenceDraft.current?.rev === state.settings.rev
+        ? preferenceDraft.current
+        : state.settings,
+    ),
     [saved, save] = useState(false);
   const exit = () => go("chat");
   const update = (data) => {
     save(false);
-    edit({ ...s, ...data });
+    preferenceDraft.current = { ...s, ...data };
+    edit(preferenceDraft.current);
   };
   return (
     <div className="pane">
@@ -426,7 +487,7 @@ function Utilities({ state, call, page, go, project }) {
                     : "系统凭据库尚未启用"}
               </p>
               {[
-                ["memory", "首条记忆上限（字节）"],
+                ["memory", "首条记忆上限（字节，单次发送最多 2048）"],
                 ["capacity", "最大占用空间（MB）"],
               ].map(([key, label]) => (
                 <label key={key}>
@@ -517,6 +578,7 @@ function Utilities({ state, call, page, go, project }) {
               className="prime"
               onClick={async () => {
                 edit(await call("preferences", s));
+                preferenceDraft.current = undefined;
                 save(true);
               }}
             >
@@ -860,6 +922,20 @@ function WorkActions({ w, call, state }) {
         ))}
       {!ended(w) && (
         <div className="line">
+          {w.uncertain && w.status === "paused" && (
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "请先核对原始记录及工作副本。确认未发生外部动作后，可重新拟稿。不会自动重发。",
+                  )
+                )
+                  call("control", { id: w.id, rev: w.rev, action: "redraft" });
+              }}
+            >
+              已核对，重新拟稿
+            </button>
+          )}
           {w.status === "paused" ? (
             <button
               disabled={w.uncertain}
@@ -910,6 +986,20 @@ function Receipt({ w, call }) {
       {w.status === "waiting" ? (
         <>
           <p>请对照上方原文与实际产物核验。验收后自动归档，写回另行确认。</p>
+          {w.revisions >= 2 && (
+            <button
+              onClick={() => {
+                if (window.confirm("确认不再修订并结束为未达标？"))
+                  call("accept", {
+                    ...data,
+                    decision: "reject",
+                    feedback: notes,
+                  });
+              }}
+            >
+              结束为未达标
+            </button>
+          )}
           <textarea
             placeholder="未通过的条件与修改要求"
             value={notes}

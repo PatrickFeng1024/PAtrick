@@ -58,6 +58,22 @@ export function installDelivery(ctx) {
     await verify(ctx, w);
     const report = await inspection(w);
     if (report.digest !== digest) throw Error("产物已变化，请重新验收");
+    if (decision === "reject" && w.revisions >= 2) {
+      const row = await save(
+        key,
+        {
+          ...w,
+          phase: "failed",
+          status: "failed",
+          warning: feedback || "本人确认不再修订",
+          completedAt: Date.now(),
+        },
+        rev,
+        "rejected:" + id + ":" + rev,
+      );
+      await ctx.onWork?.(row);
+      return row.id;
+    }
     if (decision === "revise") {
       if (!feedback?.trim() || w.revisions >= 2)
         throw Error("请填写返工原因，最多两轮");

@@ -40,8 +40,25 @@ async function launch() {
     timeout: 90000,
   });
   const page = await app.firstWindow({ timeout: 90000 });
+  await page
+    .locator("main[aria-busy=true] p")
+    .filter({ hasText: "synthetic" })
+    .first()
+    .waitFor({ timeout: 90000 });
+  console.log("verified titles ms", Math.round(performance.now() - t));
+  assert.equal(await page.getByLabel("工作要求").count(), 0);
+  await assert.rejects(
+    page.evaluate(() =>
+      globalThis.patrick.draft({
+        id: crypto.randomUUID(),
+        text: "blocked",
+        projectId: null,
+      }),
+    ),
+    /拒绝未授权/,
+  );
   await page.getByLabel("工作要求").waitFor({ timeout: 90000 });
-  console.log("readable ms", Math.round(performance.now() - t));
+  console.log("interactive ms", Math.round(performance.now() - t));
   const start = performance.now();
   await page.getByTitle("无项目对话").click();
   await page.getByLabel("工作要求").fill("offline");

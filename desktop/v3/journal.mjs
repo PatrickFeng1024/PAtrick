@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { randomUUID, createHash } from "node:crypto";
 export const hash = (s) => createHash("sha256").update(s).digest("hex");
-export async function openJournal(dir) {
+export async function openJournal(dir, onPreview) {
   const w = new Worker(new URL("./writer.mjs", import.meta.url), {
     workerData: dir,
   });
@@ -13,7 +13,8 @@ export async function openJournal(dir) {
       w.postMessage({ id, type, data });
     });
   }
-  w.on("message", ({ id, error, value }) => {
+  w.on("message", ({ id, error, value, preview }) => {
+    if (preview) return onPreview?.(preview);
     const p = pending.get(id);
     pending.delete(id);
     if (error) p.reject(new Error(error));
