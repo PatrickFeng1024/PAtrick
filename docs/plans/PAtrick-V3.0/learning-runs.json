@@ -1,0 +1,122 @@
+{
+  "node": "v26.13.1",
+  "os": "darwin",
+  "cpu": "arm64",
+  "sessions": 1000,
+  "perSession": 100,
+  "checks": "projection equivalence, movement, duplicate, gap, cold, revoke, rewrite, truncate, delete, after-cutoff, unfinished, replay",
+  "sparse": {
+    "rounds": 31,
+    "sink": 4677958,
+    "rows": [
+      {
+        "mode": 0,
+        "parses": 100001,
+        "batch": 1,
+        "medianUs": 26621.167,
+        "p95Us": 30085.625,
+        "relativeToPrevious": null
+      },
+      {
+        "mode": 1,
+        "parses": 1001,
+        "batch": 16,
+        "medianUs": 255.339,
+        "p95Us": 277.107,
+        "relativeToPrevious": 104.26
+      },
+      {
+        "mode": 2,
+        "parses": 101,
+        "batch": 128,
+        "medianUs": 25.486,
+        "p95Us": 37.294,
+        "relativeToPrevious": 10.02
+      },
+      {
+        "mode": 3,
+        "parses": 1,
+        "batch": 128,
+        "medianUs": 0.708,
+        "p95Us": 0.77,
+        "relativeToPrevious": 35.98
+      }
+    ]
+  },
+  "cold": {
+    "rounds": 21,
+    "sink": 9698592,
+    "rows": [
+      {
+        "mode": 0,
+        "parses": 100001,
+        "batch": 1,
+        "medianUs": 25524.916,
+        "p95Us": 27985.25,
+        "relativeToPrevious": null
+      },
+      {
+        "mode": 1,
+        "parses": 100001,
+        "batch": 1,
+        "medianUs": 25462.042,
+        "p95Us": 27044.542,
+        "relativeToPrevious": 1
+      },
+      {
+        "mode": 2,
+        "parses": 100001,
+        "batch": 1,
+        "medianUs": 25441.25,
+        "p95Us": 27189.416,
+        "relativeToPrevious": 1
+      },
+      {
+        "mode": 3,
+        "parses": 100001,
+        "batch": 1,
+        "medianUs": 25484.083,
+        "p95Us": 26963.792,
+        "relativeToPrevious": 1
+      }
+    ]
+  },
+  "duplicate": {
+    "rounds": 21,
+    "sink": 2822856,
+    "rows": [
+      {
+        "mode": 0,
+        "parses": 100001,
+        "batch": 1,
+        "medianUs": 25381.25,
+        "p95Us": 26974.667,
+        "relativeToPrevious": null
+      },
+      {
+        "mode": 1,
+        "parses": 1001,
+        "batch": 16,
+        "medianUs": 251.596,
+        "p95Us": 361.747,
+        "relativeToPrevious": 100.88
+      },
+      {
+        "mode": 2,
+        "parses": 0,
+        "batch": 128,
+        "medianUs": 0.367,
+        "p95Us": 0.436,
+        "relativeToPrevious": 686.41
+      },
+      {
+        "mode": 3,
+        "parses": 0,
+        "batch": 128,
+        "medianUs": 0.357,
+        "p95Us": 0.394,
+        "relativeToPrevious": 1.03
+      }
+    ]
+  }
+}

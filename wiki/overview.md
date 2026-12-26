@@ -3,6 +3,9 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-26
 sources:
+  - docs/plans/PAtrick-V3.0/会话学习调研与评审.md
+  - docs/plans/PAtrick-V3.0/learning-bench.mjs
+  - docs/plans/PAtrick-V3.0/learning-runs.json
   - docs/plans/PAtrick-V3.0/项目版技术评审.md
   - docs/plans/PAtrick-V3.0/sidebar-bench.mjs
   - docs/plans/PAtrick-V3.0/sidebar-runs.json
@@ -48,7 +51,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-**V3.0 设计目标（待实现）**　PAtrick 用 Electron 和 React 提供独立桌面工作台。macOS、Windows、Linux 共用一套架构，首轮只打包测试 Mac App。首期直连 Codex 与 Antigravity。长期只学习个人记忆与判断标准，案例随标准管理，工作中按需查证事实。左栏按项目分组，项目目录平级可编辑，对话指定本次目标。项目内与无项目工作都从对话开始。决策卡逐项显示优缺点。分身中可查看、编辑和预览两类 Markdown。 首启可按来源授权后台整理已有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [产品设计](../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../docs/plans/PAtrick-V3.0/项目版技术评审.md)。控制事件集中在一个 SQLite 表，左栏从已提交事件按项目整理。下文说明当前实现。
+**V3.0 设计目标（待实现）**　PAtrick 用 Electron 和 React 提供独立桌面工作台。macOS、Windows、Linux 共用一套架构，首轮只打包测试 Mac App。首期直连 Codex 与 Antigravity。长期只学习个人记忆与判断标准，案例随标准管理，工作中按需查证事实。左栏按项目分组，项目目录平级可编辑，对话指定本次目标。项目内与无项目工作都从对话开始。决策卡逐项显示优缺点。分身中可查看、编辑和预览两类 Markdown。 首启可按来源授权后台整理已有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [会话学习评审](../docs/plans/PAtrick-V3.0/会话学习调研与评审.md)将原句定位、范围内比对和结果回放串联。按来源能力缩小重读量，合成实验不代表首启性能。 [产品设计](../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../docs/plans/PAtrick-V3.0/项目版技术评审.md)。控制事件集中在一个 SQLite 表，左栏从已提交事件按项目整理。下文说明当前实现。
 
 [采集建议与批量决策](../docs/requirements/PAtrick采集建议与批量决策-产品设计.md)把来源登记与任务授权分开。GitHub 和目录先在本机提取建议，所有者勾选并确认后才启动工作。飞书私聊复用咨询队列，任务与决策分页展示。
 
