@@ -291,6 +291,7 @@ export async function installWorkflow(ctx) {
         agent,
         model: null,
         requested: model,
+        usage: undefined,
         phase: "running",
         messages,
         pendingText: null,
@@ -341,6 +342,7 @@ export async function installWorkflow(ctx) {
       const patch = {
         model: result.model,
         session: result.session,
+        usage: result.usage,
         generation: w.generation + 1,
         messages: [...messages, msg(agent, result.text, "PAtrick")],
       };
@@ -711,10 +713,21 @@ export async function installWorkflow(ctx) {
     });
     return row.id;
   }
-  api.control = async ({ id, action, rev }) => {
+  api.control = async ({ id, action, rev, generation }) => {
     const w = get(id);
     if (!w || !["waiting", "active", "paused"].includes(w.status))
       throw Error("工作已结束");
+    if (action === "interrupt") {
+      if (
+        w.generation !== generation ||
+        !(
+          w.status === "active" ||
+          (w.status === "waiting" && w.question?.researching)
+        )
+      )
+        throw Error("该轮已经结束，请核对当前进度");
+      action = "pause";
+    }
     if (action === "redraft") {
       if (
         w.status !== "paused" ||

@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/chat-flow.test.mjs
+  - desktop/v3/chat-flow.mjs
+  - desktop/v3/LiveReply.jsx
   - desktop/v3/test/acceptance-writable.test.mjs
   - desktop/v3/test/live-writable.mjs
   - desktop/v3/test/acceptance-transcript.test.mjs
@@ -209,3 +212,5 @@ tags: [desktop, electron, v3]
 - **C02**　产品复核明确中断、权限、材料和用量的验收边界
 
 - **C03**　对照 Orca 完成技术设计与三轮复核并采纳 Carbon 的竞态和长流建议
+
+- **T4**　隔离本轮流式增量、停止竞态与 Codex 实报上下文

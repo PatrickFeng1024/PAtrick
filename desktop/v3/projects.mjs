@@ -102,6 +102,8 @@ export function installProjects(ctx) {
       key,
       {
         autoAt: old?.autoAt,
+        generation: old?.generation,
+        reconciledRevision: old?.reconciledRevision,
         initial: old?.initial,
         id,
         projectId,

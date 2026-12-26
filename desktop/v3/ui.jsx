@@ -1,3 +1,4 @@
+import LiveReply from "./LiveReply.jsx";
 import { conversation } from "./transcript.mjs";
 import { useEffect, useState, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
@@ -76,6 +77,7 @@ function App() {
   useEffect(() => {
     refresh();
     return api.subscribe(async (e) => {
+      if (e?.flow) return;
       if (e?.focus) {
         choose({ id: e.focus });
         go("chat");
@@ -658,7 +660,7 @@ function Chat({ w, project, call, go, state, notice }) {
   useEffect(() => {
     if (follow.current && scroll.current)
       scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [w.rev, state.streaming?.[w.id]?.text]);
+  }, [w.rev]);
   function draft(value, roots = paths) {
     see(null);
     set(value);
@@ -791,14 +793,15 @@ function Chat({ w, project, call, go, state, notice }) {
               en={state.settings.language === "en"}
             />
           ))}
-          {w.status === "active" && state.streaming?.[w.id] && (
-            <ChatMessage
-              key={w.id + "-stream"}
-              by={state.streaming[w.id].agent}
-              to="PAtrick"
-              text={state.streaming[w.id].text}
-              streaming
+          {w.status === "active" && (
+            <LiveReply
+              key={w.id + "-" + w.rev}
+              id={w.id}
+              rev={w.rev}
               en={state.settings.language === "en"}
+              initial={state.streaming?.[w.id]}
+              scroll={scroll}
+              follow={follow}
             />
           )}
           {w.warning && <p role="alert">{w.warning}</p>}

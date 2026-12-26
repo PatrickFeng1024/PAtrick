@@ -144,9 +144,9 @@ if (!app.requestSingleInstanceLock()) {
               n.show();
             }
           },
-          changed: () => {
+          changed: (event) => {
             if (host && !moving && !stopping)
-              win.webContents.send("change", {});
+              win.webContents.send("change", event?.flow ? event : {});
           },
           async pick(files = false) {
             return (

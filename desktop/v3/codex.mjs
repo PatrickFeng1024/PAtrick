@@ -1,3 +1,4 @@
+import { windowUsage } from "./chat-flow.mjs";
 // Codex app-server v2, one stdio process and one ephemeral thread per attempt.
 // The caller owns authorizing, materializing and exclusively leasing the copy.
 // Never launch the CLI inside it (even an untrusted .codex/config.toml matters).
@@ -613,6 +614,7 @@ async function turn(rpc, thread, options, copy, signal) {
   if (turn.status === "failed") throw remoteError(turn.error);
   const turnId = turn.id;
   rpc.setActive({ threadId, turnId });
+  let usage;
   const messages = new Map(),
     streamed = new Map(),
     calls = new Set();
@@ -704,6 +706,10 @@ async function turn(rpc, thread, options, copy, signal) {
     if (method === "model/rerouted")
       throw failure("MODEL", "Codex 更换了所选模型，已停止");
     if (method === "error" && p.willRetry === false) throw remoteError(p.error);
+    if (method === "thread/tokenUsage/updated") {
+      usage = windowUsage(p.tokenUsage);
+      continue;
+    }
     if (method === "item/agentMessage/delta") {
       if (!id(p.itemId) || typeof p.delta !== "string") throw protocol();
       if (!messages.has(p.itemId)) {
@@ -732,6 +738,7 @@ async function turn(rpc, thread, options, copy, signal) {
     );
     if (!last?.text.trim()) throw protocol();
     const result = { text: last.text, model: thread.model, session: threadId };
+    if (usage) result.usage = usage;
     // outputSchema constrains generation. The caller must still validate the
     // business schema, step identity and permissions before consuming output.
     if (schema) {

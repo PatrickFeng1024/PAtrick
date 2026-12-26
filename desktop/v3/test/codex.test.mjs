@@ -494,3 +494,28 @@ test(
     assert.equal(f.calls.find((m) => m.id === "rpc2").result.success, false);
   },
 );
+
+test("only the current Codex turn supplies context usage, not cumulative billing", async (t) => {
+  const f = await fixture(t);
+  const event = (id, count) => ({
+    method: "thread/tokenUsage/updated",
+    params: {
+      ...ids,
+      turnId: id,
+      tokenUsage: {
+        last: { totalTokens: count },
+        total: { totalTokens: 9000 },
+        modelContextWindow: 3000,
+      },
+    },
+  });
+  f.events = [
+    event(ids.turnId, 500),
+    event("late", 900),
+    finish([message("done")]),
+  ];
+  assert.deepEqual((await f.run({ prompt: "check usage" })).usage, {
+    used: 500,
+    limit: 3000,
+  });
+});

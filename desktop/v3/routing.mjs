@@ -86,6 +86,7 @@ export function installRouting(ctx) {
     );
     return quota;
   };
+  let streamId = 0;
   const partial = new Map(),
     planningTasks = new Set();
   ctx.views.push(() => ({ quota, streaming: Object.fromEntries(partial) }));
@@ -128,7 +129,11 @@ export function installRouting(ctx) {
       },
       { once: true },
     );
-    let tmp, flush;
+    let tmp,
+      flush,
+      sent = 0;
+    const streamKey = ++streamId,
+      rev = db.get("work:" + id)?.rev;
     const stream = (chunk) => {
       if (
         typeof chunk !== "string" ||
@@ -140,11 +145,28 @@ export function installRouting(ctx) {
       onText?.(chunk);
       const prior = partial.get(id)?.text ?? "";
       if (prior.length >= 262144) return;
-      partial.set(id, { agent, text: (prior + chunk).slice(0, 262144) });
+      partial.set(id, {
+        agent,
+        rev,
+        stream: streamKey,
+        text: (prior + chunk).slice(0, 262144),
+      });
       if (!flush)
         flush = setTimeout(() => {
           flush = null;
-          ctx.changed();
+          const row = partial.get(id);
+          if (!row || row.stream !== streamKey || c.signal.aborted) return;
+          ctx.changed({
+            flow: {
+              id,
+              rev,
+              agent,
+              stream: streamKey,
+              offset: sent,
+              delta: row.text.slice(sent),
+            },
+          });
+          sent = row.text.length;
         }, 80);
     };
     try {
@@ -289,7 +311,7 @@ export function installRouting(ctx) {
         {
           ...w,
           status: "active",
-          generation: 1,
+          generation: (w.generation || 0) + 1,
           phase: "plan",
           lead: v.agent,
           initial: v.agent,
@@ -363,6 +385,7 @@ export function installRouting(ctx) {
           status: "waiting",
           model: r.model,
           session: r.session,
+          usage: r.usage,
           steps: valid ? steps : [],
           phase: "confirm",
           messages: [...row.messages, msg(v.agent, r.text, "PAtrick")],
