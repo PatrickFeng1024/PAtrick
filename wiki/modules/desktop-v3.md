@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/desktop-scenarios.mjs
   - desktop/v3/test/desktop-feishu.mjs
   - desktop/v3/test/desktop-independent.mjs
   - desktop/v3/test/locale.test.mjs
@@ -128,3 +129,5 @@ tags: [desktop, electron, v3]
 - **A10b**　修复实包飞书 SDK 初始化和首次断网提示，验证取消配对时凭据不外泄
 
 - **T11c**　大库先展示已校验标题并锁定写入，修复清空草稿、设置保留、重新拟稿与两次修订后的结束操作
+
+- **A11b**　保留第三方实包回归中的十五个离线场景，验证可见建议不得计作盲评样本
