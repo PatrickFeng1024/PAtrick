@@ -852,6 +852,9 @@ export async function installTwin(ctx) {
     const original = fs.current(r);
     const copy = fs.privateFile(ref);
     const backup = fs.privateFile(ref + ".old");
+    await ctx.budget?.check(
+      Buffer.byteLength(snapshot) + Buffer.byteLength(content.text) + 65536,
+    );
     fs.write(copy, snapshot);
     const retained = [
       ...(r.retained ?? []),
@@ -1151,5 +1154,13 @@ export async function installTwin(ctx) {
     throw Error("未知条目操作");
   }
   ctx.offer = (data) => serial(() => create(data, true));
-  ctx.api.item = (data) => serial(() => command(data));
+  ctx.api.item = (data) =>
+    serial(async () => {
+      const result = await command(data);
+      if (
+        ["save", "create", "restore", "case", "forget"].includes(data?.action)
+      )
+        void ctx.budget?.refresh().catch(() => {});
+      return result;
+    });
 }

@@ -396,6 +396,20 @@ function Utilities({ state, call, page, go, project }) {
                 </select>
               </label>
               <p>个人工作区　{state.dir}</p>
+              <p>
+                {state.budget?.usedBytes != null
+                  ? (state.budget.usedBytes / 1048576).toFixed(1) +
+                    " / " +
+                    state.budget.limitBytes / 1048576 +
+                    " MB"
+                  : "正在核对资料大小"}
+                　<button onClick={() => call("measure")}>重新统计</button>
+              </p>
+              {state.budget?.overLimit && (
+                <p role="alert">
+                  资料已超出限额。已暂停新建工作和导入，原有资料保留。
+                </p>
+              )}
               <button
                 onClick={async () => {
                   if (await call("moveWorkspace", { rev: s.rev }))

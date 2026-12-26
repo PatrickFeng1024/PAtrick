@@ -1,3 +1,4 @@
+import { installBudget } from "./budget.mjs";
 import { openJournal } from "./journal.mjs";
 import { installProjects } from "./projects.mjs";
 import { installRouting } from "./routing.mjs";
@@ -37,6 +38,11 @@ export async function runtime(env) {
       agents: [],
     };
   ctx.settings = settings;
+  const budget = installBudget(ctx);
+  api.measure = async () => {
+    await budget.refresh();
+    return budget.status();
+  };
   installProjects(ctx);
   installRouting(ctx);
   installDelivery(ctx);

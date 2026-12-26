@@ -3,6 +3,7 @@ const methods = [
   "snapshot",
   "unlock",
   "moveWorkspace",
+  "measure",
   "pick",
   "project",
   "draft",

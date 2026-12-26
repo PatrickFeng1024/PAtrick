@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/budget.test.mjs
+  - desktop/v3/budget.mjs
   - desktop/v3/test/workspace.test.mjs
   - desktop/v3/test/desktop-move.mjs
   - desktop/v3/workspace.mjs
@@ -114,3 +116,5 @@ tags: [desktop, electron, v3]
 - **A05f**　实测两端按原文回复与追问后恢复，限制续答结果格式
 
 - **A02b**　切换个人工作区前关闭写入并核对文件与版本，保留原目录
+
+- **A02c**　按本地容量限制新草稿、学习与副本，保留撤回和恢复通道

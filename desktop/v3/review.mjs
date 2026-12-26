@@ -1,6 +1,7 @@
 import {
   acceptance,
   prepare,
+  COPY_LIMITS,
   inspect,
   deliver,
   evidenceChecklist,
@@ -11,11 +12,15 @@ import { realpath } from "node:fs/promises";
 export function installDelivery(ctx) {
   const { api, db, save } = ctx;
   ctx.prepare = async ({ dir, work }) =>
-    prepare({
-      dir: await realpath(dir),
-      work,
-      privateRoots: ctx.previous || [],
-    });
+    ctx.budget.prepare(
+      {
+        dir: await realpath(dir),
+        work,
+        privateRoots: ctx.previous || [],
+      },
+      prepare,
+      COPY_LIMITS.maxBytes,
+    );
   const inspection = async (w) =>
     w.copy
       ? inspect(w.copy)
