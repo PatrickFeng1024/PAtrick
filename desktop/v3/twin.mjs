@@ -779,7 +779,10 @@ export async function installTwin(ctx) {
       problem,
     };
   }
-  function live(projectId) {
+  // Immutable, revision-keyed search hints only. Each matched topic is
+  // re-read as a whole before use, including exceptions and overrides.
+  const hints = new WeakMap();
+  function live(projectId, query) {
     check(!ctx.db.error, "分身只读，已暂停引用");
     const rows = records().filter(
       (r) =>
@@ -788,11 +791,27 @@ export async function installTwin(ctx) {
           (projectId &&
             (r.projectId === projectId || r.shared.includes(projectId)))),
     );
-    const items = rows.map(view);
+    let relevant = rows;
+    if (query && rows.length > 64) {
+      const search = normalize(query.goal ?? "");
+      const topics = new Set();
+      for (const r of rows) {
+        let hint = hints.get(r);
+        if (!hint) {
+          const { body, topic, aliases } = decode(r, last(r));
+          hint = { id: r.id, body, topic, aliases };
+          hints.set(r, hint);
+        }
+        if (relevance(hint, search)) topics.add(hint.topic);
+      }
+      relevant = rows.filter((r) => topics.has(hints.get(r).topic));
+    }
+    const items = relevant.map(view);
     check(!items.some((x) => x.broken), "版本快照缺失，已暂停引用");
     return items;
   }
-  ctx.views.push(() => {
+  ctx.views.push(({ compact } = {}) => {
+    if (compact) return {};
     const items = records()
       .filter((r) => r.status !== "forgotten")
       .map(view);
@@ -815,7 +834,7 @@ export async function installTwin(ctx) {
     return { items };
   });
   ctx.recall = (query) =>
-    recall(live(query.projectId), query, ctx.settings?.(), now());
+    recall(live(query.projectId, query), query, ctx.settings?.(), now());
   ctx.judge = (query) => judge(live(query.projectId), query, now());
 
   async function publish(r, content, reason, baseDigest) {

@@ -98,7 +98,7 @@ export async function runtime(env) {
       data.rev,
     );
   };
-  api.snapshot = () =>
+  api.snapshot = ({ compact = false } = {}) =>
     Object.assign(
       {
         seq: db.seq,
@@ -107,7 +107,7 @@ export async function runtime(env) {
         dir: env.dir,
         settings: settings(),
       },
-      ...views.map((f) => f()),
+      ...views.map((f) => f({ compact })),
     );
   return {
     api,

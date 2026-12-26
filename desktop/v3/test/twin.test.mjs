@@ -451,3 +451,17 @@ test("React editor and inert preview render without exposing resource attributes
   assert.match(ui, /周报写中文/);
   assert.match(ui, /判断标准/);
 });
+
+test("large search indexes only select topics and never authorize stale documents", async (t) => {
+  const f = await setup(t);
+  for (let i = 0; i < 66; i++)
+    await f.enable({ topic: "choice." + i, text: "answer_" + i + "!" });
+  const goal = "answer_59!";
+  const [hit] = f.recall({ goal });
+  assert.equal(hit.text, goal);
+  const item = f.items().find((x) => x.id === hit.id);
+  writeFileSync(join(f.dir, item.path), "externally changed");
+  assert.ok(!f.recall({ goal }).some((x) => x.id === hit.id));
+  await f.enable({ topic: "choice.59", text: "conflict" });
+  assert.ok(!f.recall({ goal }).some((x) => x.id === hit.id));
+});

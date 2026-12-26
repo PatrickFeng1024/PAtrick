@@ -33,23 +33,24 @@ function load() {
   let seq = 0,
     error = "",
     rows = [];
+  const files = new Set(readdirSync(blobs));
   const refs = new Set(),
     current = new Map();
   try {
     if (db.prepare("PRAGMA quick_check").get().quick_check !== "ok")
       throw Error("数据库损坏");
     for (const row of db
-      .prepare("SELECT * FROM events ORDER BY seq")
+      .prepare("SELECT stream, seq, rev, payload FROM events ORDER BY seq")
       .iterate()) {
       seq = row.seq;
       const p = JSON.parse(row.payload);
-      if (p.v !== 1 || !p.ref || !existsSync(join(blobs, p.ref)))
+      if (p.v !== 1 || !/^[0-9a-f]{64}$/.test(p.ref) || !files.has(p.ref))
         throw Error("记录缺失或版本不兼容");
       refs.add(p.ref);
       current.set(row.stream, row);
     }
     for (const r of current.values()) rows.push(decode(r));
-    for (const name of readdirSync(blobs))
+    for (const name of files)
       if (/^[a-f0-9]{64}$/.test(name) && !refs.has(name))
         unlinkSync(join(blobs, name));
   } catch (e) {

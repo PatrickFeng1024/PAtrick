@@ -47,8 +47,12 @@ function App() {
     [err, notice] = useState(""),
     [archive, toggle] = useState(false),
     [side, show] = useState(false);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const refresh = async () => {
-    const data = await api.snapshot();
+    const compact = pageRef.current !== "twin";
+    const data = await api.snapshot({ compact });
+    if (compact && pageRef.current === "twin") return;
     set((old) => (old && old.seq > data.seq ? old : data));
   };
   const call = async (method, data) => {
@@ -61,6 +65,9 @@ function App() {
       throw e;
     }
   };
+  useEffect(() => {
+    if (page === "twin") void refresh();
+  }, [page]);
   useEffect(() => {
     refresh();
     return api.subscribe(async (e) => {
@@ -332,7 +339,8 @@ function Utilities({ state, call, page, go, project }) {
   };
   return (
     <div className="pane">
-      {page === "twin" && (
+      {page === "twin" && !state.items && <p>正在校验本地原稿…</p>}
+      {page === "twin" && state.items && (
         <Twin state={state} call={call} projectId={project?.id} close={exit} />
       )}
       {page === "jobs" && (
