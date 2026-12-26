@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/desktop-smoke.mjs
   - desktop/v3/test/routing.test.mjs
   - desktop/v3/routing.mjs
   - desktop/v3/test/projects.test.mjs
@@ -36,3 +37,5 @@ tags: [desktop, electron, v3]
 - **T03**　按项目分组工作，接入平级目录选择、独立对话与持久草稿
 
 - **T04**　按余量选择主办，核对记忆和分工后首发并冻结计划授权
+
+- **A01**　修复主进程就绪阻塞，增加离线启动、输入区定位与草稿重载实测

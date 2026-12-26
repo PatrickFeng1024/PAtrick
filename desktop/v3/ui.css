@@ -389,3 +389,24 @@ pre {
 .composer textarea:disabled {
   min-height: 32px;
 }
+.chat {
+  flex: 1;
+}
+.center {
+  padding-block: 36px;
+}
+.center > .wave {
+  flex-shrink: 0;
+}
+.center h1 {
+  margin: 16px 0 8px;
+}
+.center .selected {
+  margin-top: 14px;
+}
+.composer textarea {
+  resize: none;
+}
+.brand {
+  padding-top: 32px;
+}
