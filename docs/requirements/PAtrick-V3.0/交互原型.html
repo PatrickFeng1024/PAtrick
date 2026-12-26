@@ -135,6 +135,8 @@ body{background:var(--background,#0a0c0e)}#app.C{--rail:clamp(255px,23%,350px);-
 @media(max-width:960px){.prbar{margin-inline:13px}.prline .glyph{width:25px}.prline{gap:3px;margin-left:4px}#app.C .listing .job{padding-inline:6px;gap:7px}#app .job .rings{width:27px;height:27px}.prline>b{font-size:13px}}
 @media(max-width:720px){.composebar{gap:7px}.composebar span.cut{display:none}.emptyChat p{font-size:13px}.prbuttons{flex-wrap:wrap}#conversation{padding:12px}.scopeCard{padding:12px}.prbar{margin:0 12px 6px}.prline .glyph{width:30px}}
 #app .emptyChat .waveart{width:240px;max-width:80vw;justify-self:center;position:relative;top:auto;right:auto;transform:none}.composebar .dirbtn{white-space:nowrap}@media(max-width:455px){.composebar b{display:none}.composebar select{padding:6px;width:92px}.composebar .dirbtn{font-size:12px}#app .prbar .glyph{display:grid}}
+.shelf{display:grid;grid-template-columns:minmax(156px,29%) minmax(0,1fr);gap:22px}.shelf aside,.shelf section{min-width:0;overflow-wrap:anywhere}.shelf aside>*{width:100%;margin:0 0 9px}.shelf aside input,.shelf aside select{border-radius:8px;background:#1b2024;color:#edeff1;padding:10px;border:1px solid #353c40}.shelf .current{background:#242d20;border-color:#a8c763}.shelf details{display:block;cursor:pointer}.shelf details p{margin:12px 0}.shelf .mdhead{flex-wrap:wrap}
+@media(max-width:1020px){.shelf{grid-template-columns:minmax(0,1fr)}}
 </style></head>
 <body><div id="app"></div><div id="tips"></div><div id="announce" style="position:absolute;clip-path:inset(50%)" aria-live="polite"></div>
 <script>
@@ -187,7 +189,7 @@ const bgbase=[
 [6,0,2,'批量导出复测','三次导出均达到 10 秒内完成的目标。','案例与验收单 R12 已关联。',100]]
 const kinds=['判断标准','记忆','判断标准 · 补充案例'],steps=[['定位原话','比对已有标准','检查适用范围','整理候选'],['核对原话或回执','限定项目','去重与纠正','整理待确认记忆'],['关联决定','匹配交付','核实证据','归档案例']]
 let mode='C',work,jobs,id,page,tab,showDone,mobile,overlay,detail,raw,more,choice,custom=false,toastTimeout,pref,epoch=0,lastArchive=-1
-const titles=['分身概览','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置']
+const titles=['分身概览','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置','历史会话']
 function init(){
  epoch++;work=base.map(([name,agent,goal,stage,msg],i)=>({name,agent,goal,stage,msg:msg.map(m=>m.slice()),state:i===0?'wait':i===4?'sleep':i>4?'end':'live',draft:'',saved:'',run:0}))
  seedProjects()
@@ -202,7 +204,7 @@ function init(){
  pref={policy:defaultRule,language:'简体中文',path:'~/PAtrick/Workspace',memory:128,capacity:20,checked:[false,false],updated:false,feishu:false,notify:true}
 }
 const stateText=s=>({wait:'待决定',live:'进行中',sleep:'已暂停',end:'已完成',pass:'验收通过',test:'验收中',send:'转交中',draft:'草稿'}[s])
-const acting=j=>j.v>0&&j.v<100, count=()=>jobs.filter(acting).length
+const acting=j=>j.v>0&&j.v<100, count=()=>jobs.filter(acting).length+Number(phase==='run')
 const short=(i,w)=>w.state==='wait'?(w.saved?'稍后决定':'待决定'):stateText(w.state)
 function ring(i,w){
  let r='';for(let j=0;j<30;j++)r+='<path d="M20 1v4" transform="rotate('+j*12+' 20 20)" stroke-width="2.3" stroke="currentColor" opacity="'+(j<[22,18,25,28,9][i%5]?1:.13)+'"/>'
@@ -216,7 +218,7 @@ function jobrow(w,i){
 let projects,drafts,activeDraft,projectEdit=null
 const cloneDirs=arr=>arr.map(d=>({...d}))
 function seedProjects(){
- projects=[{name:'检索工作台',rev:1,desc:'比较离线检索方案，记录每次修改的复测结果。',dirs:[{path:'~/Projects/search',ro:false},{path:'~/Documents/samples',ro:true}]},{name:'运营协作',rev:1,desc:'归纳反馈和核对账单，保留原始记录。',dirs:[{path:'~/Projects/client',ro:true}]}]
+ projects=[{name:'检索工作台',rev:1,desc:'比较离线检索方案，记录每次修改的复测结果。',dirs:[{path:'~/Projects/search'},{path:'~/Documents/samples'}]},{name:'运营协作',rev:1,desc:'归纳反馈和核对账单，保留原始记录。',dirs:[{path:'~/Projects/client'}]}]
  work.forEach((w,i)=>{w.pid=[0,1,0,null,1,1,0][i]??null;w.dirs=cloneDirs(projects[w.pid]?.dirs||[]);w.rev=projects[w.pid]?.rev})
  drafts=[];activeDraft=null
 }
@@ -262,14 +264,16 @@ function compose(){
  const d=activeDraft,pr=projects[d.pid],label=projectName(d.pid)
  const info=label+' · '+(d.dirs.length?d.dirs.length+' 个目录':'无目录')
  let msg=''
- if(d.preview)msg='<div class="goalbox"><small>你　→　PAtrick</small><p>'+safe(d.goal)+'</p></div><div class="scopeCard"><b>PAtrick　/　开始前确认</b><p>'+safe(label)+' · '+(d.dirs.length?'本次目录':'仅使用对话，不读取项目资料')+'</p>'+dirList(d.dirs,false)+routeList(plan(d.policy,d.prefer))+'<p>按上述要求复核交付。仅改获准副本，不发布、不外发。</p><div class="prbuttons">'+btn('revise','修改要求','smallbt')+btn('start','确认并开始','primary')+'</div></div>'
+ if(d.askPath)msg='<div class="scopeCard">要改哪一处 README.md？'+d.dirs.map((v,i)=>btn('target'+i,safe(v.path)+'/README.md','task')).join('')+'</div>'
+ else if(d.preview)msg='<div class="goalbox"><small>你　→　PAtrick</small><p>'+safe(d.goal)+'</p></div><div class="scopeCard"><b>PAtrick　/　开始前确认</b><p>'+safe(label)+' · '+(d.dirs.length?'本次目录':'仅使用对话，不读取项目资料')+'</p>'+dirList(d.dirs,false)+routeList(plan(d.policy,d.prefer))+'<p>按上述要求复核交付。仅改获准副本，不发布、不外发。</p><div class="prbuttons">'+btn('revise','修改要求','smallbt')+btn('start','确认并开始','primary')+'</div></div>'
  else msg='<div class="emptyChat">'+silk()+'<h2>今天想完成什么？</h2><p>'+safe(info)+'</p><p>'+safe(pr?.desc||'直接说出要求，不关联任何项目。')+'</p>'+(d.changed?'<p class="hi">项目已修改，请重新核对目录。</p>':'')+'</div>'
  return '<header class="top">'+btn('menu',I('menu',21),'glyph mobileonly','展开工作列表')+'<div style="min-width:0"><h1 class="cut">'+safe(label)+'　/　新对话</h1><div class="meta">'+(d.preview?'待确认 · 尚未启动 Agent':'第一条消息发给 PAtrick')+'</div></div><div id="bgicon" class="right">'+extraction()+'</div></header><div id="sc" class="scroll"><div class="openThread">'+msg+'</div></div><div class="dock"><form id="conversation"><textarea id="intent" rows="2" maxlength="8000" aria-label="工作内容和要求" placeholder="输入工作内容和要求…">'+safe(d.goal)+'</textarea><div class="composebar"><b>PAtrick</b><select id="agent" aria-label="选择 Agent">'+[['auto','自动'],['c','Codex'],['g','Antigravity']].map(([k,v])=>'<option value="'+k+'" '+(k===d.prefer?'selected':'')+'>'+v+'</option>').join('')+'</select>'+btn('localDirs',(d.dirs.length?d.dirs.length+' 个目录':'添加目录'),'dirbtn')+'<button class="send right" aria-label="发送给 PAtrick" '+(!d.goal.trim()||d.preview?'disabled':'')+'>'+I('up',19)+'</button></div></form></div>'
 }
 function firstSend(){
  const d=activeDraft
  if(!d.goal.trim()||d.preview)return
- d.preview=true;d.changed=false;d.policy=pref.policy
+ if(/README\.md/i.test(d.goal)&&d.dirs.length>1&&!d.dirs.some(x=>d.goal.includes(x.path.split('/').at(-1)))){d.askPath=true;render();return}
+ d.askPath=false;d.preview=true;d.changed=false;d.policy=pref.policy
  render(true);$('#sc').scrollTop=$('#sc').scrollHeight
 }
 function startNew(){
@@ -287,7 +291,7 @@ function statusJob(j){return j.v===100?'已完成':j.v===-1?'等交付证据':!j
 function bar(j){return '<div class="meter"><div class="'+(acting(j)?'shimmer':'')+'" style="width:'+Math.max(0,j.v)+'%;background-color:var(--'+(j.v===100?'aqua':'hi')+')"></div></div>'}
 function jobsBody(){
  let n=count(),j=jobs[detail]
- if(!j)return '<div class="metrics"><span class="hi">'+n+' 学习中</span> · '+jobs.filter(j=>j.v<=0).length+' 等待 · '+jobs.filter(j=>j.v===100).length+' 完成'+(n?btn('fast',I('speed',15)+'快进演示','quiet'):'')+'</div>'+jobs.map((j,i)=>'<button data-detail="'+i+'" class="task"><div class="row">'+I(['rule','know','case'][j.k],18,acting(j)?'hi':'muted')+'<strong>'+j.title+'</strong>'+I('right',16,'muted')+'</div><div class="bar"><span>'+kinds[j.k]+' · '+safe(work[j.source].name)+'</span><span class="'+(acting(j)?'hi':'')+'">'+statusJob(j)+(acting(j)?' '+j.v+'%':'')+'</span></div>'+(acting(j)?bar(j):'')+'</button>').join('')+'<p class="note">覆盖所有工作的提取任务。仅在实际提取时图标转动。</p>'
+ if(!j)return btn('sourceHub','历史会话 · '+phaseName[phase],'task')+'<div class="metrics"><span class="hi">'+n+' 学习中</span> · '+jobs.filter(j=>j.v<=0).length+' 等待 · '+jobs.filter(j=>j.v===100).length+' 完成'+(n?btn('fast',I('speed',15)+'快进演示','quiet'):'')+'</div>'+jobs.map((j,i)=>'<button data-detail="'+i+'" class="task"><div class="row">'+I(['rule','know','case'][j.k],18,acting(j)?'hi':'muted')+'<strong>'+j.title+'</strong>'+I('right',16,'muted')+'</div><div class="bar"><span>'+kinds[j.k]+' · '+safe(work[j.source].name)+'</span><span class="'+(acting(j)?'hi':'')+'">'+statusJob(j)+(acting(j)?' '+j.v+'%':'')+'</span></div>'+(acting(j)?bar(j):'')+'</button>').join('')+'<p class="note">覆盖所有工作的提取任务。仅在实际提取时图标转动。</p>'
  let s=Math.floor(j.v/25),w=work[j.source]
  let lines=[j.quote,j.check,['确认适用项目，检查是否有相反案例。','比对已确认的记忆，矛盾时先停用。','把预期和验收单中的实测结果逐条对照。'][j.k],['留作候选，评估并确认后才能生效。','经历引用验收单，推断的偏好待本人确认。','保留当时的选择、依据和结果。'][j.k]]
  return '<div class="detail"><div class="line"><span class="hi">'+kinds[j.k]+'</span><span class="sm">来自 '+safe(w.name)+'</span></div><h3>'+j.title+'</h3><div class="row">'+statusJob(j)+'<span class="right mono hi">'+(j.v>0?j.v+'%':'')+'</span></div>'+bar(j)+'<div>'+steps[j.k].map((t,i)=>'<div class="line '+(i===s?'working hi':i>s?'muted':'')+'">'+(i<s?I('ok',19,'aqua'):'<i class="dot"></i>')+'<div><strong>'+t+(i===s?' · 进行中':'')+'</strong><p>'+safe(lines[i])+'</p></div></div>').join('')+'</div><div class="sheet">“'+safe(w.msg[j.n][3])+'”</div><div class="foot">'+btn('source','定位原始对话 '+I('jump',14),'link')+(acting(j)?btn('nextstep','推进一步 '+I('speed',15),'link'):'')+'</div><p class="note">'+(j.v<0?'还没有可核实的交付结果。工作验收后自动开始。':!j.v?'等待空闲提取位置。':j.k===0?'本次整理不会改变生效标准或执行权限。':'本机整理 · 保留原始对话和交付证据。')+'</p></div>'
@@ -317,10 +321,41 @@ function sig(){
 function sampleFiles(){
  return [null,
   ['memory/m17.md','---\nid: m17\ntype: preference\nscope: search\n---\n# 资料留在本机\n\n资料与索引保留在本机。\n外发前须单独征得同意。\n\n> 来源：知识库检索优化 · 本人消息'],
-  ['standards/s8.md','---\nid: s8\nscope: search\n---\n# 交付前先拿到证据\n\n- 条件：批量导出 300 条，目标为 10 秒以内。\n- 选择：核对三次复测记录后再交付。\n- 例外：缺少复测记录，先暂停交付。\n\n## 案例 · 导出性能复测\n回执 R12，实测 8 秒、9 秒、8 秒，验收通过。']
+  ['standards/s8.md','---\nid: s8\nscope: search\nversion: 2\nvalidUntil: 2027-01-01T00:00:00+08:00\n---\n# 交付前先拿到证据\n\n- 条件：批量导出 300 条，目标为 10 秒以内。\n- 选择：核对三次复测记录后再交付。\n- 例外：缺少复测记录，先暂停交付。\n\n## 案例 · 导出性能复测\n回执 R12，实测 8 秒、9 秒、8 秒，验收通过。'],
+  ['memory/m42.md','---\nid: m42\nscope: search\nuntil: 2027-01-01T00:00:00+08:00\n---\n# 试点报告使用英文\n\n本人指定本月试点使用英文。12 月 31 日结束后按约定恢复中文。'],
+  ['memory/m03.md','---\nid: m03\nscope: global\n---\n# 报告默认用中文\n\n来自本人确认。试点期间由项目临时偏好覆盖。'],
+  ['memory/m04.md','---\nid: m04\nscope: global\n---\n# 先写结论，再解释\n\n来自本人确认，适用于工作报告。'],
+  ['standards/s14.md','---\nid: s14\nscope: global\nversion: 4\n---\n# 同等条件优先简洁\n\n均满足验收条件时，优先选择维护步骤少的方案。'],
+  ['standards/s19.md','---\nid: s19\nscope: search\n---\n# 试点期限制外部依赖\n\n待复核。样本不足，不能代答。']
  ].map(v=>v&&({path:v[0],text:v[1],mode:'preview',draft:null,saved:false}))
 }
-let files=sampleFiles()
+let files=sampleFiles(),chosen=[0,1,2],phase='off',sources=[true,true],restored=false
+const phaseName={off:'未授权',run:'正在整理',paused:'已暂停',done:'待核对',revoked:'已撤回'}
+function historyDemo(){
+ const on=phase!=='off'&&phase!=='revoked',complete=phase==='done'
+ return '<h2>让 PAtrick 从你做过的工作开始</h2><p class="hint">少重复交代偏好，找回过去的取舍。一次授权，仅在本机整理该账号现有和归档对话。不会执行旧指令或替你批准行动。可随时撤回。</p>'+
+ ['Codex','Antigravity'].map((v,i)=>'<div class="field"><div><strong>'+v+' · 本机示例账号</strong><p>'+(!on?'现有和归档对话 · 只读可访问部分':!sources[i]?'未选择':(i?'现有 '+(complete?14:6)+'/14 · 归档接口未开放，可导入本人导出文件':'现有 '+(complete?32:12)+'/32 · 归档 '+(complete?18:4)+'/18'))+'</p></div>'+(on?'':btn('src'+i,sources[i]?'✓ 已选择':'选择','smallbt'))+'</div>').join('')+
+ '<p class="hint">'+phaseName[phase]+' · '+(complete?'已读部分已整理，先核对候选。标准经独立评测和本人采纳后才能代答。':phase==='revoked'?'本批次已停止，独有候选已清理。':'无需等待，随时可以工作。')+'</p><div class="actions">'+
+ (on?(complete?btn('reviewHist','核对示例标准','primary'):btn('holdHist',phase==='run'?'暂停':'继续','smallbt')+(phase==='run'?btn('endHist','模拟完成整理','primary'):''))+btn('revokeHist','撤回本批','smallbt'):btn('beginHist','允许并在后台学习','primary'))+btn('skipHist',on?'继续工作':'跳过，直接开工','smallbt')+'</div>'
+}
+const meta=['','检索工作台 · 长期','检索工作台 · v2 · 12 月 31 日前有效（含当日）','检索工作台 · 短期至 12 月 31 日','全局 · 本项目暂被覆盖','全局 · 长期','全局 · v4 · 生效中','检索工作台 · 待复核']
+const group=[[],[1,3,4,5],[2,6,7]]
+function shelf(){
+ const ids=group[tab],i=chosen[tab],wrap=tab===2&&i===2
+ return '<div class="shelf"><aside><input id="needle" type="search" placeholder="搜索标题与原文" aria-label="搜索条目"><select id="scope" aria-label="筛选范围"><option value="">检索工作台与全局</option>'+['全局','检索工作台',...(tab===1?['长期','短期']:['待复核'])].map(v=>'<option>'+v+'</option>').join('')+'</select>'+ids.map(n=>'<button data-entry="'+n+'" class="task '+(n===i?'current':'')+'">'+safe(files[n].text.match(/^# (.+)$/m)?.[1]||files[n].path)+'<p class="sm">'+meta[n]+(files[n].saved?' · 待复核':'')+'</p></button>').join('')+'<p id="noMatch" hidden>没有符合条件的条目</p></aside><section>'+documentPanel()+(wrap?'<details class="task"><summary>比较版本 · v1 → v2</summary><p>12 月 15 日前（含当日）只需一次复测。16 日至 31 日改为三次均在 10 秒内。旧回执保留原版本。</p>'+btn('restoreOld',restored?'已创建候选，等待评测':'将 v1 恢复为候选','smallbt')+'</details>':'')+'</section></div>'
+}
+let filters={}
+function filterShelf(){
+ const q=$('#needle'),sel=$('#scope');if(!q||!sel)return
+ filters[tab]=[q.value,sel.value];let n=0
+ for(const b of document.querySelectorAll('[data-entry]')){
+  let i=+b.dataset.entry,ok=(meta[i]+(files[i].saved?'待复核':'')).includes(sel.value)&&files[i].text.toLowerCase().includes(q.value.toLowerCase())
+  b.style.display=ok?'block':'none';if(ok)n++
+ }
+ $('#noMatch').hidden=!!n
+}
+document.addEventListener('input',e=>{if(['scope','needle'].includes(e.target.id))filterShelf()})
+
 function mdPreview(src){
  // Escape first. Inline HTML, remote images and links stay inert.
  const body=src.replace(/^---\n[\s\S]*?\n---\n/,'')
@@ -336,18 +371,18 @@ function mdPreview(src){
  return out+(code?'</code></pre>':'')
 }
 function documentPanel(){
- const f=files[tab],data=f.draft??f.text,std=tab===2,editing=f.mode==='edit',dirty=f.draft!==null
+ const f=files[chosen[tab]],data=f.draft??f.text,std=tab===2,editing=f.mode==='edit',dirty=f.draft!==null
  const title=data.match(/^# (.+)$/m)?.[1]||titles[tab]
  const controls=[['raw','原文'],['edit','编辑'],['preview','预览']].map(([key,name])=>btn('md-'+key,name,f.mode===key?'mactive':'')).join('')
  const view=editing?'<textarea id="mdEdit" aria-label="编辑 Markdown 原文" spellcheck="false">'+safe(data)+'</textarea>':f.mode==='raw'?'<pre class="mdraw">'+safe(data)+'</pre>':'<div class="mdview">'+mdPreview(data)+'</div>'
  const state=dirty?'未保存的修改':f.saved?(std?'已存为候选 · 暂停代答':'已保存 · 待核对'):'本机示例'
- return '<div class="mdhead"><div><span class="sm">'+f.path+'　/　当前项目</span><h2>'+safe(title)+'</h2></div><div class="modes">'+controls+'</div></div>'+view+
+ return '<div class="mdhead"><div><span class="sm">'+f.path+'　/　'+meta[chosen[tab]]+'</span><h2>'+safe(title)+'</h2></div><div class="modes">'+controls+'</div></div>'+view+
  '<div class="mdfoot"><div><b>'+state+'</b><p>'+(std?'修改后需重新评测和采纳。原始验收回执不变。':'核对后可用于建议，不增加任何权限。')+'<br>演示仅在当前页面保留。</p></div><div class="actions">'+(dirty?btn('md-cancel','取消编辑','smallbt')+btn('md-save',std?'保存为候选':'保存修改','primary'):btn('md-edit',I('pen',16)+'编辑 Markdown','primary'))+'</div></div>'+
- '<div class="mdlinks"><button class="link" data-work="'+(std?6:0)+'">'+(std?'查看案例原工作':'查看原话')+I('jump',14)+'</button>'+btn('jobs','查看学习任务 '+I('jump',14),'link')+'</div>'+
- (std?'<h3>案例与反例的学习进度</h3>':'')+category(std?2:1).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><div class="row"><strong>'+safe(j.title)+'</strong>'+I('right')+'</div><p class="sm">'+safe(j.quote)+'</p></button>').join('')
+ (chosen[tab]>2?'':'<div class="mdlinks"><button class="link" data-work="'+(std?6:0)+'">'+(std?'查看案例原工作':'查看原话')+I('jump',14)+'</button>'+btn('jobs','查看学习任务 '+I('jump',14),'link')+'</div>'+
+ (std?'<h3>案例与反例的学习进度</h3>':'')+category(std?2:1).map(j=>'<button class="task" data-detail="'+jobs.indexOf(j)+'"><div class="row"><strong>'+safe(j.title)+'</strong>'+I('right')+'</div><p class="sm">'+safe(j.quote)+'</p></button>').join(''))
 }
 function mdAction(a){
- const f=files[tab]
+ const f=files[chosen[tab]]
  if(a==='edit'&&f.draft===null)f.draft=f.text
  if(a==='cancel'||a==='save'){
   if(a==='save'){
@@ -363,12 +398,12 @@ function mdAction(a){
 const recent=['~/Projects/search','~/Documents/samples','~/Projects/client']
 let dirs=[],pathInput=''
 function dirList(list,write){
- return list.map((d,i)=>'<div class="dirrow"><div class="dirpath">'+safe(d.path)+'</div><div class="dirtools">'+(!i?'<b>主目录 · </b>':'')+(write?btn('mode'+i,(d.ro?'只读':'编辑副本')+' ⇄','dirbtn','切换访问方式')+(i?btn('main'+i,'设为主目录','dirbtn'):'')+btn('drop'+i,'移除','dirbtn'):(d.ro?'只读':'编辑副本'))+'</div></div>').join('')
+ return list.map((d,i)=>'<div class="dirrow"><div class="dirpath">'+safe(d.path)+'</div><div class="dirtools">可编辑 '+(write?btn('drop'+i,'移除','dirbtn'):'')+'</div></div>').join('')
 }
 function dirPanel(){
  return '<div class="dirhead"><b>目录　<small>'+(overlay==='localDirs'?'可选':'必选')+' · 已选 '+dirs.length+' 个</small></b>'+btn('dirs','选择目录','smallbt')+'</div>'+dirList(dirs,true)+
  '<details id="picker" '+(!dirs.length?'open':'')+'><summary>最近目录 · 可多选</summary>'+recent.map((path,i)=>'<label class="recent"><input type="checkbox" data-dir="'+i+'" '+(dirs.some(d=>d.path===path)?'checked':'')+'>'+path+'</label>').join('')+
- '<label for="paths">也可粘贴本机路径，每行一个</label><textarea id="paths" rows="2" placeholder="~/Projects/search">'+safe(pathInput)+'</textarea>'+btn('addpath','添加路径','smallbt')+'</details><p>首个目录为起点，新增目录默认只读。演示不访问真实文件。</p>'
+ '<label for="paths">也可粘贴本机路径，每行一个</label><textarea id="paths" rows="2" placeholder="~/Projects/search">'+safe(pathInput)+'</textarea>'+btn('addpath','添加路径','smallbt')+'</details><p>目录平级，均可编辑。在对话中指定文件。演示不访问真实文件。</p>'
 }
 function updateDirs(show=true){
  $('#directory').innerHTML=dirPanel();$('#picker').open=show||!dirs.length;$('#begin').disabled=overlay!=='localDirs'&&!dirs.length
@@ -386,7 +421,7 @@ function addPaths(str){
   if(!p||p==='~'){tip('请选择具体工作目录');return}
   if(next.some(d=>d.path===p))continue
   if(next.some(d=>p.startsWith(d.path+'/')||d.path.startsWith(p+'/'))){tip('所选目录有父子重叠，请保留一个');return}
-  next.push({path:p,ro:next.length>0})
+  next.push({path:p})
  }
  if(next.length===dirs.length){tip('请输入尚未选择的目录');return}
  dirs=next;if(str===pathInput)pathInput='';updateDirs()
@@ -395,9 +430,7 @@ function dirAction(a){
  if(a==='dirs'){$('#picker').open=true;$('#picker input').focus();return}
  if(a==='addpath'){addPaths(pathInput);return}
  const i=Number(a.slice(4)),show=$('#picker').open
- if(a.startsWith('mode'))dirs[i].ro=!dirs[i].ro
  if(a.startsWith('drop'))dirs.splice(i,1)
- if(a.startsWith('main'))dirs.unshift(...dirs.splice(i,1))
  updateDirs(show)
 }
 
@@ -408,12 +441,13 @@ function panel(){
  const m=work.filter(w=>w.state==='end').length,n=jobs.filter(j=>j.v===100).length
  html='<div class="chartcopy"><div><h2>分身替你处理了什么</h2><p class="hint">已按你的标准代答 3 次，避免 2 次上传资料。</p>'+btn('jobs','查看后台学习 '+I('jump',14),'link')+'</div>'+sig()+'</div><div class="numbers">'+[[work.length-m,'当前工作'],[m,'已验收'],[n,'学习完成']].map(x=>'<div><b>'+x[0]+'</b><span>'+x[1]+'</span></div>').join('')+'</div><h2>最近的交付</h2>'+work.map((w,i)=>w.state==='end'?'<button class="task" data-work="'+i+'"><div class="row">'+I('verify',19,'aqua')+'<strong>'+safe(w.name)+'</strong>'+I('right')+'</div><p class="sm">'+safe(w.summary||w.msg.at(-1)[3])+'</p></button>':'').join('')
  }else{
- html=documentPanel()
+ html=shelf()
  }
  }else{
  if(tab===0)html='<h2>偏好</h2>'+[['语言','language','简体中文'],['工作区目录','path',''],['记忆大小上限','memory','MB'],['最大占用空间','capacity','GB']].map(([label,key,unit],i)=>'<label class="field">'+label+(i===0?'<select data-pref="language">'+['简体中文','繁體中文','English'].map(t=>'<option '+(pref.language===t?'selected':'')+'>'+t+'</option>').join('')+'</select>':'<span class="flex" style="max-width:100%"><input aria-label="'+label+'" data-pref="'+key+'" value="'+safe(pref[key])+'" '+(i===1?'class="path"':'type="number" min="1"')+'>'+unit+'</span>')+'</label>').join('')+'<div style="margin-top:20px">'+btn('save','保存偏好','primary')+'</div>'
  else if(tab===1)html=ruleEditor()
- else if(tab===2)html='<h2>Agent 检查与更新</h2>'+['Codex','Antigravity'].map((v,i)=>'<div class="field"><div><strong class="flex">'+face(i?'g':'c')+v+'</strong><p>'+(pref.checked[i]?'可读取历史、执行、回传和暂停。'+(i===0&&!pref.updated?'发现可用更新。':'当前版本已是最新。'):'已接入 · 尚未检查版本')+'</p></div><div class="line">'+btn(i?'check1':'check0',pref.checked[i]?'重新检查':'检查连接和版本','smallbt')+(!i&&pref.checked[0]&&!pref.updated?btn('update','模拟更新','primary'):'')+'</div></div>').join('')
+ else if(tab===2)html='<h2>Agent 检查与更新</h2>'+['Codex','Antigravity'].map((v,i)=>'<div class="field"><div><strong class="flex">'+face(i?'g':'c')+v+'</strong><p>'+(pref.checked[i]?'现有与归档的读取能力分别见历史会话。'+(i===0&&!pref.updated?'发现可用更新。':'当前版本已是最新。'):'已接入 · 尚未检查版本')+'</p></div><div class="line">'+btn(i?'check1':'check0',pref.checked[i]?'重新检查':'检查连接和版本','smallbt')+(!i&&pref.checked[0]&&!pref.updated?btn('update','模拟更新','primary'):'')+'</div></div>').join('')
+ else if(tab===4)html=historyDemo()
  else html='<h2>飞书配置</h2><div class="field"><div><strong>个人会话</strong><p>'+(pref.feishu?'模拟连接成功 · 仅向本人推送':'未连接 · 用示例账号体验配置')+'</p></div>'+btn('bind',pref.feishu?'断开示例连接':'模拟连接','primary')+'</div><label class="field">需要我决定时通知我<input data-pref="notify" type="checkbox" '+(pref.notify?'checked':'')+'></label><p class="hint">飞书和桌面端共享同一张决定卡，首个有效答复生效。</p>'
  html+='<p class="note">设置只保留在这次样稿体验中，不改变系统、Agent 或账号。</p>'
  }
@@ -516,6 +550,7 @@ function render(fresh=false,keep=false){
  const hasDraft=document.activeElement?.id==='words',cursor=hasDraft?$('#words').selectionStart:0
  $('#tips').innerHTML='<span>交互演示 · 模拟数据</span>'+btn('rules','分配偏好','')+(page==='work'&&w.state!=='end'&&!w.run&&!w.stuck&&w.state!=='sleep'?btn('quota','模拟额度不足','')+btn('error','模拟故障','')+(w.state==='live'?btn('advance',w.step<2?'完成当前步骤':'模拟验收',''):''):'')+btn('idle',count()?'结束本轮学习':'模拟学习','')+btn('reset',I('again',14)+'重置演示','right')
  app.className='C';app.innerHTML=rail()+'<main class="main">'+(page==='compose'?compose():header()+(page==='work'?thread(fresh):panel()))+'</main>'+tray()
+ if($('#needle')&&filters[tab]){[$('#needle').value,$('#scope').value]=filters[tab];filterShelf()}
  $('#bgicon').dataset.n=count()
  if($('#words')){$('#words').value=w.draft;sizeInput();if(hasDraft&&!overlay&&!mobile){$('#words').focus({preventScroll:true});$('#words').setSelectionRange(cursor,cursor)}}
  $('#sc').scrollTop=before;$('.listing').scrollTop=left
@@ -600,9 +635,10 @@ function fail(w,reason){
  }
  render(true,true);$('#announce').textContent=who[a]+reason+'，'+(w.stuck?'已暂停':'由 '+who[next]+' 接手')
 }
-function resetDemo(){init();dirs=[];pathInput='';files=sampleFiles();render()}
+function resetDemo(){init();dirs=[];pathInput='';files=sampleFiles();chosen=[0,1,2];filters={};phase='off';sources=[true,true];restored=false;render()}
 function setup(){
  let key=location.hash.slice(1)
+ if(key==='learn-history'){page='settings';tab=4;jobs.forEach(j=>j.v=100)}
  if(['rules','settings','twin'].includes(key)){page=key==='rules'?'settings':key;tab=key==='rules'?1:0}
  if(['jobs','plan'].includes(key))overlay=key
  if(['new','solo','chat'].includes(key)){openChat(key==='chat'?0:null);return}
@@ -631,7 +667,7 @@ document.addEventListener('input',e=>{
   activeDraft.goal=e.target.value;$('.rail').outerHTML=rail();$('#conversation .send').disabled=!activeDraft.goal.trim()
   if(activeDraft.preview){activeDraft.preview=false;render();$('#intent').focus();$('#intent').selectionStart=$('#intent').value.length}
  }
- if(e.target.id==='mdEdit')files[tab].draft=e.target.value
+ if(e.target.id==='mdEdit')files[chosen[tab]].draft=e.target.value
  if(e.target.id==='paths')pathInput=e.target.value
 })
 document.addEventListener('change',e=>{
@@ -648,11 +684,25 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',e=>{
  let b=e.target.closest('button');if(!b)return
  let d=b.dataset,w=work[id],a=d.a
+ if(a?.startsWith('target')){const t=activeDraft;t.goal+='（只改 '+t.dirs[+a.slice(6)].path+'/README.md）';firstSend();return}
+ if('entry'in d){chosen[tab]=+d.entry;render();return}
+ if(a==='restoreOld'){restored=true;render();return}
+ if(a==='sourceHub'){page='settings';tab=4;overlay='';render();return}
+ if(a?.startsWith('src')){sources[+a[3]]=!sources[+a[3]];render();return}
+ if(a?.endsWith('Hist')){
+  if(a==='beginHist'){if(!sources.some(Boolean)){tip('请选择来源，或跳过');return}phase='run'}
+  if(a==='skipHist')page='work'
+  if(a==='holdHist')phase=phase==='run'?'paused':'run'
+  if(a==='endHist')phase='done'
+  if(a==='revokeHist')phase='revoked'
+  if(a==='reviewHist'){page='twin';tab=2;chosen[2]=7;filters={}}
+  render();return
+ }
  if(a?.startsWith('prEdit')){editProject(+a.slice(6));return}
  if(a?.startsWith('prTalk')){openChat(+a.slice(6));return}
  if(a?.startsWith('resumeDraft')){openChat(null,drafts[+a.slice(11)]);return}
  if(a?.startsWith('md-')){mdAction(a.slice(3));return}
- if(a&&/^(dirs|addpath|(mode|main|drop)\d+)$/.test(a)){dirAction(a);return}
+ if(a&&/^(dirs|addpath|(drop)\d+)$/.test(a)){dirAction(a);return}
  if('work'in d){openWork(+d.work);render(true);scrollToEl('.sel','.listing');return}
  if('detail'in d){overlay='jobs';detail=+d.detail;render(false,true);return}
  if('tab'in d){tab=+d.tab;render();return}

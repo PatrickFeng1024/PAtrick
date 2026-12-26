@@ -1,7 +1,7 @@
 ---
 title: "文件真源 Markdown 工作区与三路 Diff"
 category: concepts
-updated: 2026-12-25
+updated: 2026-12-26
 sources:
   - docs/plans/PAtrick-V3.0/项目版技术评审.md
   - docs/plans/PAtrick-V3.0/sidebar-bench.mjs
@@ -38,7 +38,7 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 
 # 文件真源 Markdown 工作区与三路 Diff
 
-**V3.0 设计目标（待实现）**　个人记忆与判断标准以本地 Markdown 保存，案例作为判断依据。保留既有资料与人工笔记，不新增通用知识提取。分身只设记忆和判断标准两个内容标签。预览草稿不写盘，修改标准后重新评测。项目可设多个目录，工作确认时冻结本次范围。无项目可不选目录，各次对话独立。 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../../docs/plans/PAtrick-V3.0/项目版技术评审.md)。正文以 Markdown 为准。控制事件记录引用、许可和撤回。并发保存时保留双方版本。下文说明当前实现。
+**V3.0 设计目标（待实现）**　个人记忆与判断标准以本地 Markdown 保存，案例作为判断依据。保留既有资料与人工笔记，不新增通用知识提取。分身只设记忆和判断标准两个内容标签。预览草稿不写盘，修改标准后重新评测。项目目录平级可编辑，对话指定本次目标，工作确认时冻结本次范围。无项目可不选目录，各次对话独立。 首启可按来源授权后台整理已有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../../docs/plans/PAtrick-V3.0/项目版技术评审.md)。正文以 Markdown 为准。控制事件记录引用、许可和撤回。并发保存时保留双方版本。下文说明当前实现。
 
 活动目录中的 `.md` 原稿是权威真源。SQLite 中的 `workspace_docs` 与 `docs_fts` 保存派生的全文索引和元数据。外部编辑器可以直接编辑同一批文件。
 
