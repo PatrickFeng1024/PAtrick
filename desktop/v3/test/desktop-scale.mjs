@@ -32,7 +32,92 @@ async function open() {
   await installTwin(ctx);
   return ctx;
 }
-async function launch() {
+// Navigation and IPC under three write rates. One project draft is selected
+// while the other stays mounted in the list. No live CLI, cloud or Keychain.
+async function measureNavigation(page, pass) {
+  await page.getByRole("button", { name: /已完成工作/ }).click();
+  await page
+    .locator("nav .work")
+    .filter({ hasText: "synthetic" })
+    .last()
+    .waitFor();
+  assert.equal(
+    await page.locator("nav .work").filter({ hasText: "synthetic" }).count(),
+    1000,
+  );
+  await page.getByRole("button", { name: /已完成工作/ }).click();
+  const tests = await page.evaluate(async (pass) => {
+    const doc = globalThis.document,
+      api = globalThis.patrick;
+    const frame = () =>
+      new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    const next = async (name) => {
+      const target = Array.from(doc.querySelectorAll("nav button.work")).find(
+        (x) => x.textContent.includes(name),
+      );
+      if (!target) throw Error("Missing test draft " + name);
+      const start = performance.now();
+      target.click();
+      let ready = false;
+      for (let index = 0; index < 120; index++) {
+        await frame();
+        if (
+          doc.querySelector(".composer textarea")?.value === name &&
+          target.classList.contains("here")
+        ) {
+          ready = true;
+          break;
+        }
+      }
+      if (!ready) throw Error("Selection did not settle " + name);
+      return performance.now() - start;
+    };
+    const percentile = (rows, p) =>
+      rows.toSorted((a, b) => a - b)[Math.ceil(rows.length * p) - 1];
+    const stats = (rows) => ({
+      n: rows.length,
+      p50: +percentile(rows, 0.5).toFixed(1),
+      p95: +percentile(rows, 0.95).toFixed(1),
+    });
+    const result = [];
+    let seq = (await api.snapshot({ compact: true })).seq;
+    for (const every of [0, 10, 1]) {
+      const switchMs = [],
+        readMs = [],
+        bytes = [];
+      for (let i = 1; i <= 30; i++) {
+        if (every && i % every === 0) {
+          await api.draft({
+            id: "bench-update",
+            projectId: null,
+            text: JSON.stringify([pass, every, i]),
+          });
+          seq++;
+        }
+        switchMs.push(await next("switch-" + (i % 2)));
+        const t0 = performance.now();
+        const current = await api.snapshot({ compact: true });
+        readMs.push(performance.now() - t0);
+        if (current.seq !== seq)
+          throw Error("Lost or duplicate write " + seq + " vs " + current.seq);
+        bytes.push(
+          new globalThis.TextEncoder().encode(JSON.stringify(current)).length,
+        );
+      }
+      result.push({
+        pass,
+        every,
+        frameMs: stats(switchMs),
+        compactReadMs: stats(readMs),
+        ipcJsonBytes: stats(bytes),
+      });
+    }
+    return result;
+  }, pass);
+  for (const sample of tests) console.log("navigation", JSON.stringify(sample));
+}
+
+async function launch(pass) {
   const t = performance.now();
   app = await _electron.launch({
     executablePath: process.env.APP_BIN,
@@ -62,17 +147,20 @@ async function launch() {
   const start = performance.now();
   await page.getByTitle("无项目对话").click();
   await page.getByLabel("工作要求").fill("offline");
-  await page.waitForFunction(
-    async () =>
-      (await globalThis.patrick.snapshot({ compact: true })).works[0]?.goal ===
-      "offline",
-    undefined,
-    { timeout: 90000 },
-  );
+  for (let i = 0; ; i++) {
+    const goal = await page.evaluate(
+      async () =>
+        (await globalThis.patrick.snapshot({ compact: true })).works[0]?.goal,
+    );
+    if (goal === "offline") break;
+    assert.ok(i < 600, "Draft never persisted");
+    await page.waitForTimeout(20);
+  }
   console.log(
     "input and persisted snapshot ms",
     Math.round(performance.now() - start),
   );
+  await measureNavigation(page, pass);
   const m = await app.evaluate(({ app }) =>
     app.getAppMetrics().reduce((v, p) => v + p.memory.peakWorkingSetSize, 0),
   );
@@ -171,14 +259,36 @@ try {
       ],
     });
   }
+  for (let i = 0; i < 2; i++) {
+    const id = "bench-" + i,
+      projectId = "p-" + i;
+    put("project:" + projectId, 1, {
+      id: projectId,
+      name: "bench-project-" + i,
+      roots: [],
+      ids: {},
+      description: "offline navigation",
+    });
+    put("work:" + id, 1, {
+      id,
+      projectId,
+      goal: "switch-" + i,
+      status: "draft",
+      phase: "draft",
+      messages: [],
+      roots: [],
+      ids: {},
+      projectRev: 1,
+    });
+  }
   sql.exec("COMMIT");
   sql.close();
   console.log(
     "fixture KiB",
     execFileSync("du", ["-sk", dir], { encoding: "utf8" }).split(/\s+/)[0],
   );
-  await launch();
-  await launch();
+  await launch(1);
+  await launch(2);
   const ctx = await open();
   assert.equal(db.error, "");
   const durations = [];

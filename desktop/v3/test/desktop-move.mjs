@@ -31,9 +31,15 @@ try {
   page.setDefaultTimeout(12000);
   await page.getByRole("button", { name: "跳过，直接开工" }).last().click();
   await page.getByLabel("工作要求").fill("remember this");
-  await page.waitForFunction(
-    async () =>
-      (await globalThis.patrick.snapshot()).works[0]?.goal === "remember this",
+  await page
+    .locator("nav .work")
+    .filter({ hasText: "remember this" })
+    .waitFor();
+  assert.equal(
+    await page.evaluate(
+      async () => (await globalThis.patrick.snapshot()).works[0]?.goal,
+    ),
+    "remember this",
   );
   const move = async (to) => {
     await app.evaluate(({ dialog }, dest) => {

@@ -31,8 +31,12 @@ try {
         (await page.evaluate(() => globalThis.innerHeight - 90)),
   );
   await page.getByLabel("工作要求").fill("本地草稿，保留换行\n第二行");
-  await page.waitForFunction(
-    async () => (await globalThis.patrick.snapshot()).works?.length === 1,
+  await page.locator("nav .work").filter({ hasText: "本地草稿" }).waitFor();
+  assert.equal(
+    await page.evaluate(
+      async () => (await globalThis.patrick.snapshot()).works?.length,
+    ),
+    1,
   );
   await page.reload();
   await page.locator("nav .work").first().click();

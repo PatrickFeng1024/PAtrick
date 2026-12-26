@@ -87,10 +87,8 @@ try {
   const done = await wait("accept");
   assert.ok(done.results.every((x) => x.text.includes("MAPLE-314")));
   await click("确认验收");
-  await page.waitForFunction(
-    async () =>
-      (await globalThis.patrick.snapshot()).works[0].status === "done",
-  );
+  await page.getByText("已验收 · 已归档", { exact: true }).waitFor();
+  assert.equal((await work()).status, "done");
   await app.close();
   app = await launch();
   const reopened = await app.firstWindow({ timeout: 20000 });
