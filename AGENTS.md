@@ -99,3 +99,7 @@ npm run test:recovery             # 恢复与隔离门禁测试
 node --import ./scripts/ts-loader.mjs tests/benchmarks/workspace.mjs  # 统计生产源码和跨包引用，复测本机调度与原稿操作
 node scripts/doctor.mjs --json    # 只读环境健康自检
 ```
+
+## V3 独立桌面端
+
+参见 [V3 模块](wiki/modules/desktop-v3.md)。在 desktop/v3 下运行 npm ci、npm run build 和 npm test。Electron IPC 只允许受信主窗口的业务命令，禁止导出通用命令。旧版服务与迁移保持独立。

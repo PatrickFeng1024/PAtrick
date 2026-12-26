@@ -166,3 +166,5 @@ flowchart TB
 ### 工程红线与研发流程（Operations）
 - [工程不变量、锁定资产与编码红线](./operations/invariants-and-guardrails.md) — 改代码前必须核对的红线清单
 - [测试矩阵、发布证据与双平台 CI](./operations/testing-and-ci.md) — Node 26 `erasableSyntaxOnly`、本地验收命令与 GitHub Actions 矩阵
+
+- [V3 桌面应用实现与验证范围](modules/desktop-v3.md)

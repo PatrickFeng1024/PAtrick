@@ -1,7 +1,7 @@
 ---
 title: "Monorepo 工作区与包依赖拓扑"
 category: modules
-updated: 2026-12-18
+updated: 2026-12-26
 sources:
   - packages/integrations/sources/suggestions.ts
   - packages/storage/migrations/manifest.json
@@ -86,3 +86,5 @@ Swift 和脚本启动器共用 HTTP 就绪查询，服务端负责解释已存�
 - [docs/](../../docs/operations/local-quickstart.md) — 锁定基线设计 (`docs/designs/`)、产品/技术方案 (`docs/requirements/`, `docs/plans/`) 与操作文档 (`docs/operations/`)
 
 参见：[架构全景](../overview.md)、[工程不变量、锁定资产与编码红线](../operations/invariants-and-guardrails.md)。
+
+[独立 V3 入口](desktop-v3.md)在 desktop/v3 下有独立依赖与构建，旧版命令保持原行为。

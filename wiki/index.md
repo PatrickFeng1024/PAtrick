@@ -32,3 +32,5 @@
 
 - [工程不变量、锁定资产与编码红线](./operations/invariants-and-guardrails.md) — 只读锁定资产清单、Node 26 `erasableSyntaxOnly`、macOS `realpathSync` 入口与 ESLint 10 规则
 - [测试矩阵、发布证据与双平台 CI](./operations/testing-and-ci.md) — 全套本地验收命令、GitHub Actions `ubuntu-latest` + `macos-latest` 矩阵及平台条件测试
+
+- [V3 桌面应用实现与验证范围](modules/desktop-v3.md)

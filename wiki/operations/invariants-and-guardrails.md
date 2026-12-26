@@ -1,7 +1,7 @@
 ---
 title: "工程不变量、锁定资产与编码红线"
 category: operations
-updated: 2026-12-18
+updated: 2026-12-26
 sources:
   - packages/storage/migrations/0038_source_suggestions.sql
   - packages/integrations/sources/suggestions.ts
@@ -72,3 +72,5 @@ Darwin 运行时归档使用 YAML 库的 ESM 入口，使归档中的解析器�
    - 遵循 `npm workspaces`（`apps/*`, `packages/*`）：非 npm 包目录（如 Swift 桌面代码）绝不可放在 `apps/` 或 `packages/` 下。
 
 参见：[测试矩阵、发布证据与双平台 CI](./testing-and-ci.md)、[SQLite 存储、node:sqlite 与迁移体系](../modules/storage-and-migrations.md)。
+
+[V3 模块](../modules/desktop-v3.md)的本地测试在 desktop/v3 下运行 npm test。真实账号与打包验收另记。

@@ -1,7 +1,7 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-18
+updated: 2026-12-26
 sources:
   - tests/e2e/T15.spec.ts
   - tests/recovery/T22-sources.test.ts
@@ -140,3 +140,5 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 详见 [AGENTS.md](../../AGENTS.md) 与 [patrick-commit Skill](../../skills/patrick-commit/SKILL.md)：提交代码前须根据修改影响更新 `wiki/` 与 `AGENTS.md`，并跑通 `npm run lint:wiki`、`npm run lint`、`npm run typecheck` 及受影响测试。
 
 参见：[工程不变量、锁定资产与编码红线](./invariants-and-guardrails.md)、[一键安装、CLI 与 macOS 菜单栏启动器](../modules/installer-cli-and-macos-app.md)。
+
+[V3 模块](../modules/desktop-v3.md)的本地测试在 desktop/v3 下运行 npm test。真实账号与打包验收另记。

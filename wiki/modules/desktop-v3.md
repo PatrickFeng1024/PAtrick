@@ -1,0 +1,25 @@
+---
+title: "V3 桌面客户端"
+category: modules
+updated: 2026-12-26
+sources:
+  - desktop/v3/test/policy.test.mjs
+  - desktop/v3/main.mjs
+  - desktop/v3/policy.mjs
+  - desktop/v3/build.mjs
+  - desktop/v3/runtime.mjs
+  - desktop/v3/package.json
+  - desktop/v3/package-lock.json
+  - desktop/v3/ui.css
+  - desktop/v3/ui.jsx
+  - desktop/v3/preload.mjs
+  - desktop/v3/index.html
+tags: [desktop, electron, v3]
+---
+
+# V3 桌面客户端
+
+从 [技术设计](../../docs/plans/PAtrick技术设计-V3.0.md) 出发的新入口。仓库内进入 `desktop/v3`，安装 `npm ci`，运行 `npm start`，测试 `npm test`。下列实现记录不代表实机准入。旧版服务与数据库独立。
+
+
+- **T01**　新增独立 Electron 入口、单实例和受限预加载桥

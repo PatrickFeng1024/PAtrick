@@ -1,7 +1,7 @@
 ---
 title: "一键安装、CLI 与 macOS 菜单栏启动器"
 category: modules
-updated: 2026-12-18
+updated: 2026-12-26
 sources:
   - apps/service/src/routes/setup.ts
   - tests/benchmarks/setup.mjs
@@ -64,3 +64,5 @@ tags: [installer, cli, standalone, macos, windows, swift, dmg, portable]
    - `workflow_dispatch` 与 `v*` 标签自动构建 `patrick-standalone-<ver>.tar.gz`、`PAtrick-<ver>-macos-arm64.dmg`、`PAtrick-<ver>-macos-x64.dmg`、`PAtrick-<ver>-windows-x64.zip` 与 `SHA256SUMS.txt`；依据 `upstream.lock.json` `probeHostVersion` 下载并通过官方 `SHASUMS256.txt` 校验 Node 二进制，在仓外零 `node_modules` 环境中完成 standalone 启动探活。
 
 参见：[零阻断启动、Web 引导与热生效配置](../concepts/zero-block-onboarding.md)、[测试矩阵、发布证据与双平台 CI](../operations/testing-and-ci.md)。
+
+[独立 V3 入口](desktop-v3.md)在 desktop/v3 下有独立依赖与构建，旧版命令保持原行为。
