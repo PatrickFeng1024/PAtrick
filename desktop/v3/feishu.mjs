@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 const CONFIG = "feishu:binding";
 const CARD = "feishu:card:";
 const RETRY = "feishu:retired:";
+const COMMAND = "feishu:command:";
 const TTL = 10 * 60_000;
 const modes = ["off", "notice", "cards"];
 const statuses = {
@@ -84,19 +85,26 @@ function canDecide(q) {
   );
 }
 
+function localOnly(w) {
+  return !!(
+    w.requiresApproval ||
+    w.uncertain ||
+    (w.status === "waiting" && w.phase && w.phase !== "reply")
+  );
+}
 function render(work, mode, keys = {}) {
   if (
     mode !== "cards" ||
-    work.requiresApproval ||
+    localOnly(work) ||
     !identifier(work.id) ||
     work.id.length > 40 ||
     /secret|token|password|^sk[-_]|^gh[pousr]_/i.test(work.id)
   )
-    return notice();
+    return;
   const title = "工作 " + work.id + " · " + statuses[work.status];
   const q = work.question;
   if (work.status === "waiting") {
-    if (!canDecide(q)) return notice();
+    if (!canDecide(q)) return;
     const elements = [line(q.title)];
     q.options.forEach((o, i) => {
       const label = i ? "B" : "A";
@@ -144,8 +152,11 @@ function version(w) {
     w.generation,
     w.status,
     w.status === "waiting" ? w.question : null,
-    !!w.requiresApproval,
+    localOnly(w),
   ]);
+}
+function outboundDenied(w) {
+  return w?.allowFeishu === false || w?.allowOutbound === false;
 }
 function eligible(w) {
   return (
@@ -155,10 +166,27 @@ function eligible(w) {
     Number.isSafeInteger(w.generation) &&
     Object.hasOwn(statuses, w.status) &&
     !w.archived &&
-    w.allowFeishu !== false &&
-    w.allowOutbound !== false
+    !outboundDenied(w)
   );
 }
+// Commands are whole messages, never snippets found inside ordinary chat.
+// Consume exactly the command separator and preserve the owner's draft verbatim.
+function parseCommand(text) {
+  const progress =
+    /^(?:查?进度|\/progress)(?:[ \t]+([a-zA-Z0-9_-]{1,40}))?$/u.exec(
+      text.trim(),
+    );
+  if (progress) return { kind: "progress", id: progress[1] };
+  const goal = /^(?:新目标|\/goal)[ \t:：\n]([\s\S]+)$/u.exec(text);
+  if (
+    goal &&
+    goal[1].trim() &&
+    goal[1].length <= 8000 &&
+    !goal[1].includes("\0")
+  )
+    return { kind: "draft", text: goal[1] };
+}
+
 function secure(ctx) {
   try {
     if (ctx.caps?.secure === false || !ctx.safeStorage?.isEncryptionAvailable())
@@ -270,7 +298,7 @@ async function patch(s, messageId, content) {
 }
 
 /**
- * Install once, after the core reply/control endpoints. Invoke ctx.onWork
+ * Install once, after the core draft/reply/control endpoints. Invoke ctx.onWork
  * after the committed work is readable in the journal. A restored journal
  * must be marked ctx.restored by the host before install. Encrypted journal
  * history alone cannot distinguish a rollback from an ordinary restart.
@@ -352,12 +380,15 @@ export async function installFeishu(ctx) {
       if (!live(s)) throw Error();
       const { appId, secret, owner } = s;
       const scope = randomUUID();
+      const since = Date.now();
       const sealed = ctx.safeStorage
-        .encryptString(JSON.stringify({ appId, secret, owner, scope, mode }))
+        .encryptString(
+          JSON.stringify({ appId, secret, owner, scope, mode, since }),
+        )
         .toString("base64");
       const row = await ctx.save(CONFIG, { sealed }, s.rev);
       if (!live(s)) return;
-      Object.assign(s, { rev: row.rev, scope, mode, stage: "verified" });
+      Object.assign(s, { rev: row.rev, scope, mode, since, stage: "verified" });
       clearTimeout(s.timer);
       s.expiresAt = s.candidate = s.probe = undefined;
       report(s, "");
@@ -381,6 +412,21 @@ export async function installFeishu(ctx) {
       op,
     );
 
+  // Retirement only removes controls from an existing message. Recheck
+  // outbound policy even when token acquisition races a local revocation.
+  async function retire(s, row, text) {
+    s.checkWork = () => {
+      const w = latest(row.id);
+      return enabled(s) && (!w || (w.id === row.id && !outboundDenied(w)));
+    };
+    try {
+      if (!s.checkWork()) throw Error();
+      await patch(s, row.message, closed(text));
+    } finally {
+      s.checkWork = undefined;
+    }
+  }
+
   // A create without a definite receipt remains uncertain. Reconnect may
   // retry a read-only PATCH but never repeats an ambiguous message creation.
   async function reconcile(s, id) {
@@ -388,7 +434,39 @@ export async function installFeishu(ctx) {
     const key = keyFor(id);
     let row = readCard(s, key);
     const w = latest(id);
-    if (!eligible(w) || w.id !== id) return;
+    // A work item can leave the workflow while the socket is offline. Drop
+    // its callback authority immediately, even if the remote PATCH must wait.
+    if (!eligible(w) || w.id !== id) {
+      if (!row?.message || row.state === "closed" || row.state === "blocked")
+        return;
+      s.messages.delete(row.message);
+      if (outboundDenied(w) || (w && w.id !== id)) {
+        await writeCard(s, key, {
+          ...row,
+          state: "blocked",
+          keys: {},
+          shared: false,
+        });
+        return;
+      }
+      if (row.state !== "retiring")
+        row = await writeCard(s, key, {
+          ...row,
+          state: "retiring",
+          keys: {},
+          shared: false,
+        });
+      if (!online(s) || !enabled(s)) return;
+      await retire(s, row, "此卡片已失效，请在工作台查看。");
+      if (enabled(s) && readCard(s, key)?.rev === row.rev)
+        await writeCard(s, key, {
+          ...row,
+          state: "closed",
+          keys: {},
+          shared: false,
+        });
+      return;
+    }
     const stamp = version(w);
     if (!online(s)) {
       if (!row) await writeCard(s, key, { id, state: "pending" });
@@ -397,14 +475,16 @@ export async function installFeishu(ctx) {
     if (
       row?.message &&
       row.state !== "closed" &&
-      (row.stamp !== stamp || row.state === "claimed")
+      (row.stamp !== stamp ||
+        row.state === "claimed" ||
+        row.state === "retiring")
     ) {
       const text =
         row.state === "claimed"
           ? "请求已收到，请在工作台核对最终结果。"
           : "此版本已结束，请在工作台查看最新进度与决定来源。";
       try {
-        await patch(s, row.message, closed(text));
+        await retire(s, row, text);
       } catch {
         report(s, "旧卡片更新失败，旧按钮已失效。重新连接后将重试更新。");
         // A stale card must not block a newer decision.
@@ -436,12 +516,20 @@ export async function installFeishu(ctx) {
     if (s.mode === "notice" && w.status === "active") return;
     const keys = {};
     let content = render(w, s.mode, keys);
-    if (JSON.stringify(content).includes(s.secret)) {
+    const shared = !!content && !JSON.stringify(content).includes(s.secret);
+    if (!shared) {
       content = notice();
       for (const name of Object.keys(keys)) delete keys[name];
     }
     const uuid = randomUUID();
-    row = await writeCard(s, key, { id, stamp, uuid, state: "sending", keys });
+    row = await writeCard(s, key, {
+      id,
+      stamp,
+      uuid,
+      state: "sending",
+      keys,
+      shared,
+    });
     if (
       !enabled(s) ||
       !online(s) ||
@@ -468,22 +556,137 @@ export async function installFeishu(ctx) {
       s.checkWork = undefined;
     }
   }
-  function enqueue(s, id) {
+  function queue(s, task) {
     if (!enabled(s)) return;
-    s.outbound = s.outbound
-      .then(() => reconcile(s, id))
-      .catch(() => {
-        report(s, "提醒或回执未能确认，工作台仍可操作。请检查飞书连接和权限。");
-      });
+    s.outbound = s.outbound.then(task).catch(() => {
+      report(s, "提醒或回执未能确认，工作台仍可操作。请检查飞书连接和权限。");
+    });
     return s.outbound;
   }
+  const enqueue = (s, id) => queue(s, () => reconcile(s, id));
   ctx.onWork = (work) => {
-    if (eligible(work)) return enqueue(current, work.id);
+    if (typeof work?.id === "string") return enqueue(current, work.id);
   };
 
-  function message(s, event) {
-    if (!online(s) || s.stage !== "pairing" || Date.now() >= s.expiresAt)
+  const canCommand = (s) => enabled(s) && online(s) && s.mode === "cards";
+  // The current grant's successful, non-generic cards are the entire query
+  // surface. Never search arbitrary work text, projects, or other histories.
+  function progressLine(s, id) {
+    const row = readCard(s, keyFor(id));
+    if (
+      !row?.message ||
+      row.id !== id ||
+      !["sent", "closed", "claimed"].includes(row.state)
+    )
       return;
+    // Older receipts did not record "shared". A button proves the work ID
+    // was displayed. An unidentifiable notice never establishes this grant.
+    if (!(row.shared ?? Object.keys(row.keys ?? {}).length > 0)) return;
+    const w = latest(id);
+    if (
+      !eligible(w) ||
+      w.id !== id ||
+      localOnly(w) ||
+      !identifier(id) ||
+      id.includes(s.secret)
+    )
+      return;
+    return "工作 " + id + " · " + statuses[w.status];
+  }
+
+  function respond(s, command, uuid) {
+    return queue(s, async () => {
+      if (!canCommand(s)) return;
+      const entries = [];
+      if (command.kind === "progress") {
+        const rows = command.id
+          ? [{ id: command.id }]
+          : db.all(CARD).filter((r) => r.scope === s.scope);
+        for (const { id } of rows) {
+          const text = progressLine(s, id);
+          if (text) entries.push({ id, text });
+          if (entries.length === 5) break;
+        }
+      }
+      const content =
+        command.kind === "draft"
+          ? closed("已保存为无项目草稿，尚未开始。请在工作台核对并确认。")
+          : entries.length
+            ? card("PAtrick · 工作进度", ...entries.map((e) => line(e.text)))
+            : closed("暂无可显示的进度，请在工作台核对。");
+      // Token refresh can yield to a permission or work change.
+      s.checkWork = () =>
+        canCommand(s) && entries.every((e) => progressLine(s, e.id) === e.text);
+      try {
+        await send(s, content, uuid);
+      } finally {
+        s.checkWork = undefined;
+      }
+    });
+  }
+
+  async function ownerCommand(s, event, text) {
+    const started = Date.now();
+    const m = event.message;
+    const created = Number(m.create_time);
+    if (
+      !canCommand(s) ||
+      event.tenant_key !== s.owner.tenant ||
+      m.chat_id !== s.owner.chat ||
+      event.sender.sender_id.open_id !== s.owner.open ||
+      !Number.isSafeInteger(created) ||
+      created < s.since ||
+      m.mentions?.length ||
+      m.parent_id ||
+      m.root_id ||
+      m.thread_id
+    )
+      return;
+    const command = parseCommand(text);
+    if (!command) return;
+    const identity = [s.appId, s.owner.tenant, s.owner.open, s.owner.chat];
+    const key = COMMAND + hash([...identity, m.message_id]);
+    if (db.get(key)) return;
+    // CAS by immutable message ID, journal operation by event ID. A fresh UUID
+    // distinguishes concurrent claimants even on idempotent journal replay.
+    // No command text is copied into the receipt. Never replay uncertain work.
+    const uuid = randomUUID();
+    try {
+      await ctx.save(
+        key,
+        { uuid },
+        0,
+        "feishu:dm:" + hash([...identity, event.event_id]),
+      );
+    } catch {
+      if (!db.get(key)) report(s, "未能记录飞书指令，请在工作台核对。");
+      return;
+    }
+    if (!canCommand(s) || db.get(key)?.uuid !== uuid) return;
+    if (command.kind === "draft") {
+      try {
+        const result = await ctx.api.draft({
+          id: uuid,
+          text: command.text,
+          projectId: null,
+        });
+        if (result?.ok === false) throw Error();
+      } catch {
+        report(s, "未能确认草稿保存结果，请在工作台核对。");
+        return;
+      }
+    }
+    // Do not hold the delivery acknowledgement behind a slow reconnect queue.
+    // Only the receipt type and an optional work ID leave this handler.
+    return boundedAck(
+      respond(s, { kind: command.kind, id: command.id }, uuid),
+      undefined,
+      started,
+    );
+  }
+
+  function message(s, event) {
+    if (!online(s) || (s.stage !== "pairing" && !canCommand(s))) return;
     const { sender, message: m } = event;
     if (
       event.app_id !== s.appId ||
@@ -494,7 +697,7 @@ export async function installFeishu(ctx) {
       sender?.sender_type !== "user" ||
       event.tenant_key !== sender.tenant_key ||
       typeof m.content !== "string" ||
-      m.content.length > 512
+      m.content.length > (s.stage === "pairing" ? 512 : 50_000)
     )
       return;
     const owner = {
@@ -509,7 +712,9 @@ export async function installFeishu(ctx) {
     } catch {
       return;
     }
-    if (typeof text !== "string" || text.trim() !== s.code) return;
+    if (typeof text !== "string") return;
+    if (s.stage === "verified") return ownerCommand(s, event, text);
+    if (Date.now() >= s.expiresAt || text.trim() !== s.code) return;
     // Consume synchronously. A second sender cannot replace the candidate.
     s.code = undefined;
     s.candidate = opaque();
@@ -604,6 +809,7 @@ export async function installFeishu(ctx) {
       row?.message !== message ||
       row.state !== "sent" ||
       !eligible(w) ||
+      localOnly(w) ||
       w.id !== workId ||
       version(w) !== row.stamp
     )
@@ -676,15 +882,22 @@ export async function installFeishu(ctx) {
         enqueue(s, id);
       }
     }
-    // A slow core command must not hold the WebSocket acknowledgement open.
-    // This provisional toast only confirms receipt, never the decision.
+    // This provisional toast confirms receipt, never the decision.
+    return boundedAck(
+      apply(),
+      toast("已收到请求，正在核对工作状态。"),
+      started,
+    );
+  }
+
+  async function boundedAck(operation, fallback, started = Date.now()) {
     let timer;
     try {
       return await Promise.race([
-        apply(),
+        operation,
         new Promise((resolve) => {
           timer = setTimeout(
-            () => resolve(toast("已收到请求，正在核对工作状态。")),
+            () => resolve(fallback),
             Math.max(0, 1800 - (Date.now() - started)),
           );
         }),
@@ -725,24 +938,24 @@ export async function installFeishu(ctx) {
       if (!enabled(s)) return;
       // Only reconcile work already tracked in this permission scope. Never
       // enumerate old work for first-time delivery after enabling reminders.
+      s.messages.clear();
       for (const row of db.all(CARD)) {
-        if (row.scope !== s.scope || !row.id) continue;
-        if (row.state === "sent") s.messages.set(row.message, row.id);
+        if (row.scope !== s.scope || !row.id || row.state === "blocked")
+          continue;
+        const w = latest(row.id);
+        if (row.state === "sent" && eligible(w) && row.stamp === version(w))
+          s.messages.set(row.message, row.id);
         enqueue(s, row.id);
       }
       for (const retry of db.all(RETRY)) {
         if (retry.scope !== s.scope || !retry.message) continue;
         s.outbound = s.outbound
           .then(async () => {
-            if (!enabled(s) || !online(s) || !eligible(latest(retry.id)))
+            if (!enabled(s) || !online(s) || outboundDenied(latest(retry.id)))
               return;
             const key = RETRY + hash([s.scope, retry.message]);
             if (db.get(key)?.rev !== retry.rev) return;
-            await patch(
-              s,
-              retry.message,
-              closed("此版本已结束，请在工作台查看最新进度。"),
-            );
+            await retire(s, retry, "此版本已结束，请在工作台查看最新进度。");
             if (enabled(s)) await ctx.save(key, { closed: true }, retry.rev);
           })
           .catch(() => report(s, "旧卡片更新失败，请在工作台查看最新状态。"));
@@ -772,7 +985,14 @@ export async function installFeishu(ctx) {
 
   function restore() {
     if (!available() || !config()?.sealed) throw Error();
-    const { appId, secret, owner, scope, mode } = JSON.parse(
+    const {
+      appId,
+      secret,
+      owner,
+      scope,
+      mode,
+      since = Date.now(),
+    } = JSON.parse(
       ctx.safeStorage.decryptString(Buffer.from(config().sealed, "base64")),
     );
     if (
@@ -780,10 +1000,11 @@ export async function installFeishu(ctx) {
       !validSecret(secret) ||
       !validOwner(owner) ||
       !identifier(scope) ||
+      !Number.isSafeInteger(since) ||
       !modes.includes(mode)
     )
       throw Error();
-    start({ appId, secret, owner, scope, mode });
+    start({ appId, secret, owner, scope, mode, since });
   }
   ctx.api.mobile = async (data = {}) => {
     if (stopped) throw Error("飞书连接已关闭");

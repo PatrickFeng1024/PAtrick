@@ -80,6 +80,20 @@ function Preferences({ mobile: m, run, busy }) {
           </span>
         </label>
       ))}
+      {mode === "cards" && (
+        <details open>
+          <summary>本人单聊指令</summary>
+          <p>
+            发送「进度」查看最多五项已分享工作的编号与状态，或发送「进度
+            工作编号」查询一项。
+          </p>
+          <p>
+            发送「新目标
+            整理本周计划」只会在本机保存无项目草稿。请在工作台确认后再开始。
+          </p>
+          <p>请单独发送指令。引用消息和普通聊天不会触发操作。</p>
+        </details>
+      )}
       <button
         type="button"
         className="fs-primary"

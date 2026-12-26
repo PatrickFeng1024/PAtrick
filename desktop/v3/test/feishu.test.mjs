@@ -66,10 +66,20 @@ async function setup(options = {}) {
     requests = [],
     sent = [],
     patched = [],
+    drafts = [],
     replies = [],
     controls = [];
   let sequence = 0;
-  const mock = { records, sent, patched, replies, controls, sockets, requests };
+  const mock = {
+    records,
+    sent,
+    patched,
+    drafts,
+    replies,
+    controls,
+    sockets,
+    requests,
+  };
   class WSClient {
     constructor(params) {
       this.options = params;
@@ -85,6 +95,17 @@ async function setup(options = {}) {
   }
   const ctx = {
     api: {
+      draft: async (args) => {
+        drafts.push(args);
+        if (mock.draft) return mock.draft(args);
+        return ctx.save("work:" + args.id, {
+          id: args.id,
+          goal: args.text,
+          projectId: args.projectId,
+          status: "draft",
+          roots: [],
+        });
+      },
       reply: async (args) => {
         replies.push(args);
         return mock.reply?.(args);
@@ -207,6 +228,29 @@ async function setup(options = {}) {
       },
       header,
     );
+  const dm = (text, { header, sender, message, ws } = {}) =>
+    emit(
+      "im.message.receive_v1",
+      {
+        sender: {
+          sender_type: "user",
+          tenant_key: owner.tenant,
+          sender_id: { open_id: owner.open },
+          ...sender,
+        },
+        message: {
+          message_id: "om_dm_" + ++sequence,
+          create_time: String(Date.now()),
+          message_type: "text",
+          chat_type: "p2p",
+          chat_id: owner.chat,
+          content: JSON.stringify({ text }),
+          ...message,
+        },
+      },
+      header,
+      ws,
+    );
   const click = (item, key = token(item), patch = {}, header = {}, ws) =>
     emit(
       "card.action.trigger",
@@ -242,6 +286,7 @@ async function setup(options = {}) {
     mobile,
     socket,
     pair,
+    dm,
     click,
     connect,
     probe,
@@ -790,5 +835,341 @@ test("simultaneous redelivery of the same SDK event cannot share a successful jo
     h.click(item, undefined, {}, { event_id: "redelivery" });
   await Promise.all([deliver(), deliver(), deliver()]);
   assert.equal(h.replies.length, 1);
+  await h.close();
+});
+
+test("new goal creates one unscoped draft, preserving text without forwarding it or starting anything", async () => {
+  const h = await setup();
+  await h.bind();
+  const unauthorized = [];
+  for (const name of [
+    "pick",
+    "project",
+    "preview",
+    "submit",
+    "confirm",
+    "accept",
+    "deliver",
+    "history",
+  ])
+    h.ctx.api[name] = async (args) => unauthorized.push([name, args]);
+  const text =
+    '  合成草稿\n{"projectId":"fake","roots":["/synthetic"],"confirm":true}  ';
+  await h.dm("新目标：" + text);
+  assert.equal(h.drafts.length, 1);
+  const { id } = h.drafts[0];
+  assert.match(
+    id,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  assert.deepEqual(h.drafts[0], { id, text, projectId: null });
+  assert.equal(h.records.get("work:" + id).status, "draft");
+  assert.equal(h.records.get("work:" + id).goal, text);
+  assert.equal(h.sent.length, 2);
+  assert.match(JSON.stringify(h.sent[1]), /草稿.*尚未开始/);
+  assert.equal(buttons(h.sent[1].card).length, 0);
+  assert.doesNotMatch(
+    JSON.stringify([h.sent, h.state(), h.ctx.db.all("feishu:")]),
+    /合成草稿|synthetic|projectId/,
+  );
+  await h.dm("/goal next example");
+  assert.equal(h.drafts[1].text, "next example");
+  assert.notEqual(h.drafts[1].id, id);
+  assert.deepEqual([...unauthorized, ...h.replies, ...h.controls], []);
+  await h.close();
+});
+
+test("only current owner, matching app, tenant, p2p, user and original standalone text can issue commands", async () => {
+  const h = await setup();
+  await h.connect();
+  await h.pair();
+  await h.dm("新目标 提前发送");
+  await h.probe();
+  await h.dm("进度");
+  const first = h.socket();
+  await h.click(h.sent[0]);
+  await until(() => h.state().stage === "verified");
+  await h.dm("/goal disabled");
+  await h.dm("进度");
+  await h.configure("notice");
+  await h.dm("/goal notice");
+  await h.dm("进度");
+  await h.configure("cards");
+  for (const patch of [
+    { ws: first },
+    { header: { app_id: "cli_other" } },
+    { header: { event_id: "" } },
+    {
+      header: { tenant_key: "elsewhere" },
+      sender: { tenant_key: "elsewhere" },
+    },
+    { sender: { sender_id: { open_id: "ou_other" } } },
+    { sender: { sender_type: "app" } },
+    { sender: { tenant_key: "other" } },
+    { message: { chat_id: "oc_other" } },
+    { message: { chat_type: "group" } },
+    { message: { message_type: "post" } },
+    { message: { message_id: "" } },
+    { message: { parent_id: "om_old" } },
+    { message: { root_id: "om_old" } },
+    { message: { thread_id: "thread" } },
+    { message: { mentions: [{ key: "@someone" }] } },
+    { message: { content: "{" } },
+    { message: { create_time: "1" } },
+    { message: { create_time: "invalid" } },
+  ]) {
+    await h.dm("新目标 合成测试", patch);
+    await h.dm("查进度", patch);
+  }
+  for (const text of [
+    "选择 A",
+    "进度 /synthetic",
+    "进度 abc 分享给别人",
+    "请执行新目标 整理",
+    "新目标",
+    "新目标   ",
+    "/goal " + "x".repeat(8001),
+    "新目标 a\0b",
+    "/share W-104",
+    "/confirm",
+    "/progress *",
+  ])
+    await h.dm(text);
+  h.socket().options.onReconnecting();
+  await h.dm("/goal offline");
+  await h.dm("/progress");
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.drafts.length, 0);
+  assert.equal(h.replies.length, 0);
+  assert.equal(h.ctx.db.all("feishu:command:").length, 0);
+  await h.close();
+});
+
+test("delivery replay cannot duplicate drafts or repurpose an earlier event after reconnect or restart", async () => {
+  const h = await setup();
+  await h.bind();
+  const binding = {
+    header: { event_id: "event_goal" },
+    message: { message_id: "om_goal" },
+  };
+  const run = () => h.dm("/goal keep one", binding);
+  await Promise.all([run(), run(), run()]);
+  await h.dm("/goal changed", { message: binding.message });
+  await h.dm("/goal same event", { header: binding.header });
+  h.socket().options.onReconnecting();
+  h.socket().options.onReconnected();
+  await run();
+  assert.equal(h.drafts.length, 1);
+  assert.equal(h.sent.length, 2);
+  await h.close();
+  const next = await setup({ records: h.records });
+  await next.dm("/goal changed again", binding);
+  assert.equal(next.drafts.length, 0);
+  assert.equal(next.sent.length, 0);
+  await next.close();
+});
+
+test("progress only uses approved IDs and live statuses, never the question, goals, agents or other work", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  h.records.set(
+    "work:W-104",
+    work({ status: "done", results: [{ text: "SYNTHETIC RESULT" }] }),
+  );
+  h.records.set("work:never-shared", work({ id: "never-shared" }));
+  await h.update(work({ id: "generic-only", question: null }));
+  await h.update(work({ id: "denied", allowOutbound: false }));
+  await h.dm("查进度 W-104");
+  const result = h.sent.at(-1).card;
+  assert.equal(buttons(result).length, 0);
+  assert.match(JSON.stringify(result), /W-104 · 已完成/);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /发布|RESULT|private|send|internal|Users|generic-only|denied|never-shared/,
+  );
+  const prefix = h.sent.length;
+  for (const id of ["missing", "never-shared", "denied", "generic-only"])
+    await h.dm("/progress " + id);
+  for (const { card } of h.sent.slice(prefix)) {
+    assert.equal(buttons(card).length, 0);
+    assert.match(JSON.stringify(card), /暂无可显示/);
+    assert.doesNotMatch(
+      JSON.stringify(card),
+      /missing|never-shared|denied|generic-only/,
+    );
+  }
+  await h.dm("进度");
+  assert.deepEqual(h.sent.at(-1).card, result);
+  for (let i = 1; i <= 7; i++)
+    await h.update(work({ id: "W-" + i, status: "active" }));
+  await h.dm("/progress");
+  assert.equal(h.sent.at(-1).card.body.elements.length, 5);
+  await h.configure("off");
+  await h.configure("cards");
+  await h.dm("进度");
+  assert.match(JSON.stringify(h.sent.at(-1).card), /暂无可显示/);
+  await h.close();
+});
+
+test("journal failure, revocation during a claim, or a failed draft cannot produce a success receipt", async () => {
+  const h = await setup();
+  await h.bind();
+  h.readonly = true;
+  await h.dm("新目标 本机失败");
+  assert.equal(h.drafts.length, 0);
+  h.readonly = false;
+  h.draft = async () => {
+    throw Error(appSecret);
+  };
+  await h.dm("新目标 测试草稿");
+  assert.equal(h.drafts.length, 1);
+  assert.match(h.state().issue, /草稿/);
+  assert.ok(!h.state().issue.includes(appSecret));
+  const pending = h.dm("新目标 撤销途中");
+  await h.mobile({ action: "revoke" });
+  await pending;
+  assert.equal(h.drafts.length, 1);
+  assert.equal(h.sent.length, 1);
+  await h.close();
+});
+
+test("progress permission is rechecked after token refresh, without exposing a revoked status", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  await h.close();
+  const next = await setup({ records: h.records });
+  const request = next.ctx.feishuSdk.defaultHttpInstance.request;
+  next.ctx.feishuSdk.defaultHttpInstance.request = async (req) => {
+    const response = await request(req);
+    if (req.url.endsWith("/tenant_access_token/internal"))
+      next.records.set("work:W-104", work({ allowFeishu: false }));
+    return response;
+  };
+  await next.dm("进度 W-104");
+  assert.equal(next.sent.length, 0);
+  assert.equal(next.requests.length, 1);
+  await next.close();
+});
+
+test("reconnect retires archived, stopped, removed and returned-to-draft cards, never sending a new work reminder", async () => {
+  const h = await setup();
+  await h.bind();
+  for (const id of ["archived", "stopped", "removed", "draft", "restricted"])
+    await h.update(work({ id }));
+  const old = h.sent.slice(1);
+  h.socket().options.onReconnecting();
+  h.records.set("work:archived", work({ id: "archived", archived: true }));
+  h.records.set("work:stopped", work({ id: "stopped", status: "stopped" }));
+  h.records.delete("work:removed");
+  h.records.set("work:draft", { id: "draft", status: "draft" });
+  h.records.set(
+    "work:restricted",
+    work({ id: "restricted", allowOutbound: false }),
+  );
+  h.socket().options.onReconnected();
+  for (const item of old) await h.click(item);
+  await until(() =>
+    h.ctx.db
+      .all("feishu:card:")
+      .every((r) => ["closed", "blocked"].includes(r.state)),
+  );
+  assert.deepEqual(
+    h.patched
+      .slice(1)
+      .map((x) => x.message)
+      .sort(),
+    old
+      .slice(0, 4)
+      .map((x) => x.message)
+      .sort(),
+  );
+  for (const { card } of h.patched.slice(1)) {
+    assert.equal(buttons(card).length, 0);
+    assert.doesNotMatch(
+      JSON.stringify(card),
+      /archived|stopped|removed|draft|发布|private/,
+    );
+  }
+  assert.equal(h.sent.length, 6);
+  assert.equal(h.replies.length, 0);
+  await h.close();
+});
+
+test("reconnect replaces a stale question from the current journal and removes controls for local-only phases", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const first = h.sent.at(-1);
+  h.socket().options.onReconnecting();
+  h.records.set(
+    "work:W-104",
+    work({ question: { ...question(), revision: 4 } }),
+  );
+  h.socket().options.onReconnected();
+  await h.click(first);
+  await until(() =>
+    h.ctx.db
+      .all("feishu:card:")
+      .some((row) => row.message && row.message !== first.message),
+  );
+  const replacement = h.sent.at(-1);
+  assert.equal(h.patched.at(-1).message, first.message);
+  assert.equal(buttons(replacement.card).length, 3);
+  await h.click(first);
+  assert.equal(h.replies.length, 0);
+  await h.update(
+    work({ phase: "confirm", question: { ...question(), revision: 4 } }),
+  );
+  await h.click(replacement);
+  assert.equal(h.replies.length, 0);
+  assert.equal(buttons(h.sent.at(-1).card).length, 0);
+  await h.update(work({ status: "paused", uncertain: true }));
+  assert.equal(buttons(h.sent.at(-1).card).length, 0);
+  await h.close();
+});
+
+test("archiving offline permanently invalidates the card even if the same version is restored before reconnect", async () => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const old = h.sent.at(-1);
+  h.socket().options.onReconnecting();
+  await h.update(work({ archived: true }));
+  assert.equal(h.ctx.db.all("feishu:card:")[0].state, "retiring");
+  h.records.set("work:W-104", work());
+  h.socket().options.onReconnected();
+  await h.click(old);
+  await until(() => h.ctx.db.all("feishu:card:")[0].state === "closed");
+  assert.equal(h.patched.at(-1).message, old.message);
+  assert.equal(buttons(h.patched.at(-1).card).length, 0);
+  assert.equal(h.replies.length, 0);
+  await h.close();
+});
+
+test("a slow progress response does not block acknowledgement and is not replayed", async (t) => {
+  const h = await setup();
+  await h.bind();
+  await h.update(work());
+  const pending = Promise.withResolvers();
+  let calls = 0;
+  const request = h.ctx.feishuSdk.defaultHttpInstance.request;
+  h.ctx.feishuSdk.defaultHttpInstance.request = async (req) => {
+    calls++;
+    await pending.promise;
+    return request(req);
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const event = { message: { message_id: "om_delayed_progress" } };
+  const delivery = h.dm("/progress", event);
+  await until(() => calls === 1);
+  t.mock.timers.tick(1900);
+  await delivery;
+  await h.dm("/progress", event);
+  assert.equal(h.sent.length, 2);
+  pending.resolve();
+  await until(() => h.sent.length === 3);
+  assert.equal(calls, 1);
   await h.close();
 });
