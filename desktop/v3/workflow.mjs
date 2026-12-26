@@ -1,4 +1,5 @@
 import { patchInput, applyPatches } from "./patches.mjs";
+import { standardCards } from "./standard-bridge.mjs";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { msg, parsed, verify } from "./routing.mjs";
@@ -40,6 +41,16 @@ function prompt(row, s, materials) {
       plan: row.steps,
       approvedWriteTargets: row.targets.map((p) => basename(p)),
       materials,
+      reportQuestions: /报告|周报|月报|report/i.test(row.goal)
+        ? {
+            instruction:
+              "确有需要且问题完全相同时，原样使用对应问题和两个选项。不要为了套用模板提问。",
+            templates: standardCards.map((card) => ({
+              question: card.title,
+              options: Object.values(card.options),
+            })),
+          }
+        : undefined,
       previousResults: row.results || [],
       ownerAnswers: row.answers || [],
       request:
@@ -261,6 +272,7 @@ export async function installWorkflow(ctx) {
     const raw = optionId ? option?.instruction : text;
     if (typeof raw !== "string" || !raw.trim() || raw.length > 65536)
       throw Error("答复无效");
+    const holdout = ctx.freeze?.(w, q, option?.id);
     const answered = {
       ...q,
       answer: option?.title || raw,
@@ -270,6 +282,7 @@ export async function installWorkflow(ctx) {
       w,
       {
         question: null,
+        ...(holdout ? { holdout } : {}),
         decisions: [...(w.decisions || []), answered],
         answers: [...(w.answers || []), raw],
         messages: [...w.messages, msg(option ? "PAtrick" : "你", raw, w.agent)],
@@ -282,14 +295,15 @@ export async function installWorkflow(ctx) {
     );
     ctx.execute(row);
     launch(async () => {
-      await ctx.learn?.({
-        id: q.id,
-        workId: id,
-        projectId: w.projectId,
-        text: answered.answer,
-        kind: option ? "decision" : "owner",
-        source: id,
-      });
+      if (w.blindGroup == null)
+        await ctx.learn?.({
+          id: q.id,
+          workId: id,
+          projectId: w.projectId,
+          text: answered.answer,
+          kind: option ? "decision" : "owner",
+          source: id,
+        });
       await ctx.onWork?.(row);
     });
     return row.id;

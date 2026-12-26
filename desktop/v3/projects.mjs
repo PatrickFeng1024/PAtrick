@@ -117,7 +117,13 @@ export function installProjects(ctx) {
     return row;
   };
   ctx.views.push(() => ({
-    works: db.all("work:"),
+    works: db.all("work:").map((w) => {
+      const { copy, ...view } = w;
+      if (copy) view.copy = { cwd: copy.cwd };
+      if (w.question && w.status === "waiting")
+        view.advice = ctx.advise?.(w, w.question);
+      return view;
+    }),
     projects: db.all("project:"),
   }));
 }

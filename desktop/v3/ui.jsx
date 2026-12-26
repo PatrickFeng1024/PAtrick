@@ -758,6 +758,12 @@ function WorkActions({ w, call, state }) {
           {q.options.map((o) => (
             <div key={o.id}>
               <strong>{o.title}</strong>
+              {!done && w.advice?.optionId === o.id && (
+                <p className="selected">
+                  PAtrick 建议 · {w.advice.reason}　
+                  {w.advice.refs.map((x) => x.id).join("、")}
+                </p>
+              )}
               <p>优点　{o.pros.join(" · ")}</p>
               <p>缺点　{o.cons.join(" · ")}</p>
               <small>将发送　{o.instruction}</small>

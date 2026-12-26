@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/bridge.test.mjs
+  - desktop/v3/standard-bridge.mjs
   - desktop/v3/test/patches.test.mjs
   - desktop/v3/patches.mjs
   - desktop/v3/test/desktop-learning.mjs
@@ -91,3 +93,5 @@ tags: [desktop, electron, v3]
 - **A11**　修复既有安装包驱动验证与采集批准演练
 
 - **A10**　支持飞书本人进度查询、无项目草稿、断线恢复与重复消息去重
+
+- **A09**　把适用标准的建议放回原决策卡，隔离评测样本和副本清单

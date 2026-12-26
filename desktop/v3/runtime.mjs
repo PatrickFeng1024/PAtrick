@@ -6,6 +6,7 @@ import * as Antigravity from "./agy.mjs";
 import { installWorkflow } from "./workflow.mjs";
 import { installDelivery } from "./review.mjs";
 import { installLearning } from "./learning.mjs";
+import { installStandards } from "./standard-bridge.mjs";
 import { installTwin } from "./twin.mjs";
 import { installFeishu } from "./feishu.mjs";
 export async function runtime(env) {
@@ -65,6 +66,7 @@ export async function runtime(env) {
   };
   await installLearning(ctx);
   await installTwin(ctx);
+  installStandards(ctx);
   await installFeishu(ctx);
   api.preferences = async (data) => {
     const old = settings();
