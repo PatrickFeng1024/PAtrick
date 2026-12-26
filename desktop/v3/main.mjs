@@ -7,11 +7,25 @@ import {
   session,
   Notification,
 } from "electron";
-import { join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, delimiter } from "node:path";
 import { pathToFileURL } from "node:url";
 import { trusted, capabilities } from "./policy.mjs";
 import { runtime } from "./runtime.mjs";
 process.umask(0o077);
+const nvm = join(homedir(), ".nvm/versions/node");
+const extra = [
+  join(homedir(), ".local/bin"),
+  "/opt/homebrew/bin",
+  "/usr/local/bin",
+  ...(existsSync(nvm)
+    ? readdirSync(nvm)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+        .map((v) => join(nvm, v, "bin"))
+    : []),
+];
+process.env.PATH = [process.env.PATH, ...extra].filter(Boolean).join(delimiter);
 app.setName("PAtrick");
 if (process.env.PATRICK_V3_HOME)
   app.setPath("userData", process.env.PATRICK_V3_HOME);

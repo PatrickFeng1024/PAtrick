@@ -1,6 +1,7 @@
 import { openJournal } from "./journal.mjs";
 import { installProjects } from "./projects.mjs";
 import { installRouting } from "./routing.mjs";
+import * as Codex from "./codex.mjs";
 export async function runtime(env) {
   const db = await openJournal(env.dir);
   const api = {};
@@ -8,6 +9,7 @@ export async function runtime(env) {
     dispose = [];
   const ctx = {
     ...env,
+    providers: env.providers || { Codex },
     db,
     api,
     views,

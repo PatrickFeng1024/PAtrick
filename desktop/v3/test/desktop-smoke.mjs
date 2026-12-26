@@ -15,7 +15,10 @@ try {
   const page = await app.firstWindow({ timeout: 12000 });
   page.setDefaultTimeout(10000);
   await page.getByText("今天想完成什么？").waitFor();
-  assert.equal(await page.evaluate(() => typeof globalThis.require), "undefined");
+  assert.equal(
+    await page.evaluate(() => typeof globalThis.require),
+    "undefined",
+  );
   const caps = await page.evaluate(
     async () => (await globalThis.patrick.snapshot()).caps,
   );
@@ -23,7 +26,8 @@ try {
   const box = await page.locator(".composer").boundingBox();
   assert.ok(
     box.y + box.height > page.viewportSize()?.height - 90 ||
-      box.y + box.height > (await page.evaluate(() => globalThis.innerHeight - 90)),
+      box.y + box.height >
+        (await page.evaluate(() => globalThis.innerHeight - 90)),
   );
   await page.getByLabel("工作要求").fill("本地草稿，保留换行\n第二行");
   await page.waitForFunction(

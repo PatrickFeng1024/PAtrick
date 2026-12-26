@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/codex.test.mjs
+  - desktop/v3/codex.mjs
   - desktop/v3/test/desktop-smoke.mjs
   - desktop/v3/test/routing.test.mjs
   - desktop/v3/routing.mjs
@@ -39,3 +41,5 @@ tags: [desktop, electron, v3]
 - **T04**　按余量选择主办，核对记忆和分工后首发并冻结计划授权
 
 - **A01**　修复主进程就绪阻塞，增加离线启动、输入区定位与草稿重载实测
+
+- **T05a**　接入 Codex App Server，核对模型、隔离、额度及原文续答

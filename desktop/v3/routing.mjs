@@ -59,7 +59,12 @@ export function installRouting(ctx) {
     providers = ctx.providers || {};
   ctx.busy = () => active.size > 0;
   const update = new Map();
-  api.probe = async () => {
+  api.probe = async ({ check } = {}) => {
+    if (check && Object.hasOwn(providers, check)) {
+      if (!providers[check].checkUpdate)
+        throw Error("请使用官方 CLI 检查此端版本");
+      return providers[check].checkUpdate();
+    }
     await Promise.all(
       Object.entries(providers).map(async ([k, provider]) => {
         if (!update.has(k))
@@ -92,6 +97,7 @@ export function installRouting(ctx) {
     write = false,
     schema,
     signal,
+    checkpoint,
     onText,
   }) => {
     if (!providers[agent] || !settings().agents.includes(agent))
@@ -108,6 +114,7 @@ export function installRouting(ctx) {
         cwd: cwd || tmp,
         write,
         schema,
+        checkpoint,
         onText,
         signal: AbortSignal.any([
           c.signal,

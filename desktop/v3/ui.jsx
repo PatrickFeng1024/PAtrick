@@ -409,6 +409,19 @@ function Utilities({ state, call, page, go, project }) {
                           ].join(" · ")
                         : "待检查"}
                     </small>
+                    <button
+                      onClick={async () => {
+                        const r = await call("probe", { check: a });
+                        window.alert(
+                          a +
+                            " 最新版本 " +
+                            r.latest +
+                            "，请通过官方安装渠道更新后再刷新状态。",
+                        );
+                      }}
+                    >
+                      检查版本
+                    </button>
                     {q?.windows?.map(([m, v]) => (
                       <span key={m}>
                         {m / 60} 小时剩 {v}%　
