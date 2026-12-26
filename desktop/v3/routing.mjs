@@ -84,9 +84,17 @@ export function installRouting(ctx) {
     );
     return quota;
   };
-  ctx.views.push(() => ({ quota }));
-  ctx.dispose.push(() => {
+  const partial = new Map(),
+    planningTasks = new Set();
+  ctx.views.push(() => ({ quota, streaming: Object.fromEntries(partial) }));
+  ctx.abortDisabled = (agents) => {
+    for (const [id, controller] of active) {
+      if (!agents.includes(db.get("work:" + id)?.agent)) controller.abort();
+    }
+  };
+  ctx.dispose.push(async () => {
     for (const c of active.values()) c.abort();
+    await Promise.allSettled([...planningTasks]);
   });
   ctx.request = async ({
     id,
@@ -106,10 +114,36 @@ export function installRouting(ctx) {
     const c = new AbortController();
     if (active.has(id)) throw Error("正在处理上一轮");
     active.set(id, c);
-    let tmp;
+    c.signal.addEventListener(
+      "abort",
+      () => {
+        partial.delete(id);
+        ctx.changed();
+      },
+      { once: true },
+    );
+    let tmp, flush;
+    const stream = (chunk) => {
+      if (
+        typeof chunk !== "string" ||
+        !chunk ||
+        c.signal.aborted ||
+        active.get(id) !== c
+      )
+        return;
+      onText?.(chunk);
+      const prior = partial.get(id)?.text ?? "";
+      if (prior.length >= 262144) return;
+      partial.set(id, { agent, text: (prior + chunk).slice(0, 262144) });
+      if (!flush)
+        flush = setTimeout(() => {
+          flush = null;
+          ctx.changed();
+        }, 80);
+    };
     try {
       if (!cwd) tmp = await mkdtemp(join(dir, "isolated-"));
-      return await providers[agent].run({
+      const result = await providers[agent].run({
         prompt,
         model,
         cwd: cwd || tmp,
@@ -117,14 +151,19 @@ export function installRouting(ctx) {
         folders,
         schema,
         checkpoint,
-        onText,
+        onText: stream,
         signal: AbortSignal.any([
           c.signal,
           AbortSignal.timeout(600000),
           ...(signal ? [signal] : []),
         ]),
       });
+      c.signal.throwIfAborted();
+      if (!settings().agents.includes(agent)) throw Error("本轮授权已撤销");
+      return result;
     } finally {
+      clearTimeout(flush);
+      partial.delete(id);
       active.delete(id);
       if (tmp) await rm(tmp, { force: true, recursive: true });
     }
@@ -234,7 +273,10 @@ export function installRouting(ctx) {
           source: w.id,
         })
         .catch(() => {});
-      planning(row, v).catch(() => {});
+      const task = planning(row, v)
+        .catch((e) => console.warn("plan:", e.message))
+        .finally(() => planningTasks.delete(task));
+      planningTasks.add(task);
       return row.id;
     });
     serial = run.catch(() => {});

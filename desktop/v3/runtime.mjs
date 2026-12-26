@@ -84,7 +84,7 @@ export async function runtime(env) {
       )
     )
       throw Error("检查设置范围");
-    return ctx.save(
+    const saved = await ctx.save(
       "settings",
       {
         ...old,
@@ -97,6 +97,8 @@ export async function runtime(env) {
       },
       data.rev,
     );
+    ctx.abortDisabled(saved.agents);
+    return saved;
   };
   api.snapshot = ({ compact = false } = {}) =>
     Object.assign(

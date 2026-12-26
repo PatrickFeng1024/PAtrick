@@ -91,3 +91,50 @@ test("plan, confirm, raw answer race, no duplicate work", async () => {
     rmSync(dir, { recursive: true });
   }
 });
+
+test("live text is temporary, revoking an Agent interrupts planning and drops late deltas", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "p3-revoke-"));
+  let emit,
+    stopped = false;
+  const fake = {
+    probe: async () => ({ available: true }),
+    run: async ({ signal, onText }) =>
+      new Promise((_, reject) => {
+        emit = onText;
+        emit("one");
+        emit(" two");
+        signal.addEventListener(
+          "abort",
+          () => {
+            stopped = true;
+            reject(Error("revoked"));
+          },
+          { once: true },
+        );
+      }),
+  };
+  const app = await runtime({ dir, changed() {}, providers: { Codex: fake } });
+  const { api } = app;
+  try {
+    const s = await api.preferences({
+      ...api.snapshot().settings,
+      agents: ["Codex"],
+    });
+    await api.probe();
+    const id = "interrupted",
+      d = { id, manual: "Codex" };
+    await api.draft({ id, text: "preview" });
+    const first = await api.preview(d);
+    await api.submit({ ...d, digest: first.digest });
+    for (let i = 0; i < 100 && !emit; i++) await sleep(10);
+    assert.equal(api.snapshot().streaming[id]?.text, "one two");
+    assert.equal(api.snapshot().works[0].messages.length, 1);
+    await api.preferences({ ...s, agents: [] });
+    assert.ok(stopped);
+    emit("late");
+    assert.equal(api.snapshot().streaming[id], undefined);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -520,7 +520,7 @@ function Chat({ w, project, call, go, state, notice }) {
   useEffect(() => {
     if (follow.current && scroll.current)
       scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [w.rev]);
+  }, [w.rev, state.streaming?.[w.id]?.text]);
   function draft(value, roots = paths) {
     see(null);
     set(value);
@@ -555,7 +555,11 @@ function Chat({ w, project, call, go, state, notice }) {
       }
       await queue.current;
       if (!preview) {
-        if (!Object.keys(state.quota).length) await call("probe");
+        if (
+          !Object.keys(state.quota).length ||
+          Object.values(state.quota).some((q) => Date.now() - q.at >= 60000)
+        )
+          await call("probe");
         see(await call("preview", req));
         return;
       }
@@ -633,6 +637,14 @@ function Chat({ w, project, call, go, state, notice }) {
               <pre>{m.text}</pre>
             </article>
           ))}
+          {w.status === "active" && state.streaming?.[w.id] && (
+            <article className="incoming" aria-live="off">
+              <small>
+                {state.streaming[w.id].agent}　→　PAtrick　·　正在输出
+              </small>
+              <pre>{state.streaming[w.id].text}</pre>
+            </article>
+          )}
           {w.warning && <p role="alert">{w.warning}</p>}
           {w.phase === "confirm" && (
             <div className="card">
