@@ -1,4 +1,4 @@
-import { parentPort, workerData as dir } from "node:worker_threads";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 import {
   mkdirSync,
@@ -8,85 +8,199 @@ import {
   unlinkSync,
   readdirSync,
   lstatSync,
+  constants,
+  openSync,
+  fstatSync,
+  closeSync,
 } from "node:fs";
+import { isUtf8 } from "node:buffer";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
-const hash = (s) => createHash("sha256").update(s).digest("hex");
+import { hash as digestBytes } from "node:crypto";
+const hash = (s) => digestBytes("sha256", s);
+const dir = typeof workerData === "string" ? workerData : workerData.dir;
 const blobs = join(dir, "objects");
-mkdirSync(blobs, { recursive: true, mode: 0o700 });
-if (lstatSync(blobs).isSymbolicLink()) throw Error("无效的资料目录");
-const db = new DatabaseSync(join(dir, "events.db"));
-db.exec(`PRAGMA locking_mode=EXCLUSIVE;PRAGMA journal_mode=DELETE;PRAGMA synchronous=FULL;BEGIN EXCLUSIVE;
-CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,owner TEXT NOT NULL,scope TEXT NOT NULL,stream TEXT NOT NULL,rev INTEGER NOT NULL CHECK(rev>0),event_key TEXT NOT NULL,kind TEXT NOT NULL,at_ms INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload)),UNIQUE(owner,scope,stream,rev),UNIQUE(owner,event_key)) STRICT;COMMIT;`);
-function decode(r) {
-  const { v, ref } = JSON.parse(r.payload);
-  if (v !== 1 || !/^[a-f0-9]{64}$/.test(ref)) throw Error("未知记录版本");
+const objectName = /^[a-f0-9]{64}$/;
+let db, objectDirectory;
+function checkDirectory() {
+  const st = lstatSync(blobs);
+  if (
+    !st.isDirectory() ||
+    st.dev !== objectDirectory.dev ||
+    st.ino !== objectDirectory.ino
+  )
+    throw Error("无效的资料目录");
+}
+
+function reference(payload) {
+  const { v, ref } = JSON.parse(payload);
+  if (v !== 1 || typeof ref !== "string" || !objectName.test(ref))
+    throw Error("记录缺失或版本不兼容");
+  return ref;
+}
+
+// Check the opened file itself. A link must fail even if its target contains
+// the expected bytes. Never decode a title before verifying the raw bytes.
+function verified(ref) {
   const path = join(blobs, ref);
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.nlink !== 1) throw Error("内容校验失败");
-  const text = readFileSync(path, "utf8");
-  if (hash(text) !== ref) throw Error("内容校验失败");
+  if (!constants.O_NOFOLLOW && lstatSync(path).isSymbolicLink())
+    throw Error("内容校验失败");
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) throw Error("内容校验失败");
+    const bytes = readFileSync(fd);
+    if (hash(bytes) !== ref) throw Error("内容校验失败");
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+function decode(r) {
+  const bytes = verified(reference(r.payload));
+  if (!isUtf8(bytes)) throw Error("内容校验失败");
   return {
     key: r.stream,
     seq: r.seq,
-    value: { ...JSON.parse(text), rev: r.rev },
+    value: { ...JSON.parse(bytes.toString("utf8")), rev: r.rev },
   };
 }
-function load() {
+
+// Walk the primary key backwards under the writer's exclusive lock. Mark a
+// stream seen before filtering blank goals: never resurrect an older draft.
+function preview() {
+  if (!(db.prepare("SELECT max(seq) AS n FROM events").get().n > 4096)) return;
+  const seen = new Set(),
+    titles = [];
+  for (const row of db
+    .prepare(
+      "SELECT stream, seq, rev, payload FROM events WHERE stream GLOB 'work:*' ORDER BY seq DESC",
+    )
+    .iterate()) {
+    if (seen.has(row.stream)) continue;
+    seen.add(row.stream);
+    const { goal, status } = decode(row).value;
+    if (typeof goal !== "string" || !goal.trim()) continue;
+    titles.push({
+      seq: row.seq,
+      goal: goal.slice(0, 100),
+      status: typeof status === "string" ? status : "",
+    });
+    if (titles.length === 50) break;
+  }
+  if (titles.length) parentPort.postMessage({ preview: titles });
+}
+
+// Helpers read disjoint sets of immutable object names. They never open the
+// database or receive a write channel. Success requires every helper to exit.
+function checkShard(refs) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      workerData: { dir, refs },
+    });
+    let count;
+    worker.once("message", (n) => {
+      count = n;
+    });
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      if (code || count !== refs.length) reject(Error("历史校验中断"));
+      else resolve();
+    });
+  });
+}
+async function checkHistory(historic) {
+  const threads = Math.min(
+    4,
+    Math.max(1, availableParallelism() - 1),
+    Math.ceil(historic.size / 8192),
+  );
+  if (threads < 2) {
+    for (const ref of historic) verified(ref);
+    return;
+  }
+  const refs = Array.from(historic);
+  const size = Math.ceil(refs.length / threads);
+  const jobs = [];
+  for (let i = size; i < refs.length; i += size)
+    jobs.push(checkShard(refs.slice(i, i + size)));
+  jobs.push(
+    (async () => {
+      for (let i = 0; i < size; i++) verified(refs[i]);
+    })(),
+  );
+  const failed = (await Promise.allSettled(jobs)).find(
+    (r) => r.status === "rejected",
+  );
+  if (failed) throw failed.reason;
+}
+
+async function load(showPreview, replay = true) {
   let seq = 0,
     error = "",
-    rows = [];
-  const files = new Set(readdirSync(blobs));
+    cleaned = false;
   const refs = new Set(),
     current = new Map();
   try {
+    if (!db) throw Error("资料目录或数据库链接无效");
+    checkDirectory();
+    if (showPreview) preview();
     if (db.prepare("PRAGMA quick_check").get().quick_check !== "ok")
       throw Error("数据库损坏");
     for (const row of db
       .prepare("SELECT stream, seq, rev, payload FROM events ORDER BY seq")
       .iterate()) {
       seq = row.seq;
-      const p = JSON.parse(row.payload);
-      if (p.v !== 1 || !/^[0-9a-f]{64}$/.test(p.ref) || !files.has(p.ref))
-        throw Error("记录缺失或版本不兼容");
-      refs.add(p.ref);
+      refs.add(reference(row.payload));
       current.set(row.stream, row);
     }
     const historic = new Set(refs);
-    const preview = [];
-    for (const r of current.values()) {
-      const record = decode(r);
-      historic.delete(JSON.parse(r.payload).ref);
-      rows.push(record);
-      if (record.key.startsWith("work:") && record.value.goal?.trim())
-        preview.push({
-          seq: r.seq,
-          goal: record.value.goal.slice(0, 100),
-          status: record.value.status,
-        });
+    for (const row of current.values()) historic.delete(reference(row.payload));
+    // A bad historical object blocks every command, but does not prevent
+    // inspecting independently verified current records.
+    try {
+      await checkHistory(historic);
+    } catch (e) {
+      error = "只读 · " + e.message;
     }
-    // Allow reading validated titles only. The writer never accepts a command
-    // or boots background services until all historical objects are checked.
-    if (historic.size > 4096 && preview.length) {
-      parentPort.postMessage({
-        preview: preview.sort((a, b) => b.seq - a.seq).slice(0, 50),
-      });
+    // Reopen even the previewed objects. The preview is never used for replay.
+    let batch = [];
+    for (const row of current.values()) {
+      const record = decode(row);
+      if (!replay) continue;
+      batch.push(record);
+      if (batch.length === 512) {
+        parentPort.postMessage({ batch });
+        batch = [];
+      }
     }
-    for (const ref of historic) {
-      const path = join(blobs, ref);
+    if (batch.length) parentPort.postMessage({ batch });
+    if (error) return { seq, error };
+    checkDirectory();
+    const files = new Set(readdirSync(blobs));
+    for (const ref of refs)
+      if (!files.has(ref)) throw Error("记录缺失或版本不兼容");
+    const orphans = [];
+    for (const name of files) {
+      if (!objectName.test(name) || refs.has(name)) continue;
+      const path = join(blobs, name);
       const st = lstatSync(path);
-      if (!st.isFile() || st.nlink !== 1 || hash(readFileSync(path)) !== ref)
-        throw Error("内容校验失败");
+      if (!st.isFile() || st.nlink !== 1) throw Error("内容校验失败");
+      orphans.push(path);
     }
-    for (const name of files)
-      if (/^[a-f0-9]{64}$/.test(name) && !refs.has(name))
-        unlinkSync(join(blobs, name));
+    checkDirectory();
+    for (const path of orphans) unlinkSync(path);
+    cleaned = orphans.length > 0;
   } catch (e) {
     error = "只读 · " + e.message;
   }
-  return { seq, error, rows };
+  return { seq, error, cleaned };
 }
 function put({ key, value, op, kind, expected }) {
+  checkDirectory();
   const text = JSON.stringify(value),
     ref = hash(text),
     digest = hash(JSON.stringify([key, ref, kind, expected]));
@@ -100,7 +214,7 @@ function put({ key, value, op, kind, expected }) {
   const path = join(blobs, ref);
   if (!existsSync(path))
     writeFileSync(path, text, { flag: "wx", mode: 0o600, flush: true });
-  if (hash(readFileSync(path)) !== ref) throw Error("内容损坏");
+  verified(ref);
   db.exec("BEGIN IMMEDIATE");
   try {
     const rev =
@@ -129,12 +243,60 @@ function put({ key, value, op, kind, expected }) {
     throw e;
   }
 }
-parentPort.on("message", ({ id, type, data }) => {
-  try {
-    const value =
-      type === "load" ? load() : type === "close" ? db.close() : put(data);
-    parentPort.postMessage({ id, value });
-  } catch (e) {
-    parentPort.postMessage({ id, error: e.message });
+if (typeof workerData !== "string") {
+  for (const ref of workerData.refs) verified(ref);
+  parentPort.postMessage(workerData.refs.length);
+} else {
+  const path = join(dir, "events.db");
+  const stat = (file) => lstatSync(file, { throwIfNoEntry: false });
+  const existing = stat(path);
+  objectDirectory = stat(blobs);
+  if (!objectDirectory && !existing) {
+    mkdirSync(blobs, { recursive: true, mode: 0o700 });
+    objectDirectory = stat(blobs);
   }
-});
+  // Never open SQLite through a link, or silently create a replacement
+  // database and garbage-collect an existing collection of objects.
+  if (
+    objectDirectory?.isDirectory() &&
+    (existing
+      ? existing.isFile() && existing.nlink === 1
+      : !readdirSync(blobs).length) &&
+    ["-journal", "-wal", "-shm"].every((suffix) => {
+      const file = stat(path + suffix);
+      return !file || (file.isFile() && file.nlink === 1);
+    })
+  ) {
+    db = new DatabaseSync(path);
+    db.exec(
+      "PRAGMA locking_mode=EXCLUSIVE;PRAGMA journal_mode=DELETE;PRAGMA synchronous=FULL;BEGIN EXCLUSIVE;",
+    );
+    if (!existing)
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,owner TEXT NOT NULL,scope TEXT NOT NULL,stream TEXT NOT NULL,rev INTEGER NOT NULL CHECK(rev>0),event_key TEXT NOT NULL,kind TEXT NOT NULL,at_ms INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload)),UNIQUE(owner,scope,stream,rev),UNIQUE(owner,event_key)) STRICT`,
+      );
+    db.exec("COMMIT;");
+  }
+  let ready;
+  parentPort.on("message", async ({ id, type, data }) => {
+    try {
+      let value;
+      if (type === "load") {
+        if (ready) throw Error("重复打开");
+        const opening = load(data?.preview);
+        ready = opening.then((state) => state.error);
+        value = await opening;
+      } else {
+        if (type === "put" && !ready)
+          ready = load(false, false).then((state) => state.error);
+        const error = await ready;
+        if (type === "close") value = db?.close();
+        else if (error || type !== "put") throw Error(error || "未知请求");
+        else value = put(data);
+      }
+      parentPort.postMessage({ id, value });
+    } catch (e) {
+      parentPort.postMessage({ id, error: e.message });
+    }
+  });
+}

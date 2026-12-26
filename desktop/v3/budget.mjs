@@ -92,6 +92,23 @@ async function measure(path, root = false) {
   return total;
 }
 
+// Start only a read-only walk during journal verification. Its result is
+// eligible for the first refresh only, before any host-controlled writes.
+export async function scanBudget(dir) {
+  try {
+    const before = await lstat(dir);
+    if (!before.isDirectory()) return null;
+    const root = await realpath(dir);
+    return {
+      root,
+      identity: before.dev + ":" + before.ino,
+      size: await measure(root, true),
+    };
+  } catch {
+    return null;
+  }
+}
+
 // Growth is admitted only at the start of a new operation. Completion records,
 // safety controls and settings changes are charged but cannot be vetoed here.
 function guardedSave(key, value, old) {
@@ -112,6 +129,7 @@ export function createBudget({
   capacity,
   changed,
   readOnly = () => false,
+  initialScan,
 }) {
   if (!isAbsolute(dir)) throw new TypeError("需要绝对资料目录");
   const base = resolve(dir);
@@ -171,7 +189,12 @@ export function createBudget({
     const start = epoch;
     scanning = (async () => {
       await verifyRoot();
-      const size = await measure(root, true);
+      const initial = await initialScan;
+      initialScan = undefined;
+      const size =
+        initial?.root === root && initial.identity === identity
+          ? initial.size
+          : await measure(root, true);
       await verifyRoot();
       if (epoch !== start || active)
         throw error("CAPACITY_BUSY", "统计期间资料有变化，请重新统计");
@@ -392,9 +415,10 @@ export function createBudget({
 
 // Install synchronously immediately after ctx.settings, before modules capture
 // ctx.save. A cold baseline runs asynchronously; snapshots never walk the disk.
-export function installBudget(ctx) {
+export function installBudget(ctx, initialScan) {
   const budget = createBudget({
     dir: ctx.dir,
+    initialScan: ctx.db.cleaned ? undefined : initialScan,
     capacity: () => ctx.settings().capacity,
     changed: ctx.changed,
     readOnly: () => !!ctx.db.error,

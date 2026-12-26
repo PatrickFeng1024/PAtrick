@@ -118,14 +118,15 @@ if (!app.requestSingleInstanceLock()) {
         )
           throw Error("个人工作区已移动或被替换");
       }
-      let preview, loading;
+      let preview;
+      const firstSnapshot = Promise.withResolvers();
       const startHost = async (config) => {
         const instance = await runtime({
           dir: config.dir,
           onPreview(titles) {
-            if (host || moving || stopping || loading) return;
+            if (host || moving || stopping || preview) return;
             preview = { preview: titles, seq: -1 };
-            loading = win.loadFile(entry);
+            firstSnapshot.resolve();
           },
           previous: config.previous,
           caps,
@@ -158,6 +159,7 @@ if (!app.requestSingleInstanceLock()) {
             ).filePaths;
           },
         });
+        if (instance.readOnly) return instance;
         instance.api.unlock = async () => {
           caps.checked = true;
           try {
@@ -251,14 +253,15 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle("patrick", async (e, name, data = {}) => {
         if (
           !trusted(e.sender, e.senderFrame, win.webContents, url) ||
-          (host
-            ? !Object.hasOwn(host.api, name)
-            : !preview || name !== "snapshot") ||
+          (!host && name !== "snapshot") ||
           stopping ||
           moving
         )
           throw Error("拒绝未授权的请求");
+        if (!host && !preview) await firstSnapshot.promise;
         if (!host) return preview;
+        if (host.readOnly && name !== "snapshot") throw Error("资料库只读");
+        if (!Object.hasOwn(host.api, name)) throw Error("拒绝未授权的请求");
         inflight++;
         try {
           return await host.api[name](data);
@@ -266,12 +269,16 @@ if (!app.requestSingleInstanceLock()) {
           inflight--;
         }
       });
+      // Overlap loading the local shell with opening the exclusive journal.
+      // Only snapshot can wait here. Commands are rejected, never queued.
+      const loading = win.loadFile(entry);
       host = await startHost(binding);
-      preview = null;
-      if (loading) {
-        await loading;
+      firstSnapshot.resolve();
+      await loading;
+      if (preview) {
+        preview = null;
         win.webContents.send("change", {});
-      } else await win.loadFile(entry);
+      }
     })
     .catch((e) => {
       console.error(e);

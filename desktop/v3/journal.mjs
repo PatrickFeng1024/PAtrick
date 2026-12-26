@@ -13,7 +13,13 @@ export async function openJournal(dir, onPreview) {
       w.postMessage({ id, type, data });
     });
   }
-  w.on("message", ({ id, error, value, preview }) => {
+  // Batches remain private until the final verification result arrives.
+  const records = new Map();
+  w.on("message", ({ id, error, value, preview, batch }) => {
+    if (batch) {
+      for (const r of batch) records.set(r.key, r);
+      return;
+    }
     if (preview) return onPreview?.(preview);
     const p = pending.get(id);
     pending.delete(id);
@@ -24,19 +30,18 @@ export async function openJournal(dir, onPreview) {
     for (const p of pending.values()) p.reject(err);
     pending.clear();
   });
-  const records = new Map();
   let state;
   try {
-    state = await call("load");
+    state = await call("load", { preview: !!onPreview });
   } catch (e) {
     await w.terminate();
     throw e;
   }
-  for (const r of state.rows) records.set(r.key, r);
   let q = Promise.resolve();
   const db = {
     records,
     error: state.error,
+    cleaned: state.cleaned,
     seq: state.seq,
     get: (key) => records.get(key)?.value,
     all: (prefix) =>

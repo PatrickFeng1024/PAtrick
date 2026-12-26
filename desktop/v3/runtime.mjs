@@ -1,4 +1,4 @@
-import { installBudget } from "./budget.mjs";
+import { installBudget, scanBudget } from "./budget.mjs";
 import { openJournal } from "./journal.mjs";
 import { installProjects } from "./projects.mjs";
 import { installRouting } from "./routing.mjs";
@@ -11,7 +11,11 @@ import { installStandards } from "./standard-bridge.mjs";
 import { installTwin } from "./twin.mjs";
 import { installFeishu } from "./feishu.mjs";
 export async function runtime(env) {
-  const db = await openJournal(env.dir, env.onPreview);
+  let initialScan;
+  const db = await openJournal(env.dir, (titles) => {
+    env.onPreview?.(titles);
+    initialScan = scanBudget(env.dir);
+  });
   const api = {};
   const views = [],
     dispose = [];
@@ -38,7 +42,44 @@ export async function runtime(env) {
       agents: [],
     };
   ctx.settings = settings;
-  const budget = installBudget(ctx);
+  api.snapshot = ({ compact = false } = {}) =>
+    Object.assign(
+      {
+        seq: db.seq,
+        error: db.error,
+        caps: env.caps,
+        dir: env.dir,
+        settings: settings(),
+      },
+      ...views.map((f) => f({ compact })),
+    );
+  if (db.error) {
+    // No recovery writes, provider probes, external delivery or background
+    // services. Expose only verified local work and project views.
+    installProjects(ctx);
+    return {
+      readOnly: true,
+      api: {
+        snapshot: () => ({
+          quota: {},
+          jobs: [],
+          items: [],
+          mobile: {
+            issue: "资料库只读，飞书已停用。",
+            link: "offline",
+            secure: false,
+            configured: false,
+          },
+          ...api.snapshot(),
+        }),
+      },
+      async close() {
+        await initialScan;
+        await db.close();
+      },
+    };
+  }
+  const budget = installBudget(ctx, initialScan);
   api.measure = async () => {
     await budget.refresh();
     return budget.status();
@@ -106,17 +147,6 @@ export async function runtime(env) {
     ctx.abortDisabled(saved.agents);
     return saved;
   };
-  api.snapshot = ({ compact = false } = {}) =>
-    Object.assign(
-      {
-        seq: db.seq,
-        error: db.error,
-        caps: env.caps,
-        dir: env.dir,
-        settings: settings(),
-      },
-      ...views.map((f) => f({ compact })),
-    );
   return {
     api,
     async close() {

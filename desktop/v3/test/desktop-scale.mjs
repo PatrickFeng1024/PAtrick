@@ -124,6 +124,7 @@ async function launch(pass) {
     env: { ...process.env, PATRICK_V3_HOME: dir },
     timeout: 90000,
   });
+  console.log("process ready ms", Math.round(performance.now() - t));
   const page = await app.firstWindow({ timeout: 90000 });
   await page
     .locator("main[aria-busy=true] p")
@@ -287,8 +288,9 @@ try {
     "fixture KiB",
     execFileSync("du", ["-sk", dir], { encoding: "utf8" }).split(/\s+/)[0],
   );
-  await launch(1);
-  await launch(2);
+  const runs = Number(process.env.PATRICK_SCALE_RUNS ?? 2);
+  assert.ok(Number.isInteger(runs) && runs >= 2 && runs <= 60);
+  for (let pass = 1; pass <= runs; pass++) await launch(pass);
   const ctx = await open();
   assert.equal(db.error, "");
   const durations = [];

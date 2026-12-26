@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/startup.test.mjs
   - desktop/v3/test/agy-index-fixture.mjs
   - desktop/v3/test/desktop-agy-history.mjs
   - desktop/v3/test/agy-history.test.mjs
@@ -150,3 +151,5 @@ tags: [desktop, electron, v3]
 - **A08d**　授权后只读 Antigravity 本机现有及归档索引并复核用户原文
 
 - **A10d**　恢复飞书授权连接并按实际首答更新跨端决定卡
+
+- **A11e**　并行打开工作列表和校验历史资料，校验完成前禁止操作
