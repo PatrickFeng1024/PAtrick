@@ -189,7 +189,7 @@ const bgbase=[
 [6,0,2,'批量导出复测','三次导出均达到 10 秒内完成的目标。','案例与验收单 R12 已关联。',100]]
 const kinds=['判断标准','记忆','判断标准 · 补充案例'],steps=[['定位原话','比对已有标准','检查适用范围','整理候选'],['核对原话或回执','限定项目','去重与纠正','整理待确认记忆'],['关联决定','匹配交付','核实证据','归档案例']]
 let mode='C',work,jobs,id,page,tab,showDone,mobile,overlay,detail,raw,more,choice,custom=false,toastTimeout,pref,epoch=0,lastArchive=-1
-const titles=['分身概览','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','飞书配置','历史会话']
+const titles=['分身概览','记忆','判断标准'],settings=['偏好','任务分配','Agent 检查与更新','移动聊天配置','历史会话']
 function init(){
  epoch++;work=base.map(([name,agent,goal,stage,msg],i)=>({name,agent,goal,stage,msg:msg.map(m=>m.slice()),state:i===0?'wait':i===4?'sleep':i>4?'end':'live',draft:'',saved:'',run:0}))
  seedProjects()
@@ -638,6 +638,7 @@ function fail(w,reason){
 function resetDemo(){init();dirs=[];pathInput='';files=sampleFiles();chosen=[0,1,2];filters={};phase='off';sources=[true,true];restored=false;render()}
 function setup(){
  let key=location.hash.slice(1)
+ if(key==='mobile-chat'){page='settings';tab=3}
  if(key==='learn-history'){page='settings';tab=4;jobs.forEach(j=>j.v=100)}
  if(['rules','settings','twin'].includes(key)){page=key==='rules'?'settings':key;tab=key==='rules'?1:0}
  if(['jobs','plan'].includes(key))overlay=key
