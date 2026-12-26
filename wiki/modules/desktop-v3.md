@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/composer-materials.test.mjs
+  - desktop/v3/attachments.mjs
   - desktop/v3/test/chat-flow.test.mjs
   - desktop/v3/chat-flow.mjs
   - desktop/v3/LiveReply.jsx
@@ -214,3 +216,5 @@ tags: [desktop, electron, v3]
 - **C03**　对照 Orca 完成技术设计与三轮复核并采纳 Carbon 的竞态和长流建议
 
 - **T4**　隔离本轮流式增量、停止竞态与 Codex 实报上下文
+
+- **T2**　将一次性文本附件、主办计划模型与副本权限纳入核对和派发

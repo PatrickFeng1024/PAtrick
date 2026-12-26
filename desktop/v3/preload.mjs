@@ -5,6 +5,7 @@ const methods = [
   "moveWorkspace",
   "measure",
   "pick",
+  "attachments",
   "project",
   "draft",
   "preferences",

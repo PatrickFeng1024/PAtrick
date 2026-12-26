@@ -1,3 +1,4 @@
+import { checkedAttachments, saveWithAttachments } from "./attachments.mjs";
 import { withPatchMaterials } from "./agy.mjs";
 import { matchesGrant, verifyCopy } from "./delivery.mjs";
 import { patchInput, applyPatches } from "./patches.mjs";
@@ -155,6 +156,7 @@ export async function installWorkflow(ctx) {
   function checkWriteGrant(w) {
     if (
       !matchesGrant(w) ||
+      (w.permission === "readOnly" && w.targets.length > 0) ||
       (w.targets.length &&
         (w.revoked ||
           w.authorized === false ||
@@ -371,7 +373,9 @@ export async function installWorkflow(ctx) {
         if (!live(w) || closing) return;
       }
       const reviewable =
-        (!w.independent || !w.targets.length) &&
+        (!w.independent ||
+          (!w.targets.length &&
+            !w.messages.some((m) => m.attachments?.length))) &&
         !needsApproval &&
         !output.exposed &&
         !output.advice &&
@@ -598,6 +602,7 @@ export async function installWorkflow(ctx) {
       optionId,
       text,
       channel,
+      attachments: input,
       independent,
       useAdvice,
     },
@@ -615,6 +620,15 @@ export async function installWorkflow(ctx) {
     )
       throw Error("问题已关闭或收件人已变");
     allowed(w, w.agent);
+    const attachments = checkedAttachments(ctx, input);
+    if (
+      attachments.length &&
+      (automatic ||
+        optionId ||
+        useAdvice ||
+        (channel != null && channel !== "desktop"))
+    )
+      throw Error("仅本人在桌面直接回复时可添加附件");
     const option = q.options.find((o) => o.id === optionId);
     const acceptedSuggestion =
       useAdvice === true && !automatic && !optionId && !channel;
@@ -637,7 +651,11 @@ export async function installWorkflow(ctx) {
         throw Error("代答依据已变化");
     } else if (channel && !["desktop", "feishu"].includes(channel))
       throw Error("答复来源无效");
-    const holdout = !automatic && ctx.freeze?.(w, q, option?.id);
+    // Materials can influence both the question and the answer. Keep the
+    // entire work out of independent samples, including later follow-ups.
+    const withFiles =
+      attachments.length > 0 || w.messages.some((m) => m.attachments?.length);
+    const holdout = !automatic && !withFiles && ctx.freeze?.(w, q, option?.id);
     const answered = {
       ...q,
       answer: option?.title || raw,
@@ -656,12 +674,23 @@ export async function installWorkflow(ctx) {
             }
           : { channel: channel || "desktop" }),
     };
-    const row = await store(
+    const row = await saveWithAttachments(
+      ctx,
+      attachments,
+      store,
       w,
       {
         question: null,
+        ...(withFiles && (w.independent || w.blindGroup != null)
+          ? {
+              independentAnswer: undefined,
+              holdout: undefined,
+              forecast: undefined,
+            }
+          : {}),
         ...(holdout ? { holdout } : {}),
         ...(w.independent &&
+        !withFiles &&
         w.forecast?.question === q.id &&
         independent === true &&
         !option &&
@@ -679,9 +708,12 @@ export async function installWorkflow(ctx) {
             option || automatic || acceptedSuggestion ? "PAtrick" : "你",
             raw,
             w.agent,
+            attachments,
           ),
         ],
-        pendingText: raw,
+        pendingText: attachments.length
+          ? JSON.stringify({ ownerText: raw, attachments })
+          : raw,
         generation: generation + 1,
         status: "active",
         phase: "execute",
