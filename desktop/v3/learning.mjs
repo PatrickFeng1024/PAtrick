@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import {
   lstat,
@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
-import { promisify } from "node:util";
+import { agyGrants, agyPage } from "./agy-history.mjs";
 
 const DAY = 86400000,
   MAX_BYTES = 8192,
@@ -258,23 +258,6 @@ async function threadPage(client, job, signal) {
     next: turns.nextCursor
       ? { threads, after, turn: turns.nextCursor, revision }
       : advance(),
-  };
-}
-
-async function directoryOnly(dir, signal) {
-  // The CLI does not publish an archive filter or a verifiable message body.
-  // Even an empty directory listing cannot establish zero coverage.
-  await promisify(execFile)("agy", ["conversations", "list", "--limit", "0"], {
-    cwd: dir,
-    windowsHide: true,
-    signal,
-    timeout: 15000,
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  return {
-    rows: [],
-    next: null,
-    partial: "仅能列目录，无法核实现有和归档正文。可手动导入导出文件。",
   };
 }
 
@@ -733,8 +716,18 @@ export async function installLearning(ctx) {
   }
   async function page(j, signal) {
     if (j.files) return manualPage(j);
-    if (j.source === "Antigravity")
-      return (ctx.listHistoryAntigravity ?? directoryOnly)(ctx.dir, signal);
+    if (j.source === "Antigravity") {
+      if (j.partition === "directory") {
+        if (ctx.listHistoryAntigravity)
+          return ctx.listHistoryAntigravity(ctx.dir, signal);
+        return {
+          rows: [],
+          next: null,
+          partial: "旧授权仅包含目录。请重新授权读取现有和归档会话。",
+        };
+      }
+      return agyPage(j, signal, ctx.historyHome);
+    }
     const client = await clientFor(j, signal);
     const result = await threadPage(client, j, signal);
     sameAccount(j.account, await identity(client));
@@ -988,8 +981,17 @@ export async function installLearning(ctx) {
       for (const partition of ["active", "archive"])
         entries.push(newJob("Codex", partition, { account: d.account, agent }));
     }
-    if (sources.includes("Antigravity"))
-      entries.push(newJob("Antigravity", "directory", { account: "local" }));
+    if (sources.includes("Antigravity")) {
+      if (ctx.listHistoryAntigravity)
+        entries.push(newJob("Antigravity", "directory", { account: "local" }));
+      else {
+        const indexes = await agyGrants(ctx.historyHome);
+        for (const partition of ["active", "archive"])
+          entries.push(
+            newJob("Antigravity", partition, { account: "local", indexes }),
+          );
+      }
+    }
     if (files.length)
       entries.push(newJob("Manual", "export", { files, account: "local" }));
     await serial(async () => {
@@ -1132,6 +1134,16 @@ export async function installLearning(ctx) {
           digest(r.text) === c.hash,
       );
     }
+    if (j.source === "Antigravity") {
+      const result = await agyPage(j, undefined, ctx.historyHome, c.locator);
+      return result.rows.find(
+        (r) =>
+          r.threadId === c.threadId &&
+          r.itemId === c.itemId &&
+          r.turnId === c.turnId &&
+          digest(r.text) === c.hash,
+      );
+    }
     const client = await openClient();
     try {
       sameAccount(j.account, await identity(client));
@@ -1220,6 +1232,7 @@ export async function installLearning(ctx) {
           grantRev: (j.grantRev ?? 1) + 1,
           cursor: revoked ? null : j.cursor,
           files: revoked ? undefined : j.files,
+          indexes: revoked ? undefined : j.indexes,
           reason: d.action === "resume" ? "" : j.reason,
         });
         if (revoked && ctx.revokeOffer) {

@@ -114,7 +114,7 @@ function Consent({ run, pending, welcome, close }) {
           [
             "Antigravity",
             "Antigravity",
-            "当前本机实例仅能列目录，无法确认归档和正文。可另选导出文件。",
+            "只读此电脑上 CLI 和桌面端的现有及归档索引。可能包含多个账号，仅在本机整理用户发言，收录前请确认是你本人。",
           ],
           [
             "Manual",

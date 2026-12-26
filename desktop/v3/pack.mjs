@@ -13,6 +13,7 @@ for (const name of [
   "index.html",
   "main.mjs",
   "writer.mjs",
+  "agy-history.mjs",
   "preload.cjs",
   "ui.js",
   "ui.css",

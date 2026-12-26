@@ -284,7 +284,7 @@ Markdown 原文|Markdown source
 找回以前的偏好和取舍。核对后再加入记忆或判断标准，旧指令不会执行。|Recover past preferences and decisions. Review them before adding memories or criteria. Past instructions will not run.
 选择这次允许读取的来源|Choose which sources to read this time
 当前账号的现有和归档会话，仅整理授权前已完成的轮次。勾选时先核对账号。|Current and archived conversations in this account. Only turns completed before authorization are included. Selecting this checks the account.
-当前本机实例仅能列目录，无法确认归档和正文。可另选导出文件。|This installation can only list conversations. Archive status and content cannot be verified. You can select exported files instead.
+只读此电脑上 CLI 和桌面端的现有及归档索引。可能包含多个账号，仅在本机整理用户发言，收录前请确认是你本人。|Read active and archived entries in the local CLI and desktop indexes. These can span multiple accounts. User messages stay local. Check authorship before saving.
 选择本人导出的文件|Choose your exported files
 支持两端的 JSON、JSONL、TXT 和 Markdown，每份不超过 8 MiB。文件仅供核对，收录前需要重新陈述。|Both agents support JSON, JSONL, TXT and Markdown, up to 8 MiB per file. Review only. Restate the content before saving.
 另行允许语义归纳|Allow optional online synthesis

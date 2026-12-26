@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/agy-index-fixture.mjs
+  - desktop/v3/test/desktop-agy-history.mjs
+  - desktop/v3/test/agy-history.test.mjs
+  - desktop/v3/agy-history.mjs
   - desktop/v3/ACCEPTANCE.md
   - desktop/v3/test/desktop-scenarios.mjs
   - desktop/v3/test/desktop-feishu.mjs
@@ -142,3 +146,5 @@ tags: [desktop, electron, v3]
 - **A10c**　记录真实飞书单聊配对、回调更新和撤销，核验最新实包与两个项目目录的显示
 
 - **A09c**　确认仅建议范围，将真实盲评、依赖评测的采纳与自动代答列为未验
+
+- **A08d**　授权后只读 Antigravity 本机现有及归档索引并复核用户原文

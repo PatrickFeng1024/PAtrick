@@ -11,7 +11,7 @@ const common = {
 };
 await build({
   ...common,
-  entryPoints: ["main.mjs", "writer.mjs"],
+  entryPoints: ["main.mjs", "writer.mjs", "agy-history.mjs"],
   platform: "node",
   target: "node24",
   format: "esm",
