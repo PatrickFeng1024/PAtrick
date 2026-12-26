@@ -191,7 +191,16 @@ export function createBudget({
   }
   async function ready() {
     if (readOnly()) throw error("READ_ONLY", "资料当前只读");
-    if (scanning || used === null || failed) await refresh();
+    if (scanning || used === null || failed) {
+      try {
+        await refresh();
+      } catch (e) {
+        // Preferences and safety controls can finish during a cold scan.
+        // Discard that scan and measure again exactly once before admission.
+        if (e.code !== "CAPACITY_BUSY" || active || readOnly()) throw e;
+        await refresh();
+      }
+    }
     try {
       await verifyRoot();
     } catch {

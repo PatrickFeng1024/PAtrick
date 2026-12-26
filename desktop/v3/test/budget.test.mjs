@@ -191,3 +191,35 @@ test("journal counts SQLite sidecars, deduplicated objects and bytes left after 
   await b.refresh();
   assert.equal(b.status().usedBytes, settled);
 });
+
+test("a control write during the cold scan cannot reject the first draft or hide its cost", async (t) => {
+  const { dir, b, file } = await fixture(t);
+  await mkdir(join(dir, "objects"));
+  await Promise.all(
+    Array.from({ length: 256 }, (_, i) => file("objects/" + i, 128)),
+  );
+  const db = join(dir, "events.db");
+  const scan = b.refresh().then(
+    () => null,
+    (e) => e.code,
+  );
+  let writes = 0;
+  await b.files(
+    [db],
+    1024,
+    async () => {
+      writes++;
+      await writeFile(db, Buffer.alloc(1024));
+    },
+    { essential: true },
+  );
+  // Deliberately no wait for the stale scan before the first guarded save.
+  await b.files([join(dir, "objects", "draft")], 5, async () => {
+    writes++;
+    await file("objects/draft", 5);
+  });
+  assert.ok([null, "CAPACITY_BUSY"].includes(await scan));
+  assert.equal(writes, 2);
+  assert.equal(b.status().usedBytes, 256 * 128 + 1024 + 5);
+  await assert.rejects(b.check(MB - 256 * 128), full);
+});
