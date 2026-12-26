@@ -6,6 +6,16 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
+## Preview 8 · 在同一位置发送和停止
+
+- [输入框](test/desktop-composer.mjs)用解压后的应用测试普通窗口和 640 × 550 窗口。短输入从 39 px 增至 52 px，粘贴 100 行时内部滚动到末行。主按钮直径 32 px，内缩 7 px。验证 Shift + Enter、中文输入法、只读选择、附件核对和移除、空白与未报告用量。
+- [实包工作流](test/desktop-scenarios.mjs)共 19 组。新场景在合成 Codex 下手选模型，核对 640 / 2,000 tokens、按目录限制、增量正文、原位停止、补充要求和重新拟稿。修复滚动区自身透明的问题后复测通过。
+- [消息](test/chat-reading.test.mjs)、[本轮控制](test/chat-flow.test.mjs)、[草稿](test/composer-state.test.mjs)、[附件与模型](test/composer-materials.test.mjs)和[听写](test/dictation.test.mjs)覆盖异常和争用。附件为合计 32 KiB 以内的 1 至 4 份普通 UTF-8 文本，发送时明确共享，未发材料不写入草稿。
+- 真实 Codex、Antigravity 分别担任主办，合成任务均通过交接、验收和重启。两端均通过联网检索、三项候选与两项决定、可写副本代答，原件保持不变。飞书使用离线测试，不向真实会话发消息。
+- macOS 听写采用本机识别。需 Xcode 命令行工具打包。自动化替换音频助手以验证 IPC、插入光标和切换取消。另用 LaunchServices 打开临时签名的实包，本人在系统授权后说出测试短语，核对匹配并回填草稿，未提交。直接由测试启动器派生的进程曾因系统把隐私声明归给启动器而失败。日常从 Finder 打开 PAtrick.app。
+- 在此目录运行 `npm test`、`npm run test:acceptance` 与 `node test/chat-bench.mjs`。将 `APP_BIN` 指向解压后的 PAtrick 可执行文件，再运行 `npm run test:acceptance:app`。桌面 361 项通过，专项 119 项是其中的子集。[技术设计](../../docs/plans/PAtrick-V3.0/对话工作台.md)记录测量对象和限制。
+- 仓库单元 477、契约 71、集成 691、恢复 330 项通过。旧版 CLI 已签名安装候选的 T22 用例因缺少 `PATRICK_T22_SIGNED_CANDIDATE_DIR` 自动跳过，与本版 Electron 包的签名核验分开。
+
 ## Preview 7 · 数量问题本地核对，蓝色标记本人输入
 
 - [可写工作](test/acceptance-writable.test.mjs)在审阅服务不可用的条件下核对两种不同的对象、单位和数值。分页与批量导入直接取出原文，断言零次审阅、一次续办、一次副本写入。还覆盖条件、否定、单位不符、目标覆盖、多个数值、待选择、审批和建议模式。

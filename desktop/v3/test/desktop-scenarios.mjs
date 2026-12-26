@@ -178,6 +178,10 @@ rl.on("line", async (line) => {
     const promptText = params.input?.[0]?.text || "";
     send({ id, result: { turn: { id: turnId, status: "inProgress" } } });
 
+    send({method:"thread/tokenUsage/updated",params:{threadId, turnId,tokenUsage:{last:{totalTokens:640},total:{totalTokens:6000},modelContextWindow:2000}}});
+    if (ctl.liveComposer) {
+      send({method:"item/agentMessage/delta",params:{threadId,turnId,itemId:"live",delta:'{"plan":"正在整理对话示例'}});
+    }
     if (ctl.hangTurnMs > 0) {
       await new Promise((r) => setTimeout(r, ctl.hangTurnMs));
     }
@@ -1655,6 +1659,10 @@ try {
       assert.equal(await bg(last.locator(".message-body")), clear);
       assert.equal(await bg(auto.locator(".message-body")), "rgb(36, 51, 38)");
       assert.notEqual(await bg(page.locator(".chat-scroll")), clear);
+      if (process.env.PATRICK_SCREEN)
+        await page.screenshot({
+          path: join(process.env.PATRICK_SCREEN, "dialogue.png"),
+        });
       await page.mouse.move(3, 3);
       const rail = last.locator(".message-tools");
       await rail.waitFor({ state: "hidden" });
@@ -1832,6 +1840,83 @@ try {
     },
   );
 
+  await check(
+    "composer uses selected model, shows reported usage, interrupts only the current turn and retains edits",
+    async () => {
+      const by = (name) => page.getByRole("button", { name, exact: true });
+      const editor = page.getByLabel("工作要求", { exact: true });
+      await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
+      await editor.fill("核对计划模型和上下文用量");
+      await by("权限设置").click();
+      await by("只读").click();
+      await page.getByRole("button", { name: /^模型选择/ }).click();
+      await by("Codex · gpt-synthetic-fast").click();
+      await by("核对首条").click();
+      await by("发送").click();
+      await by("确认并开始").waitFor();
+      assert.ok(
+        await page
+          .locator(".chat-scroll input[type=checkbox]")
+          .first()
+          .isDisabled(),
+      );
+      await by("上下文用量 · 32%").click();
+      assert.match(await page.locator(".dock-pop").innerText(), /640/);
+      await page.keyboard.press("Escape");
+      const selected = (await snap(page)).works.find(
+        (x) => x.goal === "核对计划模型和上下文用量",
+      );
+      assert.equal(selected.requested, "gpt-synthetic-fast");
+      assert.equal(selected.permission, "readOnly");
+
+      writeFileSync(
+        controlFile,
+        JSON.stringify({
+          mode: "normal",
+          liveComposer: true,
+          hangTurnMs: 9000,
+        }),
+      );
+      await page.getByTitle("无项目对话", { exact: true }).click();
+      await editor.fill("测试中断后补充");
+      await by("核对首条").click();
+      const bounds = async (name) => {
+        const b = await by(name).boundingBox();
+        return [b.x, b.y, b.width, b.height];
+      };
+      const initial = await bounds("发送");
+      await by("发送").click();
+      await by("停止本轮").waitFor();
+      assert.deepEqual(await bounds("停止本轮"), initial);
+      const stream = page.locator(".streaming");
+      await stream.getByText("正在整理对话示例", { exact: true }).waitFor();
+      assert.ok(!(await stream.innerText()).includes('"plan":'));
+      await editor.fill("保留本轮未发补充");
+      if (process.env.PATRICK_SCREEN)
+        await page.screenshot({
+          path: join(process.env.PATRICK_SCREEN, "running.png"),
+        });
+      await by("停止本轮").click();
+      await by("发送").waitFor();
+      assert.deepEqual(await bounds("发送"), initial);
+      await by("已核对，重新拟稿").waitFor();
+      assert.equal(await editor.inputValue(), "保留本轮未发补充");
+      await stream.waitFor({ state: "detached" });
+      page.once("dialog", (d) => d.accept());
+      await by("已核对，重新拟稿").click();
+      await by("核对首条").waitFor();
+      assert.equal(
+        await editor.inputValue(),
+        "测试中断后补充\n\n保留本轮未发补充",
+      );
+      assert.equal(
+        (await snap(page)).works.find((x) =>
+          x.goal.startsWith("测试中断后补充"),
+        ).status,
+        "draft",
+      );
+    },
+  );
   await check(
     "pause in flight prevents a blind resend and offers a new draft after review",
     async () => {

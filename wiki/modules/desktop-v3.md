@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/chat-bench.mjs
   - desktop/v3/test/desktop-composer.mjs
   - desktop/v3/test/composer-state.test.mjs
   - desktop/v3/composer.css
@@ -234,3 +235,5 @@ tags: [desktop, electron, v3]
 - **T1**　投影两端原生回复并完善流式 Markdown、代码复制与附件阅读
 
 - **T5**　实现框内收发、长输入滚动、权限模型菜单、用量环与听写回填
+
+- **T6**　补齐实包回归与基准，修复滚动区底色并记录双端和听写验收

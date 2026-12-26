@@ -40,7 +40,10 @@ try {
     await click("保存设置");
     await page.getByRole("button", { name: "已保存" }).waitFor();
     await click("← 返回对话");
-    await page.locator(".composer select").selectOption(agent);
+    await page.getByRole("button", { name: /^模型选择/ }).click();
+    await page
+      .getByRole("button", { name: agent + " · 默认模型", exact: true })
+      .click();
     await page.getByLabel("工作要求").fill(goal);
     await click("核对首条");
     await page.getByText("首条消息预览", { exact: true }).waitFor();

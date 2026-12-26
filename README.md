@@ -20,6 +20,8 @@ If your team exports tables as CSV, PAtrick can answer “CSV” when an agent a
 
 The conversation shows your exact input and each agent’s replies. Your messages appear in blue. Agent replies sit on the conversation background. Green marks automatic replies and decision cards. Hover over a message or focus it with Tab to see who sent it and when, copy text or code, or inspect the original message.
 
+Use the arrow inside the composer to send. It turns into a stop button while the agent works. Add up to four UTF-8 text files (32 KiB total), review permissions and choose the lead model in place. On Apple silicon, dictate locally and edit the text before sending. The context ring shows the last reported token usage when available.
+
 Web research is on by default. When a decision needs research, an authorized Codex or Antigravity agent can search using public keywords. Review the actual queries, links, excerpts and tradeoffs behind two options. If a search fails, the card tells you what evidence was available. Agent-supplied references still need checking.
 
 **What stays with you**
@@ -36,7 +38,7 @@ Pair your own Feishu chat in Settings under Mobile chat, then enable decision ca
 
 **Try V3 on a Mac**
 
-[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.7). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
+[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.8). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
 
 **Run from source**
 

@@ -3,7 +3,7 @@
   container: chat / size;
 }
 .chat .chat-scroll {
-  background: transparent;
+  background: #15171a;
 }
 .chat .composer {
   position: relative;

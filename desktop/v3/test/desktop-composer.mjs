@@ -115,6 +115,60 @@ try {
   await button("移除 资料.md").click();
   assert.equal(await page.locator(".dock-files").count(), 0);
   assert.equal(await editor.inputValue(), "恢复短句");
+  if (
+    process.env.APP_BIN &&
+    process.platform === "darwin" &&
+    process.arch === "arm64"
+  ) {
+    // Drive the real preload, IPC, session manager and editor. Stub only the
+    // physical helper boundary, so the test can never request microphone access.
+    await app.evaluate(({ BrowserWindow }) => {
+      const cp = process.getBuiltinModule("child_process");
+      const { EventEmitter } = process.getBuiltinModule("events");
+      const { PassThrough } = process.getBuiltinModule("stream");
+      const original = cp.spawn;
+      cp.spawn = (exe, ...args) => {
+        if (!exe.endsWith("/PAtrickDictation")) return original(exe, ...args);
+        const child = new EventEmitter();
+        child.stdin = new PassThrough();
+        child.stdout = new PassThrough();
+        child.kill = () => child.emit("close", null);
+        child.stdin.once("data", (chunk) => {
+          const text =
+            String(chunk).trim() === "finish" ? "听写内容" : "不应出现的旧结果";
+          child.stdout.end(JSON.stringify({ text }));
+          setImmediate(() => child.emit("close", 0));
+        });
+        return child;
+      };
+      process.getBuiltinModule("module").syncBuiltinESMExports();
+      BrowserWindow.getAllWindows()[0].isFocused = () => true;
+    });
+    await editor.evaluate((el) => el.setSelectionRange(2, 2));
+    await button("语音输入").click();
+    await button("结束听写").click();
+    await page.waitForFunction(
+      () =>
+        globalThis.document.querySelector(".composer textarea").value ===
+        "恢复听写内容短句",
+    );
+    await button("语音输入").click();
+    await button("结束听写").waitFor();
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(1200, 780),
+    );
+    await page.getByTitle("无项目对话").click();
+    await button("语音输入").waitFor();
+    assert.equal(await editor.inputValue(), "");
+    await page
+      .locator("nav .work")
+      .filter({ hasText: "恢复听写内容短句" })
+      .click();
+    assert.equal(await editor.inputValue(), "恢复听写内容短句");
+    console.log(
+      "PASS simulated speech transcript, insertion and cancel on navigation",
+    );
+  }
   assert.deepEqual(errors, []);
   console.log("PASS composer", JSON.stringify({ empty, multi, tall, narrow }));
 } finally {

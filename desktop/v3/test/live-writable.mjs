@@ -80,7 +80,10 @@ try {
   );
   assert.ok(!std.adopted && !std.report);
   await page.getByTitle("在 分页验收 新建工作", { exact: true }).click();
-  await page.locator(".composer select").selectOption(agent);
+  await page.getByRole("button", { name: /^模型选择/ }).click();
+  await page
+    .getByRole("button", { name: agent + " · 默认模型", exact: true })
+    .click();
   const goal =
     "模拟商城对话验收。仅安排一个步骤，模型留空。步骤任务里务必写清以下要求。首次执行先以 needs_input 类型 fact 原样提问「商品列表每页显示多少行？」以核对数据。即使在上下文已知答案也先提问，不给选项。收到回复后，将工作副本 out/page-size.md 的完整内容改为回复中的阿拉伯数字及一个换行，保持 reference 目录不变。完成后在 result 中报告每页多少行。不要执行命令或联网。";
   await page.getByLabel("工作要求").fill(goal);

@@ -11,7 +11,7 @@
     "pack:mac": "npm run build && node pack.mjs",
     "smoke": "node test/desktop-smoke.mjs",
     "test:acceptance": "node --test test/acceptance-*.test.mjs",
-    "test:acceptance:app": "node test/desktop-defaults.mjs && node test/desktop-acceptance-history.mjs && node test/desktop-acceptance-live-learning.mjs && node test/desktop-scenarios.mjs"
+    "test:acceptance:app": "node test/desktop-defaults.mjs && node test/desktop-acceptance-history.mjs && node test/desktop-acceptance-live-learning.mjs && node test/desktop-scenarios.mjs && node test/desktop-composer.mjs"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
