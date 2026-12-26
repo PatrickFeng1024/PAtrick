@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/test/agy.test.mjs
+  - desktop/v3/agy.mjs
   - desktop/v3/test/feishu.test.mjs
   - desktop/v3/feishu.mjs
   - desktop/v3/Feishu.jsx
@@ -71,3 +73,5 @@ tags: [desktop, electron, v3]
 - **T09**　接入分身统计、分层 Markdown 记忆和判断标准、版本评测与来源撤回
 
 - **T10**　接入飞书本人配对、密钥加密、长连接、决策回调和状态回填
+
+- **T05b**　连接隔离的 Antigravity 文本任务、起始额度与模型探测，限制未验证能力

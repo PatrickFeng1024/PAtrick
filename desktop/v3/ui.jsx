@@ -608,6 +608,10 @@ function Chat({ w, project, call, go, state, notice }) {
                 </p>
               ))}
               <p>工作副本内允许修改的目录</p>
+              <small>
+                Antigravity 当前仅处理文字，修改文本文件需由 Codex
+                执行。两端可能在线处理授权内容。
+              </small>
               {w.roots.map((r) => (
                 <label key={r}>
                   <input

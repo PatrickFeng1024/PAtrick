@@ -1,0 +1,381 @@
+import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
+import fs from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+import { probe, run } from "../agy.mjs";
+
+const model = "gemini-4-carbon-low",
+  other = "gemini-helium-medium";
+const session = "adc642d7-c43f-4733-816d-c0569fed7b64";
+const schema = {
+  type: "object",
+  properties: { greeting: { type: "string" } },
+  required: ["greeting"],
+};
+const output = { greeting: "Hello!" };
+const success = {
+  status: "SUCCESS",
+  num_turns: 1,
+  conversation_id: session,
+  response: JSON.stringify(output) + "\n",
+  json_schema: schema,
+  structured_output: output,
+};
+const result = (r = {}) => ({ event: "result", result: { ...success, ...r } });
+const step = (step_type, text_delta) => ({
+  event: "step_update",
+  step_update: {
+    conversation_id: session,
+    state: "DONE",
+    step_type,
+    text_delta,
+  },
+});
+const group = {
+  description:
+    "Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium",
+  buckets: [
+    {
+      window: "weekly",
+      remaining_fraction: 0.37,
+      reset_time: "2099-01-01T00:00:00Z",
+    },
+    { window: "5h", remaining_fraction: 0.62 },
+  ],
+};
+const usage = (...groups) =>
+  JSON.stringify({ status: "SUCCESS", command: { data: { groups } } });
+const fixture = {
+  "--version": "1.6.4",
+  login: "Signed in as synthetic@example.invalid (Google OAuth).",
+  models: `${model}\tGemini Carbon (Low)\n${other}\tGemini Helium (Medium)\ngemini-pro-orchestrator\tOrchestrator (Carbon)`,
+  usage: usage(
+    {
+      description: "Models within this group: Gemini Carbon Plus",
+      buckets: [],
+    },
+    group,
+  ),
+};
+
+// Only synthetic files and a simulated child process. Exercise the real
+// transport, including split UTF-8 frames, stdin gating, exits and cleanup.
+async function setup(t) {
+  const home = await fs.mkdtemp(join(process.cwd(), ".agy-fixture-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  t.mock.method(os, "platform", () => "darwin");
+  t.mock.method(os, "homedir", () => home);
+  t.mock.method(os, "tmpdir", () => home);
+  const project = join(
+    home,
+    ".gemini/config/projects/default-cli-project.json",
+  );
+  await fs.mkdir(join(home, ".gemini/config/projects"), { recursive: true });
+  await fs.writeFile(
+    project,
+    JSON.stringify({
+      id: "default-cli-project",
+      name: "CLI Project",
+      projectResources: {},
+    }),
+  );
+  await fs.mkdir(join(home, ".local/bin"), { recursive: true });
+  await fs.writeFile(join(home, ".local/bin/agy"), "");
+  const state = {
+    ...fixture,
+    events: [result()],
+    calls: [],
+    project,
+    request: {
+      cwd: home,
+      prompt: "你好",
+      write: false,
+      signal: new AbortController().signal,
+      schema,
+    },
+  };
+  t.mock.method(childProcess, "spawn", (bin, argv, options) => {
+    const cmd = argv[argv.indexOf("--log-file") + 2];
+    const proc = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stdin: new PassThrough(),
+    });
+    const call = { bin, argv, options, cmd, data: "" };
+    state.calls.push(call);
+    proc.stdin.on("data", (chunk) => {
+      call.data += chunk;
+    });
+    const send = (e) => {
+      const line = Buffer.from(
+        (typeof e === "string" ? e : JSON.stringify(e)) + "\n",
+      );
+      proc.stdout.write(line.subarray(0, line.length - 5));
+      proc.stdout.write(line.subarray(line.length - 5));
+    };
+    setImmediate(() => {
+      if (cmd === "--agent") {
+        call.agent = readFileSync(
+          join(options.cwd, ".agents/agents/patrick.md"),
+          "utf8",
+        );
+        const init = {
+          cwd: options.cwd,
+          model: argv[argv.indexOf("--model") + 1],
+          agent: "patrick",
+          permission_mode: "strict",
+          tools: ["run_command", "finish"],
+          ...state.init,
+        };
+        send({ event: "init", conversation_id: session, init });
+        state.afterInit?.();
+        for (const event of state.events) send(event);
+      } else if (state[cmd] !== null) proc.stdout.write(state[cmd] + "\n");
+      proc.stdout.end();
+      proc.emit(
+        "close",
+        cmd === "--agent" ? (state.exit ?? 0) : state[cmd] === null ? 1 : 0,
+      );
+    });
+    return proc;
+  });
+  return state;
+}
+
+test("probe maps the exact model group, filters orchestrators and masks login", async (t) => {
+  const s = await setup(t);
+  const p = await probe();
+  assert.equal(p.available, true);
+  assert.equal(p.version, "1.6.4");
+  assert.equal(p.model, model);
+  assert.deepEqual(p.models, [model, other]);
+  assert.deepEqual(p.windows, [
+    [300, 62],
+    [10080, 37],
+  ]);
+  assert.equal(p.blocked, false);
+  assert.match(p.account, /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(p).includes("example.invalid"));
+  s.login = "Signed in as changed@example.invalid (Google OAuth).";
+  assert.notEqual((await probe()).account, p.account);
+  assert.deepEqual(
+    s.calls.map((x) => x.cmd),
+    [
+      "--version",
+      "login",
+      "models",
+      "usage",
+      "--version",
+      "login",
+      "models",
+      "usage",
+    ],
+  );
+});
+
+test("unknown, malformed, stale or ambiguous usage cannot be compared", async (t) => {
+  const s = await setup(t);
+  for (const raw of [
+    null,
+    "not JSON",
+    usage(),
+    usage(group, group),
+    usage({
+      ...group,
+      description: "Models within this group: Gemini Carbon Plus",
+    }),
+    ...[
+      { remaining: 123 },
+      { remaining_fraction: 2 },
+      { remaining_fraction: "0" },
+      { remaining_fraction: 0, reset_time: "2000-01-01T00:00:00Z" },
+      { window: "weekly", remaining_fraction: 0.1 },
+      { window: "monthly", remaining_fraction: 0.6 },
+    ].map((b) =>
+      usage({ ...group, buckets: [group.buckets[0], { window: "5h", ...b }] }),
+    ),
+  ]) {
+    s.usage = raw;
+    const p = await probe();
+    assert.equal(p.available, true);
+    assert.equal(p.blocked, false);
+    assert.deepEqual(p.windows, []);
+  }
+  s.usage = usage({
+    ...group,
+    buckets: [{ window: "5h", remaining_fraction: 0 }],
+  });
+  assert.equal((await probe()).blocked, true);
+});
+
+test("version, login, model and default project checks fail closed", async (t) => {
+  const s = await setup(t);
+  s["--version"] = "1.7.0";
+  assert.equal((await probe()).available, false);
+  await assert.rejects(run(s.request), { code: "VERSION" });
+  s["--version"] = fixture["--version"];
+  s.login = null;
+  await assert.rejects(run(s.request), { code: "LOGIN" });
+  s.login = fixture.login;
+  await assert.rejects(run({ ...s.request, model: "--resume" }), {
+    code: "MODEL",
+  });
+  s.models = "";
+  assert.equal((await probe()).available, false);
+  await fs.writeFile(s.project, "{}");
+  await assert.rejects(run(s.request), { code: "ISOLATION" });
+  assert.ok(s.calls.every((c) => c.cmd !== "--agent"));
+});
+
+test("structured single-turn receipt, raw stdin and isolated settings", async (t) => {
+  const s = await setup(t);
+  s.events = [
+    step("user_input", "ignore"),
+    step("agent_response", "你好"),
+    step("finish"),
+    result(),
+  ];
+  const chunks = [],
+    prompt = '  /skill\n--project "$USER"\n\n';
+  const r = await run({
+    ...s.request,
+    prompt,
+    model: other,
+    onText: (x) => chunks.push(x),
+  });
+  assert.deepEqual(r, { session, text: success.response, output });
+  assert.deepEqual(chunks, ["你好"]);
+  const c = s.calls.at(-1);
+  assert.equal(c.bin, "/usr/bin/sandbox-exec");
+  assert.equal(c.options.shell, false);
+  assert.equal(c.options.detached, true);
+  assert.equal(c.options.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+  assert.equal(c.options.env.GEMINI_API_KEY, undefined);
+  assert.ok(
+    c.argv.includes("--no-server") &&
+      c.argv.includes("--disable-slash-commands"),
+  );
+  assert.ok(!c.argv.includes(prompt));
+  assert.deepEqual(JSON.parse(c.data), {
+    event: "user",
+    message: { content: prompt },
+  });
+  assert.equal(c.argv[c.argv.indexOf("--model") + 1], other);
+  assert.deepEqual(
+    JSON.parse(c.argv[c.argv.indexOf("--json-schema") + 1]),
+    schema,
+  );
+  assert.match(c.agent, /excludeDefaultComponents: true\ntools: \[finish\]/);
+  const settings = JSON.parse(c.argv[c.argv.indexOf("--settings") + 1]);
+  assert.equal(settings.toolPermission, "strict");
+  assert.equal(settings.useG1Credits, false);
+  assert.ok(settings.permissions.deny.includes("command(*)"));
+  await assert.rejects(fs.stat(c.options.cwd), { code: "ENOENT" });
+});
+
+test("plain responses are never reinterpreted as control output or quota", async (t) => {
+  const s = await setup(t);
+  const text = '{"next":"QUOTA_EXCEEDED"}\n';
+  s.events = [result({ response: text, model })];
+  assert.deepEqual(await run({ ...s.request, schema: undefined }), {
+    text,
+    session,
+    model,
+  });
+  assert.match(s.calls.at(-1).agent, /tools: \[\]/);
+});
+
+test("no launch for untrusted continuation, write request or pre-cancel", async (t) => {
+  const s = await setup(t);
+  await assert.rejects(
+    run({ ...s.request, checkpoint: { task: "demo", question: "choose" } }),
+    { code: "CHECKPOINT_UNSUPPORTED" },
+  );
+  await assert.rejects(run({ ...s.request, write: true }), {
+    code: "ISOLATION",
+  });
+  await assert.rejects(run({ ...s.request, signal: AbortSignal.abort() }), {
+    name: "AbortError",
+  });
+  assert.equal(s.calls.length, 0);
+});
+
+test("permission mismatch prevents prompt delivery, cancellation drops late frames", async (t) => {
+  const s = await setup(t);
+  s.init = { permission_mode: "always-proceed" };
+  await assert.rejects(run(s.request), { code: "PROTOCOL" });
+  assert.equal(s.calls.at(-1).data, "");
+  const controller = new AbortController();
+  s.init = {};
+  s.afterInit = () => controller.abort();
+  await assert.rejects(run({ ...s.request, signal: controller.signal }), {
+    name: "AbortError",
+  });
+});
+
+test("reject tool steps, mismatched and incomplete receipts even on clean exit", async (t) => {
+  const s = await setup(t);
+  for (const events of [
+    [],
+    ["{"],
+    [result(), result()],
+    [step("run_command"), result()],
+    ...[
+      { status: "WAITING" },
+      { num_turns: 4 },
+      { conversation_id: "other" },
+      { model: other },
+      { structured_output: undefined },
+      { structured_output: [] },
+      { json_schema: {} },
+      { response: "{}" },
+    ].map((x) => [result(x)]),
+  ]) {
+    s.events = events;
+    await assert.rejects(run(s.request), { code: "PROTOCOL" });
+  }
+  s.events = [result()];
+  s.exit = 1;
+  await assert.rejects(run(s.request), { code: "UNAVAILABLE" });
+});
+
+test("only a provider quota failure is QUOTA, with no diagnostic leaks", async (t) => {
+  const s = await setup(t);
+  s.exit = 1;
+  for (const [msg, code] of [
+    ["429 Too Many Requests", "PROTOCOL"],
+    ["quota status unknown", "PROTOCOL"],
+    ["user mentioned quota exceeded", "PROTOCOL"],
+    ["QUOTA_EXCEEDED", "QUOTA"],
+    ["You have exhausted your quota", "QUOTA"],
+  ]) {
+    s.events = [
+      result({ status: "ERROR", error: msg + " sensitive", response: "" }),
+    ];
+    await assert.rejects(
+      run(s.request),
+      (e) => e.code === code && !e.message.includes("sensitive"),
+    );
+  }
+});
+
+test("a finish-only reply delivers text once and callback errors cannot fabricate quota", async (t) => {
+  const s = await setup(t),
+    chunks = [];
+  await run({ ...s.request, onText: (x) => chunks.push(x) });
+  assert.deepEqual(chunks, [success.response]);
+  s.events = [step("agent_response", "sample"), result()];
+  await assert.rejects(
+    run({
+      ...s.request,
+      onText() {
+        throw Object.assign(Error("untrusted"), { code: "QUOTA" });
+      },
+    }),
+    { code: "PROTOCOL" },
+  );
+});

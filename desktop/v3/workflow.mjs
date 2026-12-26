@@ -123,10 +123,10 @@ export async function installWorkflow(ctx) {
         agent,
         prompt: text,
         id: w.id,
-        cwd: w.copy?.cwd,
-        write: !!w.targets.length,
+        cwd: agent === "Codex" ? w.copy?.cwd : undefined,
+        write: agent === "Codex" && !!w.targets.length,
         model,
-        checkpoint: w.checkpoint,
+        checkpoint: w.checkpoint ?? undefined,
       });
       if (!live(w) || closing) return;
       const output = parsed(result);

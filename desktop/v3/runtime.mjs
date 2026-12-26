@@ -2,6 +2,7 @@ import { openJournal } from "./journal.mjs";
 import { installProjects } from "./projects.mjs";
 import { installRouting } from "./routing.mjs";
 import * as Codex from "./codex.mjs";
+import * as Antigravity from "./agy.mjs";
 import { installWorkflow } from "./workflow.mjs";
 import { installDelivery } from "./review.mjs";
 import { installLearning } from "./learning.mjs";
@@ -14,7 +15,7 @@ export async function runtime(env) {
     dispose = [];
   const ctx = {
     ...env,
-    providers: env.providers || { Codex },
+    providers: env.providers || { Codex, Antigravity },
     db,
     api,
     views,

@@ -154,7 +154,14 @@ export function installRouting(ctx) {
       allocation: s.policy || "由主办自行安排",
       capabilities: s.agents
         .filter((a) => quota[a]?.available)
-        .map((a) => ({ agent: a, models: quota[a].models || [] })),
+        .map((a) => ({
+          agent: a,
+          models: quota[a].models || [],
+          scope:
+            a === "Antigravity"
+              ? "只读文本，不可操作文件。写入步骤请委托 Codex。"
+              : "可操作获准的文本副本",
+        })),
       request:
         "你是主办 " +
         agent +
