@@ -8,7 +8,7 @@
 
 PAtrick 是你的本地 AI 分身。理解你的偏好，使用你的判断，协同最优秀的 AI 完成工作，并从每一次交付中与你共同进化。
 
-[桌面预览版](desktop/v3) · [产品设计](docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计](docs/plans/PAtrick技术设计-V3.0.md) · [Figma 原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
+[桌面预览版](desktop/v3) · [Mac 验收记录与限制](desktop/v3/ACCEPTANCE.md) · [产品设计](docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计](docs/plans/PAtrick技术设计-V3.0.md) · [Figma 原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
 > “帮我更新对外发布的指南，内部版保持原样。改完让另一个 AI 复核一遍。”
 

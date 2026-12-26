@@ -8,7 +8,7 @@
 
 PAtrick is your local AI counterpart. It learns your preferences, applies your judgment, and works with AI agents to get things done. Each delivery gives you a chance to refine how it handles the next one.
 
-[Explore the desktop preview](desktop/v3) · [Product design](docs/requirements/PAtrick产品设计-V3.0.md) · [Architecture](docs/plans/PAtrick技术设计-V3.0.md) · [Figma](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
+[Explore the desktop preview](desktop/v3) · [Mac test results and limits](desktop/v3/ACCEPTANCE.md) · [Product design](docs/requirements/PAtrick产品设计-V3.0.md) · [Architecture](docs/plans/PAtrick技术设计-V3.0.md) · [Figma](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
 > “Update the public guide and leave the internal version alone. Have a second agent check the result.”
 
