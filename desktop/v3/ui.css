@@ -335,12 +335,7 @@ pre {
   max-width: 86%;
   margin: 20px 0;
 }
-.scroll article pre {
-  background: #20232a;
-  border-radius: 14px;
-  padding: 16px 20px;
-  margin: 5px 0;
-}
+
 .outgoing {
   margin-left: auto !important;
 }
@@ -348,11 +343,217 @@ pre {
   color: #d6fc80;
   text-align: right;
 }
-.outgoing pre {
-  background: #242d25 !important;
+.chat-message {
+  --ink: #86cfd4;
+  --surface: #1d2127;
+  overflow-wrap: anywhere;
 }
-.incoming small {
-  color: #86cfd4;
+.chat-message.outgoing {
+  --ink: #d6fc80;
+  --surface: #232c24;
+}
+.chat-message.user {
+  --ink: #e3dcff;
+  --surface: #292638;
+}
+.message-meta,
+.message-actions,
+.message-code > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #aeb8c5;
+  font-size: 12px;
+}
+.message-meta {
+  margin: 0 3px 7px;
+}
+.message-meta strong {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 14px;
+}
+.message-meta time {
+  margin-left: 4px;
+  color: #959fae;
+  font-variant-numeric: tabular-nums;
+}
+.outgoing :is(.message-meta, .message-actions) {
+  justify-content: flex-end;
+}
+.message-body {
+  padding: 14px 18px;
+  background: var(--surface);
+  border-radius: 5px 16px 16px;
+  line-height: 1.65;
+  min-width: 0;
+}
+.outgoing .message-body {
+  border-radius: 16px 5px 16px 16px;
+}
+.preview .message-body {
+  background: transparent;
+  padding: 10px 0 4px;
+}
+.message-plain,
+.message-body dd {
+  white-space: pre-wrap;
+}
+.message-body dl {
+  margin: 12px 0 0;
+  padding: 4px 0 0;
+  border-top: 1px solid #ffffff18;
+}
+.message-body dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+}
+.message-body dt {
+  color: var(--ink);
+  font-size: 12px;
+  flex: 0 1 108px;
+  line-height: 23px;
+}
+.message-body dd {
+  margin: 0;
+  flex: 1 1 240px;
+  color: #d5dce3;
+  font-size: 14px;
+}
+.message-actions {
+  gap: 0;
+  margin-top: 2px;
+}
+.message-actions button,
+.message-code button {
+  padding: 4px 7px;
+  gap: 5px;
+  font-size: 12px;
+  color: #a5b0be;
+}
+.message-actions button:hover,
+.message-code button:hover {
+  color: var(--ink);
+}
+.chat-message button svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
+  color: inherit;
+}
+.message-prose :is(p, ul, ol, blockquote) {
+  margin: 0.65em 0;
+}
+.message-prose :is(h2, h3, h4, h5) {
+  margin: 1.1em 0 0.45em;
+  font-size: 1.04em;
+  line-height: 1.38;
+}
+.message-prose h2 {
+  font-size: 1.2em;
+}
+.message-prose :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.message-prose li::marker,
+.message-url {
+  color: var(--ink);
+}
+.message-url > span {
+  color: #b4c1cc;
+  font-size: 0.92em;
+}
+.message-prose blockquote {
+  border-left: 2px solid var(--ink);
+  padding-left: 12px;
+  color: #cbd5df;
+}
+.message-prose code,
+.message-body .raw-message {
+  font:
+    13px/1.65 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.message-prose :not(pre) > code {
+  background: #ffffff10;
+  padding: 2px 5px;
+  border-radius: 5px;
+  white-space: pre-wrap;
+}
+.message-code,
+.message-body .raw-message {
+  background: #14181e;
+  border: 1px solid #343c47;
+  border-radius: 10px;
+  margin: 10px 0;
+  overflow: hidden;
+}
+.message-code > div {
+  background: #242a32;
+  justify-content: space-between;
+  padding: 3px 6px 3px 13px;
+}
+.message-code pre,
+.message-body .raw-message {
+  padding: 12px 14px;
+  margin: 0;
+  overflow: auto;
+}
+.message-code pre {
+  white-space: pre;
+}
+.md-table {
+  overflow: auto;
+  margin: 12px 0;
+}
+.md-table table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.md-table :is(th, td) {
+  border: 1px solid #ffffff24;
+  text-align: left;
+  padding: 6px 12px;
+  min-width: 5em;
+}
+.md-table th {
+  background: #ffffff08;
+}
+.message-prose > :first-child {
+  margin-top: 0;
+}
+.message-prose > :last-child {
+  margin-bottom: 0;
+}
+.streaming .message-body:empty {
+  display: none;
+}
+.message-pulse {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.message-pulse:before {
+  content: "";
+  background: var(--ink);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .message-pulse:before {
+    animation: writing 1.2s ease-in-out infinite alternate;
+  }
+}
+@keyframes writing {
+  to {
+    opacity: 0.28;
+  }
 }
 .wave {
   display: flex;

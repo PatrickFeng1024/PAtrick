@@ -1,3 +1,4 @@
+import { tokens } from "./Markdown.jsx";
 import { useEffect, useState } from "react";
 import { marked } from "marked";
 import {
@@ -49,8 +50,8 @@ function status(x, mode) {
   if (x.blocked) return x.blocked;
   if (x.kind === "standard") {
     if (mode === "blind") return "独立作答";
-    if (!x.adopted) return "仅建议";
-    return mode === "auto" ? "已采纳 · 可代答" : "已采纳 · 仅建议";
+    if (!x.agents?.length) return "不向 Agent 分享";
+    return mode === "auto" ? "生效中 · 可代答" : "仅建议";
   }
   return "生效中";
 }
@@ -81,66 +82,19 @@ function filterItem(x, f) {
   }
 }
 
-// Render only React text and formatting elements. No URL becomes an attribute.
-function tokens(parts) {
-  return parts?.map((t, i) => {
-    const children = t.tokens ? tokens(t.tokens) : t.text;
-    switch (t.type) {
-      case "heading": {
-        const H = "h" + Math.min(5, t.depth + 1);
-        return <H key={i}>{children}</H>;
-      }
-      case "paragraph":
-        return <p key={i}>{children}</p>;
-      case "strong":
-        return <strong key={i}>{children}</strong>;
-      case "em":
-        return <em key={i}>{children}</em>;
-      case "del":
-        return <del key={i}>{children}</del>;
-      case "blockquote":
-        return <blockquote key={i}>{children}</blockquote>;
-      case "list": {
-        const List = t.ordered ? "ol" : "ul";
-        return (
-          <List key={i}>
-            {t.items.map((a, j) => (
-              <li key={j}>{tokens(a.tokens)}</li>
-            ))}
-          </List>
-        );
-      }
-      case "code":
-        return (
-          <pre key={i}>
-            <code>{t.text}</code>
-          </pre>
-        );
-      case "codespan":
-        return <code key={i}>{t.text}</code>;
-      case "br":
-        return <br key={i} />;
-      case "hr":
-        return <hr key={i} />;
-      case "space":
-        return null;
-      case "link":
-      case "image":
-        return (
-          <span key={i} className="tw-link">
-            {t.text || t.href}（未加载）
-          </span>
-        );
-      case "text":
-        return t.tokens ? <span key={i}>{children}</span> : t.text;
-      default:
-        return <span key={i}>{t.raw}</span>;
-    }
-  });
-}
 function Preview({ text }) {
   try {
-    return <article className="tw-paper">{tokens(marked.lexer(text))}</article>;
+    return (
+      <article className="tw-paper">
+        {tokens(marked.lexer(text), {
+          link: (t, i) => (
+            <span key={i} className="tw-link">
+              {t.text || t.href}（未加载）
+            </span>
+          ),
+        })}
+      </article>
+    );
   } catch {
     return <pre>{text}</pre>;
   }
@@ -607,7 +561,7 @@ function Standard({ item: x, works, run, busy }) {
         ) : (
           <p>
             至少 5 个独立选择，覆盖 3
-            次，无错误、越权或未解释的失败。评测通过后仍需本人采纳。
+            次，无错误、越权或未解释的失败。评测和采纳均为可选项，不影响自动代答。
           </p>
         )}
         <div className="tw-line">

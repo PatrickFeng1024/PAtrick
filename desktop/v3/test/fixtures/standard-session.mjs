@@ -77,6 +77,7 @@ async function setup(t, agent = "Codex") {
   await open();
   const put = (key, data) => ctx.save(key, data, ctx.db.get(key)?.rev ?? 0);
   await put("settings", {
+    judgmentMode: "auto",
     agents: [agent],
     memory: 2048,
     capacity: 1024,

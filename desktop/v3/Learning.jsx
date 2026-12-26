@@ -106,7 +106,7 @@ function Consent({ run, pending, welcome, close }) {
       {welcome && (
         <p>
           授权 Agent
-          后，新工作默认允许用公开关键词联网调研，并按已评测通过且已采纳的标准自动代答。可在「设置
+          后，新工作默认允许用公开关键词联网调研，并按生效的判断标准自动代答。可在「设置
           → 任务分配」关闭。
         </p>
       )}
@@ -209,7 +209,7 @@ function Candidate({ state, c, j, act, disabled }) {
   const title = isCase
     ? "单次选择"
     : c.kind === "standard"
-      ? "判断标准 · 仅建议"
+      ? "判断标准 · 待核对"
       : "个人记忆";
   return (
     <section className="lr-candidate">

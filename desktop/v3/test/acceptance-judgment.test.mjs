@@ -5,20 +5,26 @@ import { runtime } from "../runtime.mjs";
 import { setup } from "./fixtures/standard-session.mjs";
 import data from "./fixtures/report-judgment.json" with { type: "json" };
 
-// Seed a *temporary* journal using the real freeze, evaluate and adopt paths.
+// Confirm an active standard in a temporary journal. Evaluation and adoption
+// are exercised independently of the automatic reply path.
 // No test switch is exposed to the packaged app, renderer or Agent.
 async function start(
   t,
   agent,
   input,
-  { mode, samples = 5, goal = data.goal, compete } = {},
+  { mode, samples = 0, adopt = false, goal = data.goal, compete } = {},
 ) {
   const f = await setup(t, agent);
   for (let i = 0; i < samples; i++) await f.independent(i);
-  const x = await f.evaluate(await f.standard());
-  assert.equal(x.report.independent, samples);
-  assert.equal(x.report.passed, samples >= 5);
-  const rule = x.report.passed ? await f.adopt(x) : x;
+  let rule = await f.standard();
+  if (samples) {
+    rule = await f.evaluate(rule);
+    assert.equal(rule.report.independent, samples);
+    assert.equal(rule.report.passed, samples >= 5);
+    if (adopt) rule = await f.adopt(rule);
+  } else assert.equal(rule.report, null);
+  assert.equal(rule.status, "active");
+  assert.equal(rule.adopted, adopt);
   const dir = f.ctx.dir;
   await f.close();
   const id = "acceptance",
@@ -96,7 +102,7 @@ for (const agent of ["Codex", "Antigravity"]) {
       agent +
         " / " +
         kind +
-        " / adopted synthetic standard answers once, preserves the checkpoint and requires acceptance",
+        " / active unevaluated standard answers once, preserves the checkpoint and requires acceptance",
       async (t) => {
         const { app, api, wait, calls, rule } = await start(
           t,
@@ -162,6 +168,31 @@ for (const agent of ["Codex", "Antigravity"]) {
       },
     );
 }
+for (const [label, options] of [
+  ["failed optional evaluation", { samples: 4 }],
+  ["passed but not adopted", { samples: 5 }],
+  ["optional adoption", { samples: 5, adopt: true }],
+])
+  test("fixed card still answers after " + label, async (t) => {
+    const { app, wait, calls, rule } = await start(
+      t,
+      "Codex",
+      data.question,
+      options,
+    );
+    try {
+      const w = await wait("accept");
+      assert.equal(calls.length, 3);
+      assert.equal(calls[2].prompt, data.answer);
+      assert.equal(w.decisions.length, 1);
+      assert.equal(w.decisions[0].channel, "auto");
+      assert.equal(w.decisions[0].standards[0].rev, rule.rev);
+      assert.equal(w.verdict, undefined);
+    } finally {
+      await app.close();
+    }
+  });
+
 for (const [label, input, options, mode] of [
   [
     "owner opted for suggestions",
@@ -170,7 +201,13 @@ for (const [label, input, options, mode] of [
     "suggest",
   ],
   ["draft mismatch after opt-out", data.draft, { mode: "suggest" }, "suggest"],
-  ["four samples cannot qualify", data.question, { samples: 4 }, "suggest"],
+  ["exposed recommendation", { ...data.question, exposed: true }, {}, "ask"],
+  [
+    "high-risk task stays manual",
+    data.question,
+    { goal: "整理报告并发布" },
+    "suggest",
+  ],
   [
     "current explicit instruction overrides standard",
     data.question,
@@ -238,3 +275,25 @@ test("an owner reply during verification wins exactly once", async (t) => {
     await app.close();
   }
 });
+
+for (const flag of [
+  { kind: "approval" },
+  { authorized: false },
+  { requiresApproval: true },
+]) {
+  test("draft correction never bypasses " + Object.keys(flag)[0], async (t) => {
+    const { app, wait, calls } = await start(t, "Codex", {
+      ...data.draft,
+      ...flag,
+    });
+    try {
+      const w = await wait("accept");
+      assert.equal(calls.length, 2);
+      assert.equal(w.decisions?.length ?? 0, 0);
+      assert.equal(w.verdict, undefined);
+      assert.equal(w.results[0].text, data.draft.result);
+    } finally {
+      await app.close();
+    }
+  });
+}

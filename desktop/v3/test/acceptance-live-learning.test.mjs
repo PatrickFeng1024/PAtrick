@@ -302,6 +302,17 @@ test("review, sharing, project boundaries, exclusion, suggestion and withdrawal 
     trimmed.context.map((c) => c.text),
     [fact],
   );
+  // An accepted source still needs an active rule and a recipient grant.
+  // With both in place, auto mode can answer before optional evaluation.
+  const answered = await f.begin("auto", followup, "accept");
+  assert.equal(answered.decisions[0].channel, "auto");
+  assert.equal(answered.decisions[0].answer, choice);
+  assert.equal(answered.decisions[0].standards[0].id, criterion.id);
+  await f.approve(answered);
+  await f.api.preferences({
+    ...f.snapshot().settings,
+    judgmentMode: "suggest",
+  });
   const q = await f.begin("later", followup, "reply");
   const sent = JSON.parse(f.calls.at(-2));
   assert.deepEqual(sent.context, q.context);
@@ -322,7 +333,12 @@ test("review, sharing, project boundaries, exclusion, suggestion and withdrawal 
     await f.api.history(history(j, "revoke"));
   }
   assert.equal(f.work(q.id).advice.mode, "ask");
+  await f.api.preferences({ ...f.snapshot().settings, judgmentMode: "auto" });
   assert.deepEqual((await f.preview("revoked", followup)).context, []);
+  const revoked = await f.begin("revoked", followup, "reply");
+  assert.equal(revoked.advice.mode, "ask");
+  assert.equal(revoked.advice.auto, false);
+  assert.equal(revoked.decisions, undefined);
 });
 
 test("two separate project decisions link to owner-verified deliveries without automatic adoption", async (t) => {

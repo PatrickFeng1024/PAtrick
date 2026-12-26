@@ -148,7 +148,12 @@ async function waitForWork(api, id, phase) {
 async function nextWork(api, f, projectId) {
   const id = "next-report",
     manual = "Codex";
-  await api.preferences({ ...api.snapshot().settings, agents: sources });
+  // Keep this question open to verify withdrawal on the same pending work.
+  await api.preferences({
+    ...api.snapshot().settings,
+    agents: sources,
+    judgmentMode: "suggest",
+  });
   await api.probe();
   await api.draft({
     id,
@@ -160,8 +165,7 @@ async function nextWork(api, f, projectId) {
   const memory = items.find((x) => x.text === shared);
   const rule = items.find((x) => x.text === language);
   assert.deepEqual((await preview()).context, []);
-  // An owner explicitly supplies scope, recipients and a checkable condition.
-  // Imported prose alone never authorizes an answer.
+  // The owner must confirm scope and recipients before imported material is used.
   const structured =
     language +
     '\n```patrick\n{"when":[["readOnly","EQ",true]],"unless":[],"choose":"zh"}\n```';

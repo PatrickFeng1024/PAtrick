@@ -65,7 +65,7 @@ try {
   const input = page.getByLabel("工作要求", { exact: true });
   await input.fill(preference);
   await button("核对首条").click();
-  await page.locator(".preview pre").waitFor();
+  await page.locator(".preview .message-body").waitFor();
   assert.deepEqual((await snapshot()).jobs, []);
   await button("发送").click();
   await button("确认并开始").click();
@@ -115,7 +115,7 @@ try {
     .locator(".lr-job")
     .filter({ has: page.locator("blockquote", { hasText: standard }) });
   await card.locator("summary").click();
-  await card.getByText("判断标准 · 仅建议", { exact: true }).waitFor();
+  await card.getByText("判断标准 · 待核对", { exact: true }).waitFor();
   await card.getByRole("button", { name: "确认收录" }).click();
   const [item] = (await committed((s) => s.items.length === 1)).items;
   assert.equal(item.text, standard);

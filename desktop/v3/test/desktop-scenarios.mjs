@@ -280,7 +280,9 @@ rl.on("line", async (line) => {
       } else {
         replyObj = {
           status: "completed",
-          result: "已收到答复原文<<" + promptText + ">>",
+          result: cp.question === "每页展示多少行？"
+           ? "# 分页结果\\n\\n每页 **"+promptText+"**\\n\\n| 位置 | 数量 |\\n|---|---|\\n| 列表 | 25 |\\n\\n~~~js\\nconst size = 25;\\n~~~\\n\\n![外部](https://example.invalid/no.png)"
+           : "已收到答复原文<<" + promptText + ">>",
         };
       }
     } else if (parsedPrompt && parsedPrompt.stepNumber === 2) {
@@ -1119,7 +1121,15 @@ try {
       await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
 
       // Check header title clickability (ISS-09: product spec §2/§5 says clicking work header shows scope/routing details)
-      const previewPre = await page.locator(".card.preview pre").innerText();
+      const preview = page.locator(".card.preview");
+      const previewBody = await preview.locator(".message-body").innerText();
+      assert.ok(previewBody.includes(goalText));
+      assert.ok(previewBody.includes("只做计划，禁止读取文件和执行操作"));
+      assert.ok(previewBody.includes("检索工作台项目专用"));
+      assert.doesNotMatch(previewBody, /ownerText|capabilities|"request"/);
+      await preview.getByRole("button", { name: "查看原文" }).click();
+      const previewPre = await preview.locator(".raw-message").textContent();
+      await preview.getByRole("button", { name: "返回正文" }).click();
       const previewJson = JSON.parse(previewPre);
       assert.equal(previewJson.ownerText, goalText);
       assert.equal(
@@ -1145,7 +1155,7 @@ try {
       await page.getByRole("button", { name: "核对首条" }).click();
       await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
       const previewPreAfterExclude = await page
-        .locator(".card.preview pre")
+        .locator(".card.preview .message-body")
         .innerText();
       assert.ok(!previewPreAfterExclude.includes("报告末尾附术语表"));
 
@@ -1155,10 +1165,11 @@ try {
 
       // Verify plan ran in an empty scratch dir (planCwdFiles=0 -> confirm-before-read upheld!)
       const planMsg = await page
-        .locator("article.incoming pre")
+        .locator("article.incoming .message-body")
         .first()
         .innerText();
       assert.match(planMsg, /planCwdFiles=0/);
+      assert.doesNotMatch(planMsg, /"steps"|"plan"/);
 
       // Select ONLY projOutDir as writable target, leaving projAlphaDir read-only
       const targetCheckbox = page
@@ -1230,6 +1241,10 @@ try {
       // Verify verbatim reply was recorded byte-for-byte in outgoing message AND received byte-for-byte by stub!
       const userOutgoing = wAccept.messages.findLast((m) => m.by === "你");
       assert.equal(userOutgoing.text, verbatimReply);
+      assert.equal(
+        await page.locator("article.user .message-body").last().textContent(),
+        verbatimReply,
+      );
       assert.ok(
         wAccept.results[0].text.includes(`<<${verbatimReply}>>`),
         "Agent did not receive exact verbatim multiline/indented string",
@@ -1312,6 +1327,11 @@ try {
   await check(
     "exclude an exposed suggestion from blind evaluation and open the work scope from its title",
     async () => {
+      const priorMode = (await snap(page, false)).settings.judgmentMode;
+      await call(page, "preferences", {
+        ...(await snap(page, false)).settings,
+        judgmentMode: "suggest",
+      });
       // The visible suggestion disqualifies this example as an independent label. Answer the
       // report.language question to test if holdout samples are ever recorded for Standard evaluation!
       writeFileSync(
@@ -1448,6 +1468,10 @@ try {
       assert.ok((await scope.innerText()).includes(projAlphaDir));
       await scope.getByRole("button", { name: "关闭" }).click();
       await scope.waitFor({ state: "detached" });
+      await call(page, "preferences", {
+        ...(await snap(page, false)).settings,
+        judgmentMode: priorMode,
+      });
     },
   );
 
@@ -1461,24 +1485,20 @@ try {
   }
 
   await check(
-    "completed draft disagrees with project standard; release suggests and waits for owner",
+    "completed draft is corrected automatically despite a failed optional evaluation",
     async () => {
       await beginSynthetic(language.goal);
-      await page
-        .getByText("交付草稿的格式与当前判断标准不一致。", { exact: true })
-        .waitFor();
-      await page
-        .locator(".choices .selected")
-        .filter({ hasText: "PAtrick 建议" })
-        .waitFor();
-      const w = (await snap(page)).works.find((w) => w.goal === language.goal);
-      assert.equal(w.advice.mode, "suggest");
-      assert.equal(w.question.fromResult, true);
-      assert.equal(w.decisions?.length ?? 0, 0);
-      await page.getByRole("button", { name: "选择中文" }).click();
       await page.getByText("核对交付证据").waitFor();
-      const updated = (await snap(page)).works.find((x) => x.id === w.id);
-      assert.equal(updated.decisions[0].channel, "desktop");
+      const updated = (await snap(page)).works.find(
+        (w) => w.goal === language.goal,
+      );
+      assert.equal(updated.decisions[0].channel, "auto");
+      assert.equal(updated.decisions[0].fromResult, true);
+      assert.ok(updated.decisions[0].standards.length);
+      const draft = page
+        .locator("article.incoming .message-body")
+        .filter({ hasText: "Weekly report." });
+      assert.doesNotMatch(await draft.innerText(), /"status"|"result"/);
       assert.ok(updated.results[0].text.includes(language.answer));
     },
   );
@@ -1551,6 +1571,61 @@ try {
         }),
         "confirm",
       );
+      assert.ok(!x.report && !x.adopted);
+      const directGoal = "合成分页 · 未评测";
+      await beginSynthetic(directGoal);
+      await page.getByText("核对交付证据").waitFor();
+      const direct = (await snap(page)).works.find(
+        (w) => w.goal === directGoal,
+      );
+      assert.equal(direct.decisions[0].channel, "auto");
+      assert.equal(direct.decisions[0].answer, "25 行");
+      assert.equal(direct.decisions[0].standards[0].id, x.id);
+      const last = page.locator("article.incoming").last();
+      assert.equal(
+        await last.locator(".message-body strong").innerText(),
+        "25 行",
+      );
+      assert.equal(
+        await last.locator("pre code").textContent(),
+        "const size = 25;",
+      );
+      assert.equal(await last.locator("td").last().innerText(), "25");
+      assert.equal(await last.locator("a,img,script").count(), 0);
+      assert.ok(
+        (await last.locator(".message-url").innerText()).includes(
+          "https://example.invalid/no.png",
+        ),
+      );
+      // Keep QA entirely off the user's actual clipboard.
+      await page.evaluate(() =>
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: {
+            writeText: async (value) => {
+              globalThis.copied = value;
+            },
+          },
+        }),
+      );
+      const copy = async (name, expected) => {
+        await last.getByRole("button", { name, exact: true }).click();
+        assert.equal(await page.evaluate(() => globalThis.copied), expected);
+      };
+      await copy("复制代码", "const size = 25;");
+      await copy("复制正文", direct.results[0].text);
+      await last.getByRole("button", { name: "查看原文" }).click();
+      assert.equal(
+        await last.locator(".raw-message").textContent(),
+        direct.messages.at(-1).text,
+      );
+      await copy("复制原文", direct.messages.at(-1).text);
+      await page.evaluate(() => {
+        delete navigator.clipboard;
+        delete globalThis.copied;
+      });
+      await last.getByRole("button", { name: "返回正文" }).click();
+      await last.locator(".message-prose").waitFor();
       await settings("blind");
       const byGoal = async (goal) =>
         (await snap(page, false)).works.find((w) => w.goal === goal);

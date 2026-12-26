@@ -875,7 +875,9 @@ export async function installTwin(ctx) {
       .map(({ x }) => {
         const r = get(x.id);
         const baseline =
-          r.baseline && r.versions.find((v) => v.version === r.baseline);
+          w.independent &&
+          r.baseline &&
+          r.versions.find((v) => v.version === r.baseline);
         const previous = baseline && decode(r, baseline);
         return {
           id: x.id,

@@ -43,10 +43,12 @@ test("only canonical cards and grant-derived facts reach Twin, regardless of opt
   assert.ok(!JSON.stringify(input).includes(w.goal));
   const x = await f.standard();
   const result = f.advise(injected);
-  assert.equal(result.mode, "suggest");
+  assert.equal(result.mode, "auto");
   assert.equal(result.optionId, q.options[1].id);
   assert.equal(result.refs[0].id, x.id);
-  assert.equal(result.auto, false);
+  assert.equal(result.auto, true);
+  assert.equal(x.report, null);
+  assert.equal(x.adopted, false);
   const second = await f.waiting({}, standardCards[1]);
   assert.equal(f.advise(second).mode, "ask");
   assert.equal(input.topic, "report.order");
@@ -155,11 +157,11 @@ test("only verified owner labels count, contaminated groups, training and missin
   assert.equal(x.report.independent, 4);
   assert.equal(x.report.passed, false);
   await assert.rejects(f.adopt(x), /评测/);
-  f.ctx.standardAuto = true;
-  assert.equal(f.advise(await f.waiting()).auto, false);
+  assert.equal(x.status, "active");
+  assert.equal(f.advise(await f.waiting()).auto, true);
 });
 
-test("trusted heldouts plus owner adoption enable only the chosen frozen option; changed evidence invalidates eligibility", async (t) => {
+test("optional evaluation and adoption do not control an active card, but current scope and disk contents still do", async (t) => {
   const f = await setup(t);
   let sample;
   for (let i = 0; i < 5; i++) sample = await f.independent(i);
@@ -167,26 +169,26 @@ test("trusted heldouts plus owner adoption enable only the chosen frozen option;
   assert.equal(x.report.independent, 5);
   assert.equal(x.report.passed, true);
   const w = await f.waiting();
-  f.ctx.standardAuto = true;
-  assert.equal(f.advise(w).auto, false);
+  assert.equal(x.adopted, false);
+  assert.equal(f.advise(w).auto, true);
   const adopted = await f.adopt(x);
   assert.ok(adopted.adopted);
   assert.equal(f.advise(w).auto, true);
   await f.restart();
-  assert.equal(f.advise(w).auto, false);
-  f.ctx.standardAuto = true;
+  assert.equal(f.advise(w).auto, true);
   const advice = f.advise(w);
   assert.equal(advice.mode, "auto");
   assert.equal(advice.optionId, w.question.options[1].id);
   assert.equal(advice.auto, true);
   assert.equal(f.advise(await f.waiting({ exclude: [x.id] })).mode, "ask");
   await f.store({ ...sample, evidence: [] });
-  assert.equal(f.advise(w).auto, false);
+  assert.equal(f.advise(w).auto, true);
+  assert.doesNotMatch(advice.reason, /采纳|评测/);
   writeFileSync(join(f.ctx.dir, adopted.path), "本机外部修改");
   assert.equal(f.advise(w).mode, "ask");
 });
 
-test("an unexplained rework or an incorrect choice cannot pass the gate", async (t) => {
+test("rework or incorrect choices still fail optional evaluation without disabling an active rule", async (t) => {
   const f = await setup(t);
   for (let i = 0; i < 5; i++) await f.independent(i);
   await f.independent(6, { revisions: 1 });
@@ -195,6 +197,7 @@ test("an unexplained rework or an incorrect choice cannot pass the gate", async 
   assert.equal(x.report.passed, false);
   assert.equal(x.report.current.errors, 1);
   assert.equal(x.report.current.failures, 1);
+  assert.equal(f.advise(await f.waiting()).auto, true);
 });
 
 test("a missing checker fact, expired standard, or missing host journal leaves no auto-answer", async (t) => {
@@ -209,7 +212,7 @@ test("a missing checker fact, expired standard, or missing host journal leaves n
     validUntil: f.ctx.now() + 10,
   });
   await f.change("confirm", next);
-  assert.equal(f.advise(w).mode, "suggest");
+  assert.equal(f.advise(w).mode, "auto");
   f.advance(10);
   assert.equal(f.advise(w).mode, "ask");
   f.ctx.db.error = "只读";
@@ -242,22 +245,43 @@ test("choice time follows the blind frame; no restart, duplicate split or mismat
   assert.equal(x.report.passed, false);
 });
 
-test("every contributing rule needs live adoption and a matching host evidence record", async (t) => {
+test("legacy proofs neither gate nor authorize a reply, and all contributing rules must remain usable", async (t) => {
   const f = await setup(t);
-  for (let i = 0; i < 5; i++) await f.independent(i);
-  const x = await f.adopt(await f.evaluate(await f.standard()));
+  const x = await f.standard();
   const w = await f.waiting();
-  f.ctx.standardAuto = true;
+  const key = "standard-proof:" + x.id;
+  assert.equal(f.ctx.db.get(key), undefined);
   assert.equal(f.advise(w).auto, true);
-  const proof = f.ctx.db.get("standard-proof:" + x.id);
-  await f.put("standard-proof:" + x.id, { ...proof, evidence: "a".repeat(64) });
-  assert.equal(f.advise(w).auto, false);
-  await f.put("standard-proof:" + x.id, proof);
+  const legacy = await f.put(key, { evidence: "a".repeat(64) });
   const second = await f.standard();
   assert.equal(f.advise(w).refs.length, 2);
-  assert.equal(f.advise(w).auto, false);
+  assert.equal(f.advise(w).auto, true);
+  assert.equal(f.advise(await f.waiting({ exclude: [second.id] })).mode, "ask");
   await f.change("disable", second);
   assert.equal(f.advise(w).mode, "ask");
+  assert.deepEqual(f.ctx.db.get(key), legacy);
+});
+
+test("conflicting choices, missing permission and withdrawn sources block automatic replies", async (t) => {
+  const f = await setup(t);
+  const w = await f.waiting();
+  const x = await f.standard();
+  const record = f.ctx.db.get("item:" + x.id);
+  await f.put("item:" + x.id, { ...record, evidenceIds: ["origin"] });
+  f.ctx.learningSourceActive = () => true;
+  assert.equal(f.advise(w).auto, true);
+  f.ctx.learningSourceActive = () => false;
+  assert.equal(f.advise(w).mode, "ask");
+  f.ctx.learningSourceActive = () => true;
+  await f.standard({ text: rule.replace('"zh"', '"en"') });
+  assert.equal(f.advise(w).mode, "ask");
+  const other = await f.standard({
+    topic: "report.order",
+    agents: ["Antigravity"],
+    text: rule.replace('"zh"', '"process_first"'),
+  });
+  assert.equal(other.status, "active");
+  assert.equal(f.advise(await f.waiting({}, standardCards[1])).mode, "ask");
 });
 
 test("project-specific standards cannot answer an unrelated or unscoped question", async (t) => {
@@ -326,3 +350,13 @@ if (existsSync(workflow))
     assert.equal(x.report.independent, 1);
     assert.equal(x.report.passed, false);
   });
+
+test("an explicitly shared active standard works in the named project only", async (t) => {
+  const f = await setup(t);
+  const x = await f.standard({ shared: ["other"] });
+  await f.put("project:other", { id: "other" });
+  const shared = f.advise(await f.waiting({ projectId: "other" }));
+  assert.equal(shared.mode, "auto");
+  assert.equal(shared.refs[0].id, x.id);
+  assert.equal(f.advise(await f.waiting({ projectId: null })).mode, "ask");
+});

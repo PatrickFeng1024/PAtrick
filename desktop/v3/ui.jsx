@@ -17,6 +17,7 @@ import {
   Activity,
 } from "lucide-react";
 import "./ui.css";
+import { ChatMessage } from "./ChatMessage.jsx";
 const api = window.patrick;
 const initial = (id) => ({
   id: crypto.randomUUID(),
@@ -521,13 +522,13 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                 >
                   <option value="suggest">仅建议，由我确认</option>
                   <option value="blind">独立作答，积累评测样本</option>
-                  <option value="auto">自动代答已评测并采纳的标准</option>
+                  <option value="auto">按生效标准自动代答</option>
                 </select>
               </label>
               <p>
                 提问或交付草稿时，当前 Agent
                 会分批核对你允许它使用的全局及项目标准。单条超过 2048
-                字节时单独发送完整条款，保留所有例外。代答只发送文字，权限、写回和验收仍由你确认。
+                字节时单独发送完整条款，保留所有例外。只读工作可直接按生效标准代答，无需评测或采纳。权限、写回和验收仍由你确认。
               </p>
               {s.judgmentMode === "blind" && (
                 <p>
@@ -730,7 +731,12 @@ function Chat({ w, project, call, go, state, notice }) {
               <b>
                 主办 {preview.agent}　·　{preview.reason}
               </b>
-              <pre>{preview.text}</pre>
+              <ChatMessage
+                key={preview.digest}
+                by="PAtrick"
+                text={preview.text}
+                en={state.settings.language === "en"}
+              />
               {!!preview.deferred?.length && (
                 <p>
                   另有 {preview.deferred.length}{" "}
@@ -764,25 +770,24 @@ function Chat({ w, project, call, go, state, notice }) {
             {w.reason}　{stages[w.status]}
           </small>
           {w.messages.map((m, i) => (
-            <article
-              key={i}
-              className={
-                ["你", "PAtrick"].includes(m.by) ? "outgoing" : "incoming"
-              }
-            >
-              <small>
-                {m.by}　→　{m.to}　{new Date(m.at).toLocaleTimeString()}
-              </small>
-              <pre>{m.text}</pre>
-            </article>
+            <ChatMessage
+              key={w.id + "-" + i + "-" + m.at}
+              by={m.by}
+              to={m.to}
+              at={m.at}
+              text={m.text}
+              en={state.settings.language === "en"}
+            />
           ))}
           {w.status === "active" && state.streaming?.[w.id] && (
-            <article className="incoming" aria-live="off">
-              <small>
-                {state.streaming[w.id].agent}　→　PAtrick　·　正在输出
-              </small>
-              <pre>{state.streaming[w.id].text}</pre>
-            </article>
+            <ChatMessage
+              key={w.id + "-stream"}
+              by={state.streaming[w.id].agent}
+              to="PAtrick"
+              text={state.streaming[w.id].text}
+              streaming
+              en={state.settings.language === "en"}
+            />
           )}
           {w.warning && <p role="alert">{w.warning}</p>}
           {w.phase === "confirm" && (

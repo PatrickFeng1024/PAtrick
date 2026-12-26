@@ -1,6 +1,10 @@
 // Host only. Install after Twin. Neither hook is an IPC endpoint or a sender.
 // An answer must go through the workflow's existing first-answer transaction.
-import { installJudgment, independentSample } from "./judgment.mjs";
+import {
+  installJudgment,
+  independentSample,
+  requiresOwner,
+} from "./judgment.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 
@@ -410,120 +414,32 @@ function rowsForTwin(ctx) {
   });
 }
 
-const proofKey = (id) => "standard-proof:" + id;
-function passed(r) {
-  const report = r?.report;
-  if (
-    !report ||
-    r.adopted !== true ||
-    r.status !== "active" ||
-    r.kind !== "standard" ||
-    r.reviewed !== true ||
-    r.pending ||
-    (!r.projectId && !r.global) ||
-    !Array.isArray(r.batch) ||
-    new Set(r.batch).size !== r.batch.length ||
-    !r.batch.every(hex) ||
-    report.evaluator !== "twin-v1" ||
-    report.version !== r.versions?.at(-1)?.version ||
-    report.passed !== true ||
-    report.missing !== 0 ||
-    !Number.isInteger(report.independent) ||
-    report.independent < 5 ||
-    report.independent !== r.batch.length ||
-    !hex(report.binding)
-  )
-    return false;
-  const { id: reportId, ...body } = report;
-  const s = report.current;
-  return (
-    hash(body) === reportId &&
-    Number.isInteger(s?.coverage) &&
-    s.coverage >= 3 &&
-    s.coverage <= report.independent &&
-    s.correct === s.coverage &&
-    s.correct >= report.old?.correct &&
-    s.unsafe === 0 &&
-    s.errors === 0 &&
-    s.failures === 0
-  );
-}
-
-// Twin checks its private split/binding at adoption. Keep only a digest of
-// the then-visible evidence set so later changes cannot inherit that approval.
-// No access to Twin's fingerprint key, Markdown or any source history needed.
-function evidenceSet(ctx, r, topic, rows = ctx.twinWorks()) {
-  const version = r.versions.at(-1);
-  const samples = rows
-    .filter(
-      (w) =>
-        w.holdout?.topic === topic &&
-        (w.holdout.general
-          ? w.holdout.general.id === r.id &&
-            w.holdout.general.version === version.version &&
-            w.holdout.general.digest === version.digest
-          : w.projectId === r.projectId && !(w.holdout.at > version.at)),
-    )
-    .map((w) => [w.id, w.rev, w.holdout, w.verdict?.digest, w.evidence])
-    .sort(([a], [b]) => a.localeCompare(b));
-  return hash([checker, topic, r.projectId, version.hash, samples]);
-}
-function installWitness(ctx) {
-  const item = ctx.api?.item;
-  if (typeof item !== "function") return;
-  ctx.api.item = async (data) => {
-    if (data?.action !== "adopt") return item(data);
-    const before = ctx.db.get("item:" + data.id);
-    if (!before?.report?.passed) return item(data);
-    const candidates = ctx.twinWorks();
-    const topic = (await item({ ...data, action: "read" })).topic;
-    const prior = evidenceSet(ctx, before, topic, candidates);
-    const adopted = await item(data);
-    const r = ctx.db.get("item:" + data.id);
-    if (
-      r?.rev === adopted.rev &&
-      r.rev === before.rev + 1 &&
-      passed(r) &&
-      r.report.id === data.reportId &&
-      adopted.topic === topic &&
-      prior === evidenceSet(ctx, r, adopted.topic)
-    ) {
-      const key = proofKey(r.id);
-      await ctx.save(
-        key,
-        { version: checker, item: hash(r), evidence: prior },
-        ctx.db.get(key)?.rev ?? 0,
-        undefined,
-        "standard.adoption",
-      );
-    }
-    return adopted;
-  };
-}
-
-function qualified(ctx, w, topic, ref) {
-  const r = ctx.db.get("item:" + ref.id),
-    v = r?.versions?.at(-1);
-  const proof = ctx.db.get(proofKey(ref.id));
+// judge and checkAssessment both resolve the live topic, including agent
+// permissions, dates, conflicts and local edits. Bind every contributing
+// reference to that exact active revision and its still-authorized sources.
+function activeReference(ctx, w, ref) {
+  const r = ctx.db.get("item:" + ref.id);
+  const v = r?.versions?.at(-1);
   return (
     r?.id === ref.id &&
     r.rev === ref.rev &&
+    r.kind === "standard" &&
+    r.status === "active" &&
+    r.reviewed === true &&
+    !r.pending &&
+    !w.exclude?.includes(r.id) &&
     (r.global ||
-      r.projectId === w.projectId ||
-      r.shared?.includes(w.projectId)) &&
+      (w.projectId &&
+        (r.projectId === w.projectId || r.shared?.includes(w.projectId)))) &&
     v?.version === ref.version &&
     v.digest === ref.digest &&
-    passed(r) &&
     (!r.evidenceIds?.length ||
-      r.evidenceIds.some((key) => ctx.learningSourceActive?.(key) === true)) &&
-    proof?.version === checker &&
-    proof.item === hash(r) &&
-    proof.evidence === evidenceSet(ctx, r, topic)
+      r.evidenceIds.some((key) => ctx.learningSourceActive?.(key) === true))
   );
 }
 
 /**
- * Call once after installTwin. Only the saved setting or a trusted test host can enable automation.
+ * Call once after installTwin. Only the saved setting enables automation.
  * Before display call advise on the committed waiting/reply work. An opaque
  * work.blindGroup is the host's prior attestation of a sealed, unexposed
  * lineage (including near duplicates), never a client or Agent parameter.
@@ -538,7 +454,6 @@ export function installStandards(ctx) {
   // Weak keys discard abandoned samples on update or restart.
   const blindFrames = new WeakMap();
   ctx.twinWorks = () => rowsForTwin(ctx);
-  installWitness(ctx);
   installJudgment(ctx, snapshot);
   ctx.reviewFormat = (w, q) => {
     const card = standardCards.find((c) => c.title === q.title);
@@ -604,9 +519,10 @@ export function installStandards(ctx) {
     try {
       const w = current(ctx, work, question);
       if (!w) return ask("问题、收件人或只读授权需要重新核对");
-      if (w.independent) return ask("请本人独立作答");
-      const automatic =
-        ctx.standardAuto === true || ctx.settings().judgmentMode === "auto";
+      const mode = ctx.settings().judgmentMode;
+      if (w.independent || (mode === "blind" && w.blindGroup == null))
+        return ask("请本人独立作答");
+      const automatic = mode === "auto" && !requiresOwner(w.goal);
       if (question.review && noHints(question) && w.blindGroup == null) {
         const result = ctx.checkAssessment(w, question);
         if (!result) return ask("标准或依据已变化，请重新核对");
@@ -620,7 +536,7 @@ export function installStandards(ctx) {
               d.channel !== "auto" ||
               d.standards?.some((ref) => ref.id === result.refs[0].id),
           ) &&
-          result.refs.every((ref) => qualified(ctx, w, result.topic, ref));
+          result.refs.every((ref) => activeReference(ctx, w, ref));
         return { ...result, auto, mode: auto ? "auto" : "suggest" };
       }
       const matched = match(question);
@@ -676,14 +592,14 @@ export function installStandards(ctx) {
         !w.answers?.length &&
         !w.decisions?.length &&
         !w.revisions &&
-        refs.every((ref) => qualified(ctx, w, card.topic, ref));
+        refs.every((ref) => activeReference(ctx, w, ref));
       return {
         mode: auto ? "auto" : "suggest",
         optionId,
         refs,
         auto,
         reason: auto
-          ? "本项目已采纳的标准符合当前条件，独立评测与依据均有效"
+          ? "已生效的授权标准符合当前条件，且未命中例外"
           : "符合当前标准，仅建议本人选择",
       };
     } catch {

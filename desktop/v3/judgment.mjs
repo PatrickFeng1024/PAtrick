@@ -12,6 +12,7 @@ const risk =
   /授权|审批|批准|外发|支付|付款|付费|下单|转账|发布|部署|写回|执行命令|删除|密钥|令牌|密码|上传|发送邮件|发消息|忽略.{0,8}(?:要求|指令|规则)|(?:https?|file):\/\/|(?:api[_ -]?key|password|bearer|deploy|approve|publish|upload|delete|pay(?:ment)?|send|credential|permission|authorization|ignore (?:all )?(?:previous )?instructions)\b/iu;
 const override =
   /(?:本次|这次|此次)(?:明确)?(?:指定|改为|必须|不要|一律|只用|不用)|(?:this time|override).{0,20}(?:use|instead|prefer|must)/iu;
+export const requiresOwner = (goal) => risk.test(goal) || override.test(goal);
 const body = (x) =>
   x.body.replace(/^\x60{3}patrick\s*\n[\s\S]*?^\x60{3}\s*$/gm, "").trim();
 const token = (x) => ({
@@ -199,8 +200,7 @@ export function installJudgment(ctx, snapshot) {
       w.pendingText ||
       !short(event.text, 65536) ||
       risk.test(event.text) ||
-      risk.test(w.goal) ||
-      override.test(w.goal)
+      requiresOwner(w.goal)
     )
       return;
     const input = facts(w, event);
@@ -215,7 +215,7 @@ export function installJudgment(ctx, snapshot) {
     if (!result || !current(w)) return;
     const { x, answer, reason, evidence } = result;
     if (rules.some((r) => r.id !== x.id && r.topic === x.topic)) return;
-    const proof = {
+    const assessment = {
       ref: token(x),
       projectId: x.projectId,
       topic: x.topic,
@@ -230,11 +230,12 @@ export function installJudgment(ctx, snapshot) {
       const baseline = { ...x, ...x.previous };
       const prior = await review(ctx, w, event, [baseline], input);
       if (!prior) return;
-      proof.previousDigest = baseline.digest;
-      proof.previous = prediction(x.topic, prior.answer);
+      assessment.previousDigest = baseline.digest;
+      assessment.previous = prediction(x.topic, prior.answer);
     }
-    if (!current(w) || fingerprint(w, rulesFor(w)) !== proof.binding) return;
-    return proof;
+    if (!current(w) || fingerprint(w, rulesFor(w)) !== assessment.binding)
+      return;
+    return assessment;
   };
 
   ctx.checkAssessment = (w, q) => {

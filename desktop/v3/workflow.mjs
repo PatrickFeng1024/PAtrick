@@ -45,7 +45,9 @@ export function question(result) {
     result.authorized === false
       ? { requiresApproval: true }
       : {}),
-    ...(result.advice ||
+    ...(result.exposed ||
+    result.automatic ||
+    result.advice ||
     result.suggestion ||
     result.recommendation ||
     result.auto ||
@@ -294,27 +296,9 @@ export async function installWorkflow(ctx) {
         generation: w.generation + 1,
         messages: [...messages, msg(agent, result.text, "PAtrick")],
       };
-      const mismatch =
-        !w.independent &&
-        output.status === "completed" &&
-        typeof output.result === "string" &&
-        !output.patches?.length &&
-        !output.requiresApproval &&
-        ctx.formatMismatch?.(w, output.result);
-      const pending = output.status === "needs_input";
-      const checkDraft =
-        !w.independent &&
-        output.status === "completed" &&
-        typeof output.result === "string" &&
-        output.result.trim() &&
-        !output.patches?.length;
-      const fixed =
-        pending && standardCards.some((x) => x.title === output.question);
-      let assessment;
-      if (
-        !mismatch &&
-        (pending || checkDraft) &&
-        (!fixed || w.independent || ctx.reviewFormat?.(w, question(output))) &&
+      // Use the same approval and exposure checks for fixed-card draft
+      // corrections and for the general standards reviewer.
+      const reviewable =
         !output.requiresApproval &&
         output.kind !== "approval" &&
         output.authorized !== false &&
@@ -323,9 +307,27 @@ export async function installWorkflow(ctx) {
         !output.recommendation &&
         !output.suggestion &&
         !output.auto &&
+        !output.automatic &&
         !output.optionId &&
         !w.targets.length &&
-        !w.checkpoint
+        !w.checkpoint;
+      const pending = output.status === "needs_input";
+      const checkDraft =
+        !w.independent &&
+        output.status === "completed" &&
+        typeof output.result === "string" &&
+        output.result.trim() &&
+        !output.patches?.length;
+      const mismatch =
+        reviewable && checkDraft && ctx.formatMismatch?.(w, output.result);
+      const fixed =
+        pending && standardCards.some((x) => x.title === output.question);
+      let assessment;
+      if (
+        reviewable &&
+        !mismatch &&
+        (pending || checkDraft) &&
+        (!fixed || w.independent || ctx.reviewFormat?.(w, question(output)))
       ) {
         try {
           assessment = await ctx.assess?.(w, {
@@ -505,7 +507,7 @@ export async function installWorkflow(ctx) {
   }
   ctx.execute = (w) => launch(() => execute(w));
   // Only this closure can supply a machine decision. The renderer and mobile
-  // ingress share the first-answer write but cannot turn on standardAuto.
+  // ingress share the first-answer write but cannot supply an automatic decision.
   api.reply = (input) => answer(input);
   async function answer(
     {

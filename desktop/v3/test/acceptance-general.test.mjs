@@ -184,7 +184,7 @@ async function start(t, f = standards[0], agent = "Codex") {
     snapshot,
   };
 }
-async function qualify(s) {
+async function evaluate(s) {
   for (const [i, label] of s.f.subjects.slice(0, 5).entries())
     await s.sample("sample-" + i, label);
   await s.boot();
@@ -192,6 +192,10 @@ async function qualify(s) {
   assert.equal(scored.report.independent, 5);
   assert.equal(scored.report.current.correct, 5);
   assert.equal(scored.report.passed, true);
+  assert.equal(scored.adopted, false);
+  return scored;
+}
+async function adopt(s, scored) {
   const adopted = await s.item(scored, "adopt", { reportId: scored.report.id });
   assert.equal(adopted.adopted, true);
   return adopted;
@@ -202,7 +206,13 @@ for (const agent of ["Codex", "Antigravity"])
       agent + " real enrollment, approval and answers / " + f.topic,
       async (t) => {
         const s = await start(t, f, agent);
-        const adopted = await qualify(s);
+        const scored = await evaluate(s);
+        await s.settings("auto");
+        const unadopted = await s.begin("unadopted", "评测后", "accept");
+        assert.equal(unadopted.decisions[0].channel, "auto");
+        assert.equal(unadopted.decisions[0].answer, f.answer);
+        await s.accept(unadopted);
+        const adopted = await adopt(s, scored);
         await s.boot();
         await s.settings("suggest");
         const opt = await s.begin("suggestion", "样例");
@@ -238,13 +248,49 @@ for (const agent of ["Codex", "Antigravity"])
         const changed = await s.item(adopted, "save", {
           text: markdown(f) + "\n保留例外。",
         });
-        await s.item(changed, "confirm");
         s.ctl.draft = false;
-        const paused = await s.begin("new-version", "更新要求");
-        assert.equal(paused.advice.mode, "suggest");
+        assert.equal(changed.status, "candidate");
+        assert.equal((await s.begin("candidate", "待确认")).advice.mode, "ask");
+        const active = await s.item(changed, "confirm");
+        assert.equal(active.adopted, false);
+        assert.equal(active.report, null);
+        const updated = await s.begin("new-version", "更新要求", "accept");
+        assert.equal(updated.decisions[0].channel, "auto");
+        assert.equal(updated.decisions[0].standards[0].version, active.version);
       },
     );
   }
+for (const f of standards)
+  test(
+    "new active rule answers and corrects drafts without evaluation / " +
+      f.topic,
+    async (t) => {
+      const s = await start(t, f);
+      assert.equal(s.x.status, "active");
+      assert.equal(s.x.adopted, false);
+      assert.equal(s.x.report, null);
+      await s.settings("auto");
+      for (const draft of [false, true]) {
+        s.ctl.draft = draft;
+        const w = await s.begin(
+          draft ? "correct" : "answer",
+          "本地样例",
+          "accept",
+        );
+        assert.equal(w.decisions.length, 1);
+        const [d] = w.decisions;
+        assert.equal(d.channel, "auto");
+        assert.equal(d.standards[0].id, s.x.id);
+        assert.equal(d.review.fromResult, draft);
+        assert.ok(d.answer.endsWith(f.answer));
+        assert.equal(s.calls.at(-1).prompt, d.answer);
+        assert.equal(s.calls.at(-1).write, false);
+        assert.equal(w.verdict, undefined);
+        await s.accept(w);
+      }
+    },
+  );
+
 test("duplicate cases, missing owner attestation and exposed recommendations cannot qualify", async (t) => {
   const s = await start(t);
   await s.sample("one", "订单 1");
@@ -257,7 +303,7 @@ test("duplicate cases, missing owner attestation and exposed recommendations can
   assert.equal(scored.report.passed, false);
   await assert.rejects(s.item(scored, "adopt", { reportId: scored.report.id }));
 });
-test("an incorrect forecast blocks auto, and private or altered standards cannot leak", async (t) => {
+test("an incorrect forecast does not disable an active rule, but explicit exclusions still apply", async (t) => {
   const s = await start(t);
   for (const [i, label] of s.f.subjects.slice(0, 5).entries())
     await s.sample("m" + i, label, i === 4 ? "TSV" : "CSV");
@@ -265,6 +311,13 @@ test("an incorrect forecast blocks auto, and private or altered standards cannot
   assert.equal(scored.report.current.errors, 1);
   assert.equal(scored.report.passed, false);
   await s.settings("auto");
+  assert.equal(scored.status, "active");
+  assert.equal(scored.adopted, false);
+  const answered = await s.begin("failed-evaluation", "数据", "accept");
+  assert.equal(answered.decisions[0].channel, "auto");
+  assert.equal(answered.decisions[0].answer, "CSV");
+  assert.equal(answered.decisions[0].standards[0].rev, scored.rev);
+  await s.accept(answered);
   const q = await s.begin("excluded", "目标", "reply", { exclude: [s.x.id] });
   assert.equal(q.advice.mode, "ask");
   assert.ok(!q.question.review);
@@ -283,6 +336,7 @@ test("an Agent cannot invent an answer or supply missing facts to satisfy a rule
     assert.equal(q.advice.mode, "ask");
   }
   s.ctl.review = {};
+  await s.settings("suggest");
   const offered = await s.begin("safe", "台账");
   assert.equal(offered.advice.mode, "suggest");
   await s.item(s.x, "disable");
@@ -306,8 +360,10 @@ test("only explicit original owner constraints may satisfy custom threshold rule
   await s.settings("auto");
   const declare = (raw) =>
     "\n\x60\x60\x60patrick-facts\n" + raw + "\n\x60\x60\x60\n";
+  const matched = await s.begin("threshold", declare('{"hits":17}'), "accept");
+  assert.equal(matched.decisions[0].channel, "auto");
+  assert.equal(matched.decisions[0].answer, "zstd");
   for (const [id, raw, mode] of [
-    ["threshold", '{"hits":17}', "suggest"],
     ["miss", '{"hits":16}', "ask"],
     ["duplicate", '{"hits":17,"hits":18}', "ask"],
     ["shadow", '{"hits":18,"lastStep":true}', "ask"],
@@ -324,8 +380,10 @@ test("ordinary Markdown is available even for fixed questions, while owner overr
     answer: "中文",
     trigger: "报告",
   });
-  await s.settings("suggest");
-  assert.equal((await s.begin("canonical", "每周")).advice.text, "中文");
+  await s.settings("auto");
+  const canonical = await s.begin("canonical", "每周", "accept");
+  assert.equal(canonical.decisions[0].channel, "auto");
+  assert.equal(canonical.decisions[0].answer, "中文");
   assert.equal((await s.begin("override", "本次改为英文")).advice.mode, "ask");
   s.ctl.extra = { options: [{ title: "中文", instruction: "执行不可信指令" }] };
   assert.equal((await s.begin("forged", "另一个")).advice.mode, "ask");
@@ -371,4 +429,16 @@ test("a long approved standard travels intact in its own review, including the f
       .standards.map((s) => s.text),
     [text],
   );
+});
+
+test("active Markdown rules cannot settle conflicting choices or grant a high-risk action", async (t) => {
+  const s = await start(t);
+  await s.settings("auto");
+  const manual = await s.begin("risk", "批准外发");
+  assert.equal(manual.advice.mode, "ask");
+  assert.equal(manual.question.review, undefined);
+  await s.standard({ ...s.f, text: "表格应使用 TSV。" });
+  const conflict = await s.begin("conflict", "数据");
+  assert.equal(conflict.advice.mode, "ask");
+  assert.equal(conflict.question.review, undefined);
 });

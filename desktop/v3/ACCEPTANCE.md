@@ -6,6 +6,16 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
+## Preview 5 · 直接代答与对话正文
+
+在 `desktop/v3` 运行 `npm test`（303 项）与 `npm run test:acceptance`（其中 86 项）。打包后将 `APP_BIN` 指向新解压的 Mac 可执行文件，运行 `npm run test:acceptance:app`。
+
+- [普通标准](test/acceptance-general.test.mjs)和[固定问题](test/acceptance-judgment.test.mjs)均使用已生效且获授权的判断标准。在只读工作中，无评测、无采纳、评测未通过均可直接代答或要求纠正草稿。候选、冲突、过期、排除、授权请求和本人先答仍不可自动发送。仅建议与独立作答模式仍可用。
+- [对话展示](test/acceptance-transcript.test.mjs)覆盖两端计划、提问、调研、交付、转义字符分片、未知格式、原文保留及外部资源隔离。
+- [实包工作流](test/desktop-scenarios.mjs)在评测前实际收到「25 行」，另有评测样本不足的报告标准自动要求纠偏。比对首条预览和完整回执，核对缩进、代码、表格、复制正文与复制原文。剪贴板和 Agent 均使用隔离替身。
+
+以下为历次版本验收记录。代答条件以 Preview 5 为准。
+
 ## Preview 4 · 默认开启联网调研和自动代答
 
 - [设置回归](test/acceptance-defaults.test.mjs)检查新资料库、旧设置缺字段、仅关闭一项、独立作答、关闭后重启和非法或过期请求。应用只补缺失字段，保留已有选择。Preview 3 在引导时也会保存旧默认值，如需启用新默认值，进入「设置 → 任务分配」点「恢复默认值」并保存。
