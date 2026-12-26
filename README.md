@@ -18,7 +18,19 @@ Choose both folders, send the request, and review the plan. Give write access to
 
 Your preferences and decision rules live in local Markdown files. Open one in your editor, correct it, or take it to your next model. Past conversations are optional. You choose what to import and which suggestions to keep. Connected agents can process approved content online.
 
+**Start with decisions you already made**
+
+At first launch, choose whether to import active and archived conversations from Codex or Antigravity. PAtrick opens the local Antigravity CLI and desktop indexes in read-only mode and considers only user messages. A shared computer can contain several accounts. Check the author and project before saving a suggestion. The learning panel flags incomplete or outdated indexes.
+
+**Decide from your phone**
+
+Pair your own Feishu chat in Settings under Mobile chat, then enable decision cards. Compare the trade-offs or type your own answer. The first answer saved from either desktop or Feishu wins. PAtrick updates outdated cards when the connection returns.
+
 **Try V3 on a Mac**
+
+[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.1). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
+
+**Run from source**
 
 Use Node 26. From [desktop/v3](desktop/v3), run `npm ci` and `npm start`. You can skip history import and explore with an empty workspace. To run a task, sign in to a supported CLI and enable it in Settings. Run `npm test` for offline tests or `npm run pack:mac` for a locally signed test build.
 
