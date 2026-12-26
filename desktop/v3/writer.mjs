@@ -94,7 +94,7 @@ function put({ key, value, op, kind, expected }) {
         JSON.stringify({ v: 1, ref, digest }),
       ).lastInsertRowid;
     db.exec("COMMIT");
-    return { row: { key, seq, value: { ...value, rev: rev + 1 } } };
+    return { row: { key, seq, value: { ...JSON.parse(text), rev: rev + 1 } } };
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;

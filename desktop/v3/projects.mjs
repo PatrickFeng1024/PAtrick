@@ -33,16 +33,24 @@ export async function roots(paths, dir) {
 }
 export function installProjects(ctx) {
   const { api, db, dir, save } = ctx;
-  const chosen = new Set();
-  api.pick = async () => {
-    const list = Object.keys(await roots(await ctx.pick(), dir));
-    list.forEach((p) => chosen.add(p));
-    return list;
+  const chosen = new Map();
+  api.pick = async ({ scope = "project:new" } = {}) => {
+    const ids = await roots(await ctx.pick(), dir);
+    const grant = chosen.get(scope) ?? new Map();
+    for (const [path, identity] of Object.entries(ids))
+      grant.set(path, identity);
+    chosen.set(scope, grant);
+    return Object.keys(ids);
   };
-  ctx.selected = async (paths, old = []) => {
+  ctx.selected = async (paths, old, scope) => {
     const ids = await roots(paths, dir);
-    if (Object.keys(ids).some((p) => !chosen.has(p) && !old.includes(p)))
-      throw Error("请使用目录选择器");
+    for (const [path, identity] of Object.entries(ids)) {
+      if (
+        old?.ids[path] !== identity &&
+        chosen.get(scope)?.get(path) !== identity
+      )
+        throw Error("目录身份或授权已改变，请使用目录选择器重新确认");
+    }
     return ids;
   };
   api.project = async ({
@@ -50,6 +58,7 @@ export function installProjects(ctx) {
     description = "",
     id = randomUUID(),
     rev = 0,
+    nonce,
     roots: paths,
   }) => {
     name = name.trim().normalize("NFC");
@@ -57,18 +66,21 @@ export function installProjects(ctx) {
       throw Error("请填写项目名称和目录");
     const key = "project:" + id,
       old = db.get(key);
-    const ids = await ctx.selected(paths, old?.roots);
+    const scope = "project:" + (old?.id || nonce || "new");
+    const ids = await ctx.selected(paths, old, scope);
     if (
       db
         .all("project:")
         .some((p) => p.name.toLowerCase() === name.toLowerCase() && p.id !== id)
     )
       throw Error("已有同名项目");
-    return save(
+    const row = await save(
       key,
       { id, name, description, roots: Object.keys(ids), ids },
       rev,
     );
+    chosen.delete(scope);
+    return row;
   };
   api.draft = async ({ id, projectId = null, text, roots: paths = [] }) => {
     const key = "work:" + id,
@@ -83,10 +95,13 @@ export function installProjects(ctx) {
     const project = projectId ? db.get("project:" + projectId) : null;
     if (projectId && !project) throw Error("项目不存在");
     if (!old && !text) return;
-    const ids = project?.ids || (await ctx.selected(paths, old?.roots));
-    return save(
+    const scope = "draft:" + id;
+    const ids = project?.ids || (await ctx.selected(paths, old, scope));
+    const row = await save(
       key,
       {
+        autoAt: old?.autoAt,
+        initial: old?.initial,
         id,
         projectId,
         goal: text,
@@ -98,6 +113,8 @@ export function installProjects(ctx) {
       },
       old?.rev,
     );
+    chosen.delete(scope);
+    return row;
   };
   ctx.views.push(() => ({
     works: db.all("work:"),

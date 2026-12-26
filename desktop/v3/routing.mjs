@@ -218,7 +218,7 @@ export function installRouting(ctx) {
           messages: [msg("PAtrick", v.text, v.agent)],
         },
         w.rev,
-        "first:" + d.id,
+        "first:" + d.id + ":" + w.rev,
         "assign",
       );
       if (auto) last = v.agent;
@@ -291,7 +291,8 @@ export function installRouting(ctx) {
   api.confirm = async ({ id, rev, targets = [], reset = false }) => {
     const w = work(id),
       key = "work:" + id;
-    if (!w || w.rev !== rev || w.phase !== "confirm") throw Error("确认已失效");
+    if (!w || w.status !== "waiting" || w.rev !== rev || w.phase !== "confirm")
+      throw Error("确认已失效");
     if (reset)
       return save(
         key,

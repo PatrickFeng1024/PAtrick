@@ -124,7 +124,14 @@ function App() {
           <i />
           <button
             title="新建项目"
-            onClick={() => edit({ name: "", roots: [], description: "" })}
+            onClick={() =>
+              edit({
+                name: "",
+                roots: [],
+                description: "",
+                nonce: crypto.randomUUID(),
+              })
+            }
           >
             <Plus />
           </button>
@@ -254,6 +261,7 @@ function App() {
               />
             </label>
             <Directories
+              scope={"project:" + (editing.id || editing.nonce)}
               paths={editing.roots}
               change={(roots) => edit({ ...editing, roots })}
               call={call}
@@ -286,13 +294,13 @@ function App() {
     </div>
   );
 }
-function Directories({ paths, change, call }) {
+function Directories({ scope, paths, change, call }) {
   return (
     <div>
       <button
         type="button"
         onClick={async () =>
-          change([...new Set([...paths, ...(await call("pick"))])])
+          change([...new Set([...paths, ...(await call("pick", { scope }))])])
         }
       >
         <FolderPlus />
@@ -519,6 +527,7 @@ function Chat({ w, project, call, go, state, notice }) {
             roots,
           }),
         );
+    void queue.current.catch(() => {});
   }
   const req = { id: w.id, manual: agent, exclude };
   async function send() {
@@ -710,6 +719,7 @@ function Chat({ w, project, call, go, state, notice }) {
                 </select>
                 {!project && (
                   <Directories
+                    scope={"draft:" + w.id}
                     paths={paths}
                     call={call}
                     change={(r) => {
