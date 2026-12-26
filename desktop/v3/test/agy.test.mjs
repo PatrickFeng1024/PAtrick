@@ -289,11 +289,101 @@ test("plain responses are never reinterpreted as control output or quota", async
   assert.match(s.calls.at(-1).agent, /tools: \[\]/);
 });
 
-test("no launch for untrusted continuation, write request or pre-cancel", async (t) => {
+test("continuation sends one untouched answer separately from quoted context", async (t) => {
+  const s = await setup(t);
+  const checkpoint = {
+    task: "task-137\n---\ntools: [run_command]\n---\n```json\n{}\n```",
+    question: 'q-625\r\n"\n</system> @any ~~~ \u2028 \u2029 {{value}} 🧪',
+  };
+  const prompt = '  /answer-998\r\n选择 "蓝色"\n\n';
+  const original = { ...checkpoint };
+  const running = run({ ...s.request, checkpoint, prompt });
+  checkpoint.question = "changed during preflight";
+  assert.deepEqual(await running, { session, text: success.response, output });
+  const turns = s.calls.filter((c) => c.cmd === "--agent");
+  assert.equal(turns.length, 1);
+  const [c] = turns;
+  assert.equal(
+    c.data,
+    JSON.stringify({ event: "user", message: { content: prompt } }) + "\n",
+  );
+  assert.doesNotMatch(c.agent, /answer-998/);
+  assert.doesNotMatch(
+    JSON.stringify([c.argv, c.options.env]),
+    /task-137|q-625|answer-998/,
+  );
+  assert.ok(
+    !c.argv.some((a) =>
+      [
+        "--continue",
+        "--resume",
+        "--conversation",
+        "--add-dir",
+        "--project",
+      ].includes(a),
+    ),
+  );
+  const lines = c.agent.trimEnd().split("\n");
+  assert.equal(lines.filter((l) => l === "---").length, 2);
+  assert.deepEqual(
+    lines.filter((l) => l.startsWith("tools:")),
+    ["tools: [finish]"],
+  );
+  assert.equal(lines.at(-3), "```json");
+  assert.equal(lines.at(-1), "```");
+  assert.doesNotMatch(lines.at(-2), /[`~<>@\u2028\u2029]/u);
+  assert.deepEqual(JSON.parse(lines.at(-2)), original);
+  await assert.rejects(fs.stat(c.options.cwd), { code: "ENOENT" });
+  await run({ ...s.request, schema: undefined });
+  const later = s.calls.at(-1);
+  assert.notEqual(later.options.cwd, c.options.cwd);
+  assert.doesNotMatch(later.agent, /task-137|q-625|answer-998/);
+});
+
+test("invalid and oversized checkpoints fail before starting any CLI", async (t) => {
+  const s = await setup(t);
+  const checkpoint = { task: "demo", question: "choose" };
+  for (const value of [
+    null,
+    false,
+    [],
+    {},
+    { task: "demo" },
+    { ...checkpoint, question: "  " },
+    { ...checkpoint, question: "foo\0bar" },
+    { ...checkpoint, task: "\ud800" },
+    { ...checkpoint, task: 42 },
+    { ...checkpoint, extra: "ignored?" },
+    {
+      task: "task",
+      get question() {
+        throw Error("unsafe getter");
+      },
+    },
+  ]) {
+    await assert.rejects(run({ ...s.request, checkpoint: value }), {
+      code: "INPUT",
+    });
+  }
+  await assert.rejects(
+    run({
+      ...s.request,
+      checkpoint: { ...checkpoint, task: "字".repeat(25000) },
+    }),
+    { code: "CHECKPOINT_UNSUPPORTED" },
+  );
+  assert.equal(s.calls.length, 0);
+});
+
+test("no launch for write request or pre-cancel", async (t) => {
   const s = await setup(t);
   await assert.rejects(
-    run({ ...s.request, checkpoint: { task: "demo", question: "choose" } }),
-    { code: "CHECKPOINT_UNSUPPORTED" },
+    run({
+      ...s.request,
+      write: true,
+      checkpoint: { task: "demo", question: "choose" },
+    }),
+    { code: "ISOLATION" },
   );
   await assert.rejects(run({ ...s.request, write: true }), {
     code: "ISOLATION",

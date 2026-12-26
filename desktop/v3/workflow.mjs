@@ -1,3 +1,4 @@
+import { patchInput, applyPatches } from "./patches.mjs";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { msg, parsed, verify } from "./routing.mjs";
@@ -30,7 +31,7 @@ export function question(result) {
     })),
   };
 }
-function prompt(row, s) {
+function prompt(row, s, materials) {
   return JSON.stringify(
     {
       goal: row.goal,
@@ -38,6 +39,7 @@ function prompt(row, s) {
       stepNumber: row.step + 1,
       plan: row.steps,
       approvedWriteTargets: row.targets.map((p) => basename(p)),
+      materials,
       previousResults: row.results || [],
       ownerAnswers: row.answers || [],
       request:
@@ -94,7 +96,11 @@ export async function installWorkflow(ctx) {
         agent = w.override || step.agent;
       allowed(w, agent);
       if (!live(w) || closing) return;
-      const text = w.pendingText ?? prompt(w, step);
+      const bridge =
+        agent === "Antigravity" && !!w.copy && w.pendingText == null;
+      const materials = bridge ? await patchInput(w.copy) : undefined;
+      const text = w.pendingText ?? prompt(w, step, materials);
+      if (!live(w) || closing) return;
       const messages =
         w.pendingText != null
           ? w.messages
@@ -125,6 +131,10 @@ export async function installWorkflow(ctx) {
         id: w.id,
         cwd: agent === "Codex" ? w.copy?.cwd : undefined,
         write: agent === "Codex" && !!w.targets.length,
+        folders:
+          agent === "Codex" && w.copy
+            ? w.targets.map((path) => basename(path))
+            : undefined,
         model,
         checkpoint: w.checkpoint ?? undefined,
       });
@@ -160,6 +170,15 @@ export async function installWorkflow(ctx) {
           uncertain: true,
         });
         return;
+      }
+      if (output.patches?.length) {
+        if (!bridge || !w.targets.length)
+          throw Error("不在本步允许的文本变更范围");
+        allowed(w, agent);
+        await verify(ctx, w);
+        if (!live(w) || closing) return;
+        await applyPatches(w.copy, output.patches);
+        if (!live(w) || closing) return;
       }
       const done = w.step + 1 === w.steps.length;
       w = await store(w, {

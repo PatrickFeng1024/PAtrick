@@ -95,6 +95,7 @@ export function installRouting(ctx) {
     model,
     cwd,
     write = false,
+    folders,
     schema,
     signal,
     checkpoint,
@@ -113,6 +114,7 @@ export function installRouting(ctx) {
         model,
         cwd: cwd || tmp,
         write,
+        folders,
         schema,
         checkpoint,
         onText,
@@ -159,7 +161,7 @@ export function installRouting(ctx) {
           models: quota[a].models || [],
           scope:
             a === "Antigravity"
-              ? "只读文本，不可操作文件。写入步骤请委托 Codex。"
+              ? "可接收经授权的短文本并提议副本修改。无法执行命令。"
               : "可操作获准的文本副本",
         })),
       request:

@@ -636,8 +636,9 @@ function Chat({ w, project, call, go, state, notice }) {
               ))}
               <p>工作副本内允许修改的目录</p>
               <small>
-                Antigravity 当前仅处理文字，修改文本文件需由 Codex
-                执行。两端可能在线处理授权内容。
+                Codex 可按需读取副本。若由 Antigravity
+                执行，会随步骤发送副本中最多 32
+                份短文本（含只读目录）。仅允许改动勾选的目录，两端均可能在线处理。
               </small>
               {w.roots.map((r) => (
                 <label key={r}>
