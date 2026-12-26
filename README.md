@@ -4,7 +4,27 @@
 
 ![PAtrick logo](docs/designs/设计资产/v2/logo-still.svg)
 
-PAtrick is designed to help you make better decisions by carrying work from a source change to a verified proposal pull request and turning observed results into reusable cases.
+**Your judgment. Delivered.**
+
+PAtrick is your local AI counterpart. It learns your preferences, applies your judgment, and works with AI agents to get things done. Each delivery gives you a chance to refine how it handles the next one.
+
+[Explore the desktop preview](desktop/v3) · [Product design](docs/requirements/PAtrick产品设计-V3.0.md) · [Architecture](docs/plans/PAtrick技术设计-V3.0.md) · [Figma](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
+
+> “Update the public guide and leave the internal version alone. Have a second agent check the result.”
+
+Choose both folders, send the request, and review the plan. Give write access to the public copy only. Follow Codex and Antigravity in the same conversation. When a trade-off comes up, compare both options or type the exact reply you want the agent to receive. Inspect the changed files before writing anything back.
+
+**What stays with you**
+
+Your preferences and decision rules live in local Markdown files. Open one in your editor, correct it, or take it to your next model. Past conversations are optional. You choose what to import and which suggestions to keep. Connected agents can process approved content online.
+
+**Try V3 on a Mac**
+
+Use Node 26. From [desktop/v3](desktop/v3), run `npm ci` and `npm start`. You can skip history import and explore with an empty workspace. To run a task, sign in to a supported CLI and enable it in Settings. Run `npm test` for offline tests or `npm run pack:mac` for a locally signed test build.
+
+V3 is a development preview. Automatic answers remain off pending independent evaluation. The guide and screenshots below cover the earlier web workbench.
+
+---
 
 ## What it is for
 
