@@ -6,6 +6,16 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
+## Preview 9 · 从安装到启动，认准绿色 P
+
+[Mac 下载与校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.9) · [首页图标](patrick.svg) · [安装包测试](test/mac-icons.mjs)
+
+首页和 Mac 打包共用一份矢量图。用 Finder 解压 `.dmg.zip` 可保留安装文件的自定义图标。直接下载的裸 DMG 和 ZIP 外层可能显示系统文件图标。打开磁盘映像、复制到应用程序、解压应用 ZIP 或运行应用，都使用包内图标。
+
+在 Apple 芯片 Mac 上复测了 361 项桌面测试、19 组实包场景和 33 项流程。用独立目录挂载只读镜像、复制应用并启动，核对安装文件、磁盘卷和应用图标。对比 Finder 与系统读出的运行中应用图标，256 px 下两者一致。已验证临时签名和全部 10 个图标规格。听写使用自动化替身，本次未调用真实账号。
+
+在本目录执行 `npm run pack:mac` 后运行 `node test/mac-icons.mjs`。也可在命令后加上包含三种下载文件的目录。此检查需要 macOS 命令行工具，不会替换已安装的 PAtrick。
+
 ## Preview 8 · 在同一位置发送和停止
 
 [下载 Mac 预览版和校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.8) · [对话工作台原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=66-4111) · [双平台 CI](https://github.com/PatrickFeng1024/PAtrick/actions/runs/51962225920)

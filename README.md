@@ -38,7 +38,7 @@ Pair your own Feishu chat in Settings under Mobile chat, then enable decision ca
 
 **Try V3 on a Mac**
 
-[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.8). The Mac app includes its runtime. Verify the ZIP with the command on the release page before opening. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch after extraction may take more than two seconds.
+[Download the Apple silicon preview and checksum](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.9). Verify the download, then unpack the `.dmg.zip` in Finder to keep the green P on the installer. Open the disk image and drag PAtrick into Applications. The app includes its runtime. This preview uses an ad hoc signature and has no Apple notarization. macOS may block the downloaded app. The first launch may take more than two seconds.
 
 **Run from source**
 

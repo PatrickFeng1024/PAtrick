@@ -1,13 +1,17 @@
 import { packager } from "@electron/packager";
+import { createReadStream } from "node:fs";
 import { cp, mkdtemp, writeFile, readFile, mkdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { makeDiskImage, makeIcon, setFinderIcons } from "./mac-installer.mjs";
 if (process.platform !== "darwin") throw Error("Mac build only");
 const root = import.meta.dirname;
-const staging = await mkdtemp(join(tmpdir(), "pat-mac-"));
+const temp = await mkdtemp(join(tmpdir(), "pat-mac-"));
+const staging = join(temp, "source");
 const out = join(root, "dist", "mac");
+await mkdir(staging);
 await mkdir(out, { recursive: true });
 for (const name of [
   "index.html",
@@ -33,6 +37,7 @@ await writeFile(
   }),
 );
 const appBundleId = "com.patrick.local.desktop";
+const icon = await makeIcon(join(root, "patrick.svg"), temp);
 const privacy = {
   NSMicrophoneUsageDescription:
     "仅在你开启听写时使用麦克风，将语音转成草稿文字。",
@@ -43,7 +48,8 @@ const [path] = await packager({
   dir: staging,
   name: "PAtrick",
   appBundleId,
-  extendInfo: privacy,
+  icon,
+  extendInfo: { ...privacy, CFBundleIconFile: "PAtrick.icns" },
   platform: "darwin",
   arch: process.arch,
   out,
@@ -54,6 +60,23 @@ const [path] = await packager({
   appCategoryType: "public.app-category.productivity",
 });
 const bundle = join(path, "PAtrick.app");
+const resources = join(bundle, "Contents", "Resources");
+const iconFile = execFileSync(
+  "plutil",
+  [
+    "-extract",
+    "CFBundleIconFile",
+    "raw",
+    join(bundle, "Contents", "Info.plist"),
+  ],
+  { encoding: "utf8" },
+).trim();
+if (
+  iconFile !== "PAtrick.icns" ||
+  !(await readFile(icon)).equals(await readFile(join(resources, iconFile)))
+)
+  throw Error("Application icon does not match the sidebar mark");
+await rm(join(resources, "electron.icns"), { force: true });
 const helper = join(bundle, "Contents", "Helpers", "PAtrickDictation");
 if (process.arch === "arm64") {
   await mkdir(join(bundle, "Contents", "Helpers"), { recursive: true });
@@ -96,20 +119,36 @@ if (process.arch === "arm64") {
     helper,
   ]);
 }
-await rm(staging, { recursive: true, force: true });
 execFileSync("codesign", ["--force", "--deep", "--sign", "-", bundle]);
 execFileSync("codesign", ["--verify", "--deep", "--strict", bundle]);
 if (process.arch === "arm64")
   execFileSync("codesign", ["--verify", "--strict", helper]);
-const zip = join(out, "PAtrick-" + version + "-mac-" + process.arch + ".zip");
+const base = join(out, "PAtrick-" + version + "-mac-" + process.arch);
+const zip = base + ".zip";
+const dmg = base + ".dmg";
+const installer = dmg + ".zip";
 execFileSync("ditto", ["-c", "-k", "--keepParent", bundle, zip]);
-await writeFile(
-  zip + ".sha256",
-  createHash("sha256")
-    .update(await readFile(zip))
-    .digest("hex") +
-    "  " +
-    zip.split("/").pop() +
-    "\n",
-);
+await makeDiskImage(bundle, icon, temp, dmg);
+setFinderIcons(icon, dmg);
+// A plain HTTP download drops Finder metadata. Archive the disk image's
+// resource fork as AppleDouble so Finder restores the custom installer icon.
+execFileSync("ditto", [
+  "-c",
+  "-k",
+  "--zlibCompressionLevel",
+  "0",
+  "--sequesterRsrc",
+  dmg,
+  installer,
+]);
+setFinderIcons(icon, zip, installer);
+for (const file of [zip, dmg, installer]) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  await writeFile(
+    file + ".sha256",
+    hash.digest("hex") + "  " + basename(file) + "\n",
+  );
+}
+await rm(temp, { recursive: true, force: true });
 console.log("Local ad hoc test build", bundle);

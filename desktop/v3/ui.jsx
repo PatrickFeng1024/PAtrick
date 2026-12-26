@@ -146,9 +146,7 @@ function App() {
   return (
     <div className={"shell " + (side ? "opened" : "")}>
       <aside>
-        <strong className="brand">
-          <b>P</b> PAtrick
-        </strong>
+        <strong className="brand">PAtrick</strong>
         <div className="line">
           <strong>项目</strong>
           <i />

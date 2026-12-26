@@ -113,8 +113,11 @@ test(
       minify: true,
       write: false,
       outdir: "dist",
+      loader: { ".svg": "dataurl" },
       plugins: [localePlugin()],
     });
+    const css = result.outputFiles.find((f) => f.path.endsWith("ui.css")).text;
+    assert.match(css, /\.brand::?before\{[^}]*data:image\/svg\+xml/);
     const output = result.outputFiles.find((f) =>
       f.path.endsWith("ui.js"),
     ).text;

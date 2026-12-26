@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-26
 sources:
+  - desktop/v3/patrick.svg
+  - desktop/v3/mac-installer.mjs
+  - desktop/v3/test/mac-icons.mjs
   - desktop/v3/test/chat-bench.mjs
   - desktop/v3/test/desktop-composer.mjs
   - desktop/v3/test/composer-state.test.mjs
@@ -237,3 +240,5 @@ tags: [desktop, electron, v3]
 - **T5**　实现框内收发、长输入滚动、权限模型菜单、用量环与听写回填
 
 - **T6**　补齐实包回归与基准，修复滚动区底色并记录双端和听写验收
+
+- **Preview 9**　首页和安装包均从 `patrick.svg` 取图。打包时生成 10 个规格，写入磁盘卷和应用签名覆盖的 `PAtrick.icns`。Finder 和运行中的应用读取同一资源，开发环境单独设置 Dock 图标。分发 `.dmg.zip` 保留安装文件的 Finder 属性，保留裸 DMG 和直接解压的应用 ZIP。用 `node test/mac-icons.mjs` 复核。

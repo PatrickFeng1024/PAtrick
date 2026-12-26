@@ -66,6 +66,9 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      // Installed apps inherit the signed bundle icon, including during launch.
+      if (process.platform === "darwin" && !app.isPackaged)
+        app.dock.setIcon(join(import.meta.dirname, "patrick.png"));
       session.defaultSession.setPermissionRequestHandler((_a, _b, cb) =>
         cb(false),
       );

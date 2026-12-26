@@ -101,13 +101,19 @@ header {
   -webkit-app-region: drag;
 }
 .brand {
-  padding: 37px 10px 20px;
+  display: flex;
+  align-items: center;
+  gap: 4.5px;
+  padding: 32px 10px 20px;
   font-size: 21px;
 }
-.brand b {
-  border: 2px solid;
-  border-radius: 9px 12px 12px 3px;
-  padding: 0 5px;
+.brand::before {
+  content: "";
+  width: 28px;
+  height: 29px;
+  margin-bottom: 1px;
+  /* Show just the mark, without the surrounding macOS tile. */
+  background: url("./patrick.svg") center / 50px 50px no-repeat;
 }
 header {
   min-height: 86px;
@@ -681,9 +687,6 @@ pre {
 }
 .center .selected {
   margin-top: 14px;
-}
-.brand {
-  padding-top: 32px;
 }
 .chat-scroll .decision-card {
   margin-top: 0;

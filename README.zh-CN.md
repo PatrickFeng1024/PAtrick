@@ -38,7 +38,7 @@ PAtrick 是你的本地 AI 分身。理解你的偏好，使用你的判断，�
 
 **在 Mac 上体验 V3**
 
-[下载 Apple 芯片 Mac 预览版及校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.8)。应用自带运行环境。按发布页说明校验后解压打开。本版使用本机临时签名，未做 Apple 公证，macOS 可能阻止打开下载的副本。解压后第一次启动可能超过 2 秒。
+[下载 Apple 芯片 Mac 预览版及校验文件](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.9)。按发布页说明校验后，用 Finder 解压 `.dmg.zip`，就能看到绿色 P 图标。打开磁盘映像，把 PAtrick 拖入「应用程序」。应用自带运行环境。本版使用本机临时签名，未做 Apple 公证，macOS 可能阻止打开下载的副本。第一次启动可能超过 2 秒。
 
 **从源码运行**
 

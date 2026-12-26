@@ -1,6 +1,7 @@
 import localePlugin from "./locale.mjs";
 import { build } from "esbuild";
 import { copyFileSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 process.chdir(import.meta.dirname);
 mkdirSync("dist", { recursive: true });
 const common = {
@@ -24,6 +25,7 @@ await build({
 await build({
   ...common,
   plugins: [localePlugin()],
+  loader: { ".svg": "dataurl" },
   entryPoints: ["ui.jsx"],
   platform: "browser",
   jsx: "automatic",
@@ -38,4 +40,14 @@ await build({
   format: "cjs",
   outExtension: { ".js": ".cjs" },
 });
-for (const f of ["index.html"]) copyFileSync(f, "dist/" + f);
+copyFileSync("index.html", "dist/index.html");
+// The development Electron binary has no PAtrick bundle icon.
+if (process.platform === "darwin")
+  execFileSync("sips", [
+    "-s",
+    "format",
+    "png",
+    "patrick.svg",
+    "--out",
+    "dist/patrick.png",
+  ]);
