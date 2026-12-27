@@ -1397,6 +1397,10 @@ try {
         assert.equal(await page.evaluate(() => globalThis.copied), expected);
       };
       await copy("复制代码", "const size = 25;");
+      // Scrolling to the code block or another foreground window can end
+      // the previous hover. Re-enter the message for its separate action.
+      await last.hover();
+      await rail.waitFor();
       await copy("复制正文", work.results.at(-1).text);
       await last.getByRole("button", { name: "查看原文" }).click();
       assert.equal(

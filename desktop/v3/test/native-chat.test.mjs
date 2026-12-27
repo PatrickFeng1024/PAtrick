@@ -352,3 +352,40 @@ test("automatic reply uses the persisted question generation, not the observed t
   assert.equal(received.input.questionId, current.question.id);
   assert.equal(received.advice.text, "25 行");
 });
+
+test("original native turn remains verbatim while local related items require scope and recipient, disappear on opt-out", async (t) => {
+  const a = await fixture(t, async (input) => {
+    input.onText("已收到。");
+    return { text: "已收到。" };
+  });
+  const x = await a.api.item({
+    action: "create",
+    kind: "memory",
+    global: true,
+    text: "我偏好周报先写结论。",
+    topic: "周报",
+    agents: ["Codex"],
+  });
+  const query = () => a.api.item({ action: "related", workId: a.id });
+  assert.deepEqual(await query(), []);
+  const text = "请准备周报";
+  await a.api.draft({ id: a.id, text });
+  await a.send(text);
+  await a.until((w) => w.status === "waiting");
+  assert.deepEqual(a.texts, [text]);
+  assert.deepEqual(
+    (await query()).map((i) => i.id),
+    [x.id],
+  );
+  await a.api.preferences({
+    ...a.api.snapshot().settings,
+    judgmentMode: "blind",
+  });
+  assert.deepEqual(await query(), []);
+  await a.api.preferences({
+    ...a.api.snapshot().settings,
+    judgmentMode: "auto",
+    agents: [],
+  });
+  assert.deepEqual(await query(), []);
+});

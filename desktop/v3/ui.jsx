@@ -749,6 +749,44 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
           )),
     [native, rows, w.pendingId],
   );
+  // The local reading aid never changes a native turn or persists a second
+  // copy of the quote in the transcript. Discard responses from older views.
+  const [related, setRelated] = useState(null);
+  useEffect(() => {
+    if (
+      !native ||
+      w.independent ||
+      !w.agent ||
+      state.settings.judgmentMode === "blind"
+    )
+      return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void api
+        .item({ action: "related", workId: w.id })
+        .then((items) => {
+          if (alive) setRelated({ id: w.id, seq: state.seq, items });
+        })
+        .catch(() => {
+          if (alive) setRelated(null);
+        });
+    }, 240);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [
+    native,
+    w.id,
+    w.agent,
+    w.independent,
+    state.seq,
+    state.settings.judgmentMode,
+  ]);
+  const matches =
+    native && related?.id === w.id && related?.seq === state.seq
+      ? related.items
+      : [];
   const history = earlier.length > 0 && (
     <details className="turn-history">
       <summary>已中断的对话</summary>
@@ -790,6 +828,33 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
         <div className="scroll chat-scroll" ref={scroll} onScroll={remember}>
           <div className="chat-column">
             {history}
+            {!!matches?.length && (
+              <details className="local-matches">
+                <summary>
+                  {en ? "Local references" : "本地匹配"} · {matches.length}
+                </summary>
+                <small>
+                  {en
+                    ? "Local only. Your original message was sent unchanged."
+                    : "仅供本地查看，未拼接到发送的原文中。"}
+                </small>
+                {matches.map((x) => (
+                  <section key={x.id}>
+                    <strong>
+                      {x.kind === "memory"
+                        ? en
+                          ? "Memory"
+                          : "记忆"
+                        : en
+                          ? "Standard"
+                          : "判断标准"}{" "}
+                      · {x.topic}
+                    </strong>
+                    <p>{x.text}</p>
+                  </section>
+                ))}
+              </details>
+            )}
             {w.fallback && w.reason && <p role="status">{w.reason}</p>}
             {rows.map((m) => (
               <ChatMessage

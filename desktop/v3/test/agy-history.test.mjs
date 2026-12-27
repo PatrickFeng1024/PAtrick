@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
+  chmod,
+  link,
   mkdtemp,
   readFile,
   writeFile,
@@ -8,6 +11,7 @@ import {
   rm,
   rename,
   readdir,
+  stat,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -332,4 +336,412 @@ test("cold WAL inspection leaves no journal, live WAL remains a visible gap", as
   assert.deepEqual(await readdir(join(home, ".gemini", "antigravity-cli")), [
     "conversation_summaries.db",
   ]);
+});
+
+test("a checkpointed WAL with a 32 KiB shared index is readable without touching any live file", async (t) => {
+  const home = await setup(t);
+  const a = fixture(home);
+  t.after(() => a.db.close());
+  a.db.exec("PRAGMA journal_mode=WAL");
+  a.add("checkpointed");
+  a.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  const files = ["", "-wal", "-shm"].map((suffix) => a.path + suffix);
+  async function state() {
+    return Promise.all(
+      files.map(async (file) => {
+        const { ino, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+        return { ino, mtimeNs, ctimeNs, bytes: await readFile(file) };
+      }),
+    );
+  }
+  const before = await state();
+  assert.equal(before[1].bytes.length, 0);
+  assert.equal(before[2].bytes.length, 32768);
+  const j = await job(home);
+  assert.ok(j.indexes[0].sourceRef);
+  const p = await agyPage(j, undefined, home);
+  assert.deepEqual(
+    p.rows.map((r) => r.text),
+    [memory],
+  );
+  assert.deepEqual(p.gaps, []);
+  assert.deepEqual(await agyGrants(home), j.indexes);
+  assert.deepEqual(await state(), before);
+  a.add("uncheckpointed");
+  const live = await agyPage(j, undefined, home);
+  assert.deepEqual(live.rows, []);
+  assert.equal(live.gaps[0].code, "JOURNAL");
+  assert.equal((await agyGrants(home))[0].sourceRef, undefined);
+});
+
+test("unsafe sidecars and writable or aliased indexes never confer a grant", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("one");
+  a.db.close();
+  const denied = async () => {
+    const j = await job(home);
+    assert.equal(j.indexes[0].sourceRef, undefined);
+    const page = await agyPage(j, undefined, home);
+    assert.deepEqual(page.rows, []);
+    assert.ok(page.partial);
+  };
+  const other = join(home, "empty");
+  await writeFile(other, "");
+  for (const suffix of ["-shm", "-wal", "-journal"]) {
+    await symlink(other, a.path + suffix);
+    await denied();
+    await rm(a.path + suffix);
+    await link(other, a.path + suffix);
+    await denied();
+    await rm(a.path + suffix);
+  }
+  await writeFile(a.path + "-shm", "bad");
+  await denied();
+  await rm(a.path + "-shm");
+  await link(a.path, a.path + ".copy");
+  await denied();
+  await rm(a.path + ".copy");
+  await chmod(a.path, 0o666);
+  await denied();
+  await chmod(a.path, 0o600);
+  await chmod(join(home, ".gemini"), 0o777);
+  await denied();
+});
+
+test("in-flight grants are value-bound, and stripping locator or cursor bindings never widens a read", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  for (let i = 0; i < 13; i++) a.add("t" + i);
+  a.db.close();
+  const j = { ...(await job(home)), id: "local", batch: "batch", grantRev: 1 };
+  const page = await agyPage(j, undefined, home);
+  const pending = Array.from({ length: 8 }, (_, i) => {
+    const changing = structuredClone(j);
+    const reading = agyPage(changing, undefined, home);
+    if (i % 3 === 0) changing.grantRev++;
+    else if (i % 3 === 1) changing.indexes[0].stamp = "replaced";
+    else changing.localOwner = true;
+    return reading;
+  });
+  for (const result of await Promise.all(pending)) {
+    assert.equal(result.gaps[0]?.code, "SOURCE");
+    assert.deepEqual(result.rows, []);
+  }
+  const locator = page.rows[0].locator;
+  for (const key of ["binding", "sourceRef", "summaryRef", "snapshotRef"]) {
+    const result = await agyPage(j, undefined, home, {
+      ...locator,
+      [key]: undefined,
+    });
+    assert.deepEqual(result.rows, []);
+  }
+  const cursor = { ...page.next, binding: undefined };
+  assert.deepEqual((await agyPage({ ...j, cursor }, undefined, home)).rows, []);
+  assert.deepEqual(
+    (await agyPage({ ...j, localOwner: true }, undefined, home, locator)).rows,
+    [],
+  );
+  const confirmed = await agyPage({ ...j, localOwner: true }, undefined, home);
+  assert.ok(confirmed.rows.length);
+  assert.ok(
+    confirmed.rows.every(
+      (r) => r.localOwnerEligible && r.ownerVerified === false,
+    ),
+  );
+});
+
+const modified = 1700000000000;
+const indexed = modified - 1000;
+const nanos = (ms) => BigInt(ms) * 1000000n;
+const sqlTime = (ms) =>
+  new Date(ms).toISOString().replace("T", " ").replace("Z", "000000+00:00");
+function nativeMetadata(db) {
+  db.exec(`
+    ALTER TABLE conversation_summaries ADD COLUMN last_user_input_time TEXT;
+    ALTER TABLE conversation_summaries ADD COLUMN last_user_input_step_index INTEGER;
+    ALTER TABLE conversation_summaries ADD COLUMN workspace_uris TEXT;
+  `);
+  return (
+    id,
+    {
+      at = indexed,
+      last = at,
+      user = indexed - 500,
+      step = -1,
+      folders = [],
+    } = {},
+  ) => {
+    db.prepare(
+      `UPDATE conversation_summaries SET last_modified_time=?,last_user_input_time=?,
+      last_user_input_step_index=?,workspace_uris=? WHERE conversation_id=?`,
+    ).run(sqlTime(modified), sqlTime(user), step, JSON.stringify(folders), id);
+    db.prepare(
+      `UPDATE conversations_fts SET last_modified_time=?,last_step_created_at=?
+      WHERE conversation_id=? AND chunk_index=-1`,
+    ).run(nanos(at), nanos(last), id);
+  };
+}
+
+test("native user and step clocks bound completed indexed input, with missing tails still retryable", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("idle", false, [memory, standard]);
+  a.add("short", false, [memory], { steps: 12 });
+  a.add("tail", true, [memory, standard]);
+  const set = nativeMetadata(a.db);
+  set("idle", { step: 2 });
+  set("short", { last: indexed - 500 });
+  set("tail");
+  a.db.exec(
+    "UPDATE conversations_fts SET chunk_last_step=6 WHERE conversation_id='tail' AND chunk_index=0",
+  );
+  a.db.close();
+  const j = await job(home);
+  const first = await agyPage(j, undefined, home);
+  assert.deepEqual(
+    first.rows.map((r) => [r.threadId, r.turnId, r.at, r.text]),
+    [
+      ["idle", "0", indexed, memory],
+      ["idle", "2", indexed, standard],
+      ["short", "0", indexed, memory],
+    ],
+  );
+  assert.deepEqual(
+    first.gaps.map((g) => [g.threadId, g.code]),
+    [["short", "INDEX_LAG"]],
+  );
+  const archive = await agyPage(
+    { ...j, partition: "archive" },
+    undefined,
+    home,
+  );
+  assert.deepEqual(
+    archive.rows.map((r) => r.text),
+    [memory, standard],
+  );
+  assert.equal(archive.gaps[0].code, "INDEX_LAG");
+  const retry = first.gaps[0].locator;
+  assert.equal(retry.covered.length, 1);
+  assert.ok(!JSON.stringify(retry).includes(memory));
+  const db = new DatabaseSync(a.path);
+  db.exec(`
+    UPDATE conversations_fts SET step_count=12,last_modified_time=${nanos(modified)} WHERE chunk_index=-1 AND conversation_id='short';
+    UPDATE conversations_fts SET chunk_last_step=11 WHERE chunk_index=0 AND conversation_id='short';
+  `);
+  const repaired = await agyPage(j, undefined, home, retry);
+  assert.equal(repaired.duplicates, 1);
+  assert.deepEqual(repaired.rows, []);
+  assert.deepEqual(repaired.gaps, []);
+  db.exec(
+    "UPDATE conversations_fts SET user_body='changed' WHERE chunk_index=0 AND conversation_id='short'",
+  );
+  db.close();
+  const changed = await agyPage(j, undefined, home, retry);
+  assert.equal(changed.gaps[0].code, "CHANGED");
+  assert.deepEqual(changed.rows, []);
+  const stripped = await agyPage(j, undefined, home, { ...retry, covered: [] });
+  assert.deepEqual(stripped.rows, []);
+  assert.equal(stripped.gaps[0].code, "SOURCE");
+});
+
+test("unwitnessed lag, zero-step placeholders and contradictory or future clocks cannot supply evidence", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  const cases = [
+    ["unknown", { last: 0 }],
+    ["unindexed", { user: indexed + 1 }],
+    ["later", { last: indexed + 1 }],
+    ["ahead", { at: modified + 1 }],
+    ["truncated", {}, 5],
+    ["empty", { at: 0, last: 0 }, 0],
+    ["userIndex", { step: 5 }],
+    ["afterLast", { last: indexed - 600 }],
+    ["stale", { at: modified, user: modified + 1 }],
+    ["unparsed", {}],
+    ["precision", {}],
+  ];
+  for (const [id, , steps] of cases) a.add(id, false, [memory], { steps });
+  const set = nativeMetadata(a.db);
+  for (const [id, options] of cases) set(id, options);
+  a.db.exec(`
+    UPDATE conversations_fts SET step_count=0 WHERE conversation_id='empty' AND chunk_index=-1;
+    DELETE FROM conversations_fts WHERE conversation_id='empty' AND chunk_index>=0;
+    UPDATE conversation_summaries SET last_user_input_time='invalid' WHERE conversation_id='unparsed';
+  `);
+  a.db
+    .prepare(
+      "UPDATE conversation_summaries SET last_user_input_time=? WHERE conversation_id='precision'",
+    )
+    .run(sqlTime(indexed).replace("000000+", "000001+"));
+  a.db.close();
+  const page = await agyPage(await job(home), undefined, home);
+  assert.deepEqual(page.rows, []);
+  assert.equal(page.gaps.length, cases.length);
+});
+
+test("only local top-level user rows are eligible for explicit confirmation and only one unambiguous folder binds", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  const folders = [
+    ["file:///work/My%20Folder/"],
+    ["/work/project"],
+    ["file:///a", "file:///b"],
+    ["file://elsewhere/share"],
+    ["file:///work/%2e%2e/secrets"],
+    ["relative"],
+    ["file:///work/a%00b"],
+    ["file:///work/path?select=other"],
+    [],
+  ];
+  for (const [i] of folders.entries()) a.add("folder" + i);
+  a.add("shared");
+  a.add("child", false, [memory], { spawner: "first" });
+  a.add("unknown");
+  a.add("archive", true);
+  const set = nativeMetadata(a.db);
+  for (const [i, uris] of folders.entries())
+    set("folder" + i, { at: modified, folders: uris });
+  set("archive", { at: modified, folders: ["file:///work/archive"] });
+  a.db.exec(`
+    ALTER TABLE conversation_summaries ADD COLUMN is_shared INTEGER DEFAULT 0;
+    UPDATE conversation_summaries SET is_shared=1 WHERE conversation_id='shared';
+    UPDATE conversation_summaries SET source=NULL WHERE conversation_id='unknown';
+    UPDATE conversations_fts SET workspace='/not-a-binding',project='guess' WHERE chunk_index=-1;
+  `);
+  a.db.close();
+  const j = await job(home);
+  const current = await agyPage(j, undefined, home);
+  assert.deepEqual(
+    current.rows.map((r) => r.cwd),
+    ["/work/My Folder", "/work/project", ...Array(7).fill(undefined)],
+  );
+  assert.deepEqual(current.excluded, { foreign: 2, child: 1 });
+  const archive = await agyPage(
+    { ...j, partition: "archive" },
+    undefined,
+    home,
+  );
+  assert.equal(archive.rows[0].cwd, "/work/archive");
+  for (const row of [...current.rows, ...archive.rows]) {
+    assert.equal(row.ownerVerified, false);
+    assert.equal(row.localOwnerEligible, true);
+    assert.ok(!JSON.stringify(row.locator).includes("/work"));
+  }
+});
+
+test("undated native placeholders cannot be dated by the file or by a conflicting FTS entry", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("empty", false, [memory], { steps: 0 });
+  a.add("conflict", false, [memory], { steps: 0 });
+  const set = nativeMetadata(a.db);
+  set("empty", { at: 0 });
+  set("conflict");
+  a.db.exec(`
+    UPDATE conversation_summaries SET last_modified_time='0001-01-01 00:00:00+00:00',
+      last_user_input_time='0001-01-01 00:00:00+00:00';
+    UPDATE conversations_fts SET step_count=0 WHERE conversation_id='empty' AND chunk_index=-1;
+    DELETE FROM conversations_fts WHERE conversation_id='empty' AND chunk_index>=0;
+  `);
+  a.db.close();
+  const page = await agyPage(await job(home), undefined, home);
+  assert.deepEqual(page.rows, []);
+  assert.deepEqual(
+    page.gaps.map((g) => [g.code, g.locator]),
+    [
+      ["UNDATED", undefined],
+      ["UNDATED", undefined],
+    ],
+  );
+  assert.ok(page.partial);
+});
+
+test("an independent parent link or changed project prevents ownership and repair across scopes", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("linked");
+  a.add("short", false, [memory], { steps: 12 });
+  const set = nativeMetadata(a.db);
+  set("linked");
+  set("short", { folders: ["file:///project"] });
+  a.db.exec(`
+    CREATE TABLE conversation_parents(conversation_id TEXT, parent_id TEXT);
+    INSERT INTO conversation_parents VALUES ('linked','parent');
+  `);
+  a.db.close();
+  const j = await job(home);
+  const page = await agyPage(j, undefined, home);
+  assert.deepEqual(
+    page.rows.map((r) => r.threadId),
+    ["short"],
+  );
+  assert.deepEqual(page.excluded, { child: 1 });
+  const db = new DatabaseSync(a.path);
+  db.exec(
+    `UPDATE conversation_summaries SET workspace_uris='["file:///other"]' WHERE conversation_id='short'`,
+  );
+  db.close();
+  const changed = await agyPage(j, undefined, home, page.gaps[0].locator);
+  assert.deepEqual(changed.rows, []);
+  assert.equal(changed.gaps[0].code, "CHANGED");
+});
+
+test("exact rechecks require the captured snapshot, including older summary anchors", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("stable");
+  const set = nativeMetadata(a.db);
+  set("stable", { at: modified });
+  a.db.close();
+  const j = await job(home);
+  const { rows } = await agyPage(j, undefined, home);
+  const { locator } = rows[0];
+  const older = {
+    ...locator,
+    summaryRef: createHash("sha256")
+      .update(JSON.stringify(["stable", sqlTime(modified), 10]))
+      .digest("hex"),
+  };
+  const exact = await agyPage(j, undefined, home, older);
+  assert.deepEqual(
+    exact.rows.map((r) => r.text),
+    [memory],
+  );
+  const mismatch = await agyPage(j, undefined, home, {
+    ...locator,
+    snapshotRef: "0".repeat(64),
+  });
+  assert.deepEqual(mismatch.rows, []);
+  const db = new DatabaseSync(a.path);
+  db.exec(
+    "UPDATE conversations_fts SET user_body='replacement' WHERE chunk_index=0",
+  );
+  db.close();
+  for (const changed of [
+    locator,
+    { ...locator, snapshotRef: (await agyGrants(home))[0].stamp },
+    { ...locator, retry: true },
+    { ...locator, retry: true, covered: [] },
+    { ...older, retry: true, covered: [] },
+  ]) {
+    assert.deepEqual((await agyPage(j, undefined, home, changed)).rows, []);
+  }
+});
+
+test("a truncated database or inconsistent SQLite journal flags fail closed without disk repair", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("original");
+  a.db.close();
+  const bytes = await readFile(a.path);
+  const badHeader = Buffer.from(bytes);
+  badHeader[19] = 2;
+  for (const invalid of [badHeader, bytes.subarray(0, bytes.length - 4096)]) {
+    await writeFile(a.path, invalid);
+    const p = await agyPage(await job(home), undefined, home);
+    assert.deepEqual(p.rows, []);
+    assert.ok(p.partial);
+    assert.deepEqual(await readFile(a.path), invalid);
+  }
 });

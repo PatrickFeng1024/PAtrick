@@ -719,6 +719,7 @@ function evaluate(item, baseline, works, consumed, sign) {
   };
 }
 
+import { resolveDirectory } from "./history-study.mjs";
 export async function installTwin(ctx) {
   const fs = storage(ctx.dir);
   const now = () => ctx.now?.() ?? Date.now();
@@ -756,6 +757,11 @@ export async function installTwin(ctx) {
       (r.requires ?? []).every((group) => group.some(active))
     );
   };
+  function resolved(r) {
+    if (r.scope !== "directory" || r.projectId) return r;
+    const id = resolveDirectory(r, ctx.db.all("project:"));
+    return id ? { ...r, projectId: id } : r;
+  }
   function view(r) {
     const v = last(r);
     const core = {
@@ -819,6 +825,7 @@ export async function installTwin(ctx) {
     return {
       ...core,
       ...x,
+      projectId: resolved(r).projectId,
       expired: isPast(x, now()),
       future: x.from != null && x.from > now(),
       diskDigest: disk?.digest,
@@ -836,7 +843,7 @@ export async function installTwin(ctx) {
     workId = query?.workId,
   ) {
     check(!ctx.db.error, "分身只读，已暂停引用");
-    const all = records();
+    const all = records().map(resolved);
     const withdrawn = all.filter(
       (r) => r.withdrawn && canSee(r, projectId, workId),
     );
@@ -980,6 +987,7 @@ export async function installTwin(ctx) {
       global: content.global,
       shared: content.shared,
       scope: content.scope,
+      rootRefs: content.rootRefs,
       workId: content.workId,
       versions: [...r.versions, v],
       status: activate ? "active" : "candidate",
@@ -1176,18 +1184,22 @@ export async function installTwin(ctx) {
       zone: d.zone,
       validUntil: d.validUntil,
       validFrom: d.evidence.at,
-      agents: [],
+      agents: d.reuseAgent ? [d.reuseAgent] : [],
       shared: [],
     });
+    const folder = d.scope === "directory" && d.rootRefs?.[0];
     check(
       meta.topic &&
-        (meta.projectId || meta.global || (d.scope === "work" && d.workId)),
+        (folder ||
+          meta.projectId ||
+          meta.global ||
+          (d.scope === "work" && d.workId)),
       "缺少可核实的范围",
     );
     const scope = [
       meta.projectId,
       meta.global,
-      d.scope === "work" ? d.workId : null,
+      d.scope === "work" ? d.workId : folder || null,
     ];
     const signature = fs.sign([d.kind, scope, meaning(d.text)]);
     const source = fs.sign([d.kind, d.evidence.origin]);
@@ -1225,6 +1237,7 @@ export async function installTwin(ctx) {
           r.kind !== d.kind ||
           r.projectId !== meta.projectId ||
           r.global !== meta.global ||
+          (r.rootRefs?.[0] ?? null) !== (folder || null) ||
           (d.scope === "work" && r.workId !== d.workId)
         )
           return false;
@@ -1305,6 +1318,7 @@ export async function installTwin(ctx) {
       ...meta,
       text,
       category: d.category,
+      ...(folder ? { rootRefs: d.rootRefs } : {}),
       scope: d.scope,
       source: d.source,
       workId: d.workId ?? null,
@@ -1408,6 +1422,34 @@ export async function installTwin(ctx) {
   async function command(d) {
     const action = d.action;
     if (!["read", "version"].includes(action)) check(!ctx.db.error, "分身只读");
+    if (action === "related") {
+      const w = ctx.db.get("work:" + string(d.workId));
+      if (
+        !w?.native ||
+        w.holdout ||
+        w.independent ||
+        w.blindGroup != null ||
+        ctx.settings?.().judgmentMode === "blind" ||
+        !ctx.settings?.().agents.includes(w.agent) ||
+        (w.projectId &&
+          ctx.db.get("project:" + w.projectId)?.rev !== w.projectRev)
+      )
+        return [];
+      const goal = w.messages?.findLast((m) => m.by === "你")?.text || w.goal;
+      if (!goal) return [];
+      const matches = ctx.recall({
+        agent: w.agent,
+        projectId: w.projectId,
+        workId: w.id,
+        goal,
+        exclude: w.exclude,
+        deferred: [],
+      });
+      return matches.map((x) => {
+        const row = view(get(x.id));
+        return { ...x, kind: row.kind, topic: row.topic };
+      });
+    }
     if (action === "create") return create(d, false);
     const r = get(string(d.id));
     check(r && r.status !== "forgotten", "条目不存在或已忘记");
@@ -1464,6 +1506,13 @@ export async function installTwin(ctx) {
       } else {
         markdown(d.text, r.id, r.kind);
         content = { ...current, ...fields(d, current), text: d.text };
+        if (
+          current.scope === "directory" &&
+          (content.global || content.projectId)
+        ) {
+          content.scope = content.global ? "global" : "project";
+          delete content.rootRefs;
+        }
         if (content.projectId !== current.projectId) content.cases = [];
         reason = x.problem ? "核对外部差异" : "本人编辑";
       }
@@ -1491,7 +1540,10 @@ export async function installTwin(ctx) {
         (learned || supported(r)) &&
         content.topic &&
         !isPast(content, now()) &&
-        (content.global || content.projectId || content.scope === "work");
+        (content.global ||
+          content.projectId ||
+          content.scope === "work" ||
+          content.scope === "directory");
       const updated = await publish(
         {
           ...r,

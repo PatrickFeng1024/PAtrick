@@ -1,3 +1,10 @@
+import {
+  directoryClaim,
+  historySpec,
+  studyPriority,
+  parseStudy,
+  studyPrompt,
+} from "./history-study.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { Limit, codex, identity, threadPage } from "./history-source.mjs";
 import { constants } from "node:fs";
@@ -221,6 +228,8 @@ function evidence(job, row, kind, spec = {}) {
 async function extract(ctx, job, rows, signal, verify) {
   const proposals = [];
   const inputs = [];
+  const study = [];
+  const directories = new Map();
   let semantic = 0,
     skipped = 0,
     fallback = false;
@@ -254,9 +263,39 @@ async function extract(ctx, job, rows, signal, verify) {
       else skipped++;
       continue;
     }
-    const parts = statements(row.text);
+    const parts = statements(row.text, { history: job.study && !job.files });
     if (!parts.length) {
       skipped++;
+      continue;
+    }
+    if (job.study && !job.files) {
+      if (job.localOwner && row.localOwnerEligible === true)
+        row.ownerVerified = true;
+      const trusted =
+        job.source === "Codex"
+          ? row.ownerVerified !== false
+          : row.ownerVerified === true;
+      if (trusted && row.cwd) {
+        if (!directories.has(row.cwd))
+          directories.set(row.cwd, await directoryClaim(row.cwd));
+        row.directory = directories.get(row.cwd);
+      }
+      for (const spec of parts) {
+        const rank = studyPriority(spec.text);
+        if (job.agent && trusted && rank > 0) {
+          study.push({ row, spec, rank });
+        } else if (
+          spec.kind !== "uncertain" &&
+          (spec.global ||
+            spec.validUntil ||
+            historySpec(
+              spec.text,
+              spec.kind === "standard" ? "standard" : "preference",
+            ))
+        ) {
+          proposals.push({ row, spec, kind: spec.kind });
+        } else skipped++;
+      }
       continue;
     }
     for (const spec of parts) {
@@ -329,7 +368,7 @@ async function extract(ctx, job, rows, signal, verify) {
     }
     skipped += group.length - selected.size;
   }
-  return { proposals, semantic, skipped, fallback, gaps };
+  return { proposals, semantic, skipped, fallback, gaps, study };
 }
 
 // Excerpts never enter immutable event payloads. A private, disposable file
@@ -366,7 +405,7 @@ async function previewStore(dir) {
       ),
     );
     for (const j of jobs)
-      for (const c of j.candidates) {
+      for (const c of [...j.candidates, ...(j.inbox ?? [])]) {
         if (c.expires > Date.now() && !reviewed.has(c.id) && c.preview)
           keep.set(c.preview, c);
       }
@@ -599,8 +638,16 @@ export async function installLearning(ctx) {
       return;
     if (spec.global) return { scope: "global" };
     const work = binding?.workId && db.get("work:" + binding.workId);
-    if (!work || work.independent || work.holdout || work.blindGroup != null)
+    if (!work) {
+      if (row.directory) return row.directory;
+      if (!row.cwd && j.orphanProject) {
+        const { id, rev } = j.orphanProject;
+        if (db.get("project:" + id)?.rev === rev)
+          return { scope: "project", projectId: id, assignedRev: rev };
+      }
       return;
+    }
+    if (work.independent || work.holdout || work.blindGroup != null) return;
     return work.projectId
       ? { scope: "project", projectId: work.projectId }
       : { scope: "work", workId: work.id };
@@ -630,6 +677,11 @@ export async function installLearning(ctx) {
         eligible(c, index()),
       "来源或授权已变化",
     );
+    if (c.claim?.assignedRev != null)
+      check(
+        db.get("project:" + c.claim.projectId)?.rev === c.claim.assignedRev,
+        "关联项目已变化",
+      );
     if (current(j)) {
       const work = db.get("work:" + j.workId);
       check(
@@ -641,6 +693,133 @@ export async function installLearning(ctx) {
         "工作范围已变化",
       );
     }
+  }
+  // Re-read the frozen locator before any online dispatch. A grant alone
+  // never vouches for a changed turn or a different account.
+  async function studyRow(j, c, signal) {
+    signal.throwIfAborted();
+    if (
+      read(j.id)?.rev !== j.rev ||
+      !previews.get(c) ||
+      index().reviews.has(c.id)
+    )
+      return;
+    let row;
+    if (j.source === "Codex") {
+      const client = await clientFor(j, signal);
+      const result = await threadPage(
+        client,
+        { ...j, cursor: { ...c.locator, threads: [c.threadId] } },
+        signal,
+      );
+      sameAccount(j.account, await identity(client));
+      row = anchored(result.rows, c);
+      if (!row || row.ownerVerified === false) return;
+    } else if (j.localOwner && j.source === "Antigravity") {
+      const result = await agyPage(j, signal, ctx.historyHome, c.locator);
+      row = anchored(result.rows, c);
+      if (!row?.localOwnerEligible) return;
+      row.ownerVerified = true;
+    }
+    if (
+      !ownerInput(row) ||
+      row.isOwner === false ||
+      row.text !== previews.get(c) ||
+      !studyPriority(row.text)
+    )
+      return;
+    if (
+      c.claim?.assignedRev != null &&
+      (row.cwd ||
+        db.get("project:" + c.claim.projectId)?.rev !== c.claim.assignedRev)
+    )
+      return;
+    if (c.claim?.scope === "directory") {
+      row.directory = await directoryClaim(row.cwd);
+      if (digest(row.directory) !== digest(c.claim)) return;
+    }
+    signal.throwIfAborted();
+    return row;
+  }
+  async function studyBatch(j, signal) {
+    const batch = [],
+      texts = [],
+      refs = [];
+    let bytes = 0,
+      missed = 0,
+      success = false,
+      attempted = 0;
+    for (const c of j.inbox) {
+      const size = Buffer.byteLength(previews.get(c) || "");
+      if (batch.length === 6 || bytes + size > MAX_BYTES) break;
+      batch.push(c);
+      bytes += size;
+      const row = await studyRow(j, c, signal).catch(() => null);
+      signal.throwIfAborted();
+      if (!row) {
+        missed++;
+        continue;
+      }
+      texts.push(row.text);
+      refs.push(c);
+    }
+    let choices = new Map();
+    if (
+      texts.length &&
+      ctx.reason &&
+      !ctx.busy?.() &&
+      !ctx.quota?.[j.agent]?.blocked
+    ) {
+      try {
+        signal.throwIfAborted();
+        check(read(j.id)?.rev === j.rev);
+        attempted++;
+        const raw = await ctx.reason({
+          agent: j.agent,
+          prompt: studyPrompt(texts),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+        });
+        signal.throwIfAborted();
+        choices = parseStudy(raw, texts);
+        success = true;
+      } catch {
+        signal.throwIfAborted();
+      }
+    }
+    const learned = [];
+    for (const [i, kind] of choices) {
+      const spec = historySpec(texts[i], kind);
+      if (!spec) continue;
+      const origin = refs[i];
+      const row = await studyRow(j, origin, signal).catch(() => null);
+      signal.throwIfAborted();
+      if (!row) {
+        missed++;
+        continue;
+      }
+      const c = { ...origin, studyKind: kind, kind: spec.kind, semantic: true };
+      if (kind === "convention" && c.claim?.scope === "global") delete c.claim;
+      if (c.claim && ctx.applyLearning) c.pending = true;
+      else if (j.autoApply) c.gap = "missing_scope";
+      learned.push(c);
+    }
+    await serial(async () => {
+      if (signal.aborted || read(j.id)?.rev !== j.rev) return;
+      const accepted = learned.filter((c) => !index().reviews.has(c.id));
+      const saved = await save({
+        ...j,
+        inbox: j.inbox.slice(batch.length),
+        attempted: (j.attempted ?? 0) + attempted,
+        selected: (j.selected ?? 0) + accepted.length,
+        stale: (j.stale ?? 0) + missed,
+        semantic: j.semantic + Number(success),
+        fallback: j.fallback || (!success && texts.length > 0),
+        skipped: j.skipped + batch.length - accepted.length,
+        candidates: [...j.candidates, ...accepted],
+      });
+      await settle(saved, signal);
+      await previews.sweep(jobs());
+    });
   }
   async function settle(j, signal) {
     if (
@@ -654,9 +833,9 @@ export async function installLearning(ctx) {
       if (!c.pending) continue;
       signal?.throwIfAborted();
       const text = previews.get(c);
-      const spec = statements(text).find(
-        (s) => s.text === text && s.kind === c.kind,
-      );
+      const spec = c.studyKind
+        ? historySpec(text, c.studyKind)
+        : statements(text).find((s) => s.text === text && s.kind === c.kind);
       const updated = { ...c, pending: false };
       candidates[i] = updated;
       if (!spec || digest(text) !== c.hash) {
@@ -675,6 +854,7 @@ export async function installLearning(ctx) {
             ...c.claim,
             workId: c.claim.workId ?? j.workId,
             live: current(j),
+            reuseAgent: (c.studyKind && j.reuse && j.agent) || undefined,
             evidence: c,
             source: j.source + " · " + c.id.slice(0, 12),
           },
@@ -709,7 +889,10 @@ export async function installLearning(ctx) {
       changed();
     }
   }
+  const shouldStudy = (j) =>
+    j.agent && j.inbox?.length && ["partial", "done"].includes(j.status);
   const queued = (j) =>
+    shouldStudy(j) ||
     j.status === "queued" ||
     (j.autoApply &&
       ["partial", "done"].includes(j.status) &&
@@ -750,6 +933,16 @@ export async function installLearning(ctx) {
         if (!ctx.applyLearning) throw Error("分身尚不可用");
         active.stage = "verify";
         return await serial(() => settle(j, signal));
+      }
+      if (shouldStudy(j)) {
+        active.stage = "extract";
+        changed();
+        try {
+          return await studyBatch(j, signal);
+        } catch (error) {
+          if (!signal.aborted) throw error;
+          return;
+        }
       }
       let result, analysis;
       try {
@@ -844,6 +1037,31 @@ export async function installLearning(ctx) {
           candidates.push(c);
         }
         if (signal.aborted) return;
+        const inbox = [...(j.inbox ?? [])];
+        let deferred = 0;
+        for (const { row, spec, rank } of analysis.study) {
+          const c = evidence(j, row, spec.kind, spec);
+          if (
+            ix.reviews.has(c.id) ||
+            ix.closed.has(c.id) ||
+            inbox.some((i) => i.id === c.id) ||
+            candidates.some((i) => i.id === c.id)
+          ) {
+            duplicates++;
+            continue;
+          }
+          c.rank = rank;
+          c.claim = scopeFor(j, row, { ...spec, topic: true });
+          // Persist only the digest and bounded private preview before advancing.
+          if (inbox.length >= 24) {
+            deferred++;
+            if (inbox.at(-1).rank >= rank) continue;
+            inbox.pop();
+          }
+          await previews.put(c, spec.text);
+          inbox.push(c);
+          inbox.sort((a, b) => b.rank - a.rank || b.at - a.at);
+        }
         const gaps = [...(j.gaps ?? [])];
         for (const gap of result.gaps ?? []) {
           const id = digest(
@@ -875,6 +1093,8 @@ export async function installLearning(ctx) {
           read: j.read - (j.seen?.length ?? 0) + seen.size,
           missing: [...new Set([...(j.missing ?? []), ...analysis.gaps])],
           skipped: j.skipped + (result.skipped || 0) + analysis.skipped,
+          inbox,
+          deferred: (j.deferred ?? 0) + deferred,
           semantic: j.semantic + analysis.semantic,
           fallback: j.fallback || analysis.fallback,
           cursor: result.next ?? (j.source === "Codex" ? repair?.[0] : null),
@@ -889,6 +1109,7 @@ export async function installLearning(ctx) {
           reason: limit ? "已到单批上限，覆盖不完整" : reason,
         });
         await settle(committed, signal);
+        if (deferred) await previews.sweep(jobs());
       });
     } finally {
       active = null;
@@ -1256,12 +1477,26 @@ export async function installLearning(ctx) {
     );
     const sources = [...new Set(d.sources)];
     const agent = d.agent || null;
+    const study = d.study === true || agent === "source";
+    const localOwner =
+      study && d.localOwner === true && sources.includes("Antigravity");
+    const onlineSource = sources.includes("Codex") || localOwner;
+    let orphanProject;
+    if (d.orphanProject) {
+      const { id, rev } = d.orphanProject;
+      const project = validId(id) && db.get("project:" + id);
+      check(
+        study && onlineSource && project && project.rev === rev,
+        "关联项目已变化，请重新选择",
+      );
+      orphanProject = { id, rev };
+    }
     check(
       !agent ||
-        (tools.includes(agent) &&
-          sources.includes("Codex") &&
+        ((tools.includes(agent) || agent === "source") &&
+          onlineSource &&
           d.allowOnline === true),
-      "请单独确认允许 Agent 在线处理 Codex 本人片段",
+      "请单独确认允许 Agent 在线处理已核实的本人片段",
     );
     if (sources.includes("Codex"))
       check(/^[0-9a-f]{64}$/.test(d.account), "请先核对 Codex 账号");
@@ -1273,13 +1508,25 @@ export async function installLearning(ctx) {
       entries = [];
     if (sources.includes("Codex")) {
       for (const partition of ["active", "archive"])
-        entries.push(newJob("Codex", partition, { account: d.account, agent }));
+        entries.push(
+          newJob("Codex", partition, {
+            account: d.account,
+            agent: agent === "source" ? "Codex" : agent,
+            study,
+            reuse: study && d.reuse === true,
+          }),
+        );
     }
     if (sources.includes("Antigravity")) {
       if (ctx.listHistoryAntigravity)
         entries.push(newJob("Antigravity", "directory", { account: "local" }));
       else {
         const indexes = await agyGrants(ctx.historyHome);
+        if (localOwner)
+          check(
+            d.library && indexes.some((i) => i.sourceRef),
+            "请核实本机资料库",
+          );
         if (d.library)
           check(
             d.library ===
@@ -1290,7 +1537,18 @@ export async function installLearning(ctx) {
           );
         for (const partition of ["active", "archive"])
           entries.push(
-            newJob("Antigravity", partition, { account: "local", indexes }),
+            newJob("Antigravity", partition, {
+              account: "local",
+              indexes,
+              study,
+              localOwner,
+              agent: localOwner
+                ? agent === "source"
+                  ? "Antigravity"
+                  : agent
+                : null,
+              reuse: localOwner && d.reuse === true,
+            }),
           );
       }
     }
@@ -1303,6 +1561,10 @@ export async function installLearning(ctx) {
           batch,
           cutoff,
           grantRev: 1,
+          orphanProject:
+            !j.files && (j.source === "Codex" || localOwner)
+              ? orphanProject
+              : undefined,
           autoApply: !j.files && d.autoApply !== false,
         });
     });
@@ -1457,7 +1719,11 @@ export async function installLearning(ctx) {
       fatal: true,
       ignoreBOM: true,
     }).decode(bytes);
-    if (digest(text) === c.hash && safe(text, 1)) return { ...row, text };
+    if (digest(text) === c.hash && safe(text, 1)) {
+      const exact = { ...row, text };
+      if (row.cwd) Object.defineProperty(exact, "cwd", { value: row.cwd });
+      return exact;
+    }
   }
   async function refresh(j, c) {
     check(
@@ -1587,7 +1853,10 @@ export async function installLearning(ctx) {
         d.action === "retry" ||
         (d.action === "resume" && j.status === "partial")
       ) {
-        check(j.status === "partial" && !current(j), "任务状态不支持补读");
+        check(
+          j.status === "partial" && !queued(j) && !current(j),
+          "任务状态不支持补读",
+        );
         const requested =
           j.gaps?.filter((g) => g.locator && (!d.gapId || d.gapId === g.id)) ??
           [];
@@ -1621,8 +1890,8 @@ export async function installLearning(ctx) {
             (d.action === "resume"
               ? ["paused", "failed"].includes(j.status)
               : d.action === "cancel"
-                ? ["queued", "paused", "failed"].includes(j.status)
-                : j.status === "queued"),
+                ? ["queued", "paused", "failed"].includes(j.status) || queued(j)
+                : queued(j)),
           "任务状态不支持此操作",
         );
         stopActive(j.id);
@@ -1637,7 +1906,11 @@ export async function installLearning(ctx) {
         await save({
           ...j,
           candidates,
-          status: controls[d.action],
+          status:
+            d.action === "resume" && j.resumeStatus
+              ? j.resumeStatus
+              : controls[d.action],
+          resumeStatus: d.action === "pause" ? j.status : undefined,
           grantRev: (j.grantRev ?? 1) + 1,
           ...(revoked
             ? {
@@ -1650,6 +1923,7 @@ export async function installLearning(ctx) {
                 snapshotRef: undefined,
               }
             : {}),
+          inbox: revoked || d.action === "cancel" ? [] : j.inbox,
           cursor: revoked ? null : j.cursor,
           files: revoked ? undefined : j.files,
           indexes: revoked ? undefined : j.indexes,
@@ -1668,7 +1942,7 @@ export async function installLearning(ctx) {
           }
         }
       } else {
-        check(j.status !== "queued", "请先暂停或等待整理完成");
+        check(!queued(j), "请先暂停或等待整理完成");
         await review(
           j,
           j.candidates.find((x) => x.id === d.candidateId),
@@ -1808,6 +2082,11 @@ export async function installLearning(ctx) {
           duplicates: j.duplicates,
           failed: j.failed,
           semantic: j.semantic,
+          selected: j.selected ?? 0,
+          stale: j.stale ?? 0,
+          deferred: j.deferred ?? 0,
+          remaining: j.inbox?.length ?? 0,
+          attempted: j.attempted ?? 0,
           fallback: j.fallback,
           accepted,
           excluded,

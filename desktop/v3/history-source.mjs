@@ -4,8 +4,9 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { delimiter, isAbsolute } from "node:path";
 
-const digest = (...parts) =>
-  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const hashJSON = (value, replacer) =>
+  createHash("sha256").update(JSON.stringify(value, replacer)).digest("hex");
+const digest = (...parts) => hashJSON(parts);
 const validId = (s) => typeof s === "string" && /^[\w.:-]{1,512}$/.test(s);
 const opaque = (s) => typeof s === "string" && s.length > 0 && s.length <= 4096;
 const methods = new Set([
@@ -111,7 +112,8 @@ export function codex(dir) {
   let seq = 0,
     pending,
     closed,
-    buffer = "";
+    chunks = [],
+    bytes = 0;
   function close(error) {
     if (closed) return;
     closed = failure(
@@ -125,32 +127,46 @@ export function codex(dir) {
   }
   child.once("error", close).once("close", () => close());
   child.stdin.on("error", close);
-  child.stdout
-    .on("error", close)
-    .setEncoding("utf8")
-    .on("data", (chunk) => {
-      buffer += chunk;
-      if (buffer.length > 16 * 1024 * 1024)
-        return close(protocol(pending?.method));
-      let at;
-      while ((at = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, at);
-        buffer = buffer.slice(at + 1);
-        try {
-          const packet = JSON.parse(line);
-          if (packet.method && packet.id != null)
-            return close(protocol(pending?.method));
-          if (!pending || packet.id !== seq) continue;
-          if (packet.error)
-            pending.reject(failure(pending.method, packet.error));
-          else if (!Object.hasOwn(packet, "result"))
-            pending.reject(protocol(pending.method));
-          else pending.resolve(packet.result);
-        } catch {
-          return close(protocol(pending?.method));
-        }
+  // One request at a time. Drain a huge response to the next JSONL
+  // boundary without retaining it or losing the authenticated connection.
+  const limit = 16 * 1024 * 1024;
+  child.stdout.on("error", close).on("data", (chunk) => {
+    for (let start = 0; start < chunk.length; ) {
+      const end = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, end < 0 ? chunk.length : end);
+      bytes += part.length;
+      if (bytes <= limit) chunks.push(part);
+      else chunks.length = 0;
+      if (end < 0) return;
+      start = end + 1;
+      const line =
+        bytes <= limit ? Buffer.concat(chunks, bytes).toString("utf8") : null;
+      chunks.length = 0;
+      bytes = 0;
+      if (line === null) {
+        pending?.reject(
+          new HistoryError(
+            pending.method,
+            "LIMIT",
+            "Codex 单页超过读取上限，已跳过超大内容",
+          ),
+        );
+        continue;
       }
-    });
+      try {
+        const packet = JSON.parse(line);
+        if (packet.method && packet.id != null)
+          return close(protocol(pending?.method));
+        if (!pending || packet.id !== seq) continue;
+        if (packet.error) pending.reject(failure(pending.method, packet.error));
+        else if (!Object.hasOwn(packet, "result"))
+          pending.reject(protocol(pending.method));
+        else pending.resolve(packet.result);
+      } catch {
+        return close(protocol(pending?.method));
+      }
+    }
+  });
   const send = (data) => child.stdin.write(JSON.stringify(data) + "\n");
   async function request(method, params) {
     if (closed) throw closed;
@@ -280,12 +296,14 @@ function pageData(page, stage, cursor, limit) {
     throw protocol(stage);
   return page.data;
 }
-function changed() {
-  return new HistoryError(
+function changed(freeze = false) {
+  const error = new HistoryError(
     "thread/turns/list",
     "CHANGED",
     "Codex 会话有更新，暂时无法核实",
   );
+  error.freeze = freeze;
+  return error;
 }
 function missing() {
   return new HistoryError(
@@ -294,10 +312,17 @@ function missing() {
     "Codex 会话缺少可复核的修订或完整内容",
   );
 }
+function itemLimit() {
+  return new HistoryError(
+    "thread/items/list",
+    "LIMIT",
+    "Codex 轮次超过读取上限，未收录该轮次",
+  );
+}
 function localError(error) {
   if (
     !(error instanceof HistoryError) ||
-    !["PROTOCOL", "UNKNOWN", "PARAMS", "CHANGED", "REVISION"].includes(
+    !["PROTOCOL", "UNKNOWN", "PARAMS", "CHANGED", "REVISION", "LIMIT"].includes(
       error.code,
     )
   )
@@ -308,6 +333,7 @@ function status(turn, cutoff) {
   if (!validId(turn?.id)) return "gap";
   if (["interrupted", "failed", "inProgress"].includes(turn.status))
     return "skip";
+  if (turn.status === "completed" && turn.completedAt == null) return "undated";
   if (
     turn.status !== "completed" ||
     !Number.isSafeInteger(turn.completedAt) ||
@@ -323,9 +349,20 @@ function status(turn, cutoff) {
 const headers = (data) =>
   data.map((t) => [t?.id, t?.status, t?.startedAt, t?.completedAt]);
 
+// Codex serializes maps such as collabAgentToolCall.agentsStates in
+// arbitrary key order. Preserve all values, array order and exact strings.
+function orderedKeys(_, value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((k) => [k, value[k]]),
+  );
+}
+
 // No mixed revision pages. For an absent revision, discard any item cache
 // and compare two independent full snapshots (including the item bytes).
-async function fullSnapshot(request, params, first) {
+async function fullSnapshot(request, params, first, expected) {
   const full = { ...params, limit: first.data.length, itemsView: "full" };
   const a = await request("thread/turns/list", full);
   const data = pageData(a, "thread/turns/list", params.cursor, full.limit);
@@ -338,13 +375,52 @@ async function fullSnapshot(request, params, first) {
     throw changed();
   const b = await request("thread/turns/list", full);
   pageData(b, "thread/turns/list", params.cursor, full.limit);
-  const fingerprint = digest(data, a.nextCursor);
+  const fingerprint = hashJSON([data, a.nextCursor], orderedKeys);
   if (
-    fingerprint !== digest(b.data, b.nextCursor) ||
+    fingerprint !== hashJSON([b.data, b.nextCursor], orderedKeys) ||
     a.itemsRevision !== b.itemsRevision
   )
     throw changed();
+  // A Preview 10 locator may still match the original serialization.
+  if (
+    expected &&
+    expected !== fingerprint &&
+    expected !== digest(data, a.nextCursor) &&
+    expected !== digest(b.data, b.nextCursor)
+  )
+    throw changed();
   return { data, fingerprint };
+}
+
+const itemPageSize = 40;
+const maxItemPages = 64;
+function beforeCutoff(value, cutoff) {
+  return [value.startedAtMs, value.completedAtMs].every(
+    (at) => at == null || (Number.isSafeInteger(at) && at > 0 && at < cutoff),
+  );
+}
+function userText(content, owner, cutoff) {
+  if (!Array.isArray(content) || !content.length) return;
+  let bytes = 0,
+    text = "";
+  for (const part of content) {
+    if (
+      part?.type !== "text" ||
+      !belongs(part, owner) ||
+      part.outputDeferred ||
+      !beforeCutoff(part, cutoff) ||
+      [part.text_elements, part.textElements].some(
+        (v) => v != null && (!Array.isArray(v) || v.length),
+      ) ||
+      typeof part.text !== "string" ||
+      !part.text.isWellFormed()
+    )
+      return;
+    bytes += Buffer.byteLength(part.text);
+    if (bytes > 8192) return;
+    text += part.text;
+  }
+  return text;
 }
 
 async function readItems(request, threadId, turn, owner, cutoff, embedded) {
@@ -357,65 +433,61 @@ async function readItems(request, threadId, turn, owner, cutoff, embedded) {
     if (turnId !== turn.id || !item || typeof item.type !== "string")
       throw protocol("thread/items/list");
     if (item.type !== "userMessage") return;
-    const input = item.content?.[0];
+    const text = userText(item.content, owner, cutoff);
     if (
       !validId(item.id) ||
       !belongs(entry, owner) ||
       !belongs(item, owner) ||
       entry.outputDeferred ||
-      !Array.isArray(item.content) ||
-      item.content.length !== 1 ||
-      input?.type !== "text" ||
-      !belongs(input, owner) ||
-      [input.text_elements, input.textElements].some(
-        (v) => v != null && (!Array.isArray(v) || v.length),
-      ) ||
-      typeof input.text !== "string" ||
-      !input.text.isWellFormed() ||
-      Buffer.byteLength(input.text) > 8192 ||
-      [
-        entry.startedAtMs,
-        entry.completedAtMs,
-        item.startedAtMs,
-        item.completedAtMs,
-      ].some(
-        (at) =>
-          at != null && (!Number.isSafeInteger(at) || at <= 0 || at >= cutoff),
-      )
+      item.outputDeferred ||
+      !beforeCutoff(entry, cutoff) ||
+      !beforeCutoff(item, cutoff) ||
+      text == null
     ) {
       skipped++;
       return;
     }
     if (messages.has(item.id)) {
-      if (messages.get(item.id).text !== input.text) throw changed();
+      if (messages.get(item.id).text !== text) throw changed();
       duplicates++;
       return;
     }
-    if (messages.size >= 120) throw protocol("thread/items/list");
+    if (messages.size >= 120) throw itemLimit();
     messages.set(item.id, {
       threadId,
       turnId,
       itemId: item.id,
-      text: input.text,
+      text,
       at: turn.completedAt * 1000,
     });
   };
   if (embedded) {
+    if (turn.items.length > maxItemPages * itemPageSize) throw itemLimit();
     for (const item of turn.items) accept({ item, turnId: turn.id });
   } else {
-    let cursor = null;
+    let cursor = null,
+      limit = itemPageSize;
     do {
-      if (cursors.has(cursor) || cursors.size >= 64)
-        throw protocol("thread/items/list");
+      if (cursors.has(cursor)) throw protocol("thread/items/list");
+      if (cursors.size >= maxItemPages) throw itemLimit();
+      let page;
+      for (;;) {
+        try {
+          page = await request("thread/items/list", {
+            threadId,
+            turnId: turn.id,
+            limit,
+            cursor,
+            deferImages: true,
+          });
+          break;
+        } catch (e) {
+          if (e.code !== "LIMIT" || limit === 1) throw e;
+          limit = Math.floor(limit / 2);
+        }
+      }
       cursors.add(cursor);
-      const page = await request("thread/items/list", {
-        threadId,
-        turnId: turn.id,
-        limit: 40,
-        cursor,
-        deferImages: true,
-      });
-      for (const entry of pageData(page, "thread/items/list", cursor, 40))
+      for (const entry of pageData(page, "thread/items/list", cursor, limit))
         accept(entry);
       cursor = page.nextCursor;
     } while (cursor);
@@ -440,6 +512,12 @@ function seenKey(id) {
   return digest(id).slice(0, 32);
 }
 
+function revisionOf(page) {
+  if (page.itemsRevision != null && !opaque(page.itemsRevision))
+    throw missing();
+  return page.itemsRevision ?? null;
+}
+
 async function readTurns(request, job, owner, state, checkpoint) {
   const { threads, binding } = state,
     threadId = threads[0];
@@ -447,7 +525,9 @@ async function readTurns(request, job, owner, state, checkpoint) {
   const params = {
     threadId,
     cursor,
-    limit: 6,
+    limit: [1, 2, 3, 4, 5].includes(checkpoint.pageSize)
+      ? checkpoint.pageSize
+      : 6,
     itemsView: "notLoaded",
     sortDirection: "asc",
     deferImages: true,
@@ -455,17 +535,23 @@ async function readTurns(request, job, owner, state, checkpoint) {
   const load = () => request("thread/turns/list", params);
   let page = await load();
   let data = pageData(page, "thread/turns/list", cursor, params.limit);
-  const revision = page.itemsRevision ?? null;
-  if (revision !== null && !opaque(revision)) throw missing();
+  const tail = (t) =>
+    status(t, job.cutoff) === "skip" &&
+    (t.status === "inProgress" || t.status === "completed");
+  const eligible = (t) => status(t, job.cutoff) === "read" && belongs(t, owner);
+  // A thread revision covers the live suffix too. On the existing bounded
+  // restart use independent full reads for each finished run. Its locator
+  // is pinned to the run's bytes, never to a moving global revision.
+  const frozen = checkpoint.frozen === true;
+  const listedRevision = revisionOf(page);
+  const revision = frozen ? null : listedRevision;
   if (Object.hasOwn(checkpoint, "revision") && checkpoint.revision !== revision)
-    throw changed();
+    throw changed(data.some(tail) || !!page.nextCursor);
 
-  let fingerprint;
+  let fingerprint, oversize;
   if (!revision && data.some((t) => status(t, job.cutoff) === "read")) {
     // Do not hydrate a whole mixed page to recover a single eligible turn.
     // Re-page the leading run and use its own continuation.
-    const eligible = (t) =>
-      status(t, job.cutoff) === "read" && belongs(t, owner);
     const start = eligible(data[0]);
     const split = data.findIndex((t) => eligible(t) !== start);
     if (split > 0) {
@@ -474,20 +560,36 @@ async function readTurns(request, job, owner, state, checkpoint) {
       const prefix = pageData(page, "thread/turns/list", cursor, split);
       if (
         !page.nextCursor ||
-        page.itemsRevision != null ||
+        (revisionOf(page) !== null && !frozen) ||
+        prefix.some((t) => eligible(t) !== start) ||
         digest(headers(prefix)) !== digest(headers(data.slice(0, split)))
       )
         throw changed();
       data = page.data;
     }
     if (start) {
-      const snapshot = await fullSnapshot(request, params, page);
-      data = snapshot.data;
-      fingerprint = snapshot.fingerprint;
-      if (checkpoint.fingerprint && checkpoint.fingerprint !== fingerprint)
-        throw changed();
+      try {
+        const snapshot = await fullSnapshot(
+          request,
+          params,
+          page,
+          checkpoint.fingerprint,
+        );
+        data = snapshot.data;
+        fingerprint = snapshot.fingerprint;
+      } catch (e) {
+        if (e.code !== "LIMIT" || checkpoint.fingerprint) throw e;
+        // Keep strict locators pinned to their original page boundary.
+        if (data.length > 1)
+          return readTurns(request, job, owner, state, {
+            ...checkpoint,
+            pageSize: Math.floor(data.length / 2),
+          });
+        oversize = e;
+      }
     }
   }
+  if (checkpoint.fingerprint && !fingerprint) throw changed();
   const visited = checkpoint.turnCursors ?? [];
   if (
     page.nextCursor &&
@@ -503,6 +605,22 @@ async function readTurns(request, job, owner, state, checkpoint) {
   const unmatched = new Set(checkpoint.unmatched ?? []);
   for (const turn of data) {
     const disposition = status(turn, job.cutoff);
+    if (disposition === "undated") {
+      // A start time or a later turn cannot attest to completion before
+      // the grant cutoff. Never hydrate undated turns to guess the time.
+      gaps.push(
+        gap(
+          new HistoryError(
+            "thread/turns/list",
+            "MISSING_TIME",
+            "Codex 未记录轮次完成时间，无法核实是否在授权范围内",
+          ),
+          binding,
+          threadId,
+        ),
+      );
+      continue;
+    }
     if (disposition === "gap") {
       gaps.push(gap(protocol("thread/turns/list"), binding, threadId));
       continue;
@@ -512,6 +630,7 @@ async function readTurns(request, job, owner, state, checkpoint) {
       continue;
     }
     try {
+      if (oversize) throw oversize;
       if (!revision && !fingerprint) throw missing();
       const items = await readItems(
         request,
@@ -529,8 +648,7 @@ async function readTurns(request, job, owner, state, checkpoint) {
         duplicates += items.rows.length;
         continue;
       }
-      if (rows.length + items.rows.length > 120)
-        throw protocol("thread/items/list");
+      if (rows.length + items.rows.length > 120) throw itemLimit();
       covered.set(id, content);
       skipped += items.skipped;
       duplicates += items.duplicates;
@@ -540,6 +658,8 @@ async function readTurns(request, job, owner, state, checkpoint) {
         turn: cursor,
         revision,
         fingerprint,
+        ...(params.limit < 6 && { pageSize: params.limit }),
+        ...(frozen && { frozen }),
       };
       for (const row of items.rows) rows.push({ ...row, locator });
     } catch (error) {
@@ -549,14 +669,29 @@ async function readTurns(request, job, owner, state, checkpoint) {
   }
   if (revision || !fingerprint) {
     const verify = await load();
+    const checked = pageData(verify, "thread/turns/list", cursor, params.limit);
+    const checkedRevision = revisionOf(verify);
+    // Frozen pages reach this check only for excluded runs. Confirm the
+    // same turn IDs, boundary and exclusion on both header reads. A live
+    // tail may finish outside the cutoff while we walk the prefix.
+    const onlyTail =
+      frozen &&
+      !page.nextCursor &&
+      !verify.nextCursor &&
+      data.length &&
+      checked.length === data.length &&
+      data.every(
+        (t, i) => tail(t) && tail(checked[i]) && t.id === checked[i].id,
+      );
     if (
-      (verify.itemsRevision ?? null) !== revision ||
-      verify.nextCursor !== page.nextCursor ||
-      digest(
-        headers(pageData(verify, "thread/turns/list", cursor, params.limit)),
-      ) !== digest(headers(data))
+      !onlyTail &&
+      ((frozen
+        ? !oversize && checked.some(eligible)
+        : checkedRevision !== revisionOf(page)) ||
+        verify.nextCursor !== page.nextCursor ||
+        digest(headers(checked)) !== digest(headers(data)))
     )
-      throw changed();
+      throw changed(data.some(tail) || checked.some(tail) || !!page.nextCursor);
   }
   if (!page.nextCursor && unmatched.size)
     gaps.push(gap(changed(), binding, threadId));
@@ -568,6 +703,8 @@ async function readTurns(request, job, owner, state, checkpoint) {
         turnCursors: [...visited, seenKey(page.nextCursor)],
         covered: [...covered],
         rechecked: checkpoint.rechecked,
+        ...(checkpoint.pageSize && { pageSize: params.limit }),
+        ...(frozen && { frozen }),
         unmatched: unmatched.size ? [...unmatched] : undefined,
       }
     : null;
@@ -693,8 +830,22 @@ async function readPage(request, job, owner, binding) {
       const current = await readTurns(request, job, owner, state, checkpoint);
       // Visibility alone is insufficient for generated app-server input or
       // legacy imports. Keep these local until the host binds their author.
-      if (selected.source === "appServer" || selected.historyMode === "legacy")
-        for (const row of current.rows) row.ownerVerified = false;
+      const { cwd } = selected;
+      const hasDirectory =
+        opaque(cwd) &&
+        cwd.isWellFormed() &&
+        isAbsolute(cwd) &&
+        !/\p{Cc}|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/u.test(cwd);
+      for (const row of current.rows) {
+        if (
+          selected.source === "appServer" ||
+          selected.historyMode === "legacy"
+        )
+          row.ownerVerified = false;
+        // Only the account-filtered listing can supply this host hint. Keep
+        // it out of spreads, serialization, evidence and saved checkpoints.
+        if (hasDirectory) Object.defineProperty(row, "cwd", { value: cwd });
+      }
       // A gap repair may encounter the same message again. Skip only the
       // committed bytes for this source/account. A changed text must reach
       // the host so it can invalidate the old evidence. Strict re-reads must
@@ -728,6 +879,7 @@ async function readPage(request, job, owner, binding) {
         // previously committed turns by native ID and byte digest.
         checkpoint = {
           rechecked: true,
+          frozen: error.freeze,
           covered: pos.covered,
           unmatched: pos.covered?.map(([id]) => id),
         };

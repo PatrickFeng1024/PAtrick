@@ -62,7 +62,7 @@ export function ownerInput(row) {
   );
 }
 
-function topicFor(text, kind) {
+export function topicFor(text, kind) {
   if (/索引|检索|同义词/.test(text) && kind === "standard") return "检索验收";
   if (/报告|周报|月报|日报|汇报/.test(text)) {
     const subject = text.match(/周报|月报|日报/)?.[0] ?? "报告";
@@ -158,7 +158,7 @@ function describe(text) {
 
 // Offsets are measured on the unnormalised owner's message. Only split
 // complete, independent sentences. Never lose a condition or an exception.
-export function statements(text) {
+export function statements(text, { history = false } = {}) {
   if (
     !safe(text) ||
     noLearning.test(text) ||
@@ -172,12 +172,25 @@ export function statements(text) {
       text,
     )?.[0] ?? "";
   const body = text.slice(prefix.length);
-  const parts = body.split(
-    /(?<=[。！；;])\s*(?=(?:以后|今后|往后|每次|我(?:偏好|喜欢|负责|的规则|的判断标准|习惯)|判断标准|请记住|默认|所有项目))/u,
-  );
+  // A numbered list can contain several independent requirements. Never
+  // cut away a precondition, exception, date, negative or speaker marker.
+  const list =
+    history &&
+    !temporary.test(body) &&
+    !/(?:例外|除外|否则|条件是|但是|除非|不适用|前提|只在|仅当|之前|截止|到期|如果.*[：:]|以下.{0,8}(?:暂|仅)|限于)/u.test(
+      body,
+    );
+  const parts =
+    list && /(?:^|\n)\s*(?:\d{1,2}[.、）)]|[-*] )\s*\S/u.test(body)
+      ? body.split(/(?<=\n)(?=\s*(?:\d{1,2}[.、）)]|[-*] )\s*\S)/u)
+      : body.split(
+          /(?<=[。！；;])\s*(?=(?:以后|今后|往后|每次|我(?:偏好|喜欢|负责|的规则|的判断标准|习惯)|判断标准|请记住|默认|所有项目))/u,
+        );
   let offset = prefix.length;
   const out = [];
-  for (const part of parts) {
+  for (const raw of parts) {
+    const part = history ? raw.trim() : raw;
+    if (!part) continue;
     const at = text.indexOf(part, offset);
     offset = at + part.length;
     const spec = describe(part);

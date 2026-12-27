@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Worker, workerData, parentPort } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 
@@ -20,6 +20,7 @@ const reasons = {
   METADATA: "部分会话尚无可核实的归档标记，等待索引更新",
   SUMMARY: "部分索引没有对应的会话摘要",
   INDEX_LAG: "部分会话的索引尚未同步，等待补读",
+  UNDATED: "部分会话尚无可核实的时间，索引更新后请重新授权",
   MALFORMED: "部分会话的索引格式或原文位置无法核实",
   MOVED: "会话已移动或暂时不可见",
   LIMIT: "部分会话超出单次读取上限",
@@ -30,6 +31,7 @@ const pathOf = (home, name) =>
   join(home, ".gemini", name, "conversation_summaries.db");
 const hash = (s) => createHash("sha256").update(s).digest("hex");
 const validId = (v) => typeof v === "string" && /^[\w-]{1,128}$/.test(v);
+const validRef = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 function verify(value, code = "MALFORMED") {
   if (!value) throw Object.assign(Error(reasons[code]), { code });
 }
@@ -55,33 +57,50 @@ async function stat(path) {
     throw e;
   }
 }
+const owned = (s) =>
+  process.getuid != null &&
+  s.uid === BigInt(process.getuid()) &&
+  !(s.mode & 0o022n);
+const regular = (s) => s.isFile() && s.nlink === 1n && owned(s);
+const stampOf = (file, s) =>
+  hash([file, s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join("|"));
 // The library identity survives an in-place indexing pass. An ordinary page
 // still requires the exact authorized generation, even after a restart.
 async function generation(home, name) {
-  verify(sources.includes(name), "SOURCE");
+  verify(sources.includes(name) && isAbsolute(home), "SOURCE");
   const file = pathOf(home, name);
-  for (const dir of [join(home, ".gemini"), join(home, ".gemini", name)]) {
+  for (const dir of [
+    home,
+    join(home, ".gemini"),
+    join(home, ".gemini", name),
+  ]) {
     const s = await stat(dir);
     if (!s) return null;
-    verify(s.isDirectory(), "UNSAFE");
+    verify(s.isDirectory() && owned(s), "UNSAFE");
   }
   const s = await stat(file);
   if (!s) return null;
-  verify(
-    s.isFile() &&
-      s.nlink === 1n &&
-      s.size > 0n &&
-      s.size <= 256n * 1024n * 1024n &&
-      (process.getuid == null || s.uid === BigInt(process.getuid())),
-    "UNSAFE",
-  );
+  verify(regular(s) && s.size > 0n && s.size <= 256n * 1024n * 1024n, "UNSAFE");
+  const sides = [];
+  let shared = false;
   for (const suffix of ["-wal", "-journal", "-shm"]) {
     const side = await stat(file + suffix);
-    verify(!side || (side.isFile() && !side.size), "JOURNAL");
+    if (!side) continue;
+    verify(regular(side), "UNSAFE");
+    // The first WAL index region can outlive a TRUNCATE checkpoint. It
+    // contains no database pages. Never ignore a non-empty WAL or journal.
+    if (suffix === "-shm" && side.size === 32768n) shared = true;
+    else verify(!side.size, "JOURNAL");
+    sides.push(stampOf(suffix, side));
   }
   return {
-    stamp: hash([file, s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join("|")),
+    stamp: stampOf(file, s),
     sourceRef: hash([name, s.dev, s.ino, s.birthtimeNs].join("|")),
+    size: Number(s.size),
+    shared,
+    // Check sidecars across the read. Idle readers opening and closing
+    // between pages do not rotate a grant for the unchanged main file.
+    guard: sides.join("|"),
   };
 }
 export async function agyGrants(home = homedir()) {
@@ -91,7 +110,10 @@ export async function agyGrants(home = homedir()) {
       stamp: "unavailable",
       error: reason(e),
     }));
-    if (info) grants.push({ name, ...info });
+    if (info) {
+      const { stamp, sourceRef, error } = info;
+      grants.push(error ? { name, stamp, error } : { name, stamp, sourceRef });
+    }
   }
   return grants;
 }
@@ -155,12 +177,25 @@ function schema(db) {
     .prepare("SELECT version FROM search_schema_version LIMIT 2")
     .all();
   verify(v.length === 1 && v[0].version === 3, "SCHEMA");
+  verify(
+    db.prepare("PRAGMA quick_check(1)").get()?.quick_check === "ok",
+    "MALFORMED",
+  );
   const cols = new Set(
     db
       .prepare("PRAGMA table_info(conversation_summaries)")
       .all()
-      .map((r) => r.name),
+      .map((r) => r.name.toLowerCase()),
   );
+  const parents = db
+    .prepare(
+      "SELECT sql FROM sqlite_schema WHERE name='conversation_parents' COLLATE NOCASE",
+    )
+    .get();
+  verify(!parents || /^\s*create table /i.test(parents.sql), "SCHEMA");
+  const linked = parents
+    ? "EXISTS (SELECT 1 FROM conversation_parents p WHERE p.conversation_id=s.conversation_id)"
+    : "0";
   const flag = (col) =>
     cols.has(col) ? `coalesce(s.${col},0) NOT IN (0,'')` : "0";
   const owner = [
@@ -169,11 +204,25 @@ function schema(db) {
     "owner_id",
     "owner_email",
     "user_email",
+    "author_id",
+    "author_email",
+    "is_shared",
+    "is_imported",
+    "is_foreign",
   ]
     .map(flag)
     .join(" OR ");
+  const optional = (col) => (cols.has(col) ? `s.${col}` : "NULL");
+  const folder = (col) =>
+    cols.has(col)
+      ? `CASE WHEN typeof(s.${col})='text' AND length(cast(s.${col} AS blob))<=8192 THEN s.${col} END`
+      : "NULL";
   return `s.source, s.step_count summarySteps,s.last_modified_time at,
-    (s.nesting_depth<>0 OR s.parent_conversation_id<>'' OR ${flag("non_top_level")} OR ${flag("spawner_conversation_id")}) child,
+    ${optional("last_user_input_time")} userTime,
+    ${optional("last_user_input_step_index")} userStep,
+    ${folder("workspace_uris")} workspaceUris, ${folder("cwd")} cwd,
+    ${folder("workspace_path")} workspacePath,
+    (s.nesting_depth<>0 OR s.parent_conversation_id<>'' OR ${linked} OR ${flag("non_top_level")} OR ${flag("spawner_conversation_id")}) child,
     (s.killed<>0 OR s.not_fully_idle<>0 OR s.status<>'CASCADE_RUN_STATUS_IDLE' OR ${flag("has_waiting_steps")}) busy,
     (${owner}) foreignOwner`;
 }
@@ -187,12 +236,13 @@ function summaries(db, { archive, after, lookup }) {
     .prepare(
       `WITH meta AS (
       SELECT conversation_id, min(rowid) pos, count(*) count,
-        min(archived) archived, min(step_count) steps,cast(min(last_modified_time) AS TEXT) changed
+        min(archived) archived, min(step_count) steps,cast(min(last_modified_time) AS TEXT) changed,
+        cast(min(last_step_created_at) AS TEXT) lastStepTime
       FROM conversations_fts WHERE chunk_index=-1 AND (? IS NULL OR conversation_id=?)
       GROUP BY conversation_id
     ), list AS (
       SELECT coalesce(m.pos,-s.rowid) pos, coalesce(m.conversation_id,s.conversation_id) id,
-        s.conversation_id summary, m.steps,m.changed,
+        s.conversation_id summary, m.steps,m.changed,m.lastStepTime,
         CASE WHEN m.count=1 AND m.archived IN (0,1) THEN m.archived END part,
         ${columns}
       FROM meta m FULL OUTER JOIN conversation_summaries s USING(conversation_id)
@@ -220,6 +270,93 @@ function chunkQuery(db) {
     CASE WHEN length(user_step_byte_offsets)<=65536 THEN user_step_byte_offsets END positions,
     CASE WHEN length(cast(user_body AS blob))<=1048576 THEN cast(user_body AS blob) END body
     FROM conversations_fts WHERE conversation_id=? AND chunk_index>=0 ORDER BY chunk_index LIMIT 129`);
+}
+
+// Only native summary metadata can suggest a project. FTS workspace and
+// project are search labels. Never probe paths or guess among multiple roots.
+function projectFolder(r) {
+  try {
+    const paths = [r.cwd, r.workspacePath].filter(Boolean);
+    if (r.workspaceUris) {
+      const list = JSON.parse(r.workspaceUris);
+      if (!Array.isArray(list) || list.length !== 1) return;
+      paths.push(list[0]);
+    }
+    let folder;
+    for (let path of paths) {
+      if (typeof path !== "string") return;
+      if (path.startsWith("file:///")) {
+        const decoded = fileURLToPath(path);
+        if (/[?#]/.test(path) || decoded !== decodeURIComponent(path.slice(7)))
+          return;
+        path = decoded;
+      }
+      if (
+        !isAbsolute(path) ||
+        path === "/" ||
+        path.includes("//") ||
+        /[\\\p{Cc}]|\/\.{1,2}(?:\/|$)/u.test(path)
+      )
+        return;
+      path = path.replace(/\/$/, "");
+      if (folder && folder !== path) return;
+      folder = path;
+    }
+    return folder;
+  } catch {
+    return undefined;
+  }
+}
+
+// The v3 summaries use zoned SQL timestamps, the FTS metadata uses Unix
+// nanoseconds. Preserve sub-millisecond ordering until all checks pass.
+function timeNs(value) {
+  const match =
+    /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/i.exec(
+      value,
+    );
+  if (!match) return;
+  const [, date, time, fraction = "", zone] = match;
+  const ms = Date.parse(date + "T" + time + zone);
+  if (
+    !Number.isSafeInteger(ms) ||
+    ms <= 0 ||
+    time >= "24" ||
+    new Date(date).toISOString().slice(0, 10) !== date
+  )
+    return;
+  return BigInt(ms) * 1000000n + BigInt(fraction.padEnd(9, "0"));
+}
+
+function indexedTime(r, summary) {
+  const indexed = /^\d{19}$/.test(r.changed) && BigInt(r.changed);
+  const last = /^\d{19}$/.test(r.lastStepTime) && BigInt(r.lastStepTime);
+  const user = timeNs(r.userTime);
+  verify(
+    Number.isSafeInteger(r.steps) &&
+      r.steps > 0 &&
+      Number.isSafeInteger(r.summarySteps) &&
+      r.steps <= r.summarySteps &&
+      indexed &&
+      indexed <= summary &&
+      (!r.userTime || user) &&
+      (!user || user <= indexed) &&
+      (r.lastStepTime == null ||
+        r.lastStepTime === "0" ||
+        (last && last <= indexed && (!user || user <= last))) &&
+      (r.userStep == null ||
+        (Number.isSafeInteger(r.userStep) &&
+          r.userStep >= -1 &&
+          r.userStep < r.steps)),
+    "INDEX_LAG",
+  );
+  // A later idle summary can include a metadata update or trailing steps.
+  // Require independent clocks bracketing the last user input before the
+  // checkpoint. A newer index, a missing clock or a later input is unsafe.
+  if (r.steps !== r.summarySteps || indexed !== summary)
+    verify(indexed < summary && last && user, "INDEX_LAG");
+  // This is the index revision time, never a synthesized per-turn timestamp.
+  return Number(indexed / 1000000n);
 }
 
 function messages(chunks, r) {
@@ -252,9 +389,29 @@ function messages(chunks, r) {
       problem = "MALFORMED";
     }
   }
-  if (!count || end !== r.steps - 1) problem = "INDEX_LAG";
+  if (r.userStep != null && r.userStep >= 0)
+    verify(turns.at(-1)?.turnId === String(r.userStep), "INDEX_LAG");
+  if (!count || end !== r.steps - 1 || r.steps < r.summarySteps)
+    problem ??= "INDEX_LAG";
   return { turns, problem };
 }
+
+// A row recheck can only revisit its own snapshot. Only a recorded gap
+// carries a repair cursor, including every already covered user step.
+function locatorBinding(binding, stamp, locator) {
+  if (locator.retry !== true && locator.snapshotRef === stamp) return binding;
+  return hash(
+    JSON.stringify([
+      binding,
+      locator.sourceRef,
+      locator.threadId,
+      locator.summaryRef,
+      locator.snapshotRef,
+      locator.retry === true ? locator.covered : null,
+    ]),
+  );
+}
+
 function scan(db, data) {
   const {
     name,
@@ -280,34 +437,39 @@ function scan(db, data) {
   }
   if (lookup && !batch.length) return failure("MOVED");
   for (const r of batch.slice(0, 12)) {
-    const ref = hash(JSON.stringify([r.id, r.at, r.summarySteps]));
+    const cwd = projectFolder(r);
+    const identity = [r.id, r.at, r.summarySteps];
+    const ref = hash(
+      JSON.stringify([...identity, r.userTime, r.userStep, cwd]),
+    );
     const covered = new Map(data.covered ?? []);
     const locator = {
       name,
       threadId: r.id,
       sourceRef,
-      binding,
       summaryRef: ref,
       snapshotRef,
     };
-    const gap = (code) =>
+    locator.binding = locatorBinding(binding, data.stamp, locator);
+    const gap = (code) => {
+      const retry = {
+        ...locator,
+        summaryRef: summaryRef ?? ref,
+        covered: [...covered],
+        retry: true,
+      };
+      retry.binding = locatorBinding(binding, data.stamp, retry);
       gaps.push({
         code,
         threadId: validId(r.id) ? r.id : undefined,
         reason: reasons[code],
         partition: r.part == null ? null : r.part ? "archive" : "active",
-        locator: validId(r.id)
-          ? {
-              ...locator,
-              summaryRef: summaryRef ?? ref,
-              covered: [...covered],
-              retry: true,
-            }
-          : undefined,
+        locator: validId(r.id) && code !== "UNDATED" ? retry : undefined,
       });
+    };
     try {
       verify(validId(r.id));
-      verify(r.summary, "SUMMARY");
+      verify(r.summary === r.id, "SUMMARY");
       if (r.source !== "" || r.foreignOwner) {
         skip("foreign");
         continue;
@@ -321,29 +483,28 @@ function scan(db, data) {
         continue;
       }
       verify(r.child === 0 && r.busy === 0);
-      const at = Date.parse(r.at);
-      verify(
-        /(?:Z|[+-]\d\d:\d\d)$/i.test(r.at) &&
-          Number.isSafeInteger(at) &&
-          at > 0,
-      );
-      verify(!summaryRef || ref === summaryRef, "CHANGED");
-      if (at >= cutoff) {
+      // Preview 10 pinned fewer fields. Its evidence can only be checked
+      // against the identical snapshot, never repaired across revisions.
+      if (summaryRef && ref !== summaryRef)
+        verify(
+          !data.retry && hash(JSON.stringify(identity)) === summaryRef,
+          "CHANGED",
+        );
+      // CLI placeholders have no usable revision or cutoff. Even when an
+      // FTS row remains, a repair cannot be pinned to a dated summary.
+      if (r.summarySteps === 0 && /^0001-01-01[T ]00:00:00/.test(r.at)) {
+        gap("UNDATED");
+        continue;
+      }
+      const summary = timeNs(r.at);
+      verify(summary);
+      if (summary >= BigInt(cutoff) * 1000000n) {
         skip("cutoff");
         continue;
       }
       verify(r.part != null, "METADATA");
       verify(r.part === +archive, "MOVED");
-      verify(
-        Number.isSafeInteger(r.steps) &&
-          r.steps > 0 &&
-          r.steps === r.summarySteps,
-        "INDEX_LAG",
-      );
-      verify(
-        /^\d{19}$/.test(r.changed) && Number(r.changed.slice(0, 13)) === at,
-        "INDEX_LAG",
-      );
+      const at = indexedTime(r, summary);
       const { turns, problem } = messages(chunks, r);
       if (covered.size) {
         const remaining = new Map(covered);
@@ -377,6 +538,8 @@ function scan(db, data) {
           at,
           sourceRef,
           ownerVerified: false,
+          localOwnerEligible: true,
+          ...(cwd && { cwd }),
           locator,
         });
       }
@@ -397,37 +560,75 @@ function scan(db, data) {
   };
 }
 
-async function read(data) {
-  const { home, name, stamp, sourceRef, retry, summaryRef } = data;
-  const current = await generation(home, name);
-  verify(current && (!sourceRef || current.sourceRef === sourceRef), "SOURCE");
-  const repair =
-    sourceRef &&
-    summaryRef &&
-    data.lookup &&
-    (retry || data.snapshotRef === current.stamp);
-  verify(current.stamp === stamp || repair, "CHANGED");
-  const file = pathOf(home, name);
-  // Normal SQLite read transaction for rollback mode. A cold WAL database
-  // opened with mode=ro can create -shm/-wal files. Never do that in a
-  // personal library. Only read it when detached and unchanged on both checks.
+// Never pass a personal path to SQLite. Even a read-only WAL connection
+// can create sidecars. Bound the copy to the checked inode and size.
+async function snapshot(file, current) {
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
-  let coldWal;
+  const check = async () => {
+    const s = await handle.stat({ bigint: true });
+    verify(regular(s) && stampOf(file, s) === current.stamp, "CHANGED");
+  };
   try {
-    const header = Buffer.alloc(20);
-    verify((await handle.read(header, 0, 20, 0)).bytesRead === 20, "SCHEMA");
-    coldWal = header[18] === 2 || header[19] === 2;
+    await check();
+    const bytes = Buffer.allocUnsafe(current.size);
+    for (let offset = 0; offset < bytes.length; ) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
+      verify(bytesRead, "CHANGED");
+      offset += bytesRead;
+    }
+    await check();
+    verify(
+      bytes.length >= 100 &&
+        bytes.subarray(0, 16).equals(Buffer.from("SQLite format 3\0")) &&
+        [1, 2].includes(bytes[18]) &&
+        bytes[18] === bytes[19],
+      "SCHEMA",
+    );
+    verify(!current.shared || bytes[18] === 2, "JOURNAL");
+    // sqlite3_deserialize cannot open WAL mode in memory. Only the
+    // detached, checkpointed image uses the rollback read/write versions.
+    bytes[18] = bytes[19] = 1;
+    return bytes;
   } finally {
     await handle.close();
   }
-  const uri =
-    pathToFileURL(file).href + "?mode=ro" + (coldWal ? "&immutable=1" : "");
-  const db = new DatabaseSync(uri, { readOnly: true, allowExtension: false });
+}
+
+async function read(data) {
+  const { home, name, stamp, sourceRef, retry, summaryRef } = data;
+  const current = await generation(home, name);
+  verify(current && current.sourceRef === sourceRef, "SOURCE");
+  const repair =
+    summaryRef && data.lookup && retry === true && Array.isArray(data.covered);
+  const expected = data.lookup ? data.snapshotRef : stamp;
+  verify(current.stamp === expected || repair, "CHANGED");
+  const stable = async () => {
+    const now = await generation(home, name);
+    verify(
+      now?.stamp === current.stamp &&
+        now.sourceRef === sourceRef &&
+        now.guard === current.guard,
+      "CHANGED",
+    );
+  };
+  const bytes = await snapshot(pathOf(home, name), current);
+  await stable();
+  const db = new DatabaseSync(":memory:", {
+    readOnly: true,
+    allowExtension: false,
+  });
   let result;
   try {
+    verify(typeof db.deserialize === "function", "SCHEMA");
+    db.deserialize(bytes);
     db.exec(
       "PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;PRAGMA temp_store=MEMORY;BEGIN",
     );
@@ -439,7 +640,7 @@ async function read(data) {
   } finally {
     db.close();
   }
-  verify((await generation(home, name))?.stamp === current.stamp, "CHANGED");
+  await stable();
   return { ...result, snapshotRef: current.stamp };
 }
 
@@ -483,17 +684,24 @@ export async function agyPage(job, signal, home = homedir(), locator) {
     after = locator ? null : (job.cursor?.after ?? null);
   // Pausing rotates grantRev. Resuming the same batch keeps its verified
   // position, but in-flight replies must match the captured revision.
-  const binding = hash(
-    JSON.stringify([
-      "Antigravity",
-      account,
-      partition,
-      cutoff,
-      job.id,
-      batch,
-      grants,
-    ]),
-  );
+  const bind = () =>
+    hash(
+      JSON.stringify([
+        "Antigravity",
+        account,
+        partition,
+        cutoff,
+        job.id,
+        batch,
+        job.indexes,
+        ...(job.localOwner === true ? [true] : []),
+      ]),
+    );
+  const binding = bind();
+  const target = locator ?? job.cursor;
+  const expectedBinding = locator
+    ? locatorBinding(binding, grant?.stamp, locator)
+    : binding;
   const denied = () => ({ ...failure("SOURCE"), partition, next: null });
   const authorized = () =>
     (!job.source || job.source === "Antigravity") &&
@@ -505,21 +713,27 @@ export async function agyPage(job, signal, home = homedir(), locator) {
     job.grantRev === grantRev &&
     job.id === id &&
     job.batch === batch &&
-    job.indexes?.[index] === grant;
+    job.indexes?.[index] === grant &&
+    bind() === binding;
   if (
     !authorized() ||
     !["active", "archive"].includes(partition) ||
     !Number.isSafeInteger(cutoff) ||
     cutoff <= 0 ||
     (account != null && account !== "local" && account !== grant?.sourceRef) ||
+    (grant &&
+      grant.stamp !== "unavailable" &&
+      (!validRef(grant.stamp) || !validRef(grant.sourceRef))) ||
     (locator &&
       (!validId(locator.threadId) ||
-        (locator.sourceRef &&
-          grant?.sourceRef &&
-          locator.sourceRef !== grant.sourceRef))) ||
-    ((locator ?? job.cursor)?.binding &&
-      (locator ?? job.cursor).binding !== binding) ||
+        locator.sourceRef !== grant?.sourceRef ||
+        (locator.retry != null &&
+          (locator.retry !== true || !Array.isArray(locator.covered))) ||
+        !validRef(locator.summaryRef) ||
+        !validRef(locator.snapshotRef))) ||
+    (target && target.binding !== expectedBinding) ||
     !Number.isSafeInteger(index) ||
+    index < 0 ||
     (after != null && !Number.isSafeInteger(after))
   )
     return denied();

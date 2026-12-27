@@ -72,7 +72,12 @@ function respond(method, p) {
     [
       {
         turnId: "turn",
-        item: { type: "agentMessage", id: "answer", text: t.assistant },
+        item: {
+          type: "agentMessage",
+          id: "answer",
+          text:
+            t.largePage && p.limit > 20 ? "大".repeat(5600000) : t.assistant,
+        },
       },
       messages[0],
     ],

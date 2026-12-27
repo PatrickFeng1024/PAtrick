@@ -405,7 +405,9 @@ function syntheticHistory(f, state) {
         };
       if (method === "thread/list")
         return {
-          data: p.archived ? [] : [{ id: "thread", source: "cli" }],
+          data: p.archived
+            ? []
+            : [{ id: "thread", source: "cli", cwd: state.cwd }],
           nextCursor: null,
         };
       if (method === "thread/turns/list")
@@ -516,4 +518,243 @@ test("one missing active index row can be retried after restart without rereadin
   assert.equal(current().duplicates, 0);
   assert.equal(current().gaps.filter((g) => g.retryable).length, 0);
   assert.ok(!JSON.stringify(f.jobs).includes(f.dir));
+});
+
+test("study uses the selected real adapter contract, anchors both kinds and limits reuse to the consenting processor and project", async (t) => {
+  const f = await fixture(t);
+  const { stat, realpath } = await import("node:fs/promises");
+  const cwd = await realpath(f.dir);
+  const pref = "以后周报先写结论，再说明风险。",
+    rule = "如果验收涉及历史数据，必须先验证来源，再决定如何收录。";
+  const source = {
+    cwd,
+    revision: "one",
+    messages: [
+      pref,
+      rule,
+      "将按钮改为蓝色。",
+      "我的密码是测试数据。",
+      "帮我提交这个分支。",
+    ],
+  };
+  syntheticHistory(f, source);
+  const sent = [];
+  f.ctx.reason = async ({ prompt, agent }) => {
+    assert.equal(agent, "Codex");
+    const group = JSON.parse(prompt.split("\n").at(-1));
+    sent.push(...group);
+    return JSON.stringify(
+      group.map((quote, index) => ({
+        quote,
+        index,
+        kind: quote === rule ? "standard" : "preference",
+      })),
+    );
+  };
+  const api = f.ctx.api.history;
+  const { account } = await api({ action: "identify" });
+  const grant = {
+    action: "authorize",
+    agent: "source",
+    allowOnline: true,
+    study: true,
+    reuse: true,
+    sources: ["Codex"],
+    account,
+  };
+  await assert.rejects(api({ ...grant, allowOnline: false }), /单独确认/);
+  const { batch } = await api(grant);
+  await f.wait();
+  assert.deepEqual(sent.sort(), [pref, rule].sort());
+  assert.equal(f.items.length, 2);
+  assert.ok(
+    f.items.every(
+      (x) =>
+        x.automatic &&
+        x.status === "active" &&
+        !x.problem &&
+        x.scope === "directory" &&
+        !x.projectId &&
+        x.agents.join() === "Codex",
+    ),
+  );
+  assert.equal(f.jobs.find((j) => j.partition === "active").selected, 2);
+  assert.equal(f.ctx.recall({ goal: pref, agent: "Codex" }).length, 0);
+  const s = await stat(cwd, { bigint: true });
+  const project = {
+    id: "bound",
+    roots: [cwd],
+    ids: { [cwd]: s.dev + ":" + s.ino },
+  };
+  await f.ctx.save("project:bound", project, 0);
+  await f.boot();
+  assert.ok(
+    f.items.every((x) => x.projectId === "bound" && x.evidence[0].active),
+  );
+  for (const x of f.items) {
+    assert.equal(await readFile(join(f.dir, x.path), "utf8"), x.text);
+    const q = { goal: x.text, projectId: "bound", agent: "Codex" };
+    assert.ok(f.ctx.recall(q).some((y) => y.id === x.id));
+    assert.deepEqual(f.ctx.recall({ ...q, projectId: "other" }), []);
+    assert.deepEqual(f.ctx.recall({ ...q, agent: "Antigravity" }), []);
+  }
+  assert.equal(
+    f.ctx.rulesFor({ projectId: "bound", agent: "Codex" }).length,
+    1,
+  );
+  // Neither the test questions nor the distractors occur in the source history.
+  // Keep these separate from the exact quote/topic replay above.
+  for (const [goal, expected] of [
+    ["帮我拟下这期周报的提纲", ["memory"]],
+    ["历史数据入库前的验收条件是什么？", ["standard"]],
+    ["仓库有多少箱矿泉水？", []],
+    ["候机楼东侧有哪些公交线路？", []],
+  ]) {
+    const found = f.ctx.recall({ goal, projectId: "bound", agent: "Codex" });
+    assert.deepEqual(
+      found.map((h) => f.items.find((x) => x.id === h.id)?.kind),
+      expected,
+    );
+  }
+  assert.ok(!JSON.stringify(f.ctx.db.all("learning:")).includes(cwd));
+  assert.deepEqual(await readdir(join(f.dir, "learning-previews")), []);
+  await f.control(
+    f.jobs.find((j) => j.batch === batch && j.partition === "active"),
+    "revoke",
+  );
+  assert.deepEqual(
+    f.ctx.recall({ goal: pref, agent: "Codex", projectId: "bound" }),
+    [],
+  );
+});
+test("a late answer cannot enable a changed or revoked historical quote", async (t) => {
+  const f = await fixture(t);
+  const src = { revision: "one", messages: [preference] };
+  syntheticHistory(f, src);
+  const api = f.ctx.api.history;
+  const { account } = await api({ action: "identify" });
+  const grant = {
+    action: "authorize",
+    study: true,
+    agent: "source",
+    allowOnline: true,
+    sources: ["Codex"],
+    account,
+  };
+  const waits = Promise.withResolvers();
+  const called = Promise.withResolvers();
+  f.ctx.reason = async ({ signal }) => {
+    called.resolve(signal);
+    return waits.promise;
+  };
+  const { batch } = await api(grant);
+  const signal = await called.promise;
+  const job = f.jobs.find((j) => j.partition === "active" && j.batch === batch);
+  await f.control(job, "revoke");
+  assert.ok(signal.aborted);
+  waits.resolve(
+    JSON.stringify([{ index: 0, kind: "preference", quote: preference }]),
+  );
+  await f.wait();
+  assert.equal(f.items.length, 0);
+  const second = "以后所有项目周报使用中文。";
+  src.messages = [second];
+  f.ctx.reason = async () => {
+    src.revision = "two";
+    src.messages = ["以后所有项目周报用日文。"];
+    return JSON.stringify([{ index: 0, kind: "preference", quote: second }]);
+  };
+  await api(grant);
+  await f.wait();
+  assert.equal(f.items.length, 0);
+  assert.ok(
+    f.jobs.some((j) => j.stale),
+    JSON.stringify(
+      f.jobs.map((j) => [
+        j.status,
+        j.read,
+        j.stale,
+        j.semantic,
+        j.attempted,
+        j.remaining,
+        j.fallback,
+        j.skipped,
+        j.reason,
+        j.selected,
+      ]),
+    ),
+  );
+});
+test("local CLI history requires the exact author opt-in and library binding before any online processing", async (t) => {
+  const { fixture: index } = await import("./agy-index-fixture.mjs");
+  const f = await fixture(t);
+  const input = index(f.dir);
+  input.add("active", false, [preference]);
+  input.add("archive", true, ["所有项目验收时，必须检查交付证据。"]);
+  input.db.close();
+  const api = f.ctx.api.history;
+  const { library } = await api({ action: "identify", source: "Antigravity" });
+  const grant = {
+    action: "authorize",
+    sources: ["Antigravity"],
+    agent: "source",
+    allowOnline: true,
+    study: true,
+    library,
+  };
+  await assert.rejects(api(grant), /单独确认/);
+  await assert.rejects(
+    api({ ...grant, localOwner: true, library: "bad" }),
+    /资料库/,
+  );
+  const seen = [];
+  f.ctx.reason = async ({ agent, prompt }) => {
+    const [quote] = JSON.parse(prompt.split("\n").at(-1));
+    seen.push(agent);
+    return JSON.stringify([
+      {
+        index: 0,
+        kind: quote === preference ? "preference" : "standard",
+        quote,
+      },
+    ]);
+  };
+  await api({ ...grant, localOwner: true });
+  await f.wait();
+  assert.deepEqual(seen, ["Antigravity", "Antigravity"]);
+  assert.deepEqual(f.items.map((x) => x.kind).sort(), ["memory", "standard"]);
+  assert.ok(
+    f.items.every(
+      (x) => x.status === "active" && !x.problem && x.agents.length === 0,
+    ),
+  );
+});
+
+test("only the selected project revision can receive statements that have no directory", async (t) => {
+  const f = await fixture(t);
+  const msg = "以后周报默认使用中文。";
+  syntheticHistory(f, { revision: "v1", messages: [msg] });
+  const api = f.ctx.api.history;
+  const { account } = await api({ action: "identify" });
+  const { id, rev } = await f.ctx.save("project:p", { id: "p", roots: [] }, 0);
+  const grant = {
+    action: "authorize",
+    sources: ["Codex"],
+    account,
+    study: true,
+  };
+  await assert.rejects(
+    api({ ...grant, orphanProject: { id, rev: rev + 1 } }),
+    /关联项目/,
+  );
+  await api(grant);
+  await f.wait();
+  assert.equal(f.items.length, 0);
+  assert.ok(f.jobs.some((j) => j.gaps.some((g) => g.code === "missing_scope")));
+  await api({ ...grant, orphanProject: { id, rev } });
+  await f.wait();
+  assert.equal(f.items.length, 1);
+  assert.equal(f.items[0].projectId, id);
+  assert.equal(f.items[0].global, false);
+  assert.deepEqual(f.items[0].agents, []);
 });

@@ -57,16 +57,25 @@ const scopeName = (s, state) =>
       : state.works?.find((w) => w.id === s?.workId)?.goal?.slice(0, 36) ||
         "独立工作";
 
-function Consent({ run, pending, welcome, close, call }) {
+function Consent({ run, pending, welcome, close, call, projects = [] }) {
   const [states, set] = useState({});
   const tickets = useRef({});
   const [agent, choose] = useState("");
+  const [localOwner, setLocalOwner] = useState(false);
+  const [reuse, setReuse] = useState(false);
+  const [target, targetProject] = useState(null);
   const ready = Object.entries(states).filter(([, r]) => r?.ready);
   const sources = ready.map(([name]) => name);
   const account = states.Codex;
   const codex = account?.ready;
+  const agy = !!states.Antigravity?.library;
+  const online = codex || (agy && localOwner);
   const checking = Object.values(states).some((s) => s?.checking);
   async function toggle(s) {
+    choose("");
+    setReuse(false);
+    if (s === "Antigravity") setLocalOwner(false);
+    targetProject(null);
     const ticket = Symbol(s);
     tickets.current[s] = ticket;
     function put(value) {
@@ -97,12 +106,19 @@ function Consent({ run, pending, welcome, close, call }) {
       account: account?.account,
       library: states.Antigravity?.library,
       autoApply: true,
-      agent: codex ? agent : "",
-      allowOnline: !!agent,
+      study: true,
+      orphanProject: online ? target : null,
+      localOwner: agy && localOwner,
+      agent: online ? agent : "",
+      allowOnline: !!(online && agent),
+      reuse: !!(online && agent && reuse),
     });
     if (result?.ids?.length) {
       tickets.current = {};
       set({});
+      targetProject(null);
+      setLocalOwner(false);
+      setReuse(false);
       choose("");
       if (welcome) close();
     }
@@ -136,7 +152,7 @@ function Consent({ run, pending, welcome, close, call }) {
           [
             "Antigravity",
             states.Antigravity?.label || "Antigravity",
-            "只读此电脑上 CLI 和桌面端的现有及归档索引。可能包含多个账号，仅在本机整理用户发言，收录前请确认是你本人。",
+            "只读本机 CLI 和桌面端当前及归档索引。未核实归属的内容仅供本机核对。",
           ],
           [
             "Manual",
@@ -166,17 +182,65 @@ function Consent({ run, pending, welcome, close, call }) {
           </label>
         ))}
       </fieldset>
-      {codex && (
+      {agy && (
+        <label className="lr-line">
+          <input
+            type="checkbox"
+            checked={localOwner}
+            disabled={pending}
+            onChange={(e) => {
+              targetProject(null);
+              setLocalOwner(e.target.checked);
+              choose("");
+              setReuse(false);
+            }}
+          />
+          确认此电脑上所选本机索引中的用户发言来自我本人。共享设备请勿勾选。
+        </label>
+      )}
+      {online && (
         <div className="lr-panel">
+          {projects.length > 0 && (
+            <>
+              <label className="lr-line">
+                <strong>无目录的历史</strong>
+                <select
+                  aria-label="无目录历史的归属"
+                  disabled={pending}
+                  value={target?.id ?? ""}
+                  onChange={(e) => {
+                    const p = projects.find((p) => p.id === e.target.value);
+                    targetProject(p ? { id: p.id, rev: p.rev } : null);
+                  }}
+                >
+                  <option value="">保留候选，不跨项目引用</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {target && (
+                <small>
+                  只在确认本批缺少目录的历史属于同一项目时指定。已有目录的记录仍按原目录匹配。
+                </small>
+              )}
+            </>
+          )}
           <label className="lr-line">
             <strong>另行允许语义归纳</strong>
             <select
               value={agent}
               disabled={pending}
-              onChange={(e) => choose(e.target.value)}
+              onChange={(e) => {
+                choose(e.target.value);
+                setReuse(false);
+              }}
               aria-label="处理方"
             >
               <option value="">仅在本机整理</option>
+              <option value="source">各自由原智能体在线归纳</option>
               {["Codex", "Antigravity"].map((s) => (
                 <option key={s} value={s}>
                   允许 {s} 在线处理
@@ -187,10 +251,21 @@ function Consent({ run, pending, welcome, close, call }) {
           <small>
             {agent
               ? "允许 " +
-                agent +
-                " 当前登录账号在线提取 Codex 中本人的个人事实和偏好。每批最多 6 句、8 KiB，不含手动文件和工作消息。"
-              : "默认仅提取明确表达。选择 Agent 后，必要的 Codex 本人片段可能发往在线服务。"}
+                (agent === "source" ? "各来源对应的智能体" : agent) +
+                " 在线分析已核实的本人片段，提取偏好和判断标准。当前与归档分开，每个分区择优最多 24 条，每批最多 6 条、8 KiB。不含手动文件。"
+              : "默认仅本机处理。选择智能体后，已核实的本人片段会发往所选在线服务。"}
           </small>
+          {agent && (
+            <label className="lr-line">
+              <input
+                type="checkbox"
+                checked={reuse}
+                disabled={pending}
+                onChange={(e) => setReuse(e.target.checked)}
+              />
+              允许处理方在适用范围内的后续工作中引用本批生效条目
+            </label>
+          )}
         </div>
       )}
       <div className="lr-note">
@@ -424,9 +499,21 @@ function Job({ j, state, run, pending }) {
                 " 归纳 " +
                 j.semantic +
                 " 批" +
-                (j.fallback ? "，部分仅整理原话" : "")
-              : "仅在本机整理"}{" "}
+                (j.fallback ? "，部分未完成" : "")
+              : j.fallback
+                ? "在线归纳未完成"
+                : j.remaining
+                  ? "等待归纳"
+                  : "仅在本机整理"}{" "}
           · 已收录 {j.accepted} · 已排除 {j.excluded}
+          {!!j.agent && j.status !== "revoked" && (
+            <>
+              {" "}
+              · 在线选中 {j.selected ?? 0} · 待归纳 {j.remaining ?? 0}
+              {!!j.stale && <> · 来源待复核 {j.stale}</>}
+              {!!j.deferred && <> · 未送出 {j.deferred}</>}
+            </>
+          )}
         </small>
         {j.results && j.autoApply && j.status !== "revoked" && (
           <div className="lr-panel">
@@ -501,8 +588,8 @@ function Job({ j, state, run, pending }) {
         {(confirm || j.status === "revoked") && (
           <div className="lr-note">
             <span>
-              撤回会清理独有候选，保留本人改写和独立来源。已发给 Agent
-              的内容无法收回。
+              撤回清除待审候选并停用失去依据的自动条目。手动确认、本人改写或仍有独立来源的条目可保留。彻底移除请到分身选择“忘记”。已发给
+              Agent 的内容无法收回。
               {j.affected.length > 0 && (
                 <>
                   请在分身核查受影响的条目{" "}
@@ -578,7 +665,10 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
       <div className="lr-scroll">
         <div className="lr-wrap">
           {mode !== "jobs" && (
-            <Consent {...{ run, pending, welcome, close, call }} />
+            <Consent
+              {...{ run, pending, welcome, close, call }}
+              projects={state.projects}
+            />
           )}
           {!welcome && (
             <section className="lr-list">

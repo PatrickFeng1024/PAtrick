@@ -39,9 +39,11 @@ const place = (x, projects) =>
     ? "全局"
     : x.projectId
       ? projects.find((p) => p.id === x.projectId)?.name || x.projectId
-      : x.scope === "work"
-        ? "仅本工作"
-        : "待认领";
+      : x.scope === "directory"
+        ? "来源目录 · 待关联项目"
+        : x.scope === "work"
+          ? "仅本工作"
+          : "待认领";
 const term = (x) => (x.until != null ? `至 ${x.validUntil}` : "长期");
 function status(x, mode) {
   if (x.problem) return x.problem;

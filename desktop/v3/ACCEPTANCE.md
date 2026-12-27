@@ -6,6 +6,31 @@
 
 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [技术设计第 8、9 节](../../docs/plans/PAtrick技术设计-V3.0.md) · [TJ 高保真原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=38-4749)
 
+## Preview 11 · 从历史会话到可用的记忆与判断标准
+
+历史读取、在线归纳和后续引用分别授权。升级不会扩展旧授权。用「设置 → 学习」重新选择来源和处理方。在共享电脑上不要确认整套 Antigravity 索引都属于本人。缺少目录的历史默认保留为候选，只有能确认归属时才指定项目。
+
+| 检查 | 方法和判断条件 |
+|---|---|
+| 本地回归 | 在 `desktop/v3` 执行 `npm test`。覆盖空日志与已建立的共享内存、写入中索引、来源变更、缺失时间、超大响应降页、重复分页、过期及撤回、错项目和错智能体。独立检索问题含两条改写及两条无关对照 |
+| 合成对照 | 固定 12 条带标签样本，两个真实 CLI 分别运行。6 条为个人事实、偏好、项目约定或条件标准，6 条为临时要求、转述等排除项。标签只在本地评分。两端分别按预期收录 6 条并排除 6 条 |
+| 实包流程 | 从 Mac ZIP 解压后验证历史授权、持续学习、补读、分身、原文、代答、设置、移动资料库与旧版升级等。综合场景中的复制动作在重新悬停后执行，仍校验移出隐藏和复制结果 |
+| 本人真实历史 | 桌面端首次启动选择两个来源，分现有和归档读取。Codex 核对当前账号后通过 app-server 读取。Antigravity CLI 检查会话列表，正文由本机 v3 索引只读核对。由各自在线智能体归纳，禁止用离线结果代替。重启后逐条核对来源、Markdown、主题与正文命中，检查其他项目和处理方不可见，撤回四个分区后自动条目无独立依据即失效 |
+
+### 在隔离测试资料库复验
+
+在 `desktop/v3` 执行以下命令。两条命令都会消耗已登录智能体的在线额度。第一条只使用合成输入。第二条要求已获得本人授权且两个来源的用户发言均属于本人，会将筛选后的历史摘录交给相应的在线处理方。禁止在 CI、共享设备或来源不明的资料库中运行第二条。
+
+```sh
+PATRICK_LIVE_CONTROL=online-synthetic-only node test/live-history-control.mjs
+APP_BIN="/path/to/PAtrick.app/Contents/MacOS/PAtrick" \
+  PATRICK_LIVE_HISTORY=my-local-index-and-online-source-agents node test/live-history.mjs
+```
+
+可选环境变量 `PATRICK_HISTORY_ORPHANS=test-project` 在临时资料库增加一个空项目，验证无目录会话的显式归属。此对照不证明所有无目录的历史都属于同一个项目。测试结束清理隔离资料库。真实会话内容及本机读数不随仓库发布。
+
+每个分区最多选送 24 条，单批最多 6 条、原文共 8 KiB。记录索引滞后、未标时间、超限、来源待复核和未送出数。部分覆盖与成功归纳可以同时出现。检索命中只表明指定范围内可以取回原条目，不能代替本人独立选择和交付证据的盲评。
+
 ## Preview 10 · 对话、学习与交付
 
 [下载 Mac 预览版](https://github.com/PatrickFeng1024/PAtrick/releases/tag/desktop-3.0.0-preview.10) · [产品复核](../../docs/requirements/PAtrick-V3.0/产品独立复核-Preview10.md) · [架构与独立评审](../../docs/plans/PAtrick-V3.0/Preview10-架构复核与实施.md) · [对话原型](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=91-4110) · [流光 P](../../docs/requirements/PAtrick-V3.0/流光P/README.md)
