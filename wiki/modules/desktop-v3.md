@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/local-pairs.mjs
+  - desktop/v3/decisions.mjs
   - docs/plans/PAtrick-V3.1/自动学习技术设计.md
   - desktop/v3/test/fixtures/conversation-timing.mjs
   - desktop/v3/test/desktop-upgrade.mjs
@@ -162,6 +164,10 @@ tags: [desktop, electron, v3]
 **V3.1 · 自动学习设计**
 
 [设计与评审](../../docs/plans/PAtrick-V3.1/自动学习技术设计.md)记录 13 个归档会话的脱敏结构验证。提取题目、确认本人选择、获得长期依据分别计数。已发布 Preview 11 的规则见下。
+
+**V3.1 T1 · 本机问答定位**
+
+只有新批次明确开启 context 时才在本机恢复相邻问答。跨页只记来源锚点并重读，问答正文不进入序列化状态。可在桌面目录设置 PATRICK_READ_ARCHIVED_PAIRS=1 和 PATRICK_HISTORY_CUTOFF（ISO 时间）后执行 node test/local-pairs.mjs，只输出归档统计。
 
 **Preview 11 · 从现有和归档会话中学习**
 

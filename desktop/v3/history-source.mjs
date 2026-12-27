@@ -1,5 +1,6 @@
 // This client has no write, load or resume path. Only the host supplies the
 // grant, checkpoints and native locators. Never forward RPC errors or stderr.
+import { choiceLabel, resolveChoice, pairRisk } from "./decisions.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { delimiter, isAbsolute } from "node:path";
@@ -423,7 +424,15 @@ function userText(content, owner, cutoff) {
   return text;
 }
 
-async function readItems(request, threadId, turn, owner, cutoff, embedded) {
+async function readItems(
+  request,
+  threadId,
+  turn,
+  owner,
+  cutoff,
+  embedded,
+  trace,
+) {
   const messages = new Map(),
     cursors = new Set();
   let skipped = 0,
@@ -432,6 +441,27 @@ async function readItems(request, threadId, turn, owner, cutoff, embedded) {
     const { turnId, item } = entry ?? {};
     if (turnId !== turn.id || !item || typeof item.type !== "string")
       throw protocol("thread/items/list");
+    if (trace && item.type === "agentMessage") {
+      if (item.phase === "commentary") return;
+      const { role, author, ...rest } = item;
+      const valid =
+        [role, author].every(
+          (x) => x == null || x === "assistant" || x === "agent",
+        ) &&
+        (item.phase == null || item.phase === "final_answer") &&
+        validId(item.id) &&
+        belongs(entry, owner) &&
+        belongs(rest, owner) &&
+        !entry.outputDeferred &&
+        !item.outputDeferred &&
+        beforeCutoff(entry, cutoff) &&
+        beforeCutoff(item, cutoff) &&
+        typeof item.text === "string" &&
+        item.text.isWellFormed() &&
+        Buffer.byteLength(item.text) <= 65536;
+      trace.push(valid ? { id: item.id, turnId, text: item.text } : null);
+      return;
+    }
     if (item.type !== "userMessage") return;
     const text = userText(item.content, owner, cutoff);
     if (
@@ -444,6 +474,7 @@ async function readItems(request, threadId, turn, owner, cutoff, embedded) {
       !beforeCutoff(item, cutoff) ||
       text == null
     ) {
+      trace?.push(null);
       skipped++;
       return;
     }
@@ -453,6 +484,7 @@ async function readItems(request, threadId, turn, owner, cutoff, embedded) {
       return;
     }
     if (messages.size >= 120) throw itemLimit();
+    trace?.push({ user: item.id, turnId });
     messages.set(item.id, {
       threadId,
       turnId,
@@ -601,10 +633,12 @@ async function readTurns(request, job, owner, state, checkpoint) {
     gaps = [];
   let skipped = 0,
     duplicates = 0;
+  const trace = job.context === true ? [] : null;
   const covered = new Map(checkpoint.covered ?? []);
   const unmatched = new Set(checkpoint.unmatched ?? []);
   for (const turn of data) {
     const disposition = status(turn, job.cutoff);
+    if (!eligible(turn)) trace?.push(null);
     if (disposition === "undated") {
       // A start time or a later turn cannot attest to completion before
       // the grant cutoff. Never hydrate undated turns to guess the time.
@@ -632,6 +666,7 @@ async function readTurns(request, job, owner, state, checkpoint) {
     try {
       if (oversize) throw oversize;
       if (!revision && !fingerprint) throw missing();
+      const events = trace ? [] : null;
       const items = await readItems(
         request,
         threadId,
@@ -639,16 +674,22 @@ async function readTurns(request, job, owner, state, checkpoint) {
         owner,
         job.cutoff,
         !!fingerprint,
+        events,
       );
       const id = seenKey(turn.id),
         content = digest(items.rows);
       if (covered.has(id)) {
+        trace?.push(null);
         if (covered.get(id) !== content) throw changed();
         unmatched.delete(id);
         duplicates += items.rows.length;
         continue;
       }
       if (rows.length + items.rows.length > 120) throw itemLimit();
+      if (trace) {
+        if (events.length) trace.push(...events);
+        else trace.push(null);
+      }
       covered.set(id, content);
       skipped += items.skipped;
       duplicates += items.duplicates;
@@ -664,6 +705,7 @@ async function readTurns(request, job, owner, state, checkpoint) {
       for (const row of items.rows) rows.push({ ...row, locator });
     } catch (error) {
       if (error.code === "CHANGED") throw error;
+      trace?.push(null);
       gaps.push(gap(localError(error), binding, threadId, turn.id));
     }
   }
@@ -695,10 +737,78 @@ async function readTurns(request, job, owner, state, checkpoint) {
   }
   if (!page.nextCursor && unmatched.size)
     gaps.push(gap(changed(), binding, threadId));
+  // Page cursors contain no assistant text. Verify the preceding page and
+  // adjacency afresh when a short answer spans the page boundary.
+  let open;
+  if (trace) {
+    const key = (t, id) => JSON.stringify([t, id]);
+    const byId = new Map(rows.map((row) => [key(row.turnId, row.itemId), row]));
+    const prior = checkpoint.prior;
+    if (
+      prior &&
+      trace[0]?.user &&
+      choiceLabel(byId.get(key(trace[0].turnId, trace[0].user))?.text || "")
+    ) {
+      const previous = await readTurns(request, job, owner, state, prior.page);
+      if (
+        previous.next?.turn !== cursor ||
+        previous.next?.prior?.anchor !== prior.anchor
+      )
+        throw changed();
+      open = previous.open;
+    }
+    let ambiguous = !!prior && trace[0]?.text != null;
+    for (const event of trace) {
+      if (!event) {
+        open = null;
+        ambiguous = false;
+        continue;
+      }
+      if (!event.user) {
+        ambiguous = ambiguous || !!open;
+        open = event;
+        continue;
+      }
+      const row = byId.get(key(event.turnId, event.user));
+      const label = row && choiceLabel(row.text);
+      if (open && !ambiguous && label) {
+        const parsed = resolveChoice(open.text, label);
+        if (!parsed.gap) {
+          if (prior && event === trace[0])
+            row.locator = { ...row.locator, prior };
+          Object.defineProperty(row, "pair", {
+            value: {
+              question: open.text,
+              selected: parsed.selected.body,
+              answer: label,
+              hash: digest(open.text),
+              anchor: digest(threadId, open.turnId, open.id, open.text),
+              risk: pairRisk(open.text),
+            },
+          });
+        }
+      }
+      open = null;
+      ambiguous = false;
+    }
+    if (ambiguous) open = null;
+  }
   const next = page.nextCursor
     ? {
         ...state,
         turn: page.nextCursor,
+        ...(open && {
+          prior: {
+            anchor: digest(threadId, open.turnId, open.id, open.text),
+            page: {
+              turn: cursor,
+              revision,
+              fingerprint,
+              pageSize: params.limit,
+              frozen,
+            },
+          },
+        }),
         revision,
         turnCursors: [...visited, seenKey(page.nextCursor)],
         covered: [...covered],
@@ -714,6 +824,7 @@ async function readTurns(request, job, owner, state, checkpoint) {
     duplicates,
     gaps,
     next,
+    open,
     snapshotRef: digest(
       binding,
       threadId,

@@ -477,3 +477,8 @@
 
 - **Commit Scope**　docs/plans/PAtrick-V3.1、wiki/overview.md
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.1 T1 · 本机问答定位
+
+- **Commit Scope**　desktop/v3/history-source.mjs、decisions.mjs、读取测试
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

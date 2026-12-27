@@ -726,3 +726,95 @@ test("oversized full turns shrink the page, preserve the replay boundary and iso
   );
   assert.equal(last.next, null);
 });
+
+import { resolveChoice, choiceLabel, pairRisk } from "../decisions.mjs";
+
+test("V3.1 maps actual labels in lists, inline and table and rejects ambiguous discussion", () => {
+  for (const q of [
+    "如何处理？\nA）退回\nB）核对\nC）暂存",
+    "何时复核？ A)退回, B)核对",
+    "方案表\n|A|退回|\n|B|核对|",
+    "选择\n- **A**：退回\n- **B**：核对",
+  ])
+    assert.equal(resolveChoice(q, "B").selected?.body, "核对");
+  for (const q of [
+    "没有问题",
+    "问题\nB.第二\nA.第一",
+    "问题\nA.重复\nB.重复",
+    "题一\nA.1\nB.2\n题二\nA.1\nB.2",
+    "\n> A)甲 B)乙",
+    "~~~\nA)甲 B)乙\n~~~",
+    "A.甲\nB.乙",
+  ])
+    assert.ok(resolveChoice(q, "A").gap, q);
+  assert.equal(choiceLabel("选 A。"), "A");
+  assert.equal(choiceLabel("B，除非失败"), undefined);
+  assert.equal(pairRisk("是否批准推荐项？"), "approval");
+  assert.equal(pairRisk("第 3 题"), "survey");
+});
+
+const final = (text, id = "q") => ({
+  type: "agentMessage",
+  id,
+  phase: "final_answer",
+  text,
+});
+const sampleQ = "如何处理？\nA. 退回\nB. 核对";
+test("V3.1 only reopens an anchored preceding page by consent, checks question revision, and never serializes it", async () => {
+  let question = sampleQ;
+  const f = await setup({
+    "thread/turns/list": ({ cursor }) =>
+      cursor
+        ? page([turn("two")], null, "r")
+        : page([turn("one")], "next", "r"),
+    "thread/items/list": ({ turnId }) =>
+      page([{ turnId, item: turnId === "one" ? final(question) : input("B") }]),
+  });
+  const no = await f.read();
+  const untouched = await f.read(no.next);
+  assert.ok(!untouched.rows[0].pair);
+  const open = await f.read(undefined, { context: true });
+  assert.ok(open.next.prior);
+  assert.ok(!JSON.stringify(open).includes("核对"));
+  const next = await f.read(open.next, { context: true });
+  const row = next.rows[0];
+  assert.equal(row.pair.selected, "核对");
+  assert.equal(row.pair.question, question);
+  assert.ok(!JSON.stringify(next).includes("核对"));
+  const pin = { ...row.locator, threads: ["chat"] };
+  assert.equal(
+    (await f.read(pin, { context: true })).rows[0].pair.anchor,
+    row.pair.anchor,
+  );
+  question = question.replace("核对", "改题");
+  const changed = await f.read(pin, { context: true });
+  assert.ok(changed.gaps.length);
+  assert.equal(changed.rows.length, 0);
+});
+
+test("V3.1 adjacent local choice cannot cross a withheld user input, repeated final or foreign agent", async () => {
+  for (const [stream, ok] of [
+    [[final(sampleQ), input("A")], true],
+    [[final(sampleQ), final(sampleQ, "other"), input("A")], false],
+    [[final(sampleQ), final("补充总结", "other"), input("A")], false],
+    [[final(sampleQ), input("继续", "prev"), input("A")], false],
+    [
+      [
+        final(sampleQ),
+        { ...input("继续", "prev"), forwarded: true },
+        input("A"),
+      ],
+      false,
+    ],
+    [[{ ...final(sampleQ), accountId: "other" }, input("A")], false],
+    [[{ ...final(sampleQ), phase: "commentary" }, input("A")], false],
+    [[final(sampleQ), input("A，除非还有问题")], false],
+  ]) {
+    const f = await setup({
+      "thread/items/list": ({ turnId }) =>
+        page(stream.map((item) => ({ turnId, item }))),
+    });
+    const result = await f.read(undefined, { context: true });
+    assert.equal(!!result.rows.at(-1)?.pair, ok);
+  }
+});
