@@ -14,6 +14,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const cwd = process.cwd();
@@ -54,6 +55,11 @@ const sandbox = await mkdtemp(join(await realpath(base), ".e2e-"));
 const home = join(sandbox, "home");
 const data = join(sandbox, "data");
 const files = imports.map(([name]) => join(sandbox, name));
+const peer = join(home, "synthetic-codex");
+const historical = "以后所有项目的月报先列风险。";
+const threshold = "所有项目以后验收 20 题，至少答对 18 题才沿用单索引。";
+const correction = "以后所有项目的月报改为先写结论。";
+const agentReply = "我偏好月报先写其他结论。";
 const button = (where, name) =>
   where.getByRole("button", { name, exact: true });
 const previousTmp = process.env.TMPDIR;
@@ -64,6 +70,18 @@ function step(name) {
   console.log("Checking", name);
 }
 const snapshot = () => page.evaluate(() => globalThis.patrick.snapshot());
+// Await one complete preload round trip before testing or polling again.
+// A Promise returned from a browser predicate can itself be truthy.
+async function waitForSnapshot(description, ready) {
+  const deadline = Date.now() + 20000;
+  do {
+    const state = await snapshot();
+    assert.equal(state.error, "");
+    if (ready(state)) return state;
+    await delay(75);
+  } while (Date.now() < deadline);
+  assert.fail("Timed out waiting for " + description);
+}
 const item = () =>
   snapshot().then((s) => {
     assert.equal(s.items.length, 1);
@@ -96,6 +114,7 @@ async function boot() {
       "--password-store=basic",
       "--disable-background-networking",
       "--disable-component-update",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
     ],
     timeout: 60000,
     env: {
@@ -108,7 +127,7 @@ async function boot() {
       XDG_CACHE_HOME: home,
       PATRICK_V3_HOME: data,
       CODEX_HOME: join(home, ".codex"),
-      PATRICK_CODEX_PATH: join(home, "no-codex"),
+      PATRICK_CODEX_PATH: peer,
       PATH: "/usr/bin:/bin",
       LANG: "en_US.UTF-8",
     },
@@ -137,20 +156,47 @@ async function boot() {
     await page.evaluate(() => typeof globalThis.require),
     "undefined",
   );
-  // Only the file selection is simulated. Reject network and subprocess attempts.
+  // Simulate file selection and deny all outbound traffic and real subprocesses.
   await app.evaluate(({ dialog, session }, paths) => {
     const checks = (globalThis.learningChecks = {
       dialogs: [],
       outbound: 0,
       children: 0,
+      history: [],
+      turns: [],
+      versions: [],
     });
     session.defaultSession.webRequest.onBeforeRequest(
-      { urls: ["http://*/*", "https://*/*"] },
+      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
       (_event, cb) => {
         checks.outbound++;
         cb({ cancel: true });
       },
     );
+    // Agent version lookup runs in the host. Block it separately from
+    // Chromium and respond only to the public metadata requests under test.
+    globalThis.fetch = async (url, options) => {
+      if (
+        checks.checkVersions &&
+        !options?.body &&
+        !options?.headers &&
+        (!options?.method || options.method === "GET")
+      ) {
+        if (url === "https://registry.npmjs.org/@openai%2fcodex/latest") {
+          checks.versions.push("Codex");
+          return Response.json({ name: "@openai/codex", version: "0.181.0" });
+        }
+        if (
+          url ===
+          "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json"
+        ) {
+          checks.versions.push("Antigravity");
+          return Response.json({ version: "1.6.5" });
+        }
+      }
+      checks.outbound++;
+      throw Error("Offline test forbids host network access");
+    };
     const child = process.getBuiltinModule("child_process");
     for (const op of [
       "spawn",
@@ -177,7 +223,7 @@ async function boot() {
 async function verifyOffline(dialogCount) {
   const checks = await app.evaluate(() => globalThis.learningChecks);
   assert.equal(checks.children, 0, "Unexpected subprocess");
-  assert.equal(checks.outbound, 0, "Unexpected renderer request");
+  assert.equal(checks.outbound, 0, "Unexpected network request");
   assert.equal(checks.dialogs.length, dialogCount);
   for (const properties of checks.dialogs)
     assert.deepEqual(properties.toSorted(), ["multiSelections", "openFile"]);
@@ -188,6 +234,357 @@ async function stop() {
   app = undefined;
   if (instance) await instance.close();
 }
+// The host still runs the shipped adapters. Only their stdio peer is
+// simulated. The original subprocess deny-list stays in force for every
+// other invocation, including any provider the test did not choose.
+async function installPeer() {
+  await writeFile(peer, "", { mode: 0o700, flag: "wx" });
+  await app.evaluate(
+    (_, { historical, threshold, agentReply }) => {
+      const checks = globalThis.learningChecks;
+      const { PassThrough } = process.getBuiltinModule("node:stream");
+      const { EventEmitter } = process.getBuiltinModule("node:events");
+      const children = process.getBuiltinModule("node:child_process");
+      const reject = children.spawn;
+      const executable = process.env.PATRICK_CODEX_PATH;
+      children.spawn = (file, args, opts) => {
+        const history =
+          file === executable &&
+          args[0] === "app-server" &&
+          args[1] === "--listen" &&
+          args[2] === "stdio://";
+        const foreground =
+          file === "/usr/bin/sandbox-exec" &&
+          args.includes(executable) &&
+          args.includes("app-server") &&
+          args.includes("--stdio") &&
+          opts.shell === false;
+        if (!history && !foreground) return reject();
+        const proc = Object.assign(new EventEmitter(), {
+          stdin: new PassThrough(),
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          kill() {
+            if (this.exitCode === 0) return;
+            this.exitCode = 0;
+            this.stdout.end();
+            this.emit("exit", 0);
+            this.emit("close", 0);
+          },
+        });
+        proc.stdin.once("finish", () => proc.kill());
+        const page = (data) => ({ data, nextCursor: null });
+        proc.stdin.on("data", (line) => {
+          const { id, method, params: p } = JSON.parse(line);
+          const reply = (result) =>
+            proc.stdout.write(
+              JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n",
+            );
+          if (history) checks.history.push(method);
+          if (method === "initialize")
+            return reply({
+              codexHome: opts.env?.CODEX_HOME,
+              userAgent: "patrick/0.180.0 (fixture)",
+            });
+          if (method === "initialized") return;
+          if (method === "account/read")
+            return reply({
+              userId: "fixture",
+              account: { type: "chatgpt", email: "fixture@example.invalid" },
+            });
+          if (history) {
+            if (method === "thread/list") {
+              if (
+                p.currentAccountOnly !== true ||
+                typeof p.archived !== "boolean"
+              )
+                return reject();
+              return reply(
+                page([{ source: "cli", id: p.archived ? "past" : "recent" }]),
+              );
+            }
+            if (method === "thread/turns/list")
+              return reply({
+                ...page([
+                  { id: "turn", status: "completed", completedAt: 1700000000 },
+                ]),
+                itemsRevision: "v1",
+              });
+            if (method === "thread/items/list" && p.turnId === "turn") {
+              const text = p.threadId === "past" ? threshold : historical;
+              const owner = (id, text) => ({
+                turnId: "turn",
+                item: {
+                  type: "userMessage",
+                  id,
+                  content: [{ type: "text", text }],
+                },
+              });
+              return reply(
+                page([
+                  owner("statement", text),
+                  owner("once", "仅本次我喜欢另一种排版。"),
+                  {
+                    turnId: "turn",
+                    item: {
+                      id: "answer",
+                      type: "agentMessage",
+                      text: agentReply,
+                    },
+                  },
+                ]),
+              );
+            }
+            return reject();
+          }
+          if (method === "model/list")
+            return reply(page([{ model: "fixture", isDefault: true }]));
+          if (method === "account/rateLimits/read") return reply({});
+          if (method === "thread/start")
+            return reply({
+              model: p.model,
+              modelProvider: "openai",
+              approvalPolicy: p.approvalPolicy,
+              approvalsReviewer: "user",
+              isolatedDynamicTools: p.ephemeral,
+              cwd: p.cwd,
+              instructionSources: [],
+              runtimeWorkspaceRoots: [],
+              sandbox: { type: "readOnly", networkAccess: false },
+              thread: {
+                id: p.ephemeral ? "probe" : "direct",
+                ephemeral: p.ephemeral,
+                cwd: p.cwd,
+                turns: [],
+                environments: [],
+              },
+            });
+          if (method === "turn/start" && p.threadId === "direct") {
+            checks.turns.push(p.input);
+            return reply({
+              turn: {
+                id: "reply",
+                status: "completed",
+                items: [
+                  {
+                    id: "answer",
+                    type: "agentMessage",
+                    phase: "final_answer",
+                    text: agentReply,
+                  },
+                ],
+              },
+            });
+          }
+          return reject();
+        });
+        return proc;
+      };
+      process.getBuiltinModule("node:module").syncBuiltinESMExports();
+    },
+    { historical, threshold, agentReply },
+  );
+}
+
+const taskByTitle = (title) =>
+  page
+    .locator(".lr-job")
+    .filter({ has: page.getByText(title, { exact: true }) });
+const codexTask = (partition) =>
+  taskByTitle(
+    partition === "archive" ? "Codex · 归档会话" : "Codex · 现有会话",
+  );
+
+async function automaticLearning(tab, manualId) {
+  step(
+    "one authorization, local current and archived statements become active without per-item actions",
+  );
+  await installPeer();
+  const codex = page
+    .locator(".lr-option")
+    .filter({ hasText: "Codex" })
+    .getByRole("checkbox");
+  await codex.click();
+  const processor = page.getByRole("combobox", { name: "处理方" });
+  await processor.waitFor();
+  assert.equal(await processor.inputValue(), "");
+  assert.equal(await page.locator(".lr-consent input:checked").count(), 1);
+  const allow = button(page, "允许并在后台学习");
+  await page.locator(".lr-consent .lr-primary:enabled").waitFor();
+  const inspected = await app.evaluate(() => globalThis.learningChecks.history);
+  assert.ok(inspected.includes("account/read"));
+  assert.ok(
+    inspected.every((m) =>
+      ["initialize", "initialized", "account/read"].includes(m),
+    ),
+  );
+  assert.ok(!(await snapshot()).jobs.some((j) => j.source === "Codex"));
+  await allow.click();
+  const s = await waitForSnapshot("both Codex partitions to finish", (s) => {
+    const jobs = s.jobs.filter((j) => j.source === "Codex");
+    return (
+      jobs.length === 2 &&
+      !s.learning &&
+      jobs.every((j) => !["running", "waiting", "queued"].includes(j.status))
+    );
+  });
+  const jobs = s.jobs.filter((j) => j.source === "Codex");
+  assert.deepEqual(jobs.map((j) => j.partitionKey).sort(), [
+    "archive",
+    "current",
+  ]);
+  assert.equal(s.items.length, 3);
+  for (const j of jobs) {
+    assert.equal(j.status, "done", j.reason);
+    assert.equal(j.semantic, 0);
+    assert.equal(j.autoApply, true);
+    assert.equal(j.accepted, 1);
+    assert.equal(j.changes.length, 1);
+    assert.deepEqual(j.gaps, []);
+    assert.deepEqual(j.candidates, []);
+    const [change] = j.changes;
+    const kind = j.partitionKey === "archive" ? "standard" : "memory";
+    const x = s.items.find((x) => x.id === change.itemId);
+    assert.equal(change.operation, "created");
+    assert.equal(j.results[kind], 1);
+    assert.equal(x.kind, kind);
+    assert.equal(x.text, kind === "standard" ? threshold : historical);
+    assert.equal(x.status, "active");
+    assert.ok(x.global && x.topic && x.automatic && !x.problem);
+    assert.equal(x.evidence[0].jobId, j.id);
+    assert.equal(x.evidence[0].active, true);
+    assert.equal(x.version, 1);
+    assert.deepEqual(x.agents, []);
+    assert.equal(await readFile(join(data, x.path), "utf8"), x.text);
+    const task = codexTask(j.partitionKey);
+    await task.locator("summary").click();
+    const label = kind === "memory" ? "记忆" : "判断标准";
+    await task.getByText(label + " · v1 · 生效中", { exact: true }).waitFor();
+    assert.equal(await task.locator(".lr-candidate").count(), 0);
+  }
+  assert.deepEqual(await readdir(join(data, "learning-previews")), []);
+  assert.deepEqual(
+    await app.evaluate(() => globalThis.learningChecks.turns),
+    [],
+  );
+  const memory = s.items.find((x) => x.text === historical);
+  await button(page, "分身").click();
+  const twin = page.getByLabel("我的分身");
+  await twin.locator(".tw-list button").filter({ hasText: historical }).click();
+  await button(twin, "停用").waitFor();
+  assert.equal(await twin.locator("pre.tw-paper").textContent(), historical);
+  assert.equal(await button(twin, "核对并启用").count(), 0);
+
+  step("agent tab automatically checks availability and release versions");
+  await button(page, "设置").click();
+  await app.evaluate(() => {
+    globalThis.learningChecks.checkVersions = true;
+  });
+  await tab("智能体").click();
+  assert.equal(await button(page, "刷新状态").count(), 0);
+  assert.equal(await button(page, "检查版本").count(), 0);
+  await page
+    .getByText(/0\.181\.0/)
+    .first()
+    .waitFor();
+  await waitForSnapshot(
+    "both agent probes",
+    ({ quota }) => !!quota.Codex?.at && !!quota.Antigravity?.at,
+  );
+  const versions = await app.evaluate(() => globalThis.learningChecks.versions);
+  assert.equal(versions.filter((a) => a === "Codex").length, 1);
+  if (process.platform === "darwin" && process.arch === "arm64")
+    assert.ok(versions.includes("Antigravity"));
+  // Only the macOS desktop adapter currently accepts a foreground session.
+  const canSend = process.platform === "darwin";
+  if (canSend) await correctByDirectSend(memory);
+
+  step("withdraw historical evidence and keep independently authored results");
+  await page.getByTitle("学习任务", { exact: true }).click();
+  if (canSend) {
+    const owner = taskByTitle("工作中学习 · 本人发言");
+    await owner.locator("summary").click();
+    await owner.getByText("记忆 · v2 · 生效中", { exact: true }).waitFor();
+    await owner.getByText(/更正 1/).waitFor();
+  }
+  for (const j of jobs) {
+    const task = codexTask(j.partitionKey);
+    await task.locator("summary").click();
+    await button(task, "撤回本批").click();
+    await button(task, "确认撤回").click();
+    await task.locator(".lr-status").filter({ hasText: "已撤回" }).waitFor();
+  }
+  const final = await snapshot();
+  assert.ok(
+    final.jobs
+      .filter((j) => j.source === "Codex")
+      .every((j) => j.status === "revoked"),
+  );
+  assert.deepEqual(
+    final.items.map((x) => x.id).sort(),
+    canSend ? [manualId, memory.id].sort() : [manualId],
+  );
+  if (canSend) {
+    const retained = final.items.find((x) => x.id === memory.id);
+    assert.equal(retained.text, correction);
+    assert.equal(retained.status, "active");
+    assert.equal(retained.problem, "");
+    assert.equal(retained.version, 2);
+    assert.equal(retained.evidence[0].active, true);
+  }
+  assert.deepEqual(await readdir(join(data, "learning-previews")), []);
+}
+
+async function correctByDirectSend(memory) {
+  step("one direct send corrects the existing memory without a confirmation");
+  const ready = await snapshot();
+  assert.equal(ready.quota.Codex.available, true, ready.quota.Codex.reason);
+  assert.equal(ready.quota.Antigravity.available, false);
+  await page.getByRole("checkbox", { name: /Codex/ }).check();
+  await button(page, "保存设置").click();
+  await waitForSnapshot("Codex authorization", ({ settings }) =>
+    settings.agents.includes("Codex"),
+  );
+  await page.getByTitle("无项目对话", { exact: true }).click();
+  const input = page.getByLabel("工作要求", { exact: true });
+  await input.fill(correction);
+  assert.equal(await button(page, "核对首条").count(), 0);
+  assert.equal(
+    (await snapshot()).items.find((x) => x.id === memory.id).version,
+    1,
+  );
+  await button(page, "发送").click();
+  const after = await waitForSnapshot(
+    "a settled turn and corrected memory",
+    (s) =>
+      !s.learning &&
+      s.items.some((x) => x.id === memory.id && x.version === 2) &&
+      s.works.some((w) => w.native && w.dispatch === "settled"),
+  );
+  assert.equal(
+    await page.getByRole("dialog", { name: "本次工作范围" }).count(),
+    0,
+  );
+  const revised = after.items.find((x) => x.id === memory.id);
+  assert.equal(revised.text, correction);
+  assert.equal(revised.status, "active");
+  assert.deepEqual(revised.agents, []);
+  assert.equal(revised.evidence[0].source, "PAtrick");
+  assert.equal(after.items.length, 3);
+  const local = after.jobs.filter((j) => j.source === "PAtrick");
+  assert.deepEqual(
+    local.map((j) => j.type),
+    ["owner"],
+  );
+  assert.equal(local[0].results.corrected, 1);
+  assert.deepEqual(local[0].candidates, []);
+  assert.equal(revised.evidence[0].jobId, local[0].id);
+  assert.deepEqual(await app.evaluate(() => globalThis.learningChecks.turns), [
+    [{ type: "text", text: correction, text_elements: [] }],
+  ]);
+  assert.equal(await readFile(join(data, revised.path), "utf8"), correction);
+}
+
 async function run() {
   step("first run and consent defaults");
   await boot();
@@ -217,7 +614,16 @@ async function run() {
 
   step("cancel picker then import two manual exports in settings");
   await button(page, "设置").click();
-  await button(page, "历史会话").click();
+  const tabs = page.locator(".tabs");
+  const tab = (name) => button(page.locator(".tabs"), name);
+  await tab("偏好").waitFor();
+  assert.deepEqual(
+    (await tabs.locator("button").allTextContents()).map((text) => text.trim()),
+    ["偏好", "编排", "智能体", "聊天", "学习"],
+  );
+  await tab("编排").click();
+  await page.locator('textarea[aria-label="编排"]').waitFor();
+  await tab("学习").click();
   const manual = page.getByRole("checkbox", { name: /选择本人导出的文件/ });
   await manual.check();
   const start = button(page, "允许并在后台学习");
@@ -433,7 +839,7 @@ async function run() {
 
   step("reimport previously withdrawn exports without reviving candidates");
   await button(page, "设置").click();
-  await button(page, "历史会话").click();
+  await tab("学习").click();
   const again = page.getByRole("checkbox", { name: /选择本人导出的文件/ });
   await again.check();
   const submit = button(page, "允许并在后台学习");
@@ -454,10 +860,14 @@ async function run() {
   assert.equal(await disk(), merged);
   assert.deepEqual(await readdir(join(data, "learning-previews")), []);
   await verifyOffline(2);
+
+  await automaticLearning(tab, original.id);
+  await verifyOffline(2);
 }
 try {
   await mkdir(home);
   await mkdir(data);
+  await mkdir(join(home, ".codex"));
   for (const [i, [, content]] of imports.entries())
     await writeFile(files[i], content, { flag: "wx" });
   await run();
