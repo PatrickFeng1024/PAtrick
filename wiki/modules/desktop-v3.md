@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - docs/plans/PAtrick-V3.1/自动学习技术设计.md
   - desktop/v3/test/fixtures/conversation-timing.mjs
   - desktop/v3/test/desktop-upgrade.mjs
   - desktop/v3/test/journal-bench.mjs
@@ -157,6 +158,10 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**V3.1 · 自动学习设计**
+
+[设计与评审](../../docs/plans/PAtrick-V3.1/自动学习技术设计.md)记录 13 个归档会话的脱敏结构验证。提取题目、确认本人选择、获得长期依据分别计数。已发布 Preview 11 的规则见下。
 
 **Preview 11 · 从现有和归档会话中学习**
 

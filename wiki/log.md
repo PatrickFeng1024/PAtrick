@@ -472,3 +472,8 @@
 
 ## [2026-12-27] commit-sync | Preview 11 历史学习
 - 在 `AGENTS.md` 和 [V3 桌面模块](modules/desktop-v3.md) 记录只读边界、分项授权、来源复核、项目内引用和撤回。同步 Codex 超大分页重试、Antigravity 索引一致性和独立实包验收入口。
+
+## [2026-12-27] commit-sync | V3.1 · 自动学习设计
+
+- **Commit Scope**　docs/plans/PAtrick-V3.1、wiki/overview.md
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

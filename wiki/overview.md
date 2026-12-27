@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-27
 sources:
+  - docs/plans/PAtrick-V3.1/自动学习技术设计.md
   - docs/plans/PAtrick-V3.0/Preview10-架构复核与实施.md
   - docs/plans/PAtrick-V3.0/preview10-bench.mjs
   - docs/plans/PAtrick-V3.0/preview10-results.json
@@ -61,6 +62,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+V3.1 的[自动学习技术设计](../docs/plans/PAtrick-V3.1/自动学习技术设计.md)将本机决策取证、增量归纳与受限回查接入同一条学习流程。进度见[桌面模块](modules/desktop-v3.md)。
 
 [Preview 10 产品复核](../docs/requirements/PAtrick-V3.0/产品独立复核-Preview10.md)区分本机记录、对端接收、本轮结束和整项验收。原话、授权与学习分别核对。
 
