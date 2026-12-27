@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/agy-chat.mjs
+  - desktop/v3/test/agy-chat.test.mjs
   - desktop/v3/history-source.mjs
   - desktop/v3/test/history-source.test.mjs
   - desktop/v3/Brand.jsx
@@ -141,6 +143,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T05b**　Antigravity 通过原生 ACP 逐轮收发原文，核实模型与权限，恢复时隔离回放。停止须等提示和工具退出，断线不重投。
 
 **P10-T09b**　设置统一为偏好、编排、智能体、聊天、学习，去掉同名标题和手动检查按钮。进入智能体页并发核对版本，区分未知、离线与版本差异，预加载桥去除 Electron 的异常前缀。
 
