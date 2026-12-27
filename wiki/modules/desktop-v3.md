@@ -1,8 +1,10 @@
 ---
 title: "V3 桌面客户端"
 category: modules
-updated: 2026-12-26
+updated: 2026-12-27
 sources:
+  - desktop/v3/chat-rpc.mjs
+  - desktop/v3/test/chat-rpc.test.mjs
   - desktop/v3/patrick.svg
   - desktop/v3/mac-installer.mjs
   - desktop/v3/test/mac-icons.mjs
@@ -125,6 +127,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-C1**　前台的两端适配器共享逐行 RPC 传输，各会话独占子进程。请求号按方向隔离，断线清理，未知工具默认拒绝。
 
 从 [技术设计](../../docs/plans/PAtrick技术设计-V3.0.md) 出发的新入口。仓库内进入 `desktop/v3`，安装 `npm ci`，运行 `npm start`，测试 `npm test`。下列实现记录不代表实机准入。旧版服务与数据库独立。
 
