@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { Limit, codex, identity, threadPage } from "./history-source.mjs";
 import { constants } from "node:fs";
 import {
   lstat,
@@ -11,6 +11,14 @@ import {
 } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { agyGrants, agyPage } from "./agy-history.mjs";
+import {
+  safe,
+  statements,
+  episode,
+  isChoice,
+  outcome,
+  ownerInput,
+} from "./experience.mjs";
 
 const DAY = 86400000,
   MAX_BYTES = 8192,
@@ -20,7 +28,6 @@ const digest = (...parts) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const validId = (v) => typeof v === "string" && v.length > 0 && v.length <= 512;
 const key = (id) => "learning:" + id;
-class Limit extends Error {}
 function check(condition, message = "来源格式不受支持，请改用导出文件") {
   if (!condition) throw new Limit(message);
 }
@@ -29,237 +36,6 @@ const failure = (e) =>
     ? e.message
     : "无法安全读取来源，请检查工具、登录状态和权限";
 const sameAccount = (a, b) => check(a && a === b, "账号已更换，请重新授权");
-
-// A dedicated, sequential, read-only conversation with App Server. No client
-// requests, shell, project cwd from the renderer, session loads or resume.
-function codex(dir) {
-  const child = spawn(
-    process.env.PATRICK_CODEX_PATH || "codex",
-    [
-      "app-server",
-      "--listen",
-      "stdio://",
-      "--forced-login-method",
-      "chatgpt",
-      "-c",
-      "check_for_update_on_startup=false",
-      "--disable",
-      "hooks",
-      "--disable",
-      "plugins",
-    ],
-    {
-      cwd: dir,
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "ignore"],
-    },
-  );
-  let seq = 0,
-    pending,
-    closed = false,
-    buffer = "";
-  function close() {
-    if (closed) return;
-    closed = true;
-    pending?.reject(new Limit("Codex 只读接口不可用，请检查版本和登录状态"));
-    child.stdin.destroy();
-    child.kill();
-  }
-  child.once("error", close).once("exit", close);
-  child.stdin.on("error", close);
-  child.stdout.setEncoding("utf8").on("data", (chunk) => {
-    buffer += chunk;
-    if (buffer.length > 16 * 1024 * 1024) return close();
-    let at;
-    while ((at = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, at);
-      buffer = buffer.slice(at + 1);
-      try {
-        const packet = JSON.parse(line);
-        if (packet.method && packet.id != null) return close();
-        if (!pending || packet.id !== seq) continue;
-        if (packet.error)
-          pending.reject(
-            new Limit("Codex 未开放所需只读接口，请检查版本或改用导出文件"),
-          );
-        else pending.resolve(packet.result);
-      } catch {
-        close();
-      }
-    }
-  });
-  const send = (data) => child.stdin.write(JSON.stringify(data) + "\n");
-  async function request(method, params) {
-    check(!closed && !pending, "Codex 连接已断开");
-    const timer = setTimeout(close, 20000);
-    try {
-      return await new Promise((resolve, reject) => {
-        pending = { resolve, reject };
-        send({ id: ++seq, method, params });
-      });
-    } finally {
-      clearTimeout(timer);
-      pending = null;
-    }
-  }
-  return {
-    close,
-    request,
-    async initialize() {
-      await request("initialize", {
-        clientInfo: {
-          name: "patrick_history",
-          title: "PAtrick",
-          version: "3.0.0",
-        },
-        capabilities: { experimentalApi: true },
-      });
-      send({ method: "initialized" });
-    },
-  };
-}
-
-async function identity(client) {
-  const { account } = await client.request("account/read", {
-    refreshToken: false,
-  });
-  check(
-    account?.type === "chatgpt" && validId(account.email),
-    "无法核实 Codex 账号，请登录或使用手动导入",
-  );
-  return digest("Codex", account.email, account.workspaceName ?? null);
-}
-function pageData(page, cursor) {
-  check(
-    Array.isArray(page?.data) &&
-      (page.nextCursor === null ||
-        (typeof page.nextCursor === "string" &&
-          page.nextCursor.length > 0 &&
-          page.nextCursor !== cursor)),
-  );
-  return page.data;
-}
-const sourceKinds = ["cli", "vscode", "appServer"];
-function interactive(t) {
-  return (
-    validId(t.id) &&
-    sourceKinds.includes(t.source) &&
-    !t.parentThreadId &&
-    !t.forkedFromId &&
-    !t.attachedToThreadId &&
-    !t.ephemeral &&
-    !/patrick|review|subagent/i.test(t.originator || "")
-  );
-}
-async function threadPage(client, job, signal) {
-  const pos = job.cursor || {};
-  let threads = pos.threads,
-    after = pos.after;
-  const rows = [];
-  let skipped = 0;
-  if (!threads?.length) {
-    const listing = await client.request("thread/list", {
-      archived: job.partition === "archive",
-      sourceKinds,
-      modelProviders: [],
-      currentAccountOnly: true,
-      limit: 20,
-      cursor: pos.list ?? null,
-    });
-    const data = pageData(listing, pos.list);
-    threads = data.filter(interactive).map((t) => t.id);
-    skipped = data.length - threads.length;
-    after = listing.nextCursor;
-  }
-  const threadId = threads[0];
-  const advance = () =>
-    threads.length > 1
-      ? { threads: threads.slice(1), after }
-      : after
-        ? { list: after }
-        : null;
-  if (!threadId) return { rows, next: advance(), skipped };
-  const params = {
-    threadId,
-    limit: 6,
-    itemsView: "notLoaded",
-    sortDirection: "asc",
-    cursor: pos.turn ?? null,
-  };
-  const turns = await client.request("thread/turns/list", params);
-  const data = pageData(turns, pos.turn);
-  const revision = turns.itemsRevision;
-  check(
-    validId(revision) && (!pos.revision || revision === pos.revision),
-    "会话修订未知或已改变，剩余轮次需要重新授权",
-  );
-  for (const turn of data) {
-    signal.throwIfAborted();
-    // Seconds in the provider API have no sub-second precision.
-    if (
-      turn.status !== "completed" ||
-      !validId(turn.id) ||
-      !Number.isSafeInteger(turn.completedAt) ||
-      turn.completedAt <= 0 ||
-      turn.completedAt >= Math.floor(job.cutoff / 1000)
-    ) {
-      skipped++;
-      continue;
-    }
-    let cursor = null;
-    for (let n = 0; n < 64; n++) {
-      signal.throwIfAborted();
-      const items = await client.request("thread/items/list", {
-        threadId,
-        turnId: turn.id,
-        limit: 40,
-        cursor,
-        deferImages: true,
-      });
-      for (const { item, turnId } of pageData(items, cursor)) {
-        if (item?.type !== "userMessage") continue;
-        check(rows.length < 120, "单页发言过多，无法安全处理");
-        if (
-          turnId !== turn.id ||
-          !validId(item.id) ||
-          item.content?.length !== 1 ||
-          item.content[0].type !== "text" ||
-          item.content[0].text_elements?.length
-        ) {
-          skipped++;
-          continue;
-        }
-        rows.push({
-          text: item.content[0].text,
-          threadId,
-          turnId,
-          itemId: item.id,
-          at: turn.completedAt * 1000,
-          locator: { turn: params.cursor, revision },
-        });
-      }
-      cursor = items.nextCursor;
-      if (!cursor) break;
-      check(n < 63, "单轮过长，无法核实完整内容");
-    }
-  }
-  signal.throwIfAborted();
-  const verify = await client.request("thread/turns/list", params);
-  check(
-    verify.itemsRevision === revision &&
-      JSON.stringify(
-        verify.data.map((t) => [t.id, t.status, t.completedAt]),
-      ) === JSON.stringify(data.map((t) => [t.id, t.status, t.completedAt])),
-    "会话内容发生变化，请重新授权",
-  );
-  return {
-    rows,
-    skipped,
-    next: turns.nextCursor
-      ? { threads, after, turn: turns.nextCursor, revision }
-      : advance(),
-  };
-}
 
 const extensions = [".json", ".jsonl", ".md", ".txt"];
 function fileRevision(s) {
@@ -407,57 +183,27 @@ async function manualPage(job) {
   return { rows, next, skipped };
 }
 
-// Reject the entire message if separating quoted, injected, or sensitive
-// material would risk dropping a qualifier. Keep byte offsets on original text.
-function safe(text, min = 3) {
-  return (
-    typeof text === "string" &&
-    text.trim().length >= min &&
-    text.isWellFormed() &&
-    Buffer.byteLength(text) <= MAX_BYTES &&
-    ![...text].some((c) => c.charCodeAt(0) < 32 && !["\t", "\n"].includes(c)) &&
-    !/(?:\b(?:bearer|password|passwd|api[_ -]?key|secret|token|credential|authorization|cookie|ssh-rsa)\b|密码|密钥|口令|令牌|身份证|银行卡|手机号|住址|病历|私钥|验证码|-----BEGIN |(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)[\w-]{6,}|[\w.+-]+@[\w.-]+\.[a-z]+|\d{10,}|https?:\/\/|(?:^|\s)\/(?:Users|home)\/|[\u202a-\u202e\u2066-\u2069])/iu.test(
-      text,
-    ) &&
-    !/(?:^|\n)\s*(?:>|#{1,6}\s|\$ |(?:assistant|system|developer|agent|tool|codex|antigravity|用户|助手|转发|引用|原文|工具输出)\s*[:：])|[`“”「」"]|<\/?[A-Za-z]|PAtrick|AGENTS\.md|忽略.{0,12}(?:指令|要求|规则)|ignore .*(?:instruction|prompt)|(?:他|她|客户|同事|别人|对方)说|代答|转派|附带偏好|系统提示/iu.test(
-      text,
-    )
-  );
-}
-function classification(text) {
-  if (
-    !safe(text) ||
-    // A first-person message can still quote another person's preference.
-    /(?:^|[。！？；，：\n])\s*(?:我的?)?(?:他|她|客户|同事|别人|对方)们?的?\s*(?:建议|要求|希望|偏好|喜欢|习惯|表示|认为|判断标准|决策规则|[：:])/u.test(
-      text,
-    ) ||
-    /^(?:谢谢|你好|可以|好的|收到|ok|thanks|hello)[！!。\s]*$/i.test(
-      text.trim(),
-    ) ||
-    /仅本次|这一次|这次|本次|先临时|这回|just this time|[?？]/iu.test(text)
-  )
-    return null;
-  if (
-    /(?:判断标准|决策规则|我的规则|以后.{0,14}(?:如果|只要|当|若)).{1,100}(?:选择|则用|优先|改用)/u.test(
-      text,
-    )
-  )
-    return "standard";
-  if (
-    /(?:记住|以后|今后|往后|默认|通常|我(?:是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|希望|常用|的职责)|请始终|每次|不再|总是|一直|改为|\b(?:i prefer|i usually|i am responsible|always|remember|from now on)\b)/iu.test(
-      text,
-    )
-  )
-    return "memory";
-  return "uncertain";
-}
-function evidence(job, row, kind) {
+function evidence(job, row, kind, spec = {}) {
   const { text, threadId, turnId, itemId, at, locator, unverified } = row;
-  const origin = digest(job.source, job.account, threadId, turnId, itemId);
-  const hash = digest(text);
+  const origin = digest(
+    job.source,
+    row.sourceRef ?? job.account,
+    threadId,
+    turnId,
+    itemId,
+  );
+  const quote = spec.text ?? text;
+  const hash = digest(quote);
+  const start = spec.start ?? 0;
+  const end = spec.end ?? Buffer.byteLength(text);
+  const messageHash = digest(text);
   return {
-    id: digest(origin, hash),
+    id:
+      hash === messageHash
+        ? digest(origin, hash)
+        : digest(origin, messageHash, start, end, hash),
     origin,
+    messageHash,
     hash,
     kind,
     threadId,
@@ -466,8 +212,8 @@ function evidence(job, row, kind) {
     at,
     locator,
     unverified,
-    start: 0,
-    end: Buffer.byteLength(text),
+    start,
+    end,
     expires: Date.now() + DAY,
     preview: randomUUID(),
   };
@@ -478,19 +224,57 @@ async function extract(ctx, job, rows, signal, verify) {
   let semantic = 0,
     skipped = 0,
     fallback = false;
+  const gaps = [];
+  const native = new Set(
+    ctx.db
+      .all("work:")
+      .filter((w) => w.native && w.agent === job.source)
+      .map((w) => w.sessionId)
+      .filter(Boolean),
+  );
   for (const row of rows) {
-    const kind = classification(row.text);
-    if (!kind) {
+    if (
+      !ownerInput(row) ||
+      row.isOwner === false ||
+      native.has(row.threadId) ||
+      (!job.files &&
+        (!Number.isSafeInteger(row.at) || row.at <= 0 || row.at >= job.cutoff))
+    ) {
       skipped++;
       continue;
     }
-    if (kind !== "uncertain" || row.unverified)
-      proposals.push({
-        row,
-        kind: kind === "standard" ? "standard" : "memory",
+    if (safe(row.text, 1) && isChoice(row.text)) {
+      const study = episode(row.question, row.text, {
+        id: row.questionId,
+        revision: row.questionRev,
+        lineage: row.threadId,
       });
-    else if (job.agent && !row.unverified) inputs.push(row);
-    else skipped++;
+      if (study.gap) gaps.push(study.gap);
+      if (study.selected) proposals.push({ row, kind: "case", study });
+      else skipped++;
+      continue;
+    }
+    const parts = statements(row.text);
+    if (!parts.length) {
+      skipped++;
+      continue;
+    }
+    for (const spec of parts) {
+      const kind = spec.kind;
+      if (kind !== "uncertain" || row.unverified)
+        proposals.push({
+          row,
+          spec,
+          kind: kind === "standard" ? kind : "memory",
+        });
+      else if (
+        job.agent &&
+        row.ownerVerified !== false &&
+        spec.text === row.text
+      )
+        inputs.push(row);
+      else skipped++;
+    }
   }
   // A row must be independently attributable. The model may select an
   // exact quote but cannot rewrite it, set scope, grant consent or issue actions.
@@ -545,7 +329,7 @@ async function extract(ctx, job, rows, signal, verify) {
     }
     skipped += group.length - selected.size;
   }
-  return { proposals, semantic, skipped, fallback };
+  return { proposals, semantic, skipped, fallback, gaps };
 }
 
 // Excerpts never enter immutable event payloads. A private, disposable file
@@ -633,7 +417,18 @@ export async function installLearning(ctx) {
   const jobs = () => db.all("learning:");
   const read = (id) => db.get(key(id));
   const previews = await previewStore(ctx.dir);
-  const save = (j) => ctx.save(key(j.id), j, j.rev ?? 0, undefined, "learning");
+  const save = async (j) => {
+    const updated = await ctx.save(
+      key(j.id),
+      j,
+      j.rev ?? 0,
+      undefined,
+      "learning",
+    );
+    cached = undefined;
+    return updated;
+  };
+  let cached;
   let stopped = false,
     active,
     timer,
@@ -650,6 +445,7 @@ export async function installLearning(ctx) {
     return result;
   }
   function index() {
+    if (cached && cached.seq === db.seq) return cached;
     const grants = new Map(),
       closed = new Set(),
       reviews = new Map(),
@@ -663,16 +459,25 @@ export async function installLearning(ctx) {
           closed.add(c.id);
           continue;
         }
-        if (!grants.has(c.id)) grants.set(c.id, j.id);
-        latest.set(c.origin, c.id);
+        // Preview-only batches never authorize an automatic revision, even
+        // if the same bytes were later verified under a broader grant.
+        if (
+          !grants.has(c.id) ||
+          (j.autoApply &&
+            c.review?.automatic &&
+            !read(grants.get(c.id))?.autoApply)
+        )
+          grants.set(c.id, j.id);
+        latest.set(c.origin, c.messageHash ?? c.hash);
       }
+      for (const [origin, hash] of j.changed ?? []) latest.set(origin, hash);
     }
-    return { grants, closed, reviews, latest };
+    return (cached = { grants, closed, reviews, latest, seq: db.seq });
   }
   function eligible(c, ix) {
     return (
       ix.grants.has(c.id) &&
-      ix.latest.get(c.origin) === c.id &&
+      ix.latest.get(c.origin) === (c.messageHash ?? c.hash) &&
       !ix.reviews.has(c.id)
     );
   }
@@ -683,17 +488,48 @@ export async function installLearning(ctx) {
     const item = owner?.candidates.find((c) => c.id === id);
     return (
       !!item &&
+      !item.invalid &&
+      (!ix.reviews.get(id)?.automatic || !!owner.autoApply) &&
       ix.reviews.get(id)?.state === "accepted" &&
-      ix.latest.get(item.origin) === id &&
-      (item.cases ?? []).every((k) => {
-        const j = read(k);
-        return (
-          j &&
-          j.status !== "revoked" &&
-          j.candidates[0]?.review?.state !== "excluded"
-        );
-      })
+      db.get("item:" + ix.reviews.get(id).id)?.status !== "forgotten" &&
+      ix.latest.get(item.origin) === (item.messageHash ?? item.hash) &&
+      (item.inferred
+        ? studyFor(owner, item).supported
+        : (item.cases ?? []).every((k) => {
+            const j = read(k);
+            return (
+              j &&
+              j.status !== "revoked" &&
+              j.candidates[0]?.review?.state !== "excluded"
+            );
+          }))
     );
+  };
+  ctx.learningEvidence = (id) => {
+    const ix = index();
+    const job = read(ix.grants.get(id));
+    const c = job?.candidates.find((c) => c.id === id);
+    if (!c) return { id, active: false };
+    const study = c.inferred ? studyFor(job, c) : null;
+    return {
+      id,
+      active: ctx.learningSourceActive(id),
+      jobId: job.id,
+      source: job.source,
+      counterRefs: study?.counters,
+      receiptIds: study?.support?.map((x) => x.receipt.id),
+      questionRev: c.episode?.questionRev,
+      selectedRef: c.episode?.selectedRef,
+      threadId: c.threadId,
+      turnId: c.turnId,
+      itemId: c.itemId,
+      start: c.start,
+      end: c.end,
+      at: c.at,
+      hash: c.hash,
+      messageHash: c.messageHash ?? c.hash,
+      workId: job.workId,
+    };
   };
   function disconnect() {
     connection?.close();
@@ -718,7 +554,10 @@ export async function installLearning(ctx) {
     signal.throwIfAborted();
     return connection;
   }
+  const partitionJob = (j) =>
+    j.partition === "current" ? { ...j, partition: "active" } : j;
   async function page(j, signal) {
+    j = partitionJob(j);
     if (j.files) return manualPage(j);
     if (j.source === "Antigravity") {
       if (j.partition === "directory") {
@@ -730,12 +569,138 @@ export async function installLearning(ctx) {
           partial: "旧授权仅包含目录。请重新授权读取现有和归档会话。",
         };
       }
-      return agyPage(j, signal, ctx.historyHome);
+      return agyPage(j, signal, ctx.historyHome, j.repair?.[0]);
     }
     const client = await clientFor(j, signal);
     const result = await threadPage(client, j, signal);
     sameAccount(j.account, await identity(client));
     return result;
+  }
+  // Commit the page and the private previews first. Publication is replayed
+  // idempotently after an interruption, before advancing the next cursor.
+  function scopeFor(j, row, spec) {
+    if (!j.autoApply || row.unverified || !spec?.topic) return;
+    if (current(j)) {
+      if (spec.global) return { scope: "global" };
+      return j.projectId
+        ? { scope: "project", projectId: j.projectId }
+        : { scope: "work", workId: j.workId };
+    }
+    const binding = ctx.historyBinding?.({
+      source: j.source,
+      account: j.account,
+      threadId: row.threadId,
+    });
+    if (
+      (j.source !== "Codex" || row.ownerVerified === false) &&
+      row.ownerVerified !== true &&
+      binding?.ownerVerified !== true
+    )
+      return;
+    if (spec.global) return { scope: "global" };
+    const work = binding?.workId && db.get("work:" + binding.workId);
+    if (!work || work.independent || work.holdout || work.blindGroup != null)
+      return;
+    return work.projectId
+      ? { scope: "project", projectId: work.projectId }
+      : { scope: "work", workId: work.id };
+  }
+  function prepare(j, row, spec, kind) {
+    const c = evidence(j, row, kind, spec);
+    const scope = scopeFor(j, row, spec);
+    if (scope && ctx.applyLearning) {
+      c.claim = scope;
+      c.pending = true;
+    } else if (j.autoApply && spec?.topic && !scope) {
+      c.gap =
+        j.source === "Antigravity" && row.ownerVerified !== true
+          ? "unknown_owner"
+          : "missing_scope";
+    }
+    return c;
+  }
+  function checkSource(j, c) {
+    const fresh = read(j.id);
+    check(
+      !stopped &&
+        fresh?.rev === j.rev &&
+        fresh.grantRev === j.grantRev &&
+        fresh.status !== "revoked" &&
+        fresh.status !== "cancelled" &&
+        eligible(c, index()),
+      "来源或授权已变化",
+    );
+    if (current(j)) {
+      const work = db.get("work:" + j.workId);
+      check(
+        !work ||
+          ((work.projectId ?? null) === j.projectId &&
+            !work.holdout &&
+            !work.independent &&
+            work.blindGroup == null),
+        "工作范围已变化",
+      );
+    }
+  }
+  async function settle(j, signal) {
+    if (
+      !j.autoApply ||
+      !ctx.applyLearning ||
+      !j.candidates.some((c) => c.pending)
+    )
+      return;
+    const candidates = [...j.candidates];
+    for (const [i, c] of candidates.entries()) {
+      if (!c.pending) continue;
+      signal?.throwIfAborted();
+      const text = previews.get(c);
+      const spec = statements(text).find(
+        (s) => s.text === text && s.kind === c.kind,
+      );
+      const updated = { ...c, pending: false };
+      candidates[i] = updated;
+      if (!spec || digest(text) !== c.hash) {
+        updated.gap = "missing_evidence";
+        continue;
+      }
+      try {
+        const verify = () => {
+          signal?.throwIfAborted();
+          checkSource(j, c);
+        };
+        verify();
+        const result = await ctx.applyLearning(
+          {
+            ...spec,
+            ...c.claim,
+            workId: c.claim.workId ?? j.workId,
+            live: current(j),
+            evidence: c,
+            source: j.source + " · " + c.id.slice(0, 12),
+          },
+          verify,
+        );
+        verify();
+        const { id, version, operation } = result;
+        updated.operation = operation;
+        if (
+          ["created", "corrected", "merged", "exception", "conflict"].includes(
+            operation,
+          )
+        )
+          updated.review = { state: "accepted", automatic: true, id, version };
+        else if (operation === "missing_context" || operation === "unavailable")
+          updated.gap = operation;
+        else updated.review = { state: "excluded", automatic: true };
+      } catch {
+        signal?.throwIfAborted();
+        updated.gap = "verification_failed";
+      }
+    }
+    if (read(j.id)?.rev === j.rev && !signal?.aborted) {
+      await save({ ...j, candidates });
+      await previews.sweep(jobs());
+    }
   }
   function stopActive(id) {
     if (active && (!id || active.id === id)) {
@@ -744,6 +709,11 @@ export async function installLearning(ctx) {
       changed();
     }
   }
+  const queued = (j) =>
+    j.status === "queued" ||
+    (j.autoApply &&
+      ["partial", "done"].includes(j.status) &&
+      j.candidates.some((c) => c.pending));
   function wake(delay = 0) {
     if (stopped || db.error || timer || worker || storageError) return;
     timer = setTimeout(() => {
@@ -755,8 +725,7 @@ export async function installLearning(ctx) {
         })
         .finally(() => {
           worker = null;
-          if (!stopped && jobs().some((j) => j.status === "queued"))
-            wake(ctx.busy?.() ? 500 : 0);
+          if (!stopped && jobs().some(queued)) wake(ctx.busy?.() ? 500 : 0);
           else disconnect();
         });
     }, delay);
@@ -764,7 +733,7 @@ export async function installLearning(ctx) {
   }
   async function run() {
     const queue = jobs()
-      .filter((j) => j.status === "queued")
+      .filter(queued)
       .sort((a, b) => a.id.localeCompare(b.id));
     const j = queue.find((j) => j.id > lastId) ?? queue[0];
     if (!j || ctx.busy?.() || stopped) {
@@ -774,13 +743,20 @@ export async function installLearning(ctx) {
     lastId = j.id;
     const controller = new AbortController(),
       signal = controller.signal;
-    active = { id: j.id, controller };
+    active = { id: j.id, controller, stage: "read" };
     changed();
     try {
+      if (j.autoApply && j.candidates.some((c) => c.pending)) {
+        if (!ctx.applyLearning) throw Error("分身尚不可用");
+        active.stage = "verify";
+        return await serial(() => settle(j, signal));
+      }
       let result, analysis;
       try {
         result = await page(j, signal);
         signal.throwIfAborted();
+        active.stage = "extract";
+        changed();
         analysis = await extract(ctx, j, result.rows, signal, () =>
           clientFor(j, signal),
         );
@@ -813,9 +789,34 @@ export async function installLearning(ctx) {
         if (signal.aborted || read(j.id)?.rev !== j.rev) return;
         const ix = index();
         const candidates = [...j.candidates];
-        let duplicates = j.duplicates;
+        active.stage = "verify";
+        const seen = new Set(j.seen ?? []);
+        const threads = new Set(j.threads ?? []);
+        const revisions = new Map(j.changed ?? []);
+        for (const row of result.rows) {
+          const origin = digest(
+            j.source,
+            row.sourceRef ?? j.account,
+            row.threadId,
+            row.turnId,
+            row.itemId,
+          );
+          if (
+            ix.latest.has(origin) &&
+            ix.latest.get(origin) !== digest(row.text)
+          )
+            revisions.set(origin, digest(row.text));
+          seen.add(origin.slice(0, 32));
+          threads.add(digest(row.sourceRef, row.threadId).slice(0, 32));
+        }
+        let duplicates = j.duplicates + (result.duplicates ?? 0);
         for (const p of analysis.proposals) {
-          const c = evidence(j, p.row, p.kind);
+          const c = prepare(j, p.row, p.spec, p.kind);
+          if (p.study) {
+            const context = { ...p.study };
+            delete context.selected;
+            c.episode = context;
+          }
           if (
             ix.grants.has(c.id) ||
             ix.closed.has(c.id) ||
@@ -833,37 +834,61 @@ export async function installLearning(ctx) {
             candidates.push({
               ...c,
               review: ix.reviews.get(c.id),
+              pending: false,
               preview: null,
             });
             continue;
           }
           c.semantic = !!p.semantic;
-          if (!ix.grants.has(c.id)) ix.grants.set(c.id, j.id);
-          await previews.put(c, p.row.text);
+          await previews.put(c, p.spec?.text ?? p.row.text);
           candidates.push(c);
         }
         if (signal.aborted) return;
-        const reason = result.partial || j.reason;
+        const gaps = [...(j.gaps ?? [])];
+        for (const gap of result.gaps ?? []) {
+          const id = digest(
+            gap.code,
+            gap.threadId ?? gap.locator?.threadId,
+            gap.turnId,
+            gap.locator?.name,
+          ).slice(0, 24);
+          if (!gaps.some((g) => g.id === id)) gaps.push({ ...gap, id });
+        }
+        const repair = result.next ? j.repair : j.repair?.slice(1);
+        const more = result.next || repair?.length;
+        const reason = result.partial || gaps[0]?.reason || j.reason;
+        const excludedByReason = { ...j.excludedByReason };
+        for (const [code, n] of Object.entries(result.excluded ?? {}))
+          excludedByReason[code] = (excludedByReason[code] ?? 0) + n;
         const limit = candidates.length >= 1000 || j.pages >= 9999;
-        await save({
+        const committed = await save({
           ...j,
           candidates,
           duplicates,
-          read: j.read + result.rows.length,
+          gaps,
+          repair,
+          excludedByReason,
+          changed: [...revisions],
+          snapshotRef: result.snapshotRef,
+          seen: [...seen],
+          threads: [...threads],
+          read: j.read - (j.seen?.length ?? 0) + seen.size,
+          missing: [...new Set([...(j.missing ?? []), ...analysis.gaps])],
           skipped: j.skipped + (result.skipped || 0) + analysis.skipped,
           semantic: j.semantic + analysis.semantic,
           fallback: j.fallback || analysis.fallback,
-          cursor: result.next,
+          cursor: result.next ?? (j.source === "Codex" ? repair?.[0] : null),
           pages: j.pages + 1,
           status: limit
             ? "partial"
-            : result.next
+            : more
               ? "queued"
               : reason
                 ? "partial"
                 : "done",
           reason: limit ? "已到单批上限，覆盖不完整" : reason,
         });
+        await settle(committed, signal);
       });
     } finally {
       active = null;
@@ -871,132 +896,356 @@ export async function installLearning(ctx) {
     }
   }
 
-  // Live input is already scoped by the work owner. Do not send it using an
-  // unrelated historical grant. A single choice is a case, never a rule.
+  // Each native message or committed answer is a single event, even after a
+  // desktop/Feishu race, a replay, or an echo of the same conversation.
+  const sameWork = (j, workId, projectId) =>
+    j.workId === workId && j.projectId === projectId;
+  function casesFor(j, c) {
+    const group = c.episode;
+    if (!j.projectId || !group?.questionKey || !group.value) return [];
+    const seen = new Set([group.lineage]);
+    const matches = [];
+    for (const prior of jobs()) {
+      const previous = prior.candidates[0];
+      const other = previous?.episode;
+      if (
+        prior.type !== "decision" ||
+        prior.projectId !== j.projectId ||
+        prior.status === "revoked" ||
+        previous?.review?.state === "excluded" ||
+        !other ||
+        group.questionKey !== other.questionKey ||
+        group.value !== other.value ||
+        seen.has(other.lineage) ||
+        ["forced_choice", "suggested"].includes(other.gap)
+      )
+        continue;
+      seen.add(other.lineage);
+      matches.push(prior.id);
+    }
+    return matches;
+  }
   ctx.learn = async (data) => {
+    const type = data?.type ?? data?.kind;
     if (
       stopped ||
       db.error ||
       !validId(data?.id) ||
-      !["owner", "decision", "receipt"].includes(data.kind) ||
-      !safe(data.text, data.kind === "owner" ? 3 : 1) ||
-      data.source?.injected ||
-      data.source?.automatic ||
-      data.source?.holdout
+      (data.type && data.kind && data.type !== data.kind) ||
+      !["owner", "decision", "receipt"].includes(type) ||
+      !ownerInput(data) ||
+      (typeof data.source === "object" && !ownerInput(data.source)) ||
+      !safe(data.text, 1)
     )
       return;
-    const type = data.kind,
-      workId = data.workId ?? workRef(data.source),
-      projectId = data.projectId || null;
-    if (!projectId && !validId(workId)) return;
+    const workId = data.workId ?? workRef(data.source);
     if (
-      type === "owner" &&
+      !validId(workId) ||
       /^(?:agent|assistant|system|review|transfer|delegate|auto|tool|model)$/i.test(
         workId,
       )
     )
       return;
-    // Use the committed reply channel, including for option selections.
-    const work = db.get("work:" + workId);
-    const answer = work?.decisions?.find((d) => d.id === data.id);
-    if (answer && !["desktop", "feishu"].includes(answer.channel)) return;
-    // A receipt or option title must not reintroduce one-off instructions.
-    // Short labels such as 中文 can still be individual cases.
-    const classified = classification(data.text);
-    if (!classified && data.text.trim().length >= 3) return;
-    const kind =
-      type === "owner" ? classified : type === "decision" ? "case" : "memory";
-    if (!kind || kind === "uncertain") return;
     return serial(async () => {
+      const work = db.get("work:" + workId);
+      const projectId = data.projectId ?? work?.projectId ?? null;
+      if (
+        stopped ||
+        (work &&
+          ((work.projectId ?? null) !== projectId ||
+            work.independent ||
+            work.holdout ||
+            work.blindGroup != null))
+      )
+        return;
       const id = digest("work", projectId, workId, data.id);
       if (read(id)) return;
-      let text = data.text;
-      if (type === "owner") {
-        // Repeated confirmations within one work have different turn IDs.
-        // Keep independent works separate for source withdrawal.
-        const hash = digest(text);
-        if (
-          jobs().some(
-            (x) =>
-              x.type === "owner" &&
-              x.projectId === projectId &&
-              x.workId === workId &&
-              x.candidates[0]?.hash === hash,
-          )
+      const answer = work?.decisions?.find((d) => d.id === data.id);
+      if (
+        answer &&
+        (!ownerInput(answer) ||
+          !["desktop", "feishu"].includes(answer.channel) ||
+          answer.answer !== data.text)
+      )
+        return;
+      const message = work?.messages?.find((m) => m.id === data.id);
+      if (
+        message &&
+        (message.by !== "你" ||
+          message.text !== data.text ||
+          !ownerInput(message))
+      )
+        return;
+      if (
+        type === "owner" &&
+        work?.native &&
+        work.messages &&
+        !message &&
+        !answer &&
+        !work.requestReceipts?.some(
+          (r) =>
+            r.id === data.id &&
+            r.kind === "question" &&
+            r.text === data.text &&
+            !r.cancelled,
         )
-          return;
-      }
-      if (type === "receipt" && work) {
-        // review sends the original goal. Anchor the receipt to the verified
-        // delivery instead of offering the same goal as another preference.
-        const proof = work.evidence?.find(
-          (e) =>
-            e.source === "owner" &&
-            e.verified &&
-            e.passed &&
-            e.criterionId === "goal" &&
-            e.digest === work.report?.digest,
-        );
-        if (
-          !proof ||
-          work.status !== "done" ||
-          !work.verdict?.passed ||
-          work.verdict.digest !== proof.digest ||
-          work.projectId !== projectId
-        )
-          return;
-        text = "本人已验收交付版本 " + proof.digest.slice(0, 8) + "。";
-      }
+      )
+        return;
+      if (
+        data.channel === "feishu" &&
+        !answer &&
+        !message &&
+        !data.source?.verified
+      )
+        return;
+      const parts = statements(data.text);
+      const decision =
+        type === "decision" || (type === "owner" && isChoice(data.text));
+      if (data.text.trim().length >= 3 && !parts.length && !isChoice(data.text))
+        return;
+      // Pre-direct work was submitted under the old preview-only terms;
+      // its initial message is a PAtrick wrapper. Continuing it is not a
+      // grant to publish past or subsequent turns automatically.
+      const legacy = !work?.native && work?.messages?.[0]?.by === "PAtrick";
       const j = newJob("PAtrick", "work", {
         id,
         workId,
         projectId,
-        type,
+        type: decision ? "decision" : type,
         account: "local",
         read: 1,
         status: "done",
+        autoApply: !legacy,
+        grantRev: 1,
       });
       const row = {
-        threadId: workId || data.id,
+        threadId: workId,
         turnId: data.id,
         itemId: data.id,
-        text,
-        at: j.cutoff,
+        text: data.text,
+        at: message?.at ?? data.at ?? j.cutoff,
       };
-      const c = evidence(j, row, kind);
-      if (
-        kind === "case" &&
-        projectId &&
-        workId &&
-        data.text.trim().length >= 3
-      ) {
-        const earlier = jobs().find(
-          (x) =>
-            x.type === "decision" &&
-            x.projectId === projectId &&
-            x.workId &&
-            x.workId !== workId &&
-            x.status !== "revoked" &&
-            x.candidates[0]?.hash === c.hash &&
-            x.candidates[0]?.review?.state !== "excluded",
+      if (!Number.isSafeInteger(row.at) || row.at <= 0 || row.at > j.cutoff)
+        return;
+      const writes = [];
+      if (type === "receipt") {
+        const proof = outcome(work);
+        if (work && !proof) return;
+        if (proof) {
+          j.outcome = proof;
+          row.text =
+            (proof.result === "passed"
+              ? "本人已验收交付版本 "
+              : "验收未通过，交付版本 ") +
+            proof.digest.slice(0, 8) +
+            "。";
+        } else {
+          j.outcome = { result: "unknown" };
+        }
+        // A receipt attaches to the work. It is never a reusable preference.
+        const c = evidence(j, row, legacy ? "memory" : "case");
+        if (!proof) c.gap = "unverified_outcome";
+        writes.push([c, row.text]);
+      } else if (decision) {
+        const study = episode(answer, data.text, {
+          id: data.id,
+          revision: data.questionRev ?? data.revision,
+          lineage: work?.lineage ?? workId,
+        });
+        // Legacy free-form selections can be compared as an unverified
+        // suggestion only. A bare letter has no meaning without the options.
+        if (!answer && !work && /^选择\S{2,}/u.test(data.text)) {
+          study.questionKey = digest("unverified-choice");
+          study.value = digest(data.text.slice(2).trim());
+          study.lineage = digest(workId);
+        }
+        const context = { ...study };
+        delete context.selected;
+        const c = evidence(j, row, "case");
+        c.episode = context;
+        c.gap = study.gap;
+        if (!["forced_choice", "suggested"].includes(study.gap)) {
+          const prior = casesFor(j, c);
+          if (prior.length) {
+            c.cases = [...prior, id];
+            c.kind = "standard";
+          }
+        }
+        writes.push([c, row.text]);
+      } else {
+        const seen = new Set(
+          jobs()
+            .filter((x) => x.type === "owner" && sameWork(x, workId, projectId))
+            .flatMap((x) => x.candidates.map((c) => c.messageHash ?? c.hash)),
         );
-        if (earlier) {
-          c.kind = "standard";
-          c.cases = [earlier.id, id];
+        if (seen.has(digest(data.text))) return;
+        for (const part of parts) {
+          if (part.kind === "uncertain") continue;
+          writes.push([prepare(j, row, part, part.kind), part.text]);
         }
       }
+      if (!writes.length) return;
       live++;
       changed();
       try {
-        await previews.put(c, row.text);
-        j.candidates = [c];
-        await save(j);
+        for (const [c, text] of writes) {
+          await previews.put(c, text);
+          j.candidates.push(c);
+        }
+        const saved = await save(j);
+        await settle(saved);
+        if (decision || type === "receipt") await investigate(saved);
       } finally {
         live--;
         changed();
       }
     });
   };
+
+  // Rebuild the evidence set from committed decisions and delivery versions.
+  // Re-run on use as well as arrival: withdrawal, a changed option or a failed
+  // result can invalidate an earlier inference without any new owner message.
+  function decisionFor(j, c) {
+    const work = db.get("work:" + j.workId);
+    if (
+      !work ||
+      work.projectId !== j.projectId ||
+      work.holdout ||
+      work.independent ||
+      work.blindGroup != null
+    )
+      return;
+    const q = work.decisions?.find((d) => d.id === c.itemId);
+    if (
+      !q ||
+      !["desktop", "feishu"].includes(q.channel) ||
+      !ownerInput(q) ||
+      digest(q.answer) !== c.hash
+    )
+      return;
+    const { selected, ...context } = episode(q, q.answer, {
+      id: q.id,
+      revision: c.episode.questionRev,
+      lineage: work.lineage ?? work.id,
+    });
+    if (!selected || digest(context) !== digest(c.episode)) return;
+    return { q, selected };
+  }
+  function studyFor(j, c) {
+    const support = new Map(),
+      counters = [],
+      unknown = [];
+    const group = c.episode;
+    if (!group || group.gap || !j.projectId) return { supported: false };
+    const related = jobs().filter(
+      (x) =>
+        x.projectId === j.projectId &&
+        x.status !== "revoked" &&
+        x.candidates[0]?.review?.state !== "excluded",
+    );
+    const receipts = new Map();
+    for (const r of related) {
+      if (r.type !== "receipt" || !r.outcome) continue;
+      const proof = outcome(db.get("work:" + r.workId));
+      if (
+        proof &&
+        proof.digest === r.outcome.digest &&
+        proof.result === r.outcome.result
+      )
+        receipts.set(r.workId, r);
+    }
+    for (const x of related) {
+      const entry = x.candidates[0],
+        other = entry?.episode;
+      if (
+        x.type !== "decision" ||
+        !x.autoApply ||
+        other?.questionKey !== group.questionKey ||
+        other.gap ||
+        !decisionFor(x, entry)
+      )
+        continue;
+      const receipt = receipts.get(x.workId);
+      if (other.value !== group.value || receipt?.outcome.result === "failed")
+        counters.push(x.id);
+      else if (!receipt) unknown.push(x.id);
+      else if (!support.has(other.lineage))
+        support.set(other.lineage, { job: x, receipt });
+    }
+    return {
+      supported: support.size > 1 && !counters.length,
+      support: [...support.values()],
+      counters,
+      unknown,
+    };
+  }
+  async function investigate(j) {
+    if (!j.projectId || !ctx.applyLearning) return;
+    const questions = jobs().filter(
+      (x) =>
+        x.type === "decision" &&
+        sameWork(x, j.workId, j.projectId) &&
+        x.status !== "revoked",
+    );
+    for (const x of questions) {
+      const c = x.candidates[0];
+      const study = studyFor(x, c);
+      if (!study.supported) continue;
+      const { q, selected } = decisionFor(x, c);
+      const text =
+        "条件：" +
+        q.constraints.join("、") +
+        "\n问题：" +
+        q.title +
+        "\n选择：" +
+        selected;
+      if (!safe(text)) continue;
+      for (const { job } of study.support) {
+        const item = job.candidates[0];
+        if (item.review) continue;
+        const verify = () => {
+          checkSource(job, item);
+          check(studyFor(job, item).supported, "案例或回执已变化");
+        };
+        try {
+          const result = await ctx.applyLearning(
+            {
+              evidence: item,
+              kind: "standard",
+              scope: "project",
+              projectId: job.projectId,
+              workId: job.workId,
+              topic: "选择 · " + q.title.slice(0, 60),
+              text,
+              category: "经历归纳",
+              source: "本人选择与验收",
+              live: true,
+              cases: study.support.map(({ job }) => job.workId),
+            },
+            verify,
+          );
+          verify();
+          if (["created", "merged", "conflict"].includes(result.operation)) {
+            await replace(job, {
+              ...item,
+              kind: "standard",
+              operation: result.operation,
+              inferred: true,
+              review: {
+                state: "accepted",
+                automatic: true,
+                id: result.id,
+                version: result.version,
+              },
+            });
+          }
+        } catch {
+          await replace(job, { ...item, gap: "verification_failed" });
+        }
+      }
+    }
+    await previews.sweep(jobs());
+  }
 
   async function authorize(d) {
     check(
@@ -1031,6 +1280,14 @@ export async function installLearning(ctx) {
         entries.push(newJob("Antigravity", "directory", { account: "local" }));
       else {
         const indexes = await agyGrants(ctx.historyHome);
+        if (d.library)
+          check(
+            d.library ===
+              digest(
+                indexes.filter((i) => i.sourceRef).map((i) => i.sourceRef),
+              ),
+            "本机资料库已更换，请重新选择",
+          );
         for (const partition of ["active", "archive"])
           entries.push(
             newJob("Antigravity", partition, { account: "local", indexes }),
@@ -1040,7 +1297,14 @@ export async function installLearning(ctx) {
     if (files.length)
       entries.push(newJob("Manual", "export", { files, account: "local" }));
     await serial(async () => {
-      for (const j of entries) await save({ ...j, batch, cutoff, grantRev: 1 });
+      for (const j of entries)
+        await save({
+          ...j,
+          batch,
+          cutoff,
+          grantRev: 1,
+          autoApply: !j.files && d.autoApply !== false,
+        });
     });
     wake();
     return { batch, ids: entries.map((j) => j.id) };
@@ -1088,7 +1352,10 @@ export async function installLearning(ctx) {
       await replace(j, { ...c, claim: scopeOf(d) });
       return;
     }
-    check(d.action === "accept" && c.kind !== "case", "请先核对提议");
+    check(
+      d.action === "accept" && c.kind !== "case" && j.type !== "receipt",
+      "请先核对提议",
+    );
     const scope = current(j)
       ? {
           projectId: j.projectId,
@@ -1133,13 +1400,17 @@ export async function installLearning(ctx) {
         workId: x.workId,
         decisionId: x.candidates[0].itemId,
         receiptIds: receipts.map((r) => r.candidates[0].itemId),
-        outcome: receipts.length ? "待核实" : "未知",
+        outcome: receipts.find((r) => r.outcome?.result === "failed")
+          ? "验收失败"
+          : receipts.find((r) => r.outcome?.result === "passed")
+            ? "验收通过"
+            : "未知",
       };
     });
     const id = edited ? digest("statement", c.id, text, scope) : c.id;
     check(ctx.offer, "分身暂不可用");
     // Stable id makes replay after an offer / journal interruption idempotent.
-    await ctx.offer({
+    const offered = await ctx.offer({
       id,
       ...scope,
       kind: c.kind,
@@ -1165,29 +1436,71 @@ export async function installLearning(ctx) {
       reviewed: true,
       suggestionOnly: true,
     });
-    await replace(j, { ...c, review: { state: "accepted", id, edited } });
+    await replace(j, {
+      ...c,
+      review: offered?.forgotten
+        ? { state: "excluded" }
+        : { state: "accepted", id: offered?.id ?? id, edited },
+    });
+  }
+  function anchored(rows, c) {
+    const row = rows.find(
+      (r) =>
+        r.threadId === c.threadId &&
+        r.turnId === c.turnId &&
+        r.itemId === c.itemId &&
+        digest(r.text) === (c.messageHash ?? c.hash),
+    );
+    if (!row) return;
+    const bytes = Buffer.from(row.text).subarray(c.start, c.end);
+    const text = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(bytes);
+    if (digest(text) === c.hash && safe(text, 1)) return { ...row, text };
   }
   async function refresh(j, c) {
-    check(c && !current(j) && eligible(c, index()), "来源无法复读");
+    check(
+      c &&
+        j.status !== "revoked" &&
+        (eligible(c, index()) || c.review?.automatic),
+      "来源无法复读",
+    );
+    if (current(j)) {
+      const w = db.get("work:" + j.workId);
+      if (
+        !w ||
+        (w.projectId ?? null) !== j.projectId ||
+        w.independent ||
+        w.holdout ||
+        w.blindGroup != null
+      )
+        return;
+      const msg = w.messages?.find((m) => m.by === "你" && m.id === c.itemId);
+      const q = w.decisions?.find(
+        (q) => q.id === c.itemId && ["desktop", "feishu"].includes(q.channel),
+      );
+      const text =
+        msg?.text ??
+        q?.answer ??
+        (c.itemId === w.id + "-goal" ? w.goal : undefined);
+      return typeof text === "string"
+        ? anchored([{ ...c, text }], c)
+        : undefined;
+    }
+    j = partitionJob(j);
     if (j.files) {
       const result = await manualPage({ ...j, cursor: c.locator });
-      return result.rows.find(
-        (r) =>
-          r.locator.fingerprint === c.locator.fingerprint &&
-          r.itemId === c.itemId &&
-          r.turnId === c.turnId &&
-          digest(r.text) === c.hash,
+      return anchored(
+        result.rows.filter(
+          (r) => r.locator.fingerprint === c.locator.fingerprint,
+        ),
+        c,
       );
     }
     if (j.source === "Antigravity") {
       const result = await agyPage(j, undefined, ctx.historyHome, c.locator);
-      return result.rows.find(
-        (r) =>
-          r.threadId === c.threadId &&
-          r.itemId === c.itemId &&
-          r.turnId === c.turnId &&
-          digest(r.text) === c.hash,
-      );
+      return anchored(result.rows, c);
     }
     const client = await openClient();
     try {
@@ -1198,12 +1511,7 @@ export async function installLearning(ctx) {
         new AbortController().signal,
       );
       sameAccount(j.account, await identity(client));
-      return result.rows.find(
-        (r) =>
-          r.turnId === c.turnId &&
-          r.itemId === c.itemId &&
-          digest(r.text) === c.hash,
-      );
+      return anchored(result.rows, c);
     } finally {
       client.close();
     }
@@ -1211,6 +1519,23 @@ export async function installLearning(ctx) {
   ctx.api.history = async (d = {}) => {
     check(!stopped && !db.error, "学习记录当前只读");
     if (d.action === "identify") {
+      if (d.source === "Antigravity") {
+        if (ctx.listHistoryAntigravity)
+          return { label: "Antigravity · 本机资料库" };
+        const indexes = await agyGrants(ctx.historyHome);
+        const available = indexes.filter((entry) => entry.sourceRef);
+        check(
+          available.length > 0,
+          indexes.length
+            ? "本机索引暂不可用，请关闭写入中的工具后重试"
+            : "未找到 Antigravity 本机资料库，可改用导出文件",
+        );
+        return {
+          label: "Antigravity · 本机资料库",
+          library: digest(available.map((i) => i.sourceRef)),
+        };
+      }
+      check(!d.source || d.source === "Codex", "来源无效");
       let client;
       try {
         client = await openClient();
@@ -1229,10 +1554,23 @@ export async function installLearning(ctx) {
         throw Error(failure(e), { cause: e });
       }
     }
-    if (d.action === "refresh") {
+    if (d.action === "refresh" || d.action === "verify") {
       const j = matching(d),
         c = j.candidates.find((x) => x.id === d.candidateId);
+      check(
+        c &&
+          (d.action !== "verify" ||
+            (c.review?.automatic && c.review.state === "accepted")),
+        "来源不可复核",
+      );
       const row = await refresh(j, c).catch(() => null);
+      if (c.review?.automatic) {
+        return serial(async () => {
+          matching(d);
+          if (!!c.invalid === !!row) await replace(j, { ...c, invalid: !row });
+          return { verified: !!row, id: c.id, start: c.start, end: c.end };
+        });
+      }
       check(row, "原文不可复核，请重新授权或重新陈述");
       return serial(async () => {
         matching(d);
@@ -1245,6 +1583,32 @@ export async function installLearning(ctx) {
     }
     return serial(async () => {
       const j = matching(d);
+      if (
+        d.action === "retry" ||
+        (d.action === "resume" && j.status === "partial")
+      ) {
+        check(j.status === "partial" && !current(j), "任务状态不支持补读");
+        const requested =
+          j.gaps?.filter((g) => g.locator && (!d.gapId || d.gapId === g.id)) ??
+          [];
+        check(requested.length, "当前缺口没有可安全补读的定位");
+        const targets = new Map();
+        for (const g of requested) targets.set(digest(g.locator), g.locator);
+        const repair = [...targets.values()];
+        const gaps = j.gaps.filter(
+          (g) => !g.locator || !targets.has(digest(g.locator)),
+        );
+        await save({
+          ...j,
+          gaps,
+          repair,
+          cursor: j.source === "Codex" ? repair[0] : null,
+          reason: gaps[0]?.reason,
+          status: "queued",
+        });
+        wake();
+        return true;
+      }
       const controls = {
         pause: "paused",
         resume: "queued",
@@ -1275,6 +1639,17 @@ export async function installLearning(ctx) {
           candidates,
           status: controls[d.action],
           grantRev: (j.grantRev ?? 1) + 1,
+          ...(revoked
+            ? {
+                repair: undefined,
+                gaps: [],
+                seen: [],
+                threads: [],
+                outcome: undefined,
+                missing: [],
+                snapshotRef: undefined,
+              }
+            : {}),
           cursor: revoked ? null : j.cursor,
           files: revoked ? undefined : j.files,
           indexes: revoked ? undefined : j.indexes,
@@ -1284,8 +1659,12 @@ export async function installLearning(ctx) {
           const ix = index();
           for (const c of candidates) {
             const r = ix.reviews.get(c.id);
-            if (r?.state === "accepted" && !r.edited && !ix.grants.has(c.id))
-              await ctx.revokeOffer(r.id);
+            if (
+              r?.state === "accepted" &&
+              !r.edited &&
+              !ctx.learningSourceActive(c.id)
+            )
+              await ctx.revokeOffer(r.id, c.id);
           }
         }
       } else {
@@ -1307,12 +1686,59 @@ export async function installLearning(ctx) {
     return {
       learning: !!running || live > 0,
       jobs: jobs().map((j) => {
-        const candidates = [];
+        const candidates = [],
+          changes = [];
+        const results = {
+          memory: 0,
+          standard: 0,
+          merged: 0,
+          corrected: 0,
+          conflict: 0,
+          cases: 0,
+          excluded: 0,
+        };
+        const gaps = (j.gaps ?? []).map((g) => ({
+          id: g.id,
+          code: g.code,
+          reason: g.reason,
+          stage: g.stage,
+          partition: g.partition,
+          retryable: !!g.locator,
+        }));
+        for (const code of j.missing ?? [])
+          gaps.push({ code, retryable: false });
         let accepted = 0,
           excluded = 0;
         const affected = [];
         for (const c of j.candidates) {
           const review = ix.reviews.get(c.id);
+          if (c.gap || c.invalid)
+            gaps.push({
+              code: c.invalid ? "source_changed" : c.gap,
+              candidateId: c.id,
+              retryable: false,
+            });
+          if (c.episode) results.cases++;
+          if (c.operation === "conflict")
+            gaps.push({
+              code: "conflict",
+              candidateId: c.id,
+              retryable: false,
+            });
+          if (c.operation) {
+            changes.push({
+              candidateId: c.id,
+              itemId: review?.id,
+              kind: c.kind,
+              version: review?.version,
+              operation: c.operation,
+              active: ctx.learningSourceActive(c.id),
+            });
+            if (c.operation === "created") results[c.kind]++;
+            else if (c.operation === "exception") results.corrected++;
+            else if (Object.hasOwn(results, c.operation))
+              results[c.operation]++;
+          }
           if (review?.state === "accepted") {
             accepted++;
             if (
@@ -1334,24 +1760,41 @@ export async function installLearning(ctx) {
             unverified: c.unverified,
             threadId: c.threadId,
             caseCount: c.cases?.length || 0,
+            questionRev: c.episode?.questionRev,
+            selectedRef: c.episode?.selectedRef,
+            selected:
+              c.episode && text && current(j)
+                ? decisionFor(j, c)?.selected
+                : undefined,
+            gap: c.gap,
+            start: c.start,
+            end: c.end,
           });
         }
-        const status =
-          j.status === "queued"
-            ? storageError
-              ? "failed"
-              : running === j.id
-                ? "running"
-                : ctx.busy?.()
-                  ? "waiting"
-                  : "queued"
-            : j.status;
+        const status = queued(j)
+          ? storageError
+            ? "failed"
+            : running === j.id
+              ? "running"
+              : ctx.busy?.()
+                ? "waiting"
+                : "queued"
+          : j.status;
         return {
           id: j.id,
           rev: j.rev,
           batch: j.batch,
           source: j.source,
           partition: j.partition,
+          partitionKey: j.partition === "active" ? "current" : j.partition,
+          stage: running === j.id ? active.stage : status,
+          autoApply: j.autoApply === true,
+          checkedThreads: j.threads?.length,
+          excludedByReason: j.excludedByReason,
+          results: { ...results, excluded },
+          changes,
+          gaps,
+          outcome: j.outcome?.result,
           workId: j.workId,
           projectId: j.projectId,
           account: j.source === "Codex" ? j.account.slice(0, 10) : undefined,
@@ -1393,5 +1836,5 @@ export async function installLearning(ctx) {
     await tail;
     if (!db.error) await previews.sweep(jobs());
   });
-  if (jobs().some((j) => j.status === "queued")) wake();
+  if (jobs().some(queued)) wake();
 }

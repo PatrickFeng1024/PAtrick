@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/experience.mjs
+  - desktop/v3/test/experience.test.mjs
   - desktop/v3/codex-chat.mjs
   - desktop/v3/test/codex-chat.test.mjs
   - desktop/v3/agy-chat.mjs
@@ -145,6 +147,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T08b**　将可核实的本人表达归入合适的范围，自动整理记忆和标准。保留选择版本、交付证据和反例，局部补读与撤回按授权版本生效，作者或范围不明时保留待核对。
 
 **P10-T05a**　前台 Codex 以 App Server 原生线程接收输入，隔离早到回显和迟到工具事件，停止按实际轮次执行，身份或模型不符不续投。
 

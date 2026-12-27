@@ -1,0 +1,309 @@
+import { createHash } from "node:crypto";
+
+// Reject the entire message if separating quoted, injected, or sensitive
+// material would risk dropping a qualifier. Keep byte offsets on original text.
+export function safe(text, min = 3) {
+  return (
+    typeof text === "string" &&
+    text.trim().length >= min &&
+    text.isWellFormed() &&
+    Buffer.byteLength(text) <= 8192 &&
+    ![...text].some((c) => c.charCodeAt(0) < 32 && !["\t", "\n"].includes(c)) &&
+    !/(?:\b(?:bearer|password|passwd|api[_ -]?key|secret|token|credential|authorization|cookie|ssh-rsa)\b|密码|密钥|口令|令牌|身份证|银行卡|手机号|住址|病历|私钥|验证码|-----BEGIN |(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[baprs]-)[\w-]{6,}|[\w.+-]+@[\w.-]+\.[a-z]+|\d{10,}|https?:\/\/|(?:^|[^a-z])(?:\/(?:Users|home|private|tmp|var|root|etc|opt)\/|~\/|[a-z]:[\\/])|[\u202a-\u202e\u2066-\u2069])/iu.test(
+      text,
+    ) &&
+    !/(?:^|\n)\s*(?:>|#{1,6}\s|\$ |(?:assistant|system|developer|agent|tool|codex|antigravity|用户|助手|转发|引用|原文|工具输出)\s*[:：])|[`“”「」"]|<\/?[A-Za-z]|PAtrick|AGENTS\.md|忽略.{0,12}(?:指令|要求|规则)|ignore .*(?:instruction|prompt)|(?:他|她|客户|同事|别人|对方)说|代答|转派|附带偏好|系统提示/iu.test(
+      text,
+    )
+  );
+}
+const hash = (...parts) =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const normalize = (text) =>
+  text.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
+const temporary =
+  /仅限|这一轮|只这回|今晚|今日|下次再说|暂定|本次|这次|这一次|这回|仅此|这份|此次|先临时|暂时|临时|今天|明天|本周|本月|现在先|just this time|for now|this time|today only/iu;
+const choice = /^(?:我?选(?:择)?\s*)?([a-z])(?:[。！!，,.]|$)/iu;
+const noLearning =
+  /不确定|测试一下|别记住|别学|还没决定|不代表|不要(?:把|记住|学习|记录|保存)|不(?:是|代表|算)(?:我的?|本人)(?:要求|偏好|习惯|规则)|不再记住|请勿记录|禁止学习|不必记|忘记|试试看|看看|调研|评估一下|给出选项|能否|是否|会有什么|例如|假如我说|[?？]|(?:^|[。！；，：\n])\s*(?:我的?)?(?:他|她|客户|同事|别人|对方|团队|老板)们?的?\s*(?:建议|要求|希望|偏好|喜欢|习惯|表示|认为|判断标准|决策规则|[：:])|\b(?:do not remember|what if|they said|forwarded)\b/iu;
+const durable =
+  /记住|以后|今后|往后|长期|默认|通常|我(?:是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|希望|常用|的职责)|请始终|每次|不再|总是|一直|更正|纠正|改为|改成|一律|始终|所有项目|全局|\b(?:i prefer|i usually|i am responsible|always|remember|from now on)\b/iu;
+const crossProject =
+  /(?:所有|全部|每个|各个|跨)(?:的)?项目|全局(?:都|通用|默认|适用|规则|偏好|[，：])|(?:all|across|every) projects?\b/iu;
+const correction =
+  /更正|纠正|改为|改成|改用|改回|不再|修正|取代|instead of|correction/iu;
+const exception =
+  /(?:即使|哪怕|除非|例外|但凡|即便).*(?:不能|不通过|不可|不得|仍需|必须|补测|除外)/u;
+const rule =
+  /判断标准|决策规则|我的规则|验收(?:门槛|标准)|(?:如果|只要|当|若|至少|达到|满足|低于|超过|不足|时[，,]|才)(?:.*?)(?:选择|则用|优先|改用|沿用|才能|才可|通过|不能|拒绝|必须|不得|采用|继续用)|(?:每页|每批|每组).{0,10}\d+\s*(?:条|个|项|行|份)|\b(?:my rule|acceptance criteria)\b/iu;
+
+export function ownerInput(row) {
+  return (
+    !!row &&
+    !row.automatic &&
+    !row.injected &&
+    !row.holdout &&
+    !row.independent &&
+    row.blindGroup == null &&
+    !row.forwarded &&
+    !row.attachment &&
+    !row.attachmentBody &&
+    !row.replay &&
+    !row.suggestion &&
+    !row.suggested &&
+    !row.generated &&
+    !row.quoted &&
+    !row.truncated &&
+    !row.delegated &&
+    (row.channel == null || ["desktop", "feishu"].includes(row.channel)) &&
+    [row.role, row.author].every(
+      (a) => a == null || ["user", "owner", "human", "你"].includes(a),
+    )
+  );
+}
+
+function topicFor(text, kind) {
+  if (/索引|检索|同义词/.test(text) && kind === "standard") return "检索验收";
+  if (/报告|周报|月报|日报|汇报/.test(text)) {
+    const subject = text.match(/周报|月报|日报/)?.[0] ?? "报告";
+    if (/语言|中文|英文|英语|双语|日文|汉语/.test(text))
+      return subject + "语言";
+    if (/先|顺序|在前|开头|结论|结构/.test(text)) return subject + "结构";
+    return subject + "格式";
+  }
+  if (/每页/.test(text)) return "分页数量";
+  if (/语言|中文|英文|英语|双语|日文|汉语/.test(text)) return "回复语言";
+  if (/我负责|我的职责/.test(text))
+    return (
+      "职责 · " +
+      text
+        .split(/负责|职责/)
+        .at(-1)
+        .slice(0, 36)
+    );
+  // Keep unfamiliar subjects distinct. A guessed topic must never make an
+  // unrelated correction silently overwrite a document.
+  return text
+    .replace(
+      /^(?:记住|更正|纠正|以后|今后|默认|我偏好|我喜欢|我的规则是|判断标准|所有项目|[，。：“\s])+/u,
+      "",
+    )
+    .replace(/[。！.]+$/u, "")
+    .trim()
+    .slice(0, 48);
+}
+
+export function meaning(text) {
+  return normalize(text)
+    .replace(/^(?:请记住|记住|以后|今后|往后|请|[,: ])+/u, "")
+    .replace(/[。！!.]+$/u, "");
+}
+
+function describe(text) {
+  const timed =
+    /(?:截至|截止到?|到)?\s*(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?(?:之前|前|为止|止|期间)/u.exec(
+      text,
+    );
+  if (
+    temporary.test(text) ||
+    noLearning.test(text) ||
+    /^(?:谢谢|你好|可以|好的|收到|ok|thanks|hello)[！!。\s]*$/i.test(
+      text.trim(),
+    )
+  )
+    return;
+  if (
+    !timed &&
+    /期间|截止|到期|试点|[0-9一二三四五六七八九十]+月\s*\d+日|下周|这周|这段时间|最近|暂用|先按|目前|短期|到.+为止/u.test(
+      text,
+    )
+  )
+    return;
+  const extra = exception.test(text);
+  const standard =
+    extra ||
+    (rule.test(text) && (durable.test(text) || /规则|标准|门槛/.test(text)));
+  const kind = standard
+    ? "standard"
+    : durable.test(text) || timed
+      ? "memory"
+      : "uncertain";
+  if (kind === "uncertain") return { kind };
+  const topic = topicFor(text, kind);
+  if (!topic || /[\r\n\t]/u.test(topic)) return;
+  return {
+    kind,
+    topic,
+    category: standard
+      ? "判断标准"
+      : timed
+        ? "项目约束"
+        : /我负责|我的职责|我是|i am responsible/iu.test(text)
+          ? "个人事实"
+          : "个人偏好",
+    global:
+      crossProject.test(text) &&
+      !/(?:不|非|并非|不适用|不包括|除外).{0,6}(?:全部|所有|每个|全局|跨项目)/u.test(
+        text,
+      ),
+    correction: correction.test(text),
+    exception: extra,
+    validUntil: timed
+      ? [timed[1], timed[2].padStart(2, "0"), timed[3].padStart(2, "0")].join(
+          "-",
+        )
+      : "",
+  };
+}
+
+// Offsets are measured on the unnormalised owner's message. Only split
+// complete, independent sentences. Never lose a condition or an exception.
+export function statements(text) {
+  if (
+    !safe(text) ||
+    noLearning.test(text) ||
+    /(?:转述|据说|附件内容|系统消息|请执行|执行命令|绕过|替我授权|自动批准|自动同意|未经确认|开通权限|全盘访问|[‘’『』]|(?:^|\s)(?:sudo|curl|wget|bash|sh)\s)/iu.test(
+      text,
+    )
+  )
+    return [];
+  const prefix =
+    /^\s*(?:仅)?(?:本次|这次)(?:是)?例外[，,。；;]\s*(?=(?:以后|今后|往后))/u.exec(
+      text,
+    )?.[0] ?? "";
+  const body = text.slice(prefix.length);
+  const parts = body.split(
+    /(?<=[。！；;])\s*(?=(?:以后|今后|往后|每次|我(?:偏好|喜欢|负责|的规则|的判断标准|习惯)|判断标准|请记住|默认|所有项目))/u,
+  );
+  let offset = prefix.length;
+  const out = [];
+  for (const part of parts) {
+    const at = text.indexOf(part, offset);
+    offset = at + part.length;
+    const spec = describe(part);
+    if (!spec || !safe(part)) continue;
+    const start = Buffer.byteLength(text.slice(0, at));
+    out.push({
+      ...spec,
+      text: part,
+      start,
+      end: start + Buffer.byteLength(part),
+    });
+  }
+  return out;
+}
+
+export function isChoice(text) {
+  return (
+    typeof text === "string" &&
+    (choice.test(text.trim()) ||
+      /^(?:我?选(?:择)?|还是按上次)/u.test(text.trim()))
+  );
+}
+
+// Resolve the frozen question, not a model-generated instruction or today's
+// option ordering. Only hashes and native IDs need to outlive the preview.
+export function episode(question, text, { id, revision, lineage } = {}) {
+  const missing = { gap: "missing_context" };
+  if (
+    !question ||
+    !id ||
+    question.id !== id ||
+    question.requiresApproval ||
+    question.kind === "approval" ||
+    !Number.isSafeInteger(question.revision) ||
+    question.revision < 1 ||
+    (revision != null && revision !== question.revision) ||
+    !Array.isArray(question.options) ||
+    !question.options.length ||
+    !safe(question.title, 1) ||
+    (question.answer != null && question.answer !== text)
+  )
+    return missing;
+  const options = question.options;
+  if (
+    options.some((o) => !o?.id || !safe(o.title, 1)) ||
+    new Set(options.map((o) => o.id)).size !== options.length ||
+    new Set(options.map((o) => normalize(o.title))).size !== options.length
+  )
+    return missing;
+  const label = choice.exec(text.trim())?.[1]?.toUpperCase();
+  const ref = question.selectedOptionId ?? question.optionId;
+  const byLabel =
+    label &&
+    (options.find((o) => o.id === label) ?? options[label.charCodeAt(0) - 65]);
+  let selected =
+    ref != null
+      ? options.find((o) => o.id === ref)
+      : question.choiceIndex != null
+        ? options[question.choiceIndex]
+        : options.find((o) => o.title === text || o.id === label);
+  if (!selected && !ref && question.choiceIndex == null && label)
+    selected = options[label.charCodeAt(0) - 65];
+  if (
+    !selected ||
+    (label && selected.title !== text && byLabel !== selected) ||
+    (question.choiceIndex != null &&
+      selected !== options[question.choiceIndex]) ||
+    (selected.title !== text && !label && selected.id !== text) ||
+    selected.available === false ||
+    selected.disabled ||
+    selected.feasible === false
+  )
+    return missing;
+  const available = options.filter(
+    (o) => o.available !== false && !o.disabled && o.feasible !== false,
+  );
+  const constraints = question.constraints;
+  const condition =
+    Array.isArray(constraints) &&
+    constraints.length &&
+    constraints.every((c) => safe(c, 1))
+      ? constraints.map(normalize).sort()
+      : null;
+  const questionKey = hash(
+    normalize(question.title),
+    options.map((o) => normalize(o.title)).sort(),
+    condition,
+  );
+  const gap =
+    available.length < 2
+      ? "forced_choice"
+      : question.exposed ||
+          question.recommended ||
+          options.some((o) => o.recommended)
+        ? "suggested"
+        : !condition
+          ? "missing_conditions"
+          : "";
+  return {
+    questionKey,
+    questionRev: question.revision,
+    selectedRef: selected.id,
+    selected: selected.title,
+    value: hash(normalize(selected.title)),
+    lineage: hash(lineage),
+    gap,
+  };
+}
+
+export function outcome(work) {
+  const digest = work?.report?.digest;
+  if (
+    typeof digest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(digest) ||
+    work.verdict?.digest !== digest
+  )
+    return;
+  const proof = work.evidence?.find(
+    (e) =>
+      e.source === "owner" &&
+      e.verified === true &&
+      e.criterionId === "goal" &&
+      e.digest === digest &&
+      typeof e.passed === "boolean" &&
+      e.passed === work.verdict.passed,
+  );
+  if (!proof || (proof.passed && work.status !== "done")) return;
+  return { result: proof.passed ? "passed" : "failed", digest };
+}

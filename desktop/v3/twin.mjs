@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { meaning, safe } from "./experience.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = (value) => hash(JSON.stringify(value));
@@ -337,17 +338,19 @@ function storage(dir) {
   };
 }
 
-const canSee = (x, p) =>
-  x.global || (!!p && (x.projectId === p || x.shared.includes(p)));
+const canSee = (x, p, workId) =>
+  x.global ||
+  (!!p && (x.projectId === p || x.shared.includes(p))) ||
+  (!p && !x.projectId && !!workId && x.scope === "work" && x.workId === workId);
 const isPast = (x, t) => x.until != null && t >= x.until;
-function eligible(items, projectId, now, agent) {
+function eligible(items, projectId, now, agent, workId) {
   // Resolve *whole* topics before relevance, exclusions or the byte budget.
   const buckets = new Map(),
     result = [],
     blocked = new Map();
   for (const x of items) {
     if (
-      !canSee(x, projectId) ||
+      !canSee(x, projectId, workId) ||
       !x.topic ||
       (!x.reviewed && x.status !== "active")
     )
@@ -422,7 +425,13 @@ function recall(items, query, settings, now) {
   const skip = new Set(exclude);
   const search = normalize(goal);
   const candidates = [];
-  for (const { x, group } of eligible(items, projectId, now, agent).result) {
+  for (const { x, group } of eligible(
+    items,
+    projectId,
+    now,
+    agent,
+    query.workId,
+  ).result) {
     if (skip.has(x.id)) continue;
     const score = Math.max(
       ...group
@@ -538,6 +547,7 @@ function judge(items, query, now) {
     query.projectId,
     now,
     query.agent,
+    query.workId,
   );
   if (blocked.has("standard/" + topic))
     return ask(blocked.get("standard/" + topic));
@@ -739,6 +749,13 @@ export async function installTwin(ctx) {
       reason: v.reason,
     };
   };
+  const supported = (r) => {
+    const active = (id) => ctx.learningSourceActive?.(id) === true;
+    return (
+      (!r.evidenceIds?.length || r.evidenceIds.some(active)) &&
+      (r.requires ?? []).every((group) => group.some(active))
+    );
+  };
   function view(r) {
     const v = last(r);
     const core = {
@@ -752,6 +769,10 @@ export async function installTwin(ctx) {
       path: fs.relative(r),
       report: r.report,
       adopted: r.adopted,
+      automatic: !!r.learned && !r.learned.manual,
+      evidence: [
+        ...new Set([...(r.evidenceIds ?? []), ...(r.requires ?? []).flat()]),
+      ].map((id) => ctx.learningEvidence?.(id) ?? { id, active: false }),
       version: v.version,
       versions: r.versions.map(({ version, at, reason, digest }) => ({
         version,
@@ -783,12 +804,10 @@ export async function installTwin(ctx) {
     } catch {
       problem = "原稿不可读，已暂停引用";
     }
-    if (
-      r.evidenceIds?.length &&
-      ctx.learningSourceActive &&
-      !r.evidenceIds.some((id) => ctx.learningSourceActive(id))
-    )
-      problem = "来源已撤销，已暂停引用";
+    if (ctx.learningSourceActive && !supported(r))
+      problem = "来源已撤销或依据发生变化，已暂停引用";
+    if (r.conflicts?.some((id) => ctx.learningSourceActive?.(id)))
+      problem = "同一范围存在相反依据，已暂停引用";
     if (r.pending) {
       problem = "上次保存中断，需核对";
       try {
@@ -810,15 +829,22 @@ export async function installTwin(ctx) {
   // Immutable, revision-keyed search hints only. Each matched topic is
   // re-read as a whole before use, including exceptions and overrides.
   const hints = new WeakMap();
-  function live(projectId, query, standardsOnly = false) {
+  function live(
+    projectId,
+    query,
+    standardsOnly = false,
+    workId = query?.workId,
+  ) {
     check(!ctx.db.error, "分身只读，已暂停引用");
-    const rows = records().filter(
+    const all = records();
+    const withdrawn = all.filter(
+      (r) => r.withdrawn && canSee(r, projectId, workId),
+    );
+    const rows = all.filter(
       (r) =>
         r.status !== "forgotten" &&
         (!standardsOnly || r.kind === "standard") &&
-        (r.global ||
-          (projectId &&
-            (r.projectId === projectId || r.shared.includes(projectId)))),
+        canSee(r, projectId, workId),
     );
     let relevant = rows;
     if (query && rows.length > 64) {
@@ -837,6 +863,13 @@ export async function installTwin(ctx) {
     }
     const items = relevant.map(view);
     check(!items.some((x) => x.broken), "版本快照缺失，已暂停引用");
+    // Loss of a narrow exception must never re-enable a broader default.
+    for (const x of items)
+      if (
+        x.global &&
+        withdrawn.some((r) => r.withdrawn === fs.sign([x.kind, x.topic]))
+      )
+        x.problem = "项目依据已撤回，已暂停引用";
     return items;
   }
   ctx.views.push(({ compact } = {}) => {
@@ -864,12 +897,13 @@ export async function installTwin(ctx) {
   });
   ctx.recall = (query) =>
     recall(live(query.projectId, query), query, ctx.settings?.(), now());
-  ctx.judge = (query) => judge(live(query.projectId), query, now());
+  ctx.judge = (query) =>
+    judge(live(query.projectId, undefined, false, query.workId), query, now());
   // Re-resolve entire topics, including overrides, on both review and send.
   // Recall's five-snippet first-message budget does not limit later judgment.
   ctx.rulesFor = (w) => {
-    const rows = live(w.projectId, undefined, true);
-    const { result } = eligible(rows, w.projectId, now(), w.agent);
+    const rows = live(w.projectId, undefined, true, w.id);
+    const { result } = eligible(rows, w.projectId, now(), w.agent, w.id);
     return result
       .filter(({ x }) => x.kind === "standard" && !w.exclude?.includes(x.id))
       .map(({ x }) => {
@@ -906,7 +940,14 @@ export async function installTwin(ctx) {
   };
   ctx.checkRule = (rule, query) => decide(rule, query, now());
 
-  async function publish(r, content, reason, baseDigest) {
+  async function publish(
+    r,
+    content,
+    reason,
+    baseDigest,
+    activate = false,
+    verify,
+  ) {
     const version = (last(r)?.version ?? 0) + 1;
     const ref = randomUUID() + ".json";
     const snapshot = JSON.stringify(content);
@@ -917,6 +958,8 @@ export async function installTwin(ctx) {
       ref,
       hash: hash(snapshot),
       digest: hash(content.text),
+      evidenceIds: r.evidenceIds,
+      requires: r.requires,
     };
     const original = fs.current(r);
     const copy = fs.privateFile(ref);
@@ -924,6 +967,7 @@ export async function installTwin(ctx) {
     await ctx.budget?.check(
       Buffer.byteLength(snapshot) + Buffer.byteLength(content.text) + 65536,
     );
+    verify?.();
     fs.write(copy, snapshot);
     const retained = [
       ...(r.retained ?? []),
@@ -935,8 +979,11 @@ export async function installTwin(ctx) {
       projectId: content.projectId,
       global: content.global,
       shared: content.shared,
+      scope: content.scope,
+      workId: content.workId,
       versions: [...r.versions, v],
-      status: "candidate",
+      status: activate ? "active" : "candidate",
+      reviewed: activate || r.reviewed,
       report: null,
       adopted: false,
       pending: null,
@@ -950,7 +997,7 @@ export async function installTwin(ctx) {
     let prepared;
     try {
       prepared = await save(
-        { ...r, retained, pending: { ...v, baseDigest } },
+        { ...get(r.id), retained, pending: { ...v, baseDigest } },
         "prepare",
       );
     } catch (error) {
@@ -958,6 +1005,7 @@ export async function installTwin(ctx) {
       throw error;
     }
     try {
+      verify?.();
       check(fs.disk(r).digest === baseDigest, conflict);
       if (v.digest !== baseDigest) {
         renameSync(original, backup);
@@ -1097,8 +1145,182 @@ export async function installTwin(ctx) {
             ]
           : [],
     };
-    return view(await publish(r, content, imported ? "历史提议" : "本人新建"));
+    const activate =
+      !imported &&
+      d.autoApply !== false &&
+      !!(meta.topic && (meta.projectId || meta.global)) &&
+      !isPast(meta, now());
+    return view(
+      await publish(
+        r,
+        content,
+        imported ? "历史提议" : "本人新建",
+        undefined,
+        activate,
+      ),
+    );
   }
+
+  // Host-only path. Unlike an import or a renderer edit, this always starts
+  // from a verified learning record. A local change never carries a grant
+  // to send the new wording to a provider.
+  async function applyLearning(d, verify) {
+    check(!ctx.db.error && typeof verify === "function", "学习记录不可核实");
+    verify();
+    const id = string(d.evidence.id);
+    check(safe(d.text) && kinds.includes(d.kind), "原文不适合自动使用");
+    const meta = fields({
+      projectId: d.scope === "project" ? d.projectId : null,
+      global: d.scope === "global",
+      topic: d.topic,
+      zone: d.zone,
+      validUntil: d.validUntil,
+      validFrom: d.evidence.at,
+      agents: [],
+      shared: [],
+    });
+    check(
+      meta.topic &&
+        (meta.projectId || meta.global || (d.scope === "work" && d.workId)),
+      "缺少可核实的范围",
+    );
+    const scope = [
+      meta.projectId,
+      meta.global,
+      d.scope === "work" ? d.workId : null,
+    ];
+    const signature = fs.sign([d.kind, scope, meaning(d.text)]);
+    const source = fs.sign([d.kind, d.evidence.origin]);
+    const subject = fs.sign([d.kind, scope, meta.topic, meta.until]);
+    const at = instant(d.evidence.at);
+    const all = records();
+    if (
+      all.some(
+        (r) =>
+          r.status === "forgotten" &&
+          (r.id === id ||
+            r.sources.includes(source) ||
+            r.meanings?.includes(signature)),
+      )
+    )
+      return { operation: "forgotten" };
+    const same = all.find(
+      (r) =>
+        r.id === id || r.evidenceIds?.includes(id) || r.conflicts?.includes(id),
+    );
+    if (same)
+      return {
+        id: same.id,
+        version: last(same).version,
+        operation: same.conflicts?.includes(id) ? "conflict" : "merged",
+      };
+    if (isPast(meta, now())) return { operation: "expired" };
+    // Do not silently replace, or create an active sibling for, an item
+    // edited or disabled by the owner.
+    const existing =
+      all.find((r) => r.learned?.subject === subject) ??
+      all.find((r) => {
+        if (
+          r.status === "forgotten" ||
+          r.kind !== d.kind ||
+          r.projectId !== meta.projectId ||
+          r.global !== meta.global ||
+          (d.scope === "work" && r.workId !== d.workId)
+        )
+          return false;
+        const x = decode(r, last(r));
+        return x.topic === meta.topic && x.until === meta.until;
+      });
+    let base,
+      requires = [],
+      operation = "created",
+      reason = "本人明确陈述",
+      text = d.text;
+    if (existing) {
+      const r = existing;
+      const previous = view(r);
+      const result = { id: r.id, version: previous.version };
+      if (
+        !r.learned ||
+        r.learned.manual ||
+        r.status !== "active" ||
+        r.pending ||
+        previous.external != null ||
+        !previous.diskDigest ||
+        previous.diskDigest !== last(r).digest
+      )
+        return { ...result, operation: "protected" };
+      const sources = [...new Set([...r.sources, source])];
+      const meanings = [...new Set([...r.meanings, signature])];
+      if (r.learned.signature === signature) {
+        const evidenceIds = [...r.evidenceIds, id];
+        await save(
+          {
+            ...r,
+            sources,
+            meanings,
+            evidenceIds,
+            versions: [...r.versions.slice(0, -1), { ...last(r), evidenceIds }],
+            learned: { ...r.learned, at: Math.max(at, r.learned.at) },
+          },
+          "source",
+        );
+        return { ...result, operation: "merged" };
+      }
+      if (at < r.learned.at) return { ...result, operation: "older" };
+      if (!supported(r)) return { ...result, operation: "unavailable" };
+      if (d.exception) {
+        check(r.kind === "standard" && !previous.rule, "例外需要明确的原标准");
+        text = previous.text + "\n\n例外：" + text;
+        requires = [...(r.requires ?? []), r.evidenceIds];
+        operation = "exception";
+        reason = "本人补充例外";
+      } else if (!d.correction || (at === r.learned.at && !d.live)) {
+        await save(
+          { ...r, sources, meanings, conflicts: [...(r.conflicts ?? []), id] },
+          "conflict",
+        );
+        return { ...result, operation: "conflict" };
+      } else {
+        operation = "corrected";
+        reason = "本人更正";
+      }
+      base = { ...r, sources, meanings };
+    } else {
+      if (d.exception) return { operation: "missing_context" };
+      base = { ...fresh(id, d.kind), sources: [source], meanings: [signature] };
+    }
+    markdown(text, base.id, d.kind);
+    const record = {
+      ...base,
+      learned: { subject, signature, at },
+      evidenceIds: [id],
+      requires,
+      conflicts: [],
+      exact: fs.sign([d.kind, meta.projectId, normalize(text)]),
+      baseline: null,
+      batch: [],
+    };
+    const content = {
+      ...meta,
+      text,
+      category: d.category,
+      scope: d.scope,
+      source: d.source,
+      workId: d.workId ?? null,
+      cases: d.cases ?? [],
+    };
+    const saved = await publish(
+      record,
+      content,
+      reason,
+      last(base)?.digest,
+      true,
+      verify,
+    );
+    return { id: saved.id, version: last(saved).version, operation };
+  }
+  ctx.applyLearning = (d, verify) => serial(() => applyLearning(d, verify));
 
   function reportFor(r, x) {
     const baseline =
@@ -1111,7 +1333,24 @@ export async function installTwin(ctx) {
       fs.sign,
     );
   }
-  async function forget(r) {
+  ctx.revokeOffer = (id) =>
+    serial(async () => {
+      const r = get(id);
+      if (!r?.learned || r.learned.manual || r.pending || supported(r)) return;
+      const x = view(r);
+      // Preserve externally changed files and independent earlier editions.
+      // The live evidence check already blocks their use.
+      if (
+        x.broken ||
+        x.diskDigest !== last(r).digest ||
+        r.versions
+          .slice(0, -1)
+          .some((v) => v.evidenceIds?.length && supported(v))
+      )
+        return;
+      await forget(r, fs.sign([r.kind, x.topic]));
+    });
+  async function forget(r, withdrawn) {
     const versions = [
       ...r.versions,
       ...(r.retained ?? []).map((ref) => ({ ref })),
@@ -1125,6 +1364,16 @@ export async function installTwin(ctx) {
         file: r.file,
         sources: r.sources,
         exact: r.exact,
+        meanings: r.meanings,
+        ...(withdrawn && !r.global
+          ? {
+              withdrawn,
+              projectId: r.projectId,
+              scope: r.scope,
+              workId: r.workId,
+              shared: [],
+            }
+          : {}),
         status: "forgotten",
         versions: versions.map(({ ref }) => ({ ref })),
       },
@@ -1167,7 +1416,12 @@ export async function installTwin(ctx) {
     if (action === "version") {
       const v = r.versions.find((v) => v.version === d.version);
       check(v, "版本不存在");
-      return decode(r, v);
+      return {
+        ...decode(r, v),
+        evidence: [...(v.evidenceIds ?? []), ...(v.requires ?? []).flat()].map(
+          (id) => ctx.learningEvidence?.(id) ?? { id, active: false },
+        ),
+      };
     }
     check(r.rev === d.rev, conflict);
     if (action === "forget") return forget(r);
@@ -1178,10 +1432,19 @@ export async function installTwin(ctx) {
     check(!x.broken && x.diskDigest && x.diskDigest === d.digest, conflict);
     const current = fs.snapshot(last(r));
     if (action === "save" || action === "restore" || action === "case") {
-      let content, reason;
+      let content, reason, restored;
       if (action === "restore") {
         const v = r.versions.find((v) => v.version === d.version);
         check(v && v !== last(r) && !x.problem, conflict);
+        if (r.learned) {
+          check(supported(v), "原版本依据已失效");
+          restored = {
+            evidenceIds: v.evidenceIds ?? [],
+            requires: v.requires ?? [],
+            conflicts: [],
+            learned: { ...r.learned, manual: true },
+          };
+        }
         content = { ...fs.snapshot(v), agents: [], shared: [] };
         reason = "恢复版本 " + d.version;
       } else if (action === "case") {
@@ -1210,11 +1473,44 @@ export async function installTwin(ctx) {
         digest(content) === digest(current)
       )
         return x;
+      const edited = action === "save" && current.text !== content.text;
+      const learned = r.learned && edited;
+      if (learned) {
+        content.source = "本人编辑";
+        content.scope = content.projectId
+          ? "project"
+          : content.global
+            ? "global"
+            : current.scope === "work"
+              ? "work"
+              : undefined;
+      }
+      const activate =
+        (r.learned || d.autoApply === true) &&
+        r.status !== "disabled" &&
+        (learned || supported(r)) &&
+        content.topic &&
+        !isPast(content, now()) &&
+        (content.global || content.projectId || content.scope === "work");
       const updated = await publish(
-        { ...r, batch: [], baseline: r.adopted ? x.version : r.baseline },
+        {
+          ...r,
+          ...restored,
+          batch: [],
+          baseline: r.adopted ? x.version : r.baseline,
+          ...(learned
+            ? {
+                learned: { ...r.learned, manual: true },
+                evidenceIds: [],
+                requires: [],
+                conflicts: [],
+              }
+            : {}),
+        },
         content,
         reason,
         d.digest,
+        !!activate,
       );
       return view(updated);
     }
