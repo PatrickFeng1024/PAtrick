@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-27
 sources:
+  - docs/requirements/PAtrick-V3.0/产品独立复核-Preview10.md
   - docs/requirements/PAtrick-V3.0/流光P/README.md
   - docs/requirements/PAtrick-V3.0/流光P/交互动效.html
   - docs/requirements/PAtrick-V3.0/对话工作台/README.md
@@ -57,6 +58,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[Preview 10 产品复核](../docs/requirements/PAtrick-V3.0/产品独立复核-Preview10.md)区分本机记录、对端接收、本轮结束和整项验收。原话、授权与学习分别核对。
 
 **V3.0 图标设计目标**　[流光 P](../docs/requirements/PAtrick-V3.0/流光P/README.md)统一首次启动、侧栏、应用及安装包的图形。左上角只反映当前工作，右上角保留学习入口。动效只读取现有工作视图，不触发业务操作。见[技术规格 §7.1 与 A01a](../docs/plans/PAtrick技术设计-V3.0.md)。本次交付为设计与原型，应用和系统图标待工程接入。
 
