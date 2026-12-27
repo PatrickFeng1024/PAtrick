@@ -44,7 +44,7 @@ export function resolveDirectory(d, projects) {
   return matches.length === 1 ? matches[0].id : null;
 }
 const personal =
-  /我(?:的职责|是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|常用|的偏好|希望)|\bI (?:prefer|usually|am responsible)\b/iu;
+  /我(?:的职责|是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|常用|的偏好)|\bI (?:prefer|usually|am responsible)\b/iu;
 const stable =
   /记住|以后|今后|往后|长期|通常|请始终|每次|总是|一直|一律|始终|所有项目|全局通用|默认(?:使用|采用|选择|按照|用|以)|\b(?:always|remember|from now on)\b/iu;
 const conditional =
@@ -70,7 +70,9 @@ function studyCandidate(text) {
     return;
   const base = statements(text).find((s) => s.text === text);
   if (!base) return;
-  const strong = personal.test(text) || stable.test(text);
+  const own = base.category === "个人事实" || personal.test(text);
+  const lasting = stable.test(text);
+  const strong = own || lasting;
   if (
     directive.test(text) &&
     !strong &&
@@ -80,11 +82,11 @@ function studyCandidate(text) {
     return;
   const rank =
     (convention.test(text) ? 7 : 0) +
-    (personal.test(text) ? 9 : 0) +
-    (stable.test(text) ? 6 : 0) +
+    (own ? 9 : 0) +
+    (lasting ? 6 : 0) +
     (conditional.test(text) ? 6 : 0) +
     (transferable.test(text) ? 2 : 0);
-  if (rank) return { base, rank };
+  if (rank) return { base, rank, own, strong };
 }
 export function studyPriority(text) {
   return studyCandidate(text)?.rank ?? 0;
@@ -93,28 +95,20 @@ export function studyPriority(text) {
 // topic and exact original bytes are checked again by the host at publication.
 export function historySpec(text, kind) {
   if (!["fact", "preference", "standard", "convention"].includes(kind)) return;
-  const base = studyCandidate(text)?.base;
-  if (!base) return;
+  const candidate = studyCandidate(text);
+  if (!candidate) return;
+  const { base, own, strong } = candidate;
   if (kind === "convention" && !convention.test(text)) return;
   const standard = kind === "standard";
   if (standard && !(conditional.test(text) || base.kind === "standard")) return;
   if (
     !standard &&
     (base.kind === "standard" ||
-      (kind !== "convention" &&
-        directive.test(text) &&
-        !personal.test(text) &&
-        !stable.test(text)))
+      (kind !== "convention" && directive.test(text) && !strong))
   )
     return;
-  if (kind === "fact" && !personal.test(text)) return;
-  if (
-    !standard &&
-    kind !== "convention" &&
-    !personal.test(text) &&
-    !stable.test(text) &&
-    !transferable.test(text)
-  )
+  if (kind === "fact" && !own) return;
+  if (!standard && kind !== "convention" && !strong && !transferable.test(text))
     return;
   const type = standard ? "standard" : "memory";
   const topic = topicFor(text.replace(/\s+/gu, " "), type);

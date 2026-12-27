@@ -492,3 +492,8 @@
 
 - **Commit Scope**　学习、原始陈述、来源复核、分身发布及检索
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.1 T3 补测 · 本人表达复核
+
+- **Commit Scope**　desktop/v3/{experience,history-study}.mjs、test/meaning-v31.test.mjs
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

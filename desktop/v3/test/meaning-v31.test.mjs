@@ -130,7 +130,10 @@ test("whole-message checks run before trimming, splitting or scoring a suffix", 
     id: "q",
     revision: 1,
     title: "以后 PAtrick 的界面使用什么语言？",
-    options: [{ id: "A", title: "中文" }, { id: "B", title: "英文" }],
+    options: [
+      { id: "A", title: "中文" },
+      { id: "B", title: "英文" },
+    ],
     constraints: ["简体"],
     requiresApproval: true,
   };
@@ -141,7 +144,11 @@ async function local(t) {
   const dir = await mkdtemp(join(import.meta.dirname, ".meaning-"));
   const db = await openJournal(dir);
   const ctx = {
-    db, dir, views: [], api: {}, dispose: [],
+    db,
+    dir,
+    views: [],
+    api: {},
+    dispose: [],
     save: (...args) => db.save(...args),
     openHistoryCodex: assert.fail,
     reason: assert.fail,
@@ -163,11 +170,19 @@ test("work learning applies original bytes locally and detects even a changed pr
   const quote = "以后“周报”先写结论，你看合适吗？";
   const text = prefix + quote;
   const work = {
-    id: "w", projectId: "p", native: true,
+    id: "w",
+    projectId: "p",
+    native: true,
     messages: [{ id: "m", by: "你", text }],
   };
   const saved = await ctx.save("work:w", work, 0);
-  await ctx.learn({ type: "owner", workId: "w", id: "m", projectId: "p", text });
+  await ctx.learn({
+    type: "owner",
+    workId: "w",
+    id: "m",
+    projectId: "p",
+    text,
+  });
   const item = () => ctx.views[1]().items[0];
   assert.equal(item().text, quote);
   assert.equal(item().status, "active");
@@ -178,7 +193,12 @@ test("work learning applies original bytes locally and detects even a changed pr
   assert.equal(e.end, Buffer.byteLength(text));
   const verify = async () => {
     const [j] = ctx.views[0]().jobs;
-    return ctx.api.history({ id: j.id, rev: j.rev, action: "verify", candidateId: e.id });
+    return ctx.api.history({
+      id: j.id,
+      rev: j.rev,
+      action: "verify",
+      candidateId: e.id,
+    });
   };
   assert.equal((await verify()).verified, true);
   work.messages[0].text = text.replace("英文", "日文");
@@ -196,29 +216,49 @@ test("a monthly report and a general report language rule both match the same go
     ["standard", "report.language", language],
   ])
     await ctx.api.item({
-      action: "create", kind, topic, text, projectId: "p", agents: ["Codex"],
+      action: "create",
+      kind,
+      topic,
+      text,
+      projectId: "p",
+      agents: ["Codex"],
     });
   const hits = ctx.recall({
-    goal: "整理月报，核对交付风险和报告语言。", projectId: "p", agent: "Codex",
+    goal: "整理月报，核对交付风险和报告语言。",
+    projectId: "p",
+    agent: "Codex",
   });
-  assert.deepEqual(hits.map((x) => x.text), [language, monthly]);
+  assert.deepEqual(
+    hits.map((x) => x.text),
+    [language, monthly],
+  );
 });
 
 test("period aliases only retrieve active, effective, permitted material in either direction", async (t) => {
   const ctx = await local(t);
   const create = (topic, text, more = {}) =>
     ctx.api.item({
-      action: "create", kind: "memory", topic, text, projectId: "p", agents: ["Codex"], ...more,
+      action: "create",
+      kind: "memory",
+      topic,
+      text,
+      projectId: "p",
+      agents: ["Codex"],
+      ...more,
     });
   const recall = (goal, more = {}) =>
-    ctx.recall({ projectId: "p", agent: "Codex", goal, ...more }).map((x) => x.id);
+    ctx
+      .recall({ projectId: "p", agent: "Codex", goal, ...more })
+      .map((x) => x.id);
   const goal = "帮我整理每周汇报";
   const weekly = await create("周报结构", "结论在前");
   const body = await create("结构偏好", "每周汇报先写结论。");
   await create("月报结构", "每月汇报先写计划。");
   await create("库存", "每周核对数量。");
   await create("演示", "下班之前汇报进度。");
-  await create("只读", "只选短版。\n## 案例\n周报先写结论。", { kind: "standard" });
+  await create("只读", "只选短版。\n## 案例\n周报先写结论。", {
+    kind: "standard",
+  });
   await create("失效", "周报已过期。", { validUntil: Date.now() - 100 });
   await create("待核对", "周报草稿。", { autoApply: false });
   await create("未分享", "周报另列一页。", { agents: [] });
@@ -234,4 +274,25 @@ test("period aliases only retrieve active, effective, permitted material in eith
   assert.deepEqual(recall(goal), [body.id]);
   await ctx.api.item({ action: "forget", id: body.id, rev: body.rev });
   assert.deepEqual(recall(goal), []);
+});
+
+test("single requests, embedded speaker instructions and durable roles stay distinct at reread", () => {
+  for (const text of [
+    "我希望你给我发一份报告。",
+    "来自 PAtrick 的工作要求：以后默认使用中文。",
+    "不要把每周汇报的格式存为我的偏好。",
+  ]) {
+    assert.deepEqual(statements(text), []);
+    assert.equal(studyPriority(text), 0);
+    assert.equal(historySpec(text, "preference"), undefined);
+  }
+  const role = "我在 PAtrick 项目负责产品设计。";
+  assert.equal(historySpec(role, "fact").category, "个人事实");
+  const lasting = "以后每周汇报请按“先结论后依据”的顺序。";
+  const text = "这周例外，不过" + lasting;
+  const [part] = statements(text);
+  assert.equal(part.text, lasting);
+  assert.equal(part.start, Buffer.byteLength("这周例外，不过"));
+  assert.equal(historySpec(part.text, "preference").topic, "周报结构");
+  assert.equal(historySpec(part.text, "fact"), undefined);
 });

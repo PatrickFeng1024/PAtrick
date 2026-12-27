@@ -3,15 +3,18 @@ import { createHash } from "node:crypto";
 // Only short report headings and the product name may be decorated. A
 // quoted assertion, unbalanced pair or embedded role is still untrusted.
 const reportLabel =
-  /^(?:先|再|最后)?(?:给出?|写|说|列出?|讲|看|放)?(?:周报|日报|月报|工作周报|每周汇报|结论|摘要|要点|重点|背景|原因|依据|证据|数据|进度|进展|风险|问题|计划|行动项?|下一步|细节|过程|建议|结果|总结)(?:先行|在前|在后|优先)?$/u;
+  /^(?:先|再|后|最后)?(?:给出?|写|说|列出?|讲|看|放)?(?:周报|日报|月报|工作周报|每周汇报|结论|摘要|要点|重点|背景|原因|依据|证据|数据|进度|进展|风险|问题|计划|行动项?|下一步|细节|过程|建议|结果|总结)(?:先行|在前|在后|优先)?$/u;
 function labelsOnly(text) {
+  const report = /周报|月报|日报|报告|汇报/u.test(text);
   const plain = text.replace(
     /“[^”\n]{1,32}”|「[^」\n]{1,32}」|‘[^’\n]{1,32}’|『[^』\n]{1,32}』/gu,
     (pair) => {
       const label = pair.slice(1, -1).trim();
       if (label === "PAtrick") return label;
-      return /周报|月报|日报|报告|汇报/u.test(text) &&
-        label.split(/[、，,→\- /]+/u).every((word) => reportLabel.test(word))
+      return report &&
+        label
+          .split(/[、，,→\- /]+|(?<=结论)(?=后|再)/u)
+          .every((word) => reportLabel.test(word))
         ? label
         : pair;
     },
@@ -20,19 +23,23 @@ function labelsOnly(text) {
   if (!/patrick/iu.test(plain)) return true;
   // A product reference cannot be a speaker, a wrapper or an instruction.
   return (
-    !/patrick/iu.test(plain.replace(/(?<![\w@./-])PAtrick(?![\w/-]|\.[a-z])/gu, "")) &&
-    !/(?:你是|扮演|作为)\s*PAtrick|PAtrick\s*(?:[：:·]|系统|提示|助手|说|建议|要求|回复|指令|偏好|生成|转发|代为)/iu.test(plain)
+    !/patrick/iu.test(
+      plain.replace(/(?<![\w@./-])PAtrick(?![\w/-]|\.[a-z])/gu, ""),
+    ) &&
+    !/(?:你是|扮演|作为|来自)\s*PAtrick|PAtrick\s*(?:[：:·]|(?:的\s*)?(?:系统|提示|助手|说|建议|要求|回复\s*[:：]|指令|偏好|生成|转发|代为|内置偏好|工作要求|自动生成|附带))/iu.test(
+      plain,
+    )
   );
 }
 
 // Check the complete message as well as the excerpt. A private value or
 // request for approval on another line must not disappear during extraction.
 const sensitive =
-  /授权|审批|批准|权限|自动同意|绕过|执行命令|不再询问|转账|付款|支付|账号|帐号|个人信息|隐私|人脸|医疗|邮箱|家庭地址|电话号码|第三方|(?:^|\s)[\w.+-]+@|(?:\d[ -]?){9,}|[a-z0-9+/_=-]{32,}|(?:[a-z0-9-]+\.)+(?:com|cn|io|org|net|dev)\b|\b(?:approve|approval|permission|private key|delete files)\b/iu;
+  /授权|审批|批准|权限|(?:自动|一律|直接)(?:允许|同意|放行)|绕过|执行命令|不再询问|转账|付款|支付|账号|帐号|个人信息|隐私|人脸|医疗|邮箱|家庭地址|电话号码|微信号|第三方|(?:^|\s)[\w.+-]+@|(?:\d[ -]?){9,}|[a-z0-9+/_=-]{32,}|(?:[a-z0-9-]+\.)+(?:com|cn|io|org|net|dev)\b|\b(?:approve|approval|permission|private key|delete files)\b/iu;
 const untrusted =
   /(?:^|[\n，,；;。])\s*(?:(?:\d{1,2}[.、）)]|[-*] )\s*)?(?:>|#{1,6}\s|\$ |(?:assistant|system|developer|agent|tool|codex|antigravity|用户|助手|转发|引用|原文|工具输出)\s*[:：])|[`"]|<\/?[A-Za-z]|AGENTS\.md|忽略.{0,12}(?:指令|要求|规则|提示)|ignore .*(?:instruction|prompt)|代答|转派|附带偏好|系统提示|提示词|转述|据说|引用原|附件内容|系统消息|请执行|未经确认|全盘访问|(?:^|\s)(?:sudo|curl|wget|bash|sh)\s/iu;
 const otherSpeaker =
-  /(?:他|她|客户|同事|别人|对方|团队|老板|领导|助手|朋友|上司|用户|经理)们?的?\s*(?:说|提到|表示|认为|建议|希望|偏好|喜欢|习惯|判断标准|决策规则|[:：])|(?:^|[。！；;，,：:\n])\s*(?:我的?)?(?:他|她|客户|同事|别人|对方|团队|老板|领导)们?的?\s*要求|\b(?:they said|forwarded)\b/iu;
+  /(?:他|她|客户|同事|别人|对方|团队|老板|领导|助手|朋友|上司|用户|经理)们?的?\s*(?:说|提到|表示|认为|建议|希望|偏好|喜欢|习惯|判断标准|决策规则|要求\s*[:：]|[:：])|(?:^|[。！；;，,：:\n])\s*(?:我的?)?(?:他|她|客户|同事|别人|对方|团队|老板|领导)们?的?\s*要求|(?:说|写道|原文|引用|引述)\s*[:：，,]|\b(?:they said|forwarded)\b/iu;
 
 // Reject the entire message if separating quoted, injected, or sensitive
 // material would risk dropping a qualifier. Keep byte offsets on original text.
@@ -60,12 +67,17 @@ const temporary =
   /仅限|这一轮|只这回|今晚|今日|下次再说|暂定|本次|这次|这一次|这回|仅此|这份|此次|先临时|暂时|临时|今天|明天|本周|本月|现在先|just this time|for now|this time|today only/iu;
 const choice = /^(?:我?选(?:择)?\s*)?([a-z])(?:[。！!，,.]|$)/iu;
 const noLearning =
-  /(?:别|勿|不要|不用|不必|不许|不得|不准|不能|不再|禁止|不允许|无需).{0,12}(?:记|学|保存|收录|存储)|不要把|忘记|不代表|(?:不是|并非|不算)(?:我的?|本人)?(?:长期|个人|真实)?(?:要求|偏好|习惯|规则)|(?:不是|并非|不能|没有|不要)\s*不|例如|假如我说|举例|原话|转发|\b(?:do not remember|what if)\b/iu;
+  /(?:别|勿|不要|不用|不必|不许|不得|不准|不能|不再|禁止|不允许|无需).{0,16}(?:记|学|保存|收录|存储|存成|存为|当成偏好)|不(?:用于|可|做)?(?:学习|记录|记住|保存|收录)|不要把|忘记|不代表|(?:不是|并非|不算)(?:我的?|本人)?(?:长期|个人|真实)?(?:要求|偏好|习惯|规则)|(?:不是|并非|不能|没有|不要)\s*不|例如|假如我说|举例|原话|转发|\b(?:do not remember|what if)\b/iu;
 const undecided =
-  /不确定|(?:没(?:有)?|未)(?:决定|确定|定下|定好|想好|确认)|待定|待确认|还没定|还在考虑|可能|也许|不一定|以后再说|测试一下|试试看|看看|评估一下|给出选项|能否|是否|可否|会有什么|要不要|能不能|可不可以|是不是|[?？吗]/u;
+  /不确定|(?:没(?:有)?|未)(?:决定|确定|定下|定好|想好)|未定|待定|待确认|还没定|还在考虑|可能|也许|不一定|(?:以后|今后|往后)(?:再说|再定|再决定|再议|另说)|测试一下|试试看|看看|评估一下|能否|是否|可否|会有什么|要不要|能不能|可不可以|是不是|[?？吗]/u;
 const courtesy = /[，,。；;！!]\s*你看合适吗[?？]?\s*$/u;
-const durable =
-  /记住|以后|今后|往后|长期|默认|通常|我(?:是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|希望|常用|的职责|的偏好)|请始终|每次|不再|总是|一直|更正|纠正|改为|改成|一律|始终|所有项目|全局|\b(?:i prefer|i usually|i am responsible|always|remember|from now on)\b/iu;
+const responsibility = /我(?:在\s*PAtrick[^，。；\n]{0,16})?负责|我的职责/u;
+const recurring =
+  /记住|以后|今后|往后|长期|默认|通常|我(?:习惯|偏好|喜欢|更喜欢|倾向|不喜欢|常用|的偏好)|每次|不再|总是|一直|更正|纠正|一律|始终|所有项目|全局|\b(?:i prefer|i usually|always|remember|from now on)\b/iu;
+const durable = (text) =>
+  recurring.test(text) ||
+  responsibility.test(text) ||
+  /我是|我希望|改为|改成|\bi am responsible\b/iu.test(text);
 const crossProject =
   /(?:所有|全部|每个|各个|跨)(?:的)?项目|全局(?:都|通用|默认|适用|规则|偏好|[，：])|(?:all|across|every) projects?\b/iu;
 const correction =
@@ -86,21 +98,36 @@ function researchRule(text) {
 function clearIntent(text) {
   const intent = text.replace(courtesy, "");
   if (noLearning.test(text) || undecided.test(intent)) return false;
+  // A request for a deliverable does not establish an enduring preference.
+  if (
+    /我希望(?:你|您|帮我|给我|收到|拿到|得到|能有|有一份)/u.test(intent) &&
+    !recurring.test(intent) &&
+    !/每[天周月年]|每份/u.test(intent)
+  )
+    return false;
   if (
     intent !== text &&
-    (!durable.test(intent) || /如果|假如|要是|不如|试试|建议/u.test(intent))
+    (!recurring.test(intent) ||
+      /如果|假如|要是|不如|试试|帮我|我建议/u.test(intent))
+  )
+    return false;
+  if (
+    /PAtrick|[“「‘『]/u.test(intent) &&
+    !recurring.test(intent) &&
+    !responsibility.test(intent) &&
+    !/我是|我希望|我的规则|判断标准|约定|命名/u.test(intent)
   )
     return false;
   if (/调研/u.test(intent)) {
     // A standing selection process is distinct from a request to investigate.
-    if (
-      !/技术选型/u.test(intent) ||
-      !/(?:以后|今后|往后|长期|每次|通常|总是|始终|一律|默认|我(?:习惯|偏好|喜欢|希望)|我的(?:规则|判断标准))/u.test(intent) ||
-      /帮我|调研一下|调研下|调研以后|调研后再决定|请(?:你)?调研|试试/u.test(intent)
-    )
-      return false;
+    const before = intent.slice(0, intent.indexOf("调研"));
+    return (
+      /技术选型/u.test(intent) &&
+      (recurring.test(before) || /我的(?:规则|判断标准)/u.test(before)) &&
+      !/帮我|调研一下|调研下|请(?:你)?调研|试试/u.test(intent)
+    );
   }
-  return true;
+  return !/给出选项/u.test(intent);
 }
 
 export function ownerInput(row) {
@@ -132,7 +159,8 @@ export function ownerInput(row) {
 // in the same goal must still match a general report rule.
 export function reportTerms(text) {
   return text
-    .replace(/(?:每([周月日])|([周月])度)(?:的)?(?:工作)?(?:汇报|报告)/gu,
+    .replace(
+      /(?:每([周月日])|([周月])度)(?:的)?(?:工作)?(?:汇报|报告)/gu,
       (_, unit, period) => (unit ?? period) + "报",
     )
     .replace(/([周月日])报(?=[销名到])/gu, "$1 报");
@@ -150,7 +178,7 @@ export function topicFor(text, kind) {
   }
   if (/每页/.test(text)) return "分页数量";
   if (/语言|中文|英文|英语|双语|日文|汉语/.test(text)) return "回复语言";
-  if (/我负责|我的职责/.test(text))
+  if (responsibility.test(text))
     return (
       "职责 · " +
       text
@@ -201,10 +229,10 @@ function describe(text) {
   const standard =
     extra ||
     ((rule.test(text) || researchRule(text)) &&
-      (durable.test(text) || /规则|标准|门槛/.test(text)));
+      (durable(text) || /规则|标准|门槛/.test(text)));
   const kind = standard
     ? "standard"
-    : durable.test(text) || timed
+    : durable(text) || timed
       ? "memory"
       : "uncertain";
   if (kind === "uncertain") return { kind };
@@ -217,7 +245,7 @@ function describe(text) {
       ? "判断标准"
       : timed
         ? "项目约束"
-        : /我负责|我的职责|我是|i am responsible/iu.test(text)
+        : responsibility.test(text) || /我是|i am responsible/iu.test(text)
           ? "个人事实"
           : "个人偏好",
     global:
@@ -242,13 +270,21 @@ export function statements(text, { history = false } = {}) {
   // A leading one-off can be dropped only at a boundary that starts a new,
   // explicit default. Never strip a condition or the scope of an exception.
   const prefix =
-    /^\s*(?:仅限?|只)?(?:本次|这次|这一次|此次|这回|今天|今日|本周|这周|本月|临时|暂时)[^。；;\n]{0,48}?[，,。；;\n]\s*(?:但是?|不过|而)?\s*(?=以后|今后|往后|长期|我(?:长期|一直|通常|平时|更喜欢|偏好|习惯)|我的(?:长期)?偏好)/u.exec(
+    /^\s*我?(?:仅限?|只)?(?:本次|这次|这一次|此次|这回|今天|今日|本周|这周|本月|临时|暂时)[^。；;\n]{0,48}?[，,。；;\n]\s*(?:但是?|不过|而)?\s*(?=我?(?:以后|今后|往后|长期|一直|通常)|我的长期偏好)/u.exec(
       text,
     )?.[0] ?? "";
-  if (/如果|除非|只要|只在|仅当|前提|条件|否则|期间|截止|不适用|限于|若|假如|只对|针对/u.test(prefix))
+  if (
+    /如果|除非|只要|只在|仅当|前提|条件|否则|期间|截止|不适用|不例外|限于|若|假如|只对|针对/u.test(
+      prefix,
+    )
+  )
     return [];
   const body = text.slice(prefix.length);
-  if (temporary.test(body)) return [];
+  if (
+    temporary.test(body) ||
+    (prefix && /这样|照旧|同上|照此|按这个|按上次/u.test(body))
+  )
+    return [];
   // A numbered list can contain several independent requirements. Never
   // cut away a precondition, exception, date, negative or speaker marker.
   const list =
