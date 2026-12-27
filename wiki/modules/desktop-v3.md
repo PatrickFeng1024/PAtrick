@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/desktop-decisions.mjs
   - desktop/v3/test/meaning-v31.test.mjs
   - desktop/v3/study-queue.mjs
   - desktop/v3/test/local-pairs.mjs
@@ -182,6 +183,10 @@ tags: [desktop, electron, v3]
 **V3.1 T3 补测 · 本人表达复核**
 
 提取、排序与回读共享职责分类依据。包含产品名的本人职责可以归到个人事实，要求发一份报告、转发提示或拒绝记忆的语句不能成为偏好。带短时例外前缀与中文引号的汇报结构保留长期部分的原字节位置。
+
+**V3.1 T4 · 学习授权与回查**
+
+桌面包版本 3.1.0。启动和设置的学习入口将本机原题读取、在线归纳和额外批次预算分开，切换来源清空选择。任务展示读取、配对、排队、发送、返回和生效情况，区分故障恢复与扩大授权。点击后按原始位置回读问答，关卡片或撤权后清除临时内容。新增实包脚本随 `test:acceptance:app` 执行。
 
 **Preview 11 · 从现有和归档会话中学习**
 

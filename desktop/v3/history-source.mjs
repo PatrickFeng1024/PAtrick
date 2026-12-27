@@ -191,7 +191,7 @@ export function codex(dir) {
         clientInfo: {
           name: "patrick_history",
           title: "PAtrick",
-          version: "3.0.0",
+          version: "3.1.0",
         },
         capabilities: { experimentalApi: true, requestAttestation: false },
       });

@@ -786,7 +786,7 @@ export async function openSession({
     const init = await call("initialize", {
       protocolVersion: 1,
       clientCapabilities: { elicitation: { form: {} } },
-      clientInfo: { name: "PAtrick", version: "3.0.0" },
+      clientInfo: { name: "PAtrick", version: "3.1.0" },
     });
     if (init?.protocolVersion !== 1 || init.agentInfo?.version !== "1.6.4")
       throw failure("VERSION", "Antigravity ACP 版本尚未验证");

@@ -355,7 +355,7 @@ async function withServer(signal, action, live = false) {
     const { child, home, cwd } = await launch(root, live);
     rpc = connection(child, signal);
     const init = await rpc.request("initialize", {
-      clientInfo: { name: "patrick", title: "PAtrick", version: "3.0.0" },
+      clientInfo: { name: "patrick", title: "PAtrick", version: "3.1.0" },
       capabilities: { experimentalApi: true },
     });
     if (init.codexHome !== home) throw isolation();

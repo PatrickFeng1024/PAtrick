@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Archive,
   ArrowRight,
@@ -57,35 +57,42 @@ const scopeName = (s, state) =>
       : state.works?.find((w) => w.id === s?.workId)?.goal?.slice(0, 36) ||
         "独立工作";
 
-function Consent({ run, pending, welcome, close, call, projects = [] }) {
+function Consent({ run, pending, welcome, close, call, projects = [], en }) {
   const [states, set] = useState({});
   const tickets = useRef({});
   const [agent, choose] = useState("");
+  const [context, setContext] = useState(false);
+  const [allBatches, setAllBatches] = useState(false);
   const [localOwner, setLocalOwner] = useState(false);
   const [reuse, setReuse] = useState(false);
   const [target, targetProject] = useState(null);
   const ready = Object.entries(states).filter(([, r]) => r?.ready);
   const sources = ready.map(([name]) => name);
   const account = states.Codex;
-  const codex = account?.ready;
+  const codex = !!account?.ready;
   const agy = !!states.Antigravity?.library;
-  const online = codex || (agy && localOwner);
+  const eligible = codex || (agy && localOwner);
+  const online = eligible && !!agent;
   const checking = Object.values(states).some((s) => s?.checking);
-  async function toggle(s) {
-    choose("");
+  function selectAgent(value) {
+    choose(value);
+    setAllBatches(false);
     setReuse(false);
-    if (s === "Antigravity") setLocalOwner(false);
+  }
+  function resetOptions() {
+    selectAgent("");
+    setContext(false);
     targetProject(null);
+  }
+  async function toggle(s) {
+    resetOptions();
+    if (s === "Antigravity") setLocalOwner(false);
     const ticket = Symbol(s);
     tickets.current[s] = ticket;
     function put(value) {
       set((old) => ({ ...old, [s]: value }));
     }
-    if (states[s]) {
-      put(null);
-      if (s === "Codex") choose("");
-      return;
-    }
+    if (states[s]) return put(null);
     if (s === "Manual") return put({ ready: true });
     put({ checking: true });
     try {
@@ -107,19 +114,19 @@ function Consent({ run, pending, welcome, close, call, projects = [] }) {
       library: states.Antigravity?.library,
       autoApply: true,
       study: true,
-      orphanProject: online ? target : null,
+      orphanProject: eligible ? target : null,
       localOwner: agy && localOwner,
+      context: codex && context,
       agent: online ? agent : "",
-      allowOnline: !!(online && agent),
-      reuse: !!(online && agent && reuse),
+      allowOnline: online,
+      allBatches: online && allBatches,
+      reuse: online && reuse,
     });
     if (result?.ids?.length) {
       tickets.current = {};
       set({});
-      targetProject(null);
+      resetOptions();
       setLocalOwner(false);
-      setReuse(false);
-      choose("");
       if (welcome) close();
     }
   }
@@ -183,30 +190,52 @@ function Consent({ run, pending, welcome, close, call, projects = [] }) {
         ))}
       </fieldset>
       {agy && (
-        <label className="lr-line">
+        <label className="lr-choice">
           <input
             type="checkbox"
             checked={localOwner}
-            disabled={pending}
+            disabled={pending || checking}
             onChange={(e) => {
-              targetProject(null);
+              resetOptions();
               setLocalOwner(e.target.checked);
-              choose("");
-              setReuse(false);
             }}
           />
           确认此电脑上所选本机索引中的用户发言来自我本人。共享设备请勿勾选。
         </label>
       )}
-      {online && (
+      {eligible && (
         <div className="lr-panel">
+          {codex && (
+            <label className="lr-choice">
+              <input
+                type="checkbox"
+                checked={context}
+                disabled={pending || checking}
+                onChange={(e) => setContext(e.target.checked)}
+                aria-labelledby="lr-context"
+                aria-describedby="lr-context-note"
+              />
+              <span>
+                <strong id="lr-context">
+                  {en
+                    ? "Recover adjacent questions locally"
+                    : "在本机恢复相邻问题"}
+                </strong>
+                <small id="lr-context-note">
+                  {en
+                    ? "Codex only. Check the question and options immediately before your reply. They stay on this device and cannot grant permissions or trigger replies."
+                    : "仅限 Codex。读取你回复前紧邻的问题和选项，核对当时的选择。原题和选项仅留在本机，不能据此授权或代答。"}
+                </small>
+              </span>
+            </label>
+          )}
           {projects.length > 0 && (
             <>
               <label className="lr-line">
                 <strong>无目录的历史</strong>
                 <select
                   aria-label="无目录历史的归属"
-                  disabled={pending}
+                  disabled={pending || checking}
                   value={target?.id ?? ""}
                   onChange={(e) => {
                     const p = projects.find((p) => p.id === e.target.value);
@@ -232,15 +261,16 @@ function Consent({ run, pending, welcome, close, call, projects = [] }) {
             <strong>另行允许语义归纳</strong>
             <select
               value={agent}
-              disabled={pending}
-              onChange={(e) => {
-                choose(e.target.value);
-                setReuse(false);
-              }}
+              disabled={pending || checking}
+              onChange={(e) => selectAgent(e.target.value)}
               aria-label="处理方"
             >
               <option value="">仅在本机整理</option>
-              <option value="source">各自由原智能体在线归纳</option>
+              <option value="source">
+                {en
+                  ? "Use each source’s own agent online"
+                  : "各自由原智能体在线归纳"}
+              </option>
               {["Codex", "Antigravity"].map((s) => (
                 <option key={s} value={s}>
                   允许 {s} 在线处理
@@ -248,23 +278,49 @@ function Consent({ run, pending, welcome, close, call, projects = [] }) {
               ))}
             </select>
           </label>
-          <small>
-            {agent
-              ? "允许 " +
-                (agent === "source" ? "各来源对应的智能体" : agent) +
-                " 在线分析已核实的本人片段，提取偏好和判断标准。当前与归档分开，每个分区择优最多 24 条，每批最多 6 条、8 KiB。不含手动文件。"
-              : "默认仅本机处理。选择智能体后，已核实的本人片段会发往所选在线服务。"}
-          </small>
-          {agent && (
-            <label className="lr-line">
-              <input
-                type="checkbox"
-                checked={reuse}
-                disabled={pending}
-                onChange={(e) => setReuse(e.target.checked)}
-              />
-              允许处理方在适用范围内的后续工作中引用本批生效条目
-            </label>
+          {online ? (
+            <>
+              <small>
+                {en
+                  ? "Only verified excerpts of your own messages go to the selected service. Each batch contains up to 6 excerpts and 8 KiB. Manual imports stay local."
+                  : "仅将已核实的本人原句发给所选处理方，在线提取偏好和判断标准。每批最多 6 条、8 KiB，不含手动文件。"}
+              </small>
+              <label className="lr-choice">
+                <input
+                  type="checkbox"
+                  checked={allBatches}
+                  disabled={pending || checking}
+                  onChange={(e) => setAllBatches(e.target.checked)}
+                />
+                <span>
+                  {en
+                    ? "Send all eligible excerpts in batches"
+                    : "允许分批发送全部符合条件的本人原句"}
+                  <small>
+                    {en
+                      ? "If unchecked, each source sends up to 24 excerpts per partition (current or archived), then pauses for your consent."
+                      : "未勾选时，各来源的现有和归档会话分开计算，每个分区最多 24 条。超出后暂停，等待你同意继续。"}
+                  </small>
+                </span>
+              </label>
+              <label className="lr-choice">
+                <input
+                  type="checkbox"
+                  checked={reuse}
+                  disabled={pending || checking}
+                  onChange={(e) => setReuse(e.target.checked)}
+                />
+                {en
+                  ? "Allow this processor to reuse active entries from this batch in future tasks within their scope"
+                  : "允许处理方在适用范围内的后续工作中引用本批生效条目"}
+              </label>
+            </>
+          ) : (
+            <small>
+              {en
+                ? "Processing stays local by default. Selecting an agent sends verified excerpts of your messages to that service."
+                : "默认仅本机处理。选择智能体后，已核实的本人片段会发往所选在线服务。"}
+            </small>
           )}
         </div>
       )}
@@ -290,6 +346,75 @@ function Consent({ run, pending, welcome, close, call, projects = [] }) {
         )}
       </div>
     </div>
+  );
+}
+
+const risks = {
+  approval: ["涉及审批", "Approval request"],
+  survey: ["疑似问卷", "Possible survey"],
+  suggested: ["含推荐意见", "Includes a suggestion"],
+  unknown: ["结果未知", "Unknown outcome"],
+};
+
+function PairedCandidate({ c, j, en, view, inspect, act, disabled }) {
+  const risk = risks[c.risk] ?? risks.unknown;
+  const t = (zh, english) => (en ? english : zh);
+  return (
+    <section className="lr-candidate">
+      <div className="lr-line">
+        <strong>单次选择</strong>
+        <span className="lr-risk">{risk[en ? 1 : 0]}</span>
+      </div>
+      <small>
+        {clock(c.at)} ·{" "}
+        {j.source === "PAtrick"
+          ? types[j.type]
+          : t("来源会话 ", "Source conversation ") + c.threadId?.slice(0, 12)}
+      </small>
+      <small>
+        {en
+          ? "For local review only. This choice cannot grant permission or become a decision rule."
+          : "仅供本机核对。这次选择不能授予权限或转为判断标准。"}
+      </small>
+      <div className="lr-actions">
+        <button
+          disabled={disabled || j.status === "cancelled" || view?.loading}
+          aria-expanded={!!view?.result}
+          onClick={() => inspect(view?.result ? null : c)}
+        >
+          <LockKeyhole size={15} />
+          {view?.loading
+            ? t("正在核对…", "Checking…")
+            : view?.result
+              ? t("收起问答", "Hide Q&A")
+              : t("在本机查看问答", "View Q&A locally")}
+        </button>
+        <button
+          className="lr-link"
+          disabled={disabled}
+          onClick={() => act("exclude", { candidateId: c.id })}
+        >
+          排除这条
+        </button>
+      </div>
+      {view?.error && (
+        <p role="alert" className="lr-warn">
+          {en
+            ? "Unable to verify this Q&A. Check the source and authorization."
+            : "暂时无法核实这组问答，请检查来源和授权。"}
+        </p>
+      )}
+      {view?.result && (
+        <dl className="lr-evidence">
+          <dt>{en ? "Original question" : "原问题"}</dt>
+          <dd>{view.result.question}</dd>
+          <dt>{en ? "Your reply" : "本人回答"}</dt>
+          <dd>{view.result.answer}</dd>
+          <dt>{en ? "Selected option" : "所选选项"}</dt>
+          <dd>{view.result.selected}</dd>
+        </dl>
+      )}
+    </section>
   );
 }
 
@@ -448,16 +573,90 @@ const gapName = {
   forced_choice: "无法独立判断的选择",
   suggested: "选择受已有建议影响",
 };
-function Job({ j, state, run, pending }) {
+function useInspection(j, call, works) {
+  const [view, setView] = useState(null);
+  const workRev = () => j.workId && works?.find((w) => w.id === j.workId)?.rev;
+  const current =
+    view &&
+    view.rev === j.rev &&
+    view.workRev === workRev() &&
+    view.status === j.status &&
+    j.status !== "revoked" &&
+    j.candidates.some(
+      (c) =>
+        c.id === view.id &&
+        c.paired === true &&
+        c.risk === view.risk &&
+        c.expires === view.expires,
+    );
+  useEffect(() => {
+    if (!view) return;
+    if (!current) return setView(null);
+    if (!view.expires || !view.result) return;
+    const timer = setTimeout(
+      () => setView((active) => (active === view ? null : active)),
+      view.expires - Date.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [view, current]);
+
+  async function inspect(c) {
+    if (!c) return setView(null);
+    const request = {
+      id: c.id,
+      risk: c.risk,
+      expires: c.expires,
+      rev: j.rev,
+      workRev: workRev(),
+      status: j.status,
+      loading: true,
+    };
+    setView(request);
+    // A late reply must never reopen a closed, replaced or revoked selection.
+    const finish = (data) =>
+      setView((active) =>
+        active === request ? { ...request, loading: false, ...data } : active,
+      );
+    try {
+      const { question, answer, selected } = await call("history", {
+        action: "inspect",
+        id: j.id,
+        rev: j.rev,
+        candidateId: c.id,
+      });
+      if (
+        (c.expires && c.expires <= Date.now()) ||
+        ![question, answer, selected].every((s) => typeof s === "string")
+      )
+        return finish({ error: true });
+      finish({ result: { question, answer, selected } });
+    } catch {
+      finish({ error: true });
+    }
+  }
+  return [current ? view : null, inspect];
+}
+
+function Job({ j, state, call, run, pending }) {
   const [confirm, setConfirm] = useState(false);
   const [count, more] = useState(10);
-  const act = (action, fields) =>
-    run({ action, id: j.id, rev: j.rev, ...fields });
+  const [view, inspect] = useInspection(j, call, state.works);
+  const act = (action, fields) => {
+    inspect(null);
+    return run({ action, id: j.id, rev: j.rev, ...fields });
+  };
   const busy = inflight(j);
+  const en = state.settings?.language === "en";
+  const budgetPaused = j.status === "paused" && j.budgetPaused === true;
   const local = j.source === "PAtrick";
-  const num = j.candidates.length;
+  const num = j.status === "revoked" ? 0 : j.candidates.length;
   return (
-    <details className="lr-job">
+    <details
+      className="lr-job"
+      onToggle={(e) => {
+        if (!e.currentTarget.open) inspect(null);
+      }}
+    >
       <summary>
         <ChevronRight size={16} className="lr-chevron" />
         <span>
@@ -476,7 +675,11 @@ function Job({ j, state, run, pending }) {
         </span>
         <span className="lr-status" data-running={j.status === "running"}>
           {j.status === "running" && <LoaderCircle size={15} />}
-          {(busy && stageName[j.stage]) || labels[j.status]}
+          {budgetPaused
+            ? en
+              ? "Paused for consent"
+              : "已暂停 · 等待授权"
+            : (busy && stageName[j.stage]) || labels[j.status]}
         </span>
       </summary>
       <div className="lr-body">
@@ -490,6 +693,17 @@ function Job({ j, state, run, pending }) {
             </>
           )}
         </p>
+        {j.status !== "revoked" &&
+          (j.source === "Codex" || j.paired > 0 || j.ambiguous > 0) && (
+            <small className="lr-counts">
+              <span>
+                {en ? "Paired" : "问答已配对"} {j.paired ?? 0}
+              </span>
+              <span>
+                {en ? "Ambiguous" : "有歧义"} {j.ambiguous ?? 0}
+              </span>
+            </small>
+          )}
         <small>
           {j.status === "revoked"
             ? "已停止读取和整理"
@@ -502,19 +716,35 @@ function Job({ j, state, run, pending }) {
                 (j.fallback ? "，部分未完成" : "")
               : j.fallback
                 ? "在线归纳未完成"
-                : j.remaining
-                  ? "等待归纳"
+                : j.agent
+                  ? j.agent + (en ? " · Online synthesis" : " · 在线归纳")
                   : "仅在本机整理"}{" "}
           · 已收录 {j.accepted} · 已排除 {j.excluded}
-          {!!j.agent && j.status !== "revoked" && (
-            <>
-              {" "}
-              · 在线选中 {j.selected ?? 0} · 待归纳 {j.remaining ?? 0}
-              {!!j.stale && <> · 来源待复核 {j.stale}</>}
-              {!!j.deferred && <> · 未送出 {j.deferred}</>}
-            </>
-          )}
         </small>
+        {!!j.agent && j.status !== "revoked" && (
+          <small className="lr-counts">
+            <span>
+              {en ? "Sent" : "已发送"} {j.sent ?? 0}
+            </span>
+            <span>
+              {en ? "Returned" : "已返回"} {j.returned ?? 0}
+            </span>
+            <span>
+              {en ? "Rejected" : "已拒绝"} {j.rejected ?? 0}
+            </span>
+            <span>
+              {en ? "Selected online" : "在线选中"} {j.selected ?? 0}
+            </span>
+            <span>
+              {en ? "Retries" : "重试"} {j.retries ?? 0}
+            </span>
+            <span>
+              {en ? "Remaining" : "待归纳"} {j.remaining ?? 0}
+            </span>
+            {!!j.stale && <span>来源待复核 {j.stale}</span>}
+            {!!j.deferred && !budgetPaused && <span>未送出 {j.deferred}</span>}
+          </small>
+        )}
         {j.results && j.autoApply && j.status !== "revoked" && (
           <div className="lr-panel">
             <strong>
@@ -533,7 +763,17 @@ function Job({ j, state, run, pending }) {
             ))}
           </div>
         )}
-        {j.reason && <p className="lr-warn">{j.reason}</p>}
+        {budgetPaused ? (
+          <p className="lr-warn">
+            {en
+              ? "This partition reached the 24-excerpt limit. Continuing will send all remaining eligible excerpts to "
+              : "本分区已达到 24 条上限。继续将把本分区余下的全部合格原句分批发给 "}
+            {j.agent}
+            {en ? "." : "。"}
+          </p>
+        ) : (
+          j.reason && <p className="lr-warn">{j.reason}</p>
+        )}
         {!!j.gaps?.length && j.status !== "revoked" && (
           <div className="lr-note">
             <div>
@@ -566,10 +806,18 @@ function Job({ j, state, run, pending }) {
                 暂停
               </button>
             )}
-            {["paused", "failed"].includes(j.status) && (
-              <button disabled={pending} onClick={() => act("resume")}>
-                继续
+            {budgetPaused ? (
+              <button disabled={pending} onClick={() => act("extend")}>
+                {en
+                  ? "Allow all remaining batches online"
+                  : "同意在线处理余下所有批次"}
               </button>
+            ) : (
+              ["paused", "failed"].includes(j.status) && (
+                <button disabled={pending} onClick={() => act("resume")}>
+                  继续
+                </button>
+              )
             )}
             {(busy || ["paused", "failed"].includes(j.status)) && (
               <button disabled={pending} onClick={() => act("cancel")}>
@@ -579,7 +827,10 @@ function Job({ j, state, run, pending }) {
             <button
               className="lr-link"
               disabled={pending}
-              onClick={() => setConfirm(!confirm)}
+              onClick={() => {
+                inspect(null);
+                setConfirm(!confirm);
+              }}
             >
               {confirm ? "保留" : "撤回本批"}
             </button>
@@ -607,15 +858,25 @@ function Job({ j, state, run, pending }) {
         {busy && num > 0 ? (
           <p>暂停或整理结束后即可核对。</p>
         ) : (
+          j.status !== "revoked" &&
           j.candidates
             .slice(0, count)
-            .map((c) => (
-              <Candidate
-                key={c.id + ":" + c.expires}
-                {...{ c, j, state, act }}
-                disabled={pending}
-              />
-            ))
+            .map((c) =>
+              c.paired === true ? (
+                <PairedCandidate
+                  key={c.id}
+                  {...{ c, j, en, inspect, act }}
+                  view={view?.id === c.id ? view : null}
+                  disabled={pending}
+                />
+              ) : (
+                <Candidate
+                  key={c.id + ":" + c.expires}
+                  {...{ c, j, state, act }}
+                  disabled={pending}
+                />
+              ),
+            )
         )}
         {!busy && num > count && (
           <button onClick={() => more(count + 10)}>再看 10 条</button>
@@ -668,6 +929,7 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
             <Consent
               {...{ run, pending, welcome, close, call }}
               projects={state.projects}
+              en={state.settings?.language === "en"}
             />
           )}
           {!welcome && (
@@ -693,7 +955,7 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
                 </div>
               )}
               {list.slice(0, limit).map((j) => (
-                <Job key={j.id} {...{ j, state, run, pending }} />
+                <Job key={j.id} {...{ j, state, call, run, pending }} />
               ))}
               {list.length > limit && (
                 <button onClick={() => show(limit + 20)}>更多任务</button>
