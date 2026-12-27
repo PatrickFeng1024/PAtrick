@@ -1,7 +1,7 @@
 ---
 title: "V3 桌面客户端"
 category: modules
-updated: 2026-12-27
+updated: 2026-12-28
 sources:
   - docs/plans/PAtrick技术设计-V3.2.md
   - docs/plans/PAtrick技术设计-V3.0.md
@@ -170,9 +170,9 @@ tags: [desktop, electron, v3]
 
 # V3 桌面客户端
 
-**V3.2 · 原生对话与多轮认知学习技术设计（待实施）**
+**V3.2 · 原生对话与多轮认知学习技术设计（三轮独立评审终稿，待实施）**
 
-[V3.2 技术设计与实施计划](../../docs/plans/PAtrick技术设计-V3.2.md)制定两大核心演进：（1）严格对齐 `stablyai/orca` 的对话框交互细节与统一 `StructuredAgentSessionAdapter` 多 Agent 会话引擎（真实工作区直连、早到回显预登记、每会话独立 `--app-data-dir` 槽位、原地并发 Steer 与后台任务跨轮存活），彻底剔除 8 类弹窗/阻断卡片与全部输入拼接，收敛为三态无弹窗问题路由（`代为回答` 内联回执、`等待用户决策卡片` Dock 内嵌卡、或底部输入框下方 `11px` 小字无建议提示）；（2）将记忆与判断能力升级为自带背景用途/五要素触发上下文的双层领域化 Markdown 体系（`MEMORY.md` / `JUDGMENTS.md` + `<domain>.md` + `archive.md`）与 `node:sqlite` FTS5 加权检索，通过零唤醒多轮对话轨迹扫描、结构化 `ownerTypedSegments` 归因及六类决策拐点 `EpisodeWindow` 归纳（支持 `emerging → active` 双阶成熟度）解决碎片化与历史判断能力提取稀缺问题。
+[V3.2 技术设计与实施计划](../../docs/plans/PAtrick技术设计-V3.2.md)将新增后端代码严格收敛为 8 个高内聚模块并计划退役 18 个旧版割裂模块：（1）严格对齐 `stablyai/orca` 的对话框交互细节与多 Agent 会话运行时（无死锁有界 FIFO 写队列 NDJSON 传输、真实工作区直连、`item.clientId` 早到回显预登记、`<geminiDir>/patrick-slots/<hash>` 相对槽位隔离、并发 Steer 单航程 `activeFlight` 归并、Adapter 内聚全类型表单/枚举回包编译与可取消多题步进器），彻底剔除 8 类弹窗/阻断卡片与全部输入拼接，收敛为三态无弹窗问题路由（`代为回答` 内联回执、`等待用户决策卡片` Dock 内嵌卡、或底部输入框下方 `11px` 小字无建议提示且在阻塞 RPC 下优先直通 `"answer"` 模式防入队死锁）；（2）将记忆与判断能力重构为自带背景用途/五要素触发上下文的纯净双层领域化 Markdown 体系（`MEMORY.md` / `JUDGMENTS.md` + `<domain>.md` + `archive.md`，原样兄弟透传保护手改备注并接入 `budget.files` 容量准入）、进程内 `:memory:` SQLite FTS5 BM25 索引（查询前 `statSync` 实时感知 Obsidian 编辑并预留全局+项目双配额防饿死）及 `events.db` 分片账本（支持跨多批次快照桥接 `revokeBatch` 与 V3.1 `<uuid>.md` 平滑迁移），通过声明式多 Agent 轨迹适配器注册表（原始 `Buffer` 零漂移切行、`.jsonl.zst` 游标/批级缓存）、`sourceLocator` 二次回读原文双锚点校验与跨独立会话 `emerging → active` 晋升闭环解决记忆碎片化与历史判断能力提取稀缺问题。
 
 **V3.1 · 自动学习设计**
 

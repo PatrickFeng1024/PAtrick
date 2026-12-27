@@ -522,3 +522,8 @@
 
 - **Commit Scope**: `docs/plans/PAtrick技术设计-V3.2.md`
 - **Wiki Updates**: 更新 `wiki/overview.md` 与 `wiki/modules/desktop-v3.md`，登记 V3.2 零弹窗零拼接对话架构、多 Agent 结构化协议对齐规格及分层上下文记忆/判断自主学习设计。
+
+## [2026-12-28] commit-sync | V3.2 技术设计三轮独立架构评审修订定稿
+
+- **Commit Scope**: `docs/plans/PAtrick技术设计-V3.2.md`, `wiki/overview.md`, `wiki/modules/desktop-v3.md`, `wiki/log.md`
+- **Wiki Updates**: 按三轮独立首席架构师评审（协议真实性闭环、8 模块极简收敛与单一持久化源、多 Agent 对称扩展与长周期预算/撤回实机核验）更新 `wiki/overview.md` 与 `wiki/modules/desktop-v3.md` 中的 V3.2 终稿架构摘要。
