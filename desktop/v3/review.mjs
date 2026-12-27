@@ -6,6 +6,7 @@ import {
   deliver,
   evidenceChecklist,
 } from "./delivery.mjs";
+import { randomUUID } from "node:crypto";
 import { hash } from "./journal.mjs";
 import { verify } from "./routing.mjs";
 import { realpath } from "node:fs/promises";
@@ -22,7 +23,7 @@ export function installDelivery(ctx) {
       COPY_LIMITS.maxBytes,
     );
   const inspection = async (w) =>
-    w.copy
+    w.copy && (!w.native || w.targets?.length)
       ? inspect(w.copy)
       : { digest: hash(JSON.stringify(w.results)), files: [] };
   ctx.review = async (w) => {
@@ -77,6 +78,7 @@ export function installDelivery(ctx) {
     if (decision === "revise") {
       if (!feedback?.trim() || w.revisions >= 2)
         throw Error("请填写返工原因，最多两轮");
+      const pendingId = randomUUID();
       const row = await save(
         key,
         {
@@ -86,11 +88,32 @@ export function installDelivery(ctx) {
           status: "active",
           step: w.steps.length - 1,
           answers: [feedback],
+          ...(w.native
+            ? {
+                phase: "chat",
+                report: null,
+                tools: [],
+                dispatch: "prepared",
+                pendingId,
+                messages: [
+                  ...w.messages,
+                  {
+                    id: pendingId,
+                    by: "你",
+                    to: w.agent,
+                    native: true,
+                    text: feedback,
+                    at: Date.now(),
+                  },
+                ],
+              }
+            : {}),
           generation: w.generation + 1,
         },
         rev,
       );
-      ctx.execute(row);
+      if (w.native) ctx.continueNative(row);
+      else ctx.execute(row);
       return;
     }
     if (decision !== "approve") throw Error("必须明确验收");
@@ -136,6 +159,7 @@ export function installDelivery(ctx) {
       w = db.get(key);
     if (
       !w?.copy ||
+      (w.native && !w.targets?.length) ||
       !w.verdict?.passed ||
       w.status !== "done" ||
       w.rev !== rev ||

@@ -203,3 +203,26 @@ test("only terminal question becomes a card, owner answer is submitted once with
   await a.until((w) => w.messages.length === 4);
   assert.deepEqual(a.texts, [goal, d.text]);
 });
+
+test("native revision stays in the originally accepted thread and invalidates the old receipt", async (t) => {
+  const a = await fixture(t, async (_input, _agent, n) => ({
+    text: "结果第" + n + "版",
+  }));
+  await a.send();
+  await a.until((w) => w.dispatch === "settled");
+  await a.call({ action: "review" });
+  const r = a.status();
+  const snapshot = { id: r.id, rev: r.rev, digest: r.report.digest };
+  const feedback = "  只改第二段。\n";
+  await a.api.accept({ ...snapshot, decision: "revise", feedback });
+  const updated = await a.until(
+    (w) => w.dispatch === "settled" && w.revisions === 1,
+  );
+  assert.deepEqual(a.texts, [goal, feedback]);
+  assert.equal(updated.messages[2].by, "你");
+  assert.equal(updated.sessionId, r.sessionId);
+  assert.equal(a.opened.length, 1);
+  await assert.rejects(a.api.accept({ ...snapshot, decision: "approve" }));
+  await a.call({ action: "review" });
+  assert.notEqual(a.status().report.digest, snapshot.digest);
+});
