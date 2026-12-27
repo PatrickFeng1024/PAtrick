@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as wait } from "node:timers/promises";
 import { runtime } from "../runtime.mjs";
+import { nativeObservation } from "../chat-observe.mjs";
 
 const goal = "  早上好。\n```js\nlet n = 1;\n```\n原样回答🙂  ";
 async function fixture(t, respond, agents = ["Codex"]) {
@@ -188,6 +189,8 @@ test("only terminal question becomes a card, owner answer is submitted once with
   });
   await a.send();
   const w = await a.until((w) => w.question);
+  assert.deepEqual(w.context, []);
+  assert.equal(w.generation, 2);
   const d = {
     id: a.id,
     generation: w.generation,
@@ -225,4 +228,78 @@ test("native revision stays in the originally accepted thread and invalidates th
   await assert.rejects(a.api.accept({ ...snapshot, decision: "approve" }));
   await a.call({ action: "review" });
   assert.notEqual(a.status().report.digest, snapshot.digest);
+});
+
+test("a missing or unrelated rule starts comparison, a conflict or an invalid review never does", async () => {
+  for (const issue of [
+    "empty",
+    "unrelated",
+    "conditions",
+    "conflict",
+    "changed",
+    "invalid",
+  ]) {
+    const start = {
+      id: "card",
+      rev: 7,
+      generation: 5,
+      native: true,
+      dispatch: "settled",
+      settingsRev: 1,
+      goal: "比较检索方案",
+      messages: [],
+    };
+    let current = start,
+      investigations = 0;
+    await nativeObservation(
+      {
+        db: { get: () => current },
+        settings: () => ({ rev: 1 }),
+        assess: async () => ({ issue }),
+        save: async (_key, row, rev) => {
+          assert.equal(rev, 7);
+          current = { ...row, rev: 8 };
+          return current;
+        },
+        investigateNative: async (w) => {
+          assert.equal(w.generation, 6);
+          investigations++;
+        },
+      },
+      start,
+      "应选择哪一种索引方案？",
+    );
+    assert.equal(current.generation, 6);
+    assert.equal(
+      investigations,
+      ["empty", "unrelated", "conditions"].includes(issue) ? 1 : 0,
+      issue,
+    );
+  }
+});
+test("an owner's later message wins while assessment is pending", async () => {
+  const start = {
+    id: "owner",
+    rev: 7,
+    generation: 4,
+    native: true,
+    dispatch: "settled",
+    settingsRev: 1,
+    messages: [],
+  };
+  let current = start;
+  await nativeObservation(
+    {
+      db: { get: () => current },
+      settings: () => ({ rev: 1 }),
+      assess: async () => {
+        current = { ...start, rev: 8 };
+        return { issue: "empty" };
+      },
+      save: async () => assert.fail("stale question committed"),
+      investigateNative: async () => assert.fail("stale research started"),
+    },
+    start,
+    "应选择哪一种方案？",
+  );
 });

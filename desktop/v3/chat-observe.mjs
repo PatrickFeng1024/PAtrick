@@ -52,14 +52,25 @@ export async function nativeObservation(ctx, w, text) {
   } else if (assessment) {
     q.review = assessment;
     q.options = [];
-  } else if (decision && !issue) {
+  } else if (
+    decision &&
+    (!issue || ["empty", "unrelated", "conditions"].includes(issue))
+  ) {
     q.researching = true;
     q.options = [];
   }
   if (issue && !w.independent) q.matchIssue = issue;
   const row = await ctx.save(
     "work:" + w.id,
-    { ...w, question: q, phase: "reply", forecast },
+    // Freeze the assessed turn before publishing the next decision. The
+    // judgment binding checks the immediately preceding generation.
+    {
+      ...w,
+      generation: w.generation + 1,
+      question: q,
+      phase: "reply",
+      forecast,
+    },
     w.rev,
   );
   if (q.researching) {

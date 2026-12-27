@@ -415,6 +415,7 @@ export function sealForecast(w, q, p) {
     q.requiresApproval ||
     q.options.length ||
     p.fromResult ||
+    !Array.isArray(w.context) ||
     w.context.length ||
     w.warning ||
     w.uncertain ||

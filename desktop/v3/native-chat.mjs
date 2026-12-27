@@ -220,6 +220,9 @@ export async function installChat(ctx) {
       const base = {
         ...w,
         native: true,
+        // Original-only turns do not carry an assembled memory context.
+        context: [],
+        exclude: [],
         lead: agent,
         agent,
         initial: agent,
