@@ -1,8 +1,9 @@
 ---
 title: "双模 AI 执行底座与配额直报"
 category: concepts
-updated: 2026-12-26
+updated: 2026-12-27
 sources:
+  - docs/requirements/PAtrick-V3.0/分身学习/README.md
   - docs/plans/PAtrick-V3.0/agent-routing-probe.mjs
   - docs/plans/PAtrick-V3.0/方案A-技术评审.md
   - docs/plans/PAtrick技术设计-V3.0.md
@@ -32,6 +33,8 @@ tags: [executor, pi-agent, acp, pi-rpc, quota, worktree]
 工作与咨询通过 [local-setup.ts](../../apps/service/src/local-setup.ts) 读取当前配置。[local-execution.ts](../../apps/service/src/local-execution.ts) 统一后端类型、就绪检查、调用参数、用量记录和配额错误。每次调用按工作或咨询单独记账，取消信号随调用传递。
 
 [work-orchestrator.ts](../../apps/service/src/work-orchestrator.ts) 负责工作目录、批准范围与交付校验。[local-consultation-backend.ts](../../apps/service/src/local-consultation-backend.ts) 保留只读咨询、对话上下文和局部输出回调。共用适配器不会把工作权限传给咨询。
+
+**自主学习设计目标**　[分身学习](../../docs/requirements/PAtrick-V3.0/分身学习/README.md)以完整选择和经历为单位。复用已获准的推理工具，学习任务只可读取有界上下文和提出变更，不能发送消息或改变授权。见[技术规格第 3.6 节](../../docs/plans/PAtrick技术设计-V3.0.md)。
 
 **V3.0 设计目标（待实现）**　[方案 A](../../docs/requirements/PAtrick产品设计-V3.0.md)复用已登录的 Codex 和 Antigravity。新工作自动分配只选一次主办，按可比余量优先、并列或不可比轮换。主办决定分步模型和委托对象，PAtrick 管授权、资料与回执。首条带授权片段，后续本人直发保留原文。历史读取和交给 Agent 处理分别授权。[技术方案](../../docs/plans/PAtrick技术设计-V3.0.md)沿用事件表恢复轮换，按轮核实模型，委托仅一层。后台复核和学习使用独立会话，前台先行。[评审与实验](../../docs/plans/PAtrick-V3.0/方案A-技术评审.md)只量化合成数据的本机候选定位。下文记录现有实现。
 
