@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - docs/plans/PAtrick-V3.1/验收.md
   - desktop/v3/test/learning-bench-v31.mjs
   - desktop/v3/test/desktop-decisions.mjs
   - desktop/v3/test/meaning-v31.test.mjs
@@ -192,6 +193,10 @@ tags: [desktop, electron, v3]
 **V3.1 T5 性能复核 · 首次写入共用来源回执**
 
 首次创建条目先落日志，来源任务成功后才可引用。利用该回执省去每条额外的完成事件。只接受同一来源、第一版、同一内容与主题的未确认重放。用独立日志对比 Preview 11 和 3.1，同页 24 条的读取数为 49 和 9，两版均 36 个日志事件、4 批、24 条生效。单次故障恢复、手动修改及删除有回归测试。
+
+**V3.1 T5 · 分支验收**
+
+[验收记录](../../docs/plans/PAtrick-V3.1/验收.md)包含只读核对、两端合成控制组、单元和集成、15 组实包脚本、旧版升级与性能复测。13 个目标会话的 240 条字母回复中，239 条能定位选项并在原位置复读一致。余下 1 条只确认存在先前消息，不自动补全。性能改善有实测边界，缺乏个人盲评时保持自然语言选择仅供核对。
 
 **Preview 11 · 从现有和归档会话中学习**
 

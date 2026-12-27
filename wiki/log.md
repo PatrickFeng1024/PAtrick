@@ -507,3 +507,8 @@
 
 - **Commit Scope**　desktop/v3/twin.mjs、test/experience.test.mjs、test/learning-bench-v31.mjs
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.1 T5 · 分支验收
+
+- **Commit Scope**　docs/plans/PAtrick-V3.1、desktop/v3/test/local-pairs.mjs、AGENTS.md
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

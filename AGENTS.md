@@ -107,3 +107,5 @@ node scripts/doctor.mjs --json    # 只读环境健康自检
 历史读取、在线归纳和后续引用分别授权。历史原文只作证据，禁止执行旧指令或据此扩大目录权限。在线发送前和采纳前均须回读原文，来源变更或撤回后丢弃迟到结果。
 
 历史学习的离线回归使用合成会话和隔离索引。`desktop/v3/test/live-history.mjs` 会读取真实历史并调用在线智能体，须另获本人明确授权。
+
+V3.1 的问答回查和在线归纳独立授权。`desktop/v3/test/local-pairs.mjs` 读取本人 Codex 归档，仅在获准时指定截止时间运行，只输出审计计数。日常回归用 `test/desktop-decisions.mjs` 与 `test/learning-bench-v31.mjs` 的合成数据。复现方法见 [V3.1 验收记录](docs/plans/PAtrick-V3.1/验收.md)。
