@@ -18,6 +18,12 @@
   overflow-wrap: anywhere;
   container-type: inline-size;
 }
+.lr-pane .lr-title {
+  display: inline-flex;
+  gap: 6px;
+  padding-left: 52px;
+  align-items: center;
+}
 .lr-pane * {
   box-sizing: border-box;
 }

@@ -1,13 +1,21 @@
 import localePlugin from "./locale.mjs";
 import { build } from "esbuild";
-import { copyFileSync, mkdirSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { brandSource, verifyBrand } from "./mac-installer.mjs";
 process.chdir(import.meta.dirname);
-mkdirSync("dist", { recursive: true });
+const {
+  values: { outdir },
+} = parseArgs({
+  options: { outdir: { type: "string", default: "dist" } },
+});
+const icon = verifyBrand(readFileSync(brandSource));
+mkdirSync(outdir, { recursive: true });
 const common = {
   absWorkingDir: import.meta.dirname,
   bundle: true,
-  outdir: "dist",
+  outdir,
   logLevel: "warning",
 };
 await build({
@@ -40,14 +48,5 @@ await build({
   format: "cjs",
   outExtension: { ".js": ".cjs" },
 });
-copyFileSync("index.html", "dist/index.html");
-// The development Electron binary has no PAtrick bundle icon.
-if (process.platform === "darwin")
-  execFileSync("sips", [
-    "-s",
-    "format",
-    "png",
-    "patrick.svg",
-    "--out",
-    "dist/patrick.png",
-  ]);
+copyFileSync("index.html", join(outdir, "index.html"));
+writeFileSync(join(outdir, "patrick.png"), icon);

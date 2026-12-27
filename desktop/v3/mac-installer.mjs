@@ -1,9 +1,37 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, symlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Build inputs only. The renderer and development Dock share the bundled PNG.
+export const brandSource = fileURLToPath(
+  new URL(
+    "../../docs/requirements/PAtrick-V3.0/流光P/PAtrick-A.png",
+    import.meta.url,
+  ),
+);
+const brandDigest =
+  "864fdb944bc7675b701324049cb1e11646cf89b98844762fb39b47664de02f97";
+
+export function verifyBrand(png) {
+  if (
+    png.length < 33 ||
+    png.toString("hex", 0, 16) !== "89504e470d0a1a0a0000000d49484452" ||
+    png.readUInt32BE(16) !== 1254 ||
+    png.readUInt32BE(20) !== 1254 ||
+    png[24] !== 8 ||
+    png[25] !== 6
+  )
+    throw Error("Expected a 1254 × 1254 RGBA PNG for PAtrick");
+  if (createHash("sha256").update(png).digest("hex") !== brandDigest)
+    throw Error("PAtrick icon SHA-256 differs from the approved original");
+  return png;
+}
 
 // Keep both Retina and non-Retina representations, even at equal pixel sizes.
-export async function makeIcon(svg, dir) {
+export async function makeIcon(png, dir) {
+  verifyBrand(await readFile(png));
   const set = join(dir, "PAtrick.iconset");
   const icon = join(dir, "PAtrick.icns");
   await mkdir(set);
@@ -18,7 +46,7 @@ export async function makeIcon(svg, dir) {
         "-z",
         pixels,
         pixels,
-        svg,
+        png,
         "--out",
         join(set, name),
       ]);

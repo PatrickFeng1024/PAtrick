@@ -1,0 +1,76 @@
+.patrick-brand {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 4.5px;
+  /* Preserve the old row height and the sidebar's 18px inset. */
+  font-size: 21px;
+  height: calc(52px + 1lh);
+  padding: 15px 2px 0;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+.patrick-brand strong {
+  font-size: 26px;
+  line-height: 49px;
+}
+.patrick-icon {
+  display: block;
+  flex: none;
+  object-fit: contain;
+  pointer-events: none;
+}
+.patrick-brand .patrick-mark {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 49px;
+  height: 49px;
+  border: none;
+  padding: 0;
+  background: none;
+  transform: none;
+  transition: none;
+}
+.patrick-brand button.patrick-mark {
+  -webkit-app-region: no-drag;
+  touch-action: manipulation;
+}
+.patrick-brand button:focus-visible {
+  outline: 2px solid #9ec2ff;
+  outline-offset: 2px;
+}
+.patrick-light,
+.patrick-marker {
+  position: absolute;
+  pointer-events: none;
+}
+.patrick-light {
+  left: 0;
+  top: 0;
+  width: 32.8125%;
+  height: 32.8125%;
+  background: radial-gradient(
+    circle,
+    #fff 0 6%,
+    #fffff2e0 12%,
+    #fdffbc95 31%,
+    #fdffbc00 69%
+  );
+  opacity: 0;
+  transform: translate(52.381%, 169.048%);
+}
+.patrick-marker {
+  left: 33px;
+  top: 33px;
+}
+.patrick-marker .patrick-badge {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+.patrick-badge path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

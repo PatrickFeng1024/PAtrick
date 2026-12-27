@@ -96,24 +96,8 @@ aside {
   background: #0a0c0e;
   padding: 0 18px;
 }
-.brand,
 header {
   -webkit-app-region: drag;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 4.5px;
-  padding: 32px 10px 20px;
-  font-size: 21px;
-}
-.brand::before {
-  content: "";
-  width: 28px;
-  height: 29px;
-  margin-bottom: 1px;
-  /* Show just the mark, without the surrounding macOS tile. */
-  background: url("./patrick.svg") center / 50px 50px no-repeat;
 }
 header {
   min-height: 86px;

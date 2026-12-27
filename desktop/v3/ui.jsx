@@ -19,6 +19,7 @@ import {
   Activity,
 } from "lucide-react";
 import "./ui.css";
+import Brand from "./Brand.jsx";
 import Composer from "./Composer.jsx";
 import { draftQueue, composerMode } from "./composer-state.mjs";
 import { ChatMessage } from "./ChatMessage.jsx";
@@ -146,7 +147,7 @@ function App() {
   return (
     <div className={"shell " + (side ? "opened" : "")}>
       <aside>
-        <strong className="brand">PAtrick</strong>
+        <Brand work={page === "chat" ? w : undefined} />
         <div className="line">
           <strong>项目</strong>
           <i />

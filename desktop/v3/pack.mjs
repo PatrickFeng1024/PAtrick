@@ -21,6 +21,7 @@ for (const name of [
   "preload.cjs",
   "ui.js",
   "ui.css",
+  "patrick.png",
 ])
   await cp(join(root, "dist", name), join(staging, name));
 const { version, devDependencies } = JSON.parse(
@@ -37,7 +38,7 @@ await writeFile(
   }),
 );
 const appBundleId = "com.patrick.local.desktop";
-const icon = await makeIcon(join(root, "patrick.svg"), temp);
+const icon = await makeIcon(join(staging, "patrick.png"), temp);
 const privacy = {
   NSMicrophoneUsageDescription:
     "仅在你开启听写时使用麦克风，将语音转成草稿文字。",

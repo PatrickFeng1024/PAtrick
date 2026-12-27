@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/Brand.jsx
+  - desktop/v3/brand.css
+  - desktop/v3/test/brand.test.mjs
+  - desktop/v3/test/desktop-brand.mjs
   - desktop/v3/agent-updates.mjs
   - desktop/v3/test/agent-updates.test.mjs
   - desktop/v3/native-chat.mjs
@@ -135,6 +139,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T01a**　统一首启、侧栏、安装包与运行图标，校验母版摘要和十档像素，保留可中断动效和减少动态效果选项。
 
 **P10-T09a**　版本查询合并同一渠道进行中的请求，五分钟内复用成功结果。失败保留时间戳并允许下次重试，更新说明只打开两个固定官方地址。
 

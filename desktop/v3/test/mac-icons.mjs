@@ -4,6 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { extractFile } from "@electron/asar";
+import { brandSource, verifyBrand } from "../mac-installer.mjs";
 import pkg from "../package.json" with { type: "json" };
 
 const run = (tool, ...args) =>
@@ -49,6 +51,8 @@ try {
   }
   const asar = "Contents/Resources/app.asar";
   run("cmp", join(installed, asar), join(unzipped, asar));
+  const master = verifyBrand(readFileSync(brandSource));
+  assert.ok(extractFile(join(installed, asar), "patrick.png").equals(master));
   const set = join(home, "release.iconset");
   run("iconutil", "-c", "iconset", "-o", set, volumeIcon);
   for (const pt of [16, 32, 128, 256, 512]) {
@@ -58,10 +62,11 @@ try {
       );
       assert.equal(png.readUInt32BE(16), pt * scale);
       assert.equal(png.readUInt32BE(20), pt * scale);
+      assert.equal(png[25], 6, "expected RGBA");
     }
   }
   console.log(
-    "PASS installer Finder metadata, volume, app copy, ZIP, signatures and all 10 icon sizes",
+    "PASS installer Finder metadata, volume, app copy, ZIP, signatures, original PNG and all 10 icon sizes",
   );
 } finally {
   if (mounted) run("hdiutil", "detach", "-quiet", volume);

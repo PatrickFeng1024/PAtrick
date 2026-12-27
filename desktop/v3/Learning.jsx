@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import "./learning.css";
+import { StartupIcon } from "./Brand.jsx";
 
 const names = {
   Codex: "Codex",
@@ -478,7 +479,8 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
   return (
     <section className="lr-pane" aria-label="历史与学习">
       <div className="lr-top">
-        <span>
+        <span className="lr-title">
+          {welcome && <StartupIcon alt="" />}
           {welcome ? "PAtrick" : mode === "jobs" ? "学习任务" : "历史会话"}
         </span>
         <button
