@@ -2,6 +2,7 @@ import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
+import { setTimeout as wait } from "node:timers/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -207,19 +208,31 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
   });
 }
 
-async function identify(ctx, signal) {
+async function identify(ctx, signal, retryStatus = false) {
   const actual = await invoke(ctx, ["--version"], { signal });
   if (actual !== version)
     throw Object.assign(error("VERSION", "Antigravity 版本尚未验证"), {
       version: /^\d+\.\d+\.\d+$/.test(actual) ? actual : "",
     });
-  const status = await invoke(ctx, ["login", "--status"], { signal }).catch(
-    (e) => {
-      if (e.code === "UNAVAILABLE")
-        throw error("LOGIN", "请使用 agy login 检查登录");
-      throw e;
-    },
-  );
+  // A failed status subprocess cannot tell us whether OAuth is signed out.
+  // Only the settings probe retries the read. Never retry a turn or a permission.
+  const readStatus = () => invoke(ctx, ["login", "--status"], { signal });
+  let status;
+  try {
+    try {
+      status = await readStatus();
+    } catch (e) {
+      if (!retryStatus || e.code !== "UNAVAILABLE") throw e;
+      await wait(250, undefined, { signal });
+      status = await readStatus();
+    }
+  } catch (e) {
+    if (e.code !== "UNAVAILABLE") throw e;
+    throw error(
+      "LOGIN",
+      "暂时无法核验 Antigravity 登录状态，请检查连接或运行 agy login --status",
+    );
+  }
   const match = /^Signed in as (\S+) \(Google OAuth\)\.$/.exec(status);
   if (!match) throw error("LOGIN", "无法核验 Antigravity 登录");
   return createHash("sha256")
@@ -302,7 +315,7 @@ export async function probe() {
   try {
     return await isolated(os.tmpdir(), async (ctx) => {
       try {
-        base.account = await identify(ctx);
+        base.account = await identify(ctx, undefined, true);
         base.version = version;
         const models = catalog(await invoke(ctx, ["models"]));
         base.models = [...models.keys()];

@@ -212,6 +212,28 @@ test("unknown, malformed, stale or ambiguous usage cannot be compared", async (t
   assert.equal((await probe()).blocked, true);
 });
 
+test("only the read-only probe retries a failed login process, once", async (t) => {
+  const s = await setup(t);
+  const loginCalls = () => s.calls.filter(({ cmd }) => cmd === "login").length;
+  Object.defineProperty(s, "login", {
+    configurable: true,
+    get: () => (loginCalls() === 1 ? null : fixture.login),
+  });
+  assert.equal((await probe()).available, true);
+  assert.equal(loginCalls(), 2);
+  Object.defineProperty(s, "login", { value: null, writable: true });
+  const offline = await probe();
+  assert.equal(offline.available, false);
+  assert.match(offline.reason, /暂时无法核验/);
+  assert.equal(loginCalls(), 4);
+  await assert.rejects(run(s.request), { code: "LOGIN" });
+  assert.equal(loginCalls(), 5);
+  s.login = "unrecognized login response";
+  assert.equal((await probe()).available, false);
+  assert.equal(loginCalls(), 6);
+  assert.ok(s.calls.every(({ cmd }) => cmd !== "--agent"));
+});
+
 test("version, login, model and default project checks fail closed", async (t) => {
   const s = await setup(t);
   s["--version"] = "1.7.0";
