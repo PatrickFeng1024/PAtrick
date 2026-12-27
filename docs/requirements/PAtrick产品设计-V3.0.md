@@ -11,6 +11,8 @@
 
 首期产品规格 · 独立桌面应用 · macOS、Windows、Linux · 首轮仅验证 Mac App 安装包 · 2026-12-27 修订
 
+[流光 P · 交互规范](PAtrick-V3.0/流光P/README.md) · [播放图标动效](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=99%3A32029&node-id=101-4116&starting-point-node-id=101%3A4116&scaling=scale-down&content-scaling=fixed) · [减少动态效果](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=99%3A32029&node-id=101-4571&starting-point-node-id=101%3A4571&scaling=scale-down&content-scaling=fixed) · [Figma 设计稿](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=101-4116)
+
 [可编辑对话稿](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=91-4110) · [直接发送](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=89%3A4110&node-id=92-7481&starting-point-node-id=92%3A7481&scaling=scale-down&content-scaling=fixed) · [Codex](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=89%3A4110&node-id=91-4110&starting-point-node-id=91%3A4110&scaling=scale-down&content-scaling=fixed) · [Antigravity](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=89%3A4110&node-id=92-8453&starting-point-node-id=92%3A8453&scaling=scale-down&content-scaling=fixed) · [聊天操作与验收](PAtrick-V3.0/对话工作台/README.md)
 
 [分身学习](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=87-4159) · [播放决策回顾](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=86%3A4110&node-id=87-5252&starting-point-node-id=87%3A5252&scaling=scale-down&content-scaling=fixed) · [学习流程与验收](PAtrick-V3.0/分身学习/README.md)
@@ -19,7 +21,7 @@
 
 [工作台原型与设计评审](PAtrick-V3.0/设计评审.md) · [记忆](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=80-7538) · [判断标准与案例](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=80-9226) · [新建项目](PAtrick-V3.0/Figma-新建项目.png)
 
-产品目标以本文、[分身学习](PAtrick-V3.0/分身学习/README.md)和[对话工作台](PAtrick-V3.0/对话工作台/README.md)为准。演示使用合成数据。旧版画板及 HTML 仅供回顾。Preview 9 尚有首条预览和固定计划格式，本轮取消这两项。
+产品目标以本文、[流光 P](PAtrick-V3.0/流光P/README.md)、[分身学习](PAtrick-V3.0/分身学习/README.md)和[对话工作台](PAtrick-V3.0/对话工作台/README.md)为准。演示使用合成数据。旧版画板及 HTML 仅供回顾。Preview 9 尚有首条预览和固定计划格式，本轮取消这两项。
 
 ## 1　交代一次，换个 AI 也能接着做
 
@@ -333,6 +335,24 @@ PAtrick 只长期学习两类内容。**记忆**帮你少交代一次，**判断
 
 只展示授权可见的实际消息。状态提示与原文分开，附件保留入口。读历史时新输出不抢走当前位置。窄屏将导航收进左侧抽屉，保留消息方向和实际收件人。
 
+### 左上角的流光 P
+
+采用**方案 A「流光 P」**。一条黄绿色丝带折成 P，背面露出薄荷绿。图形保持不动，光从笔尖出发，沿折面掠过弧顶。你可以看出分身何时接手、何时需要你、何时通过验收。
+
+[![流光 P 的五种状态与原尺寸预览](PAtrick-V3.0/流光P/动效预览.png)](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=99%3A32029&node-id=101-4116&starting-point-node-id=101%3A4116&scaling=scale-down&content-scaling=fixed)
+
+**同一张原图。** 安装包、应用、Finder、Dock、首次授权和侧栏使用[同一母版](PAtrick-V3.0/流光P/PAtrick-A.png)，保留深色底、圆角和透明边距。系统图标与首次授权页静止。只有展开的工作侧栏响应交互。侧栏原位显示 49 × 49 px 图标，文字、项目和输入框保持原位。
+
+| 发生了什么 | 你会看到什么 |
+|---|---|
+| 静止、悬停与按下 | 平时只显示原图。悬停 140 ms 亮起笔尖，按下 80 ms 聚光。移出取消，120 ms 收回。松开或用键盘激活只重播一次流光，保留原工作、草稿和角标 |
+| 智能体开始执行当前工作 | 高光沿 P 掠过一次，480 ms 后静止。连续输出、工具调用和后台工作不会反复点亮。是否仍在执行看工作行文字 |
+| 当前工作需要本人 | 160 ms 内出现琥珀色菱形和叹号，安静等待。工作行区分“等你回答”和“等待授权”。在原对话里做决定或批准具体操作，处理生效后移除标记 |
+| 整项工作验收通过 | 绿色勾号在 240 ms 内显现，与列表补位同时开始。只要仍停留在该交付对话就保留。仅收到智能体的最后一条回复不显示勾号 |
+| 暂停、失败或结果未知 | 立即停止流光，回到原图。状态和下一步留在工作行与对话中，不闪红、不抖动 |
+
+图标只跟随正在查看的工作。切换工作时直接显示目标状态。其余工作的待办留在各自工作行。设置、分身与空白对话显示原图。后台学习仍由右上角单独表示。开启系统“减少动态效果”后，去掉扫光、聚光和渐变过渡，保留静态标记、状态文字和键盘焦点。详见[图标交互与验收](PAtrick-V3.0/流光P/README.md)。
+
 ### 右上角的学习入口
 
 只有后台实际整理个人记忆或判断标准（含补充案例）时，图标才转动并显示 **PAtrick学习中**。全部空闲、排队、暂停、等证据、失败或完成时，仅保留可点击的静止图标，没有文字和数量。减少动态效果时保留工作中的文字和静态图标。
@@ -369,6 +389,7 @@ PAtrick 只长期学习两类内容。**记忆**帮你少交代一次，**判断
 
 | Mac App 实测场景 | 通过条件 |
 |---|---|
+| 应用与图标 | 从安装包、Finder 和 Dock 核对图形，再试侧栏点击、待决定、验收和减少动态效果。切换工作不串状态，反复点击不发送消息、不授予权限、不改变工作和学习进度 |
 | 四个入口 | 创建、编辑项目可多选目录。两处对话入口都直接聚焦右侧输入框，无专用新建工作页 |
 | 草稿和目录调整 | 空白对话不挤占列表。已输入草稿可恢复且不串项目。改名不丢历史，范围变化不自动扩大在途权限 |
 | 无项目隔离 | 两次无项目工作即使使用同一目录，也不能互读对话或复用对方权限。无目录时不把当前进程目录当默认目录 |

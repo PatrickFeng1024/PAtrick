@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>PAtrick · 流光 P 动效预览</title>
+<style>
+:root { color-scheme:dark; --fg:#f3f5f7; --mut:#a9b3be; --accent:#d6fc80; --line:#2b2f34; --gold:#ffca83 }
+* { box-sizing:border-box }
+body { color:var(--fg); background:#101215; font:16px/1.48 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; margin:0; min-height:100svh; display:grid; place-items:center }
+main { width:min(100%,1184px); padding:0 clamp(18px,4.05vw,48px) }
+header,footer,.brand,.toggle,.sizes,.sample,.option { display:flex; align-items:center }
+header,footer { justify-content:space-between; gap:18px }
+header { height:88px; border-bottom:1px solid var(--line) }
+.brand { gap:10px; font-size:25px; font-weight:650; letter-spacing:-.7px }
+.brand span { color:var(--mut); font-size:16px; font-weight:450; letter-spacing:0; margin-left:14px; padding-left:24px; border-left:1px solid #444850 }
+button { appearance:none; font:inherit; color:inherit; border:0; padding:0; background:none; cursor:pointer }
+button:disabled { cursor:default }
+button:focus-visible { outline:2px solid #9ec2ff; outline-offset:4px }
+.toggle { gap:14px; color:var(--mut); min-height:44px; border-radius:12px }
+.toggle i { width:44px; height:24px; border-radius:20px; background:#3b414a; padding:3px }
+.toggle i:after { content:""; background:#e9edf2; display:block; width:18px; height:18px; border-radius:50% }
+.toggle[aria-checked=true] { color:var(--accent) }
+.toggle[aria-checked=true] i { background:var(--accent) }
+.toggle[aria-checked=true] i:after { background:#152318; margin-left:auto }
+.deck { display:grid; grid-template-columns:1fr 1fr; gap:5%; padding:32px 0; align-items:center }
+.stage { position:relative; width:100%; border-radius:30px; aspect-ratio:1; background:radial-gradient(ellipse 75% 72% at 50% 40%,#262b30,#14171b); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px }
+.tick { position:absolute; width:13px; height:13px; color:#505761; background:linear-gradient(currentColor,currentColor) center/100% 1px no-repeat,linear-gradient(currentColor,currentColor) center/1px 100% no-repeat }
+.tick:nth-child(1){top:6%;left:6%}.tick:nth-child(2){top:6%;right:6%}.tick:nth-child(3){bottom:6%;left:6%}.tick:nth-child(4){bottom:6%;right:6%}
+.stage strong { font-size:clamp(18px,2vw,23px); font-weight:600; margin-top:2.5% }
+.stage small { color:var(--mut); font-size:clamp(12px,1.45vw,15px) }
+.mark { display:grid; position:relative; border-radius:23%; isolation:isolate; width:49px; aspect-ratio:1; flex:none; touch-action:manipulation; user-select:none; -webkit-tap-highlight-color:transparent }
+.stage .mark { width:63% }
+.mark img,.sample img { display:block; width:100%; pointer-events:none }
+.spark { position:absolute; inset:0 auto auto 0; width:32.8125%; height:32.8125%; border-radius:50%; opacity:0; pointer-events:none; background:radial-gradient(circle,#fff 0 6%,#fffff2e0 12%,#fdffbc95 31%,#fdffbc00 69%); transform:translate(52.38%,169.05%) }
+.marker { position:absolute; width:17.5%; top:70.2%; left:72%; pointer-events:none; overflow:visible }
+#mini .marker { width:26.53%; top:67.35%; left:67.35% }
+.marker path { stroke-linecap:round; stroke-linejoin:round; fill:none }
+body[data-index="1"] #result,body[data-index="3"] #result { color:var(--accent) }
+body[data-index="2"] #result { color:var(--gold) }
+h1 { font-size:clamp(32px,4.1vw,48px); line-height:1.3; letter-spacing:-2px; margin:0 0 10px 10px }
+p { color:var(--mut); font-size:17px; margin:0 0 23px 10px }
+#list { display:grid; gap:4px }
+.option { gap:17px; width:100%; text-align:left; padding:0 20px; min-height:clamp(68px,6.43vw,76px); border-radius:15px; border:1px solid transparent }
+.option:hover { background:#1b1e22 }
+.option[aria-pressed=true] { color:var(--accent); background:#242d20; border-color:#52663e }
+.option[data-item="2"][aria-pressed=true] { color:var(--gold); background:#322a21; border-color:#745633 }
+.option i { width:18px; height:18px; border:1.5px solid #5b6470; flex:none; border-radius:50%; display:grid; place-items:center }
+.option[aria-pressed=true] i { border-color:currentColor }
+.option[aria-pressed=true] i:after { content:""; background:currentColor; width:8px; height:8px; border-radius:50% }
+.option b { display:block; font-size:18px; font-weight:520 }
+.option small { display:block; color:var(--mut); font-size:14px; margin-top:3px }
+.option em { margin-left:auto; font-style:normal; white-space:nowrap; color:var(--mut); font-size:14px }
+.option[aria-pressed=true] em { color:inherit }
+footer { min-height:119px; border-top:1px solid var(--line); color:var(--mut); font-size:15px }
+.sizes { flex:1; gap:clamp(16px,4.8vw,57px); justify-content:space-evenly; max-width:625px }
+.sample { gap:10px; white-space:nowrap; font-size:14px }
+.sample img { width:var(--size) }
+@media (max-width:1000px) { .option{gap:10px;padding:8px 12px}.sizes{gap:14px}footer>span:last-child{max-width:180px}.option small{font-size:13px}p{font-size:15px} }
+@media (max-width:820px) {
+ main{max-width:600px} .deck{grid-template-columns:1fr;gap:22px;padding:20px 0}.stage{aspect-ratio:auto; padding:14px 0 22px}.stage .mark{width:min(54%,222px)}header{height:72px}
+ .brand{font-size:21px;gap:4px}.brand span,footer>span:first-child{display:none}.toggle{font-size:14px;gap:8px}.toggle i{flex:none}
+ .option{min-height:67px}h1,p{margin:0 0 8px}footer{flex-direction:column;padding:18px 0;gap:10px}footer>span:last-child{max-width:100%}
+ .sizes{width:100%}.sample{flex-direction:column;justify-content:end;height:87px;font-size:12px}.stage strong{margin-top:0}
+}
+@media (max-width:370px) { .option{padding:7px 10px;gap:8px}.option small{font-size:12px}.option b{font-size:16px}.option em{font-size:12px}.toggle{font-size:12px}.brand{font-size:18px} }
+</style>
+</head>
+<body data-index="0">
+<main>
+<header>
+  <div class="brand"><button id="mini" class="mark" aria-label="重播流光"></button>PAtrick<span>图标动效</span></div>
+  <button type="button" class="toggle" role="switch" aria-checked="false" id="reduce"><span>减少动态效果</span><i aria-hidden="true"></i></button>
+</header>
+<div class="deck">
+  <section class="stage" aria-label="大图预览">
+    <i class="tick"></i><i class="tick"></i><i class="tick"></i><i class="tick"></i>
+    <button class="mark" id="hero" aria-label="在大图重播流光"></button>
+    <strong role="status" id="result">准备就绪</strong><small id="hint">点击大图，重播一次流光</small>
+  </section>
+  <section aria-labelledby="heading">
+    <h1 id="heading">流光 P</h1>
+    <p>选择一个状态，预览左上角的分身图标。</p>
+    <div id="list" role="group" aria-label="模拟工作状态"></div>
+  </section>
+</div>
+<footer><span>缩放预览</span><div class="sizes"></div><span>安装包、应用与 Dock 始终使用原图</span></footer>
+</main>
+<template id="layers">
+  <img alt="" src="PAtrick-A.png" draggable="false">
+  <span class="spark" aria-hidden="true"></span>
+  <svg class="marker" aria-hidden="true" viewBox="0 0 26 26" style="display:none">
+    <g class="need"><rect x="4" y="4" width="18" height="18" rx="3.6" fill="#ffca83" transform="rotate(45 13 13)"/><path stroke="#33210b" stroke-width="3" d="M13 7v7 M13 18v.1"/></g>
+    <g class="ok"><circle cx="13" cy="13" r="12.3" fill="#d6fc80"/><path stroke="#182416" stroke-width="3.2" d="m6 13 5 5 9-10"/></g>
+  </svg>
+</template>
+<script>
+'use strict'
+const find = selector => document.querySelector(selector)
+const media = matchMedia('(prefers-reduced-motion: reduce)')
+const marks = [find('#mini'),find('#hero')]
+const reduce = find('#reduce')
+const rows = [
+  ['静止','光停在笔尖，留出安静的工作区。','准备就绪','原图','保留原图，关闭悬停光效。'],
+  ['开始执行','智能体接手后，流光沿 P 走一遍。','正在执行','480 ms','只显示执行状态。'],
+  ['待你决定','折角亮起，等你回到对话作决定。','待你决定','160 ms','显示静态菱形和待决定文字。'],
+  ['验收通过','交付通过验收，勾号随之出现。','已验收','240 ms','保留勾号与验收结果。'],
+  ['暂停或异常','立即熄光，原因留在原对话里。','已暂停','立即','清除高光和状态标记。']
+]
+let active=0, manual=false, reduced=media.matches, sweeping=false
+for(const size of [16,32,48,64]){
+  const el=document.createElement('div')
+  el.className='sample'
+  el.style.setProperty('--size',size+'px')
+  el.innerHTML='<img src="PAtrick-A.png" alt="">'+size+' px'
+  find('.sizes').append(el)
+}
+const options=rows.map(([name],index)=>{
+  const b=document.createElement('button')
+  b.className='option'
+  b.dataset.item=index
+  b.innerHTML='<i aria-hidden="true"></i><span><b>'+name+'</b><small></small></span><em></em>'
+  b.onclick=()=>select(index,true)
+  find('#list').append(b)
+  return b
+})
+const route=[[43,92,1,0],[52,71,1,.1667],[82,62,1,.396],[94,44,1,.625],[73,30,.94,.8125],[73,30,0,1]]
+  .map(([x,y,opacity,offset])=>({transform:'translate('+((x-21)*100/42)+'%,'+((y-21)*100/42)+'%)', opacity, offset, easing:'ease-out'}))
+let sequence=0
+function cancel(){
+  sequence++
+  sweeping=false
+  for(const mark of marks){
+    for(const anim of mark.getAnimations({subtree:true})) anim.cancel()
+    mark.querySelector('.spark').style.opacity=0
+  }
+}
+function pulse(){
+  if(reduced || sweeping || document.hidden || !Element.prototype.animate) return
+  cancel()
+  const started=sequence
+  sweeping=true
+  const animations=marks.map(mark=>mark.querySelector('.spark').animate(route,{duration:480,iterations:1}))
+  Promise.allSettled(animations.map(a=>a.finished)).then(()=>{ if(sequence===started) sweeping=false })
+}
+function light(node,alpha,duration){
+  if(reduced || sweeping || document.hidden) return
+  const el=node.querySelector('.spark')
+  const prev=getComputedStyle(el).opacity
+  for(const a of el.getAnimations()) a.cancel()
+  el.style.opacity=alpha
+  el.animate?.([{opacity:prev},{opacity:alpha}],{duration,easing:'ease-out'})
+}
+for(const mark of marks){
+  mark.append(find('#layers').content.cloneNode(true))
+  let aborted=false
+  mark.onpointerenter=()=>light(mark,.52,140)
+  mark.onfocus=()=>{ if(mark.matches(':focus-visible'))light(mark,.52,140) }
+  mark.onpointerdown=()=>{aborted=false;light(mark,1,80)}
+  mark.onpointerleave=mark.onpointercancel=mark.onblur=()=>{aborted=true;light(mark,0,120)}
+  mark.onkeydown=e=>{
+    if(e.key==='Enter'||e.key===' '){
+      if(e.repeat) e.preventDefault()
+      else {aborted=false;light(mark,1,80)}
+    }
+  }
+  mark.onclick=e=>{ if(!e.detail||!aborted) pulse() }
+}
+function select(index,interaction){
+  const changed=index!==active
+  cancel()
+  active=index
+  document.body.dataset.index=index
+  const staticMode=media.matches||manual
+  reduced=staticMode
+  reduce.setAttribute('aria-checked',String(reduced))
+  reduce.disabled=media.matches
+  reduce.querySelector('span').textContent=media.matches?'跟随系统减弱动效':'减少动态效果'
+  options.forEach((b,i)=>{
+    b.setAttribute('aria-pressed',String(i===active))
+    b.querySelector('small').textContent=rows[i][reduced?4:1]
+    b.querySelector('em').textContent=reduced?'静态':rows[i][3]
+  })
+  for(const mark of marks){
+    const badge=mark.querySelector('.marker')
+    const show=active===2||active===3
+    badge.style.display=show?'block':'none'
+    badge.querySelector('.need').style.display=active===2?'block':'none'
+    badge.querySelector('.ok').style.display=active===3?'block':'none'
+    if(interaction && changed && show && !reduced) badge.animate?.([{opacity:0},{opacity:1}],{duration:active===2?160:240,easing:'ease-out'})
+    const locked=reduced || (mark.id==='hero' && active>1)
+    if(locked && document.activeElement===mark) options[active].focus()
+    mark.disabled=locked
+    if(locked) mark.setAttribute('aria-hidden','true')
+    else mark.removeAttribute('aria-hidden')
+  }
+  find('#result').textContent=rows[index][2]
+  find('#hint').textContent=reduced?'静态预览 · 仅保留状态和文字':index<2?'点击大图，重播一次流光':index===2?'作出决定后，标记消失':index===3?'仅在当前工作的对话内保留':'恢复工作后再亮起'
+  if(interaction && !reduced && (index===1||(!changed&&index===0))) pulse()
+}
+reduce.onclick=()=>{manual=!manual; select(active,false)}
+media.addEventListener('change',()=>select(active,false))
+document.addEventListener('visibilitychange',cancel)
+window.addEventListener('pagehide',cancel)
+select(0,false)
+</script>
+</body>
+</html>
