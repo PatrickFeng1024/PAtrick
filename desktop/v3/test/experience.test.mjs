@@ -758,3 +758,179 @@ test("only the selected project revision can receive statements that have no dir
   assert.equal(f.items[0].global, false);
   assert.deepEqual(f.items[0].agents, []);
 });
+
+import { fairOrder, nextGroup } from "../study-queue.mjs";
+
+test("V3.1 rounds are stable across reversed input, and respect the 8 KiB and count budgets", () => {
+  const xs = Array.from({ length: 36 }, (_, i) => ({
+    id: "id" + i,
+    rank: 1,
+    at: 400,
+    threadId: i < 18 ? "dominant" : "other" + i,
+    start: 0,
+    end: 4096,
+  }));
+  const sorted = fairOrder(xs);
+  assert.deepEqual(sorted, fairOrder(xs.slice().reverse()));
+  assert.equal(new Set(sorted.slice(0, 19).map((x) => x.threadId)).size, 19);
+  assert.equal(nextGroup({ inbox: sorted }).length, 2);
+  assert.equal(nextGroup({ inbox: sorted, used: 23 }).length, 1);
+  assert.equal(nextGroup({ inbox: sorted, used: 24 }).length, 0);
+  assert.equal(
+    nextGroup({ inbox: sorted, used: 24, allBatches: true }).length,
+    2,
+  );
+});
+
+async function studyFixture(t, count, allBatches) {
+  const f = await fixture(t);
+  const src = {
+    revision: "v1",
+    cwd: f.dir,
+    messages: Array.from(
+      { length: count },
+      (_, i) => "我负责第" + (i + 1) + "片区的生鲜配送调度。",
+    ),
+  };
+  const sent = [],
+    active = () => f.jobs.find((j) => j.partition === "active");
+  let reads = 0,
+    mode = "ok";
+  function install() {
+    syntheticHistory(f, src);
+    const open = f.ctx.openHistoryCodex;
+    f.ctx.openHistoryCodex = async () => {
+      const client = await open(),
+        request = client.request;
+      client.request = async (m, p) => {
+        if (m === "thread/items/list") reads++;
+        return request(m, p);
+      };
+      return client;
+    };
+    f.ctx.reason = async ({ prompt }) => {
+      const rows = JSON.parse(prompt.split("\n").at(-1));
+      assert.ok(rows.length <= 6);
+      if (mode === "fail") throw Error("transient");
+      if (mode === "empty") return "[]";
+      if (mode === "invalid") return "not-json";
+      sent.push(...rows);
+      return JSON.stringify(rows.map((_, index) => ({ index, kind: "fact" })));
+    };
+  }
+  install();
+  const { account } = await f.ctx.api.history({ action: "identify" });
+  const start = () =>
+    f.ctx.api.history({
+      action: "authorize",
+      sources: ["Codex"],
+      agent: "source",
+      study: true,
+      allBatches,
+      allowOnline: true,
+      account,
+    });
+  return {
+    f,
+    sent,
+    src,
+    active,
+    start,
+    install,
+    mode: (m) => {
+      mode = m;
+    },
+    reads: () => reads,
+  };
+}
+
+test("V3.1 budget is a durable boundary, not a discard: explicit extension resumes the remaining twelve after restart", async (t) => {
+  const { f, sent, active, start, install, reads } = await studyFixture(
+    t,
+    36,
+    false,
+  );
+  await start();
+  await f.wait();
+  assert.equal(active().status, "paused");
+  assert.equal(active().budgetPaused, true);
+  assert.equal(active().remaining, 12);
+  assert.equal(sent.length, 24);
+  assert.equal(reads(), 9);
+  await assert.rejects(f.control(active(), "resume"), /继续归纳/);
+  await f.boot();
+  install();
+  await f.wait();
+  assert.equal(active().remaining, 12);
+  assert.equal(sent.length, 24);
+  await f.control(active(), "extend");
+  await f.wait();
+  assert.equal(active().status, "done");
+  assert.equal(active().sent, 36);
+  assert.equal(active().returned, 36);
+  assert.equal(active().remaining, 0);
+  assert.equal(f.items.length, 36);
+  assert.equal(new Set(sent).size, 36);
+  assert.equal(reads(), 13);
+  assert.ok(!JSON.stringify(f.ctx.db.all("learning:")).includes("配送调度"));
+  await f.control(active(), "revoke");
+  assert.ok(f.items.every((x) => x.problem || x.status !== "active"));
+});
+
+test("V3.1 consent to all batches covers 36/36 with two distinct checks per batch", async (t) => {
+  const { f, sent, active, start, reads } = await studyFixture(t, 36, true);
+  await start();
+  await f.wait();
+  assert.equal(active().remaining, 0);
+  assert.equal(active().status, "done");
+  assert.equal(active().sent, 36);
+  assert.equal(new Set(sent).size, 36);
+  assert.equal(f.items.length, 36);
+  assert.equal(reads(), 13);
+  await start();
+  await f.wait();
+  assert.equal(sent.length, 36);
+  assert.equal(f.items.length, 36);
+});
+
+test("V3.1 retryable failure preserves the exact batch across restart; empty selection is terminal", async (t) => {
+  const { f, active, start, mode, install } = await studyFixture(t, 6, true);
+  mode("fail");
+  await start();
+  await f.wait();
+  assert.equal(active().status, "paused");
+  assert.equal(active().retries, 3);
+  assert.equal(active().remaining, 6);
+  assert.equal(active().attempted, 3);
+  await f.boot();
+  install();
+  mode("ok");
+  await f.control(active(), "resume");
+  await f.wait();
+  assert.equal(active().remaining, 0);
+  assert.equal(f.items.length, 6);
+  const other = await studyFixture(t, 6, true);
+  other.mode("empty");
+  await other.start();
+  await other.f.wait();
+  assert.equal(other.active().remaining, 0);
+  assert.equal(other.active().status, "done");
+  assert.equal(other.active().retries, 0);
+});
+test("V3.1 quota pauses without spending budget; late revoked replies cannot drain queue into Markdown", async (t) => {
+  const { f, active, start, mode } = await studyFixture(t, 6, true);
+  f.ctx.quota = { Codex: { blocked: true } };
+  await start();
+  await f.wait();
+  assert.equal(active().remaining, 6);
+  assert.equal(active().sent, 0);
+  f.ctx.quota = {};
+  mode("invalid");
+  await f.control(active(), "resume");
+  await f.wait();
+  assert.equal(active().remaining, 6);
+  assert.equal(active().retries, 3);
+  await f.control(active(), "revoke");
+  assert.equal(active().remaining, 0);
+  assert.equal(f.items.length, 0);
+});

@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/study-queue.mjs
   - desktop/v3/test/local-pairs.mjs
   - desktop/v3/decisions.mjs
   - docs/plans/PAtrick-V3.1/自动学习技术设计.md
@@ -168,6 +169,10 @@ tags: [desktop, electron, v3]
 **V3.1 T1 · 本机问答定位**
 
 只有新批次明确开启 context 时才在本机恢复相邻问答。跨页只记来源锚点并重读，问答正文不进入序列化状态。可在桌面目录设置 PATRICK_READ_ARCHIVED_PAIRS=1 和 PATRICK_HISTORY_CUTOFF（ISO 时间）后执行 node test/local-pairs.mjs，只输出归档统计。
+
+**V3.1 T2 · 可恢复归纳**
+
+稳定按会话轮流排序，默认每区归纳 24 个后保留其余定位。扩展授权或全量授权后每批最多 6 条、8 KiB。暂时失败退避，三次失败或配额不足暂停。重启继续，撤回清队。发送前与发布前分别按页复核。
 
 **Preview 11 · 从现有和归档会话中学习**
 

@@ -1,3 +1,4 @@
+import { fairOrder, studyBudget, nextGroup } from "./study-queue.mjs";
 import {
   directoryClaim,
   historySpec,
@@ -696,35 +697,44 @@ export async function installLearning(ctx) {
   }
   // Re-read the frozen locator before any online dispatch. A grant alone
   // never vouches for a changed turn or a different account.
-  async function studyRow(j, c, signal) {
+  async function studyRow(j, c, signal, pages) {
     signal.throwIfAborted();
-    if (
-      read(j.id)?.rev !== j.rev ||
-      !previews.get(c) ||
-      index().reviews.has(c.id)
-    )
-      return;
-    let row;
-    if (j.source === "Codex") {
-      const client = await clientFor(j, signal);
-      const result = await threadPage(
-        client,
-        { ...j, cursor: { ...c.locator, threads: [c.threadId] } },
-        signal,
-      );
-      sameAccount(j.account, await identity(client));
-      row = anchored(result.rows, c);
-      if (!row || row.ownerVerified === false) return;
-    } else if (j.localOwner && j.source === "Antigravity") {
-      const result = await agyPage(j, signal, ctx.historyHome, c.locator);
-      row = anchored(result.rows, c);
-      if (!row?.localOwnerEligible) return;
+    if (read(j.id)?.rev !== j.rev || index().reviews.has(c.id)) return;
+    const key = digest(c.threadId, c.locator);
+    let data = pages.get(key);
+    if (!data) {
+      if (j.source === "Codex") {
+        const client = await clientFor(j, signal);
+        data = await threadPage(
+          client,
+          { ...j, cursor: { ...c.locator, threads: [c.threadId] } },
+          signal,
+        );
+        sameAccount(j.account, await identity(client));
+      } else if (j.localOwner && j.source === "Antigravity") {
+        data = await agyPage(j, signal, ctx.historyHome, c.locator);
+      }
+      if (!data) return;
+      if (
+        data.gaps?.some((g) =>
+          ["TIMEOUT", "RATE_LIMIT", "CONNECTION", "LOGIN", "IO"].includes(
+            g.code,
+          ),
+        )
+      )
+        throw Error("来源暂时不可用");
+      pages.set(key, data);
+    }
+    const row = anchored(data.rows, c);
+    if (!row || (row.ownerVerified === false && j.source === "Codex")) return;
+    if (j.source === "Antigravity") {
+      if (!row.localOwnerEligible) return;
       row.ownerVerified = true;
     }
     if (
       !ownerInput(row) ||
       row.isOwner === false ||
-      row.text !== previews.get(c) ||
+      (previews.get(c) != null && row.text !== previews.get(c)) ||
       !studyPriority(row.text)
     )
       return;
@@ -742,83 +752,148 @@ export async function installLearning(ctx) {
     return row;
   }
   async function studyBatch(j, signal) {
-    const batch = [],
-      texts = [],
-      refs = [];
-    let bytes = 0,
-      missed = 0,
-      success = false,
-      attempted = 0;
-    for (const c of j.inbox) {
-      const size = Buffer.byteLength(previews.get(c) || "");
-      if (batch.length === 6 || bytes + size > MAX_BYTES) break;
-      batch.push(c);
-      bytes += size;
-      const row = await studyRow(j, c, signal).catch(() => null);
-      signal.throwIfAborted();
-      if (!row) {
-        missed++;
-        continue;
-      }
-      texts.push(row.text);
-      refs.push(c);
+    const batch = nextGroup(j);
+    const texts = [],
+      refs = [],
+      before = new Map(),
+      after = new Map();
+    let missed = 0,
+      attempted = 0,
+      sent = 0,
+      returned = 0;
+    const update = async (data) =>
+      serial(async () => {
+        if (signal.aborted || read(j.id)?.rev !== j.rev) return;
+        const saved = await save({
+          ...j,
+          ...data,
+          attempted: (j.attempted || 0) + attempted,
+          sent: (j.sent || 0) + sent,
+          returned: (j.returned || 0) + returned,
+        });
+        await settle(saved, signal);
+        await previews.sweep(jobs());
+      });
+    if (!batch.length) {
+      const exhausted = studyBudget(j) === 0;
+      return update({
+        status: "paused",
+        budgetPaused: exhausted,
+        resumeStatus: j.status,
+        reason: exhausted ? "首轮额度用完，待授权继续" : "片段过大，请核对来源",
+      });
     }
+    const retry = async (reason) => {
+      const strikes = (j.strikes || 0) + 1;
+      const pause = strikes >= 3;
+      return update({
+        fallback: true,
+        retries: (j.retries || 0) + 1,
+        strikes,
+        retryAt: pause ? 0 : Date.now() + 250 * 2 ** (strikes - 1),
+        ...(pause ? { status: "paused", resumeStatus: j.status, reason } : {}),
+      });
+    };
+    if (!ctx.reason || ctx.quota?.[j.agent]?.blocked)
+      return update({
+        fallback: true,
+        status: "paused",
+        resumeStatus: j.status,
+        reason: "处理方不可用或额度不足，保留本批稍后继续",
+      });
     let choices = new Map();
-    if (
-      texts.length &&
-      ctx.reason &&
-      !ctx.busy?.() &&
-      !ctx.quota?.[j.agent]?.blocked
-    ) {
-      try {
+    const learned = [];
+    try {
+      for (const c of batch) {
+        const row = await studyRow(j, c, signal, before);
+        if (!row) {
+          missed++;
+          continue;
+        }
+        texts.push(row.text);
+        refs.push(c);
+      }
+      if (texts.length) {
         signal.throwIfAborted();
         check(read(j.id)?.rev === j.rev);
-        attempted++;
+        if (ctx.busy?.() || ctx.quota?.[j.agent]?.blocked)
+          return retry("等待处理方空闲，未清除待办");
+        attempted = 1;
+        sent = texts.length;
+        const bounded = AbortSignal.any([signal, AbortSignal.timeout(120000)]);
         const raw = await ctx.reason({
           agent: j.agent,
           prompt: studyPrompt(texts),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+          signal: bounded,
         });
-        signal.throwIfAborted();
+        bounded.throwIfAborted();
         choices = parseStudy(raw, texts);
-        success = true;
-      } catch {
+        returned = choices.size;
+        if (
+          !choices.size &&
+          !/^\s*(?:```(?:json)?\s*)?\[\s*\]\s*(?:```)?\s*$/i.test(raw)
+        )
+          throw Error("处理方未返回有效提议");
+      }
+      for (const [i, kind] of choices) {
+        const spec = historySpec(texts[i], kind);
+        if (!spec) continue;
+        const origin = refs[i];
+        const row = await studyRow(j, origin, signal, after);
         signal.throwIfAborted();
+        if (!row) {
+          missed++;
+          continue;
+        }
+        const c = {
+          ...origin,
+          studyKind: kind,
+          kind: spec.kind,
+          semantic: true,
+        };
+        if (!previews.get(c)) {
+          c.preview = randomUUID();
+          c.expires = Date.now() + DAY;
+          await previews.put(c, row.text);
+        }
+        if (kind === "convention" && c.claim?.scope === "global")
+          delete c.claim;
+        if (c.claim && ctx.applyLearning) c.pending = true;
+        else if (j.autoApply) c.gap = "missing_scope";
+        learned.push(c);
       }
-    }
-    const learned = [];
-    for (const [i, kind] of choices) {
-      const spec = historySpec(texts[i], kind);
-      if (!spec) continue;
-      const origin = refs[i];
-      const row = await studyRow(j, origin, signal).catch(() => null);
+    } catch {
       signal.throwIfAborted();
-      if (!row) {
-        missed++;
-        continue;
-      }
-      const c = { ...origin, studyKind: kind, kind: spec.kind, semantic: true };
-      if (kind === "convention" && c.claim?.scope === "global") delete c.claim;
-      if (c.claim && ctx.applyLearning) c.pending = true;
-      else if (j.autoApply) c.gap = "missing_scope";
-      learned.push(c);
+      disconnect();
+      return retry("连续归纳或核对失败，已保留原批次");
     }
-    await serial(async () => {
-      if (signal.aborted || read(j.id)?.rev !== j.rev) return;
-      const accepted = learned.filter((c) => !index().reviews.has(c.id));
-      const saved = await save({
-        ...j,
-        inbox: j.inbox.slice(batch.length),
-        attempted: (j.attempted ?? 0) + attempted,
-        selected: (j.selected ?? 0) + accepted.length,
-        stale: (j.stale ?? 0) + missed,
-        semantic: j.semantic + Number(success),
-        fallback: j.fallback || (!success && texts.length > 0),
-        skipped: j.skipped + batch.length - accepted.length,
-        candidates: [...j.candidates, ...accepted],
-      });
-      await settle(saved, signal);
-      await previews.sweep(jobs());
+    const accepted = learned.filter((c) => !index().reviews.has(c.id));
+    const used = (j.used ?? (j.attempted ?? 0) * 6) + sent;
+    const inbox = j.inbox.slice(batch.length);
+    const budgetPaused = !j.allBatches && used >= 24 && inbox.length > 0;
+    return update({
+      inbox,
+      used,
+      strikes: 0,
+      retryAt: 0,
+      ...(!inbox.length && j.scanPending
+        ? { status: "queued", scanPending: false }
+        : {}),
+      rejected: (j.rejected || 0) + returned - accepted.length,
+      selected: (j.selected || 0) + accepted.length,
+      stale: (j.stale || 0) + missed,
+      semantic: j.semantic + attempted,
+      fallback: false,
+      skipped: j.skipped + batch.length - accepted.length,
+      candidates: [...j.candidates, ...accepted],
+      ...(budgetPaused
+        ? {
+            budgetPaused,
+            status: "paused",
+            resumeStatus: j.status,
+            reason: "首轮额度用完，待授权继续",
+          }
+        : {}),
     });
   }
   async function settle(j, signal) {
@@ -895,10 +970,15 @@ export async function installLearning(ctx) {
     shouldStudy(j) ||
     j.status === "queued" ||
     (j.autoApply &&
-      ["partial", "done"].includes(j.status) &&
+      (["partial", "done"].includes(j.status) ||
+        (j.status === "paused" && j.budgetPaused)) &&
       j.candidates.some((c) => c.pending));
   function wake(delay = 0) {
-    if (stopped || db.error || timer || worker || storageError) return;
+    if (stopped || db.error || worker || storageError) return;
+    if (timer) {
+      if (delay) return;
+      clearTimeout(timer);
+    }
     timer = setTimeout(() => {
       timer = null;
       worker = run()
@@ -908,15 +988,26 @@ export async function installLearning(ctx) {
         })
         .finally(() => {
           worker = null;
-          if (!stopped && jobs().some(queued)) wake(ctx.busy?.() ? 500 : 0);
-          else disconnect();
+          const waiting = jobs().filter(queued);
+          if (!stopped && waiting.length) {
+            const first = waiting.reduce(
+              (t, j) => Math.min(t, j.retryAt || 0),
+              Infinity,
+            );
+            wake(
+              Math.max(
+                ctx.busy?.() ? 500 : 0,
+                Math.min(2000, first - Date.now()),
+              ),
+            );
+          } else disconnect();
         });
     }, delay);
     timer.unref?.();
   }
   async function run() {
     const queue = jobs()
-      .filter(queued)
+      .filter((j) => queued(j) && !(j.retryAt > Date.now()))
       .sort((a, b) => a.id.localeCompare(b.id));
     const j = queue.find((j) => j.id > lastId) ?? queue[0];
     if (!j || ctx.busy?.() || stopped) {
@@ -1038,29 +1129,23 @@ export async function installLearning(ctx) {
         }
         if (signal.aborted) return;
         const inbox = [...(j.inbox ?? [])];
-        let deferred = 0;
+        const pendingIds = new Set([...inbox, ...candidates].map((c) => c.id));
         for (const { row, spec, rank } of analysis.study) {
           const c = evidence(j, row, spec.kind, spec);
           if (
             ix.reviews.has(c.id) ||
             ix.closed.has(c.id) ||
-            inbox.some((i) => i.id === c.id) ||
-            candidates.some((i) => i.id === c.id)
+            pendingIds.has(c.id)
           ) {
             duplicates++;
             continue;
           }
           c.rank = rank;
           c.claim = scopeFor(j, row, { ...spec, topic: true });
-          // Persist only the digest and bounded private preview before advancing.
-          if (inbox.length >= 24) {
-            deferred++;
-            if (inbox.at(-1).rank >= rank) continue;
-            inbox.pop();
-          }
-          await previews.put(c, spec.text);
+          // Do not write a second copy of the queue's private text. The
+          // original will be reread by locator for both dispatch and commit.
+          pendingIds.add(c.id);
           inbox.push(c);
-          inbox.sort((a, b) => b.rank - a.rank || b.at - a.at);
         }
         const gaps = [...(j.gaps ?? [])];
         for (const gap of result.gaps ?? []) {
@@ -1078,7 +1163,9 @@ export async function installLearning(ctx) {
         const excludedByReason = { ...j.excludedByReason };
         for (const [code, n] of Object.entries(result.excluded ?? {}))
           excludedByReason[code] = (excludedByReason[code] ?? 0) + n;
-        const limit = candidates.length >= 1000 || j.pages >= 9999;
+        const limit =
+          !!more && ((j.pages + 1) % 10000 === 0 || inbox.length >= 1000);
+        const end = !more || limit;
         const committed = await save({
           ...j,
           candidates,
@@ -1093,23 +1180,22 @@ export async function installLearning(ctx) {
           read: j.read - (j.seen?.length ?? 0) + seen.size,
           missing: [...new Set([...(j.missing ?? []), ...analysis.gaps])],
           skipped: j.skipped + (result.skipped || 0) + analysis.skipped,
-          inbox,
-          deferred: (j.deferred ?? 0) + deferred,
+          inbox: end ? fairOrder(inbox) : inbox,
+          scanPending: limit,
           semantic: j.semantic + analysis.semantic,
           fallback: j.fallback || analysis.fallback,
           cursor: result.next ?? (j.source === "Codex" ? repair?.[0] : null),
           pages: j.pages + 1,
           status: limit
-            ? "partial"
+            ? "paused"
             : more
               ? "queued"
               : reason
                 ? "partial"
                 : "done",
-          reason: limit ? "已到单批上限，覆盖不完整" : reason,
+          reason: limit ? "已分段保存，继续后先归纳本段" : reason,
         });
         await settle(committed, signal);
-        if (deferred) await previews.sweep(jobs());
       });
     } finally {
       active = null;
@@ -1560,6 +1646,8 @@ export async function installLearning(ctx) {
           ...j,
           batch,
           cutoff,
+          used: 0,
+          allBatches: !!(j.agent && study && d.allBatches === true),
           grantRev: 1,
           orphanProject:
             !j.files && (j.source === "Codex" || localOwner)
@@ -1878,6 +1966,23 @@ export async function installLearning(ctx) {
         wake();
         return true;
       }
+      if (d.action === "extend") {
+        check(
+          j.agent && j.status === "paused" && j.budgetPaused && j.inbox?.length,
+          "无需扩展学习范围",
+        );
+        await save({
+          ...j,
+          allBatches: true,
+          budgetPaused: false,
+          grantRev: j.grantRev + 1,
+          status: j.resumeStatus || "done",
+          resumeStatus: undefined,
+          reason: "",
+        });
+        wake();
+        return true;
+      }
       const controls = {
         pause: "paused",
         resume: "queued",
@@ -1893,6 +1998,10 @@ export async function installLearning(ctx) {
                 ? ["queued", "paused", "failed"].includes(j.status) || queued(j)
                 : queued(j)),
           "任务状态不支持此操作",
+        );
+        check(
+          d.action !== "resume" || !j.budgetPaused,
+          "请先确认继续归纳剩余片段",
         );
         stopActive(j.id);
         const revoked = d.action === "revoke";
@@ -1911,6 +2020,15 @@ export async function installLearning(ctx) {
               ? j.resumeStatus
               : controls[d.action],
           resumeStatus: d.action === "pause" ? j.status : undefined,
+          strikes: 0,
+          retryAt: 0,
+          budgetPaused: false,
+          ...(d.action === "resume" &&
+          j.scanPending &&
+          j.inbox?.length &&
+          !j.resumeStatus
+            ? { status: "done" }
+            : {}),
           grantRev: (j.grantRev ?? 1) + 1,
           ...(revoked
             ? {
@@ -2084,7 +2202,12 @@ export async function installLearning(ctx) {
           semantic: j.semantic,
           selected: j.selected ?? 0,
           stale: j.stale ?? 0,
-          deferred: j.deferred ?? 0,
+          deferred: j.budgetPaused ? j.inbox?.length : (j.deferred ?? 0),
+          sent: j.sent ?? 0,
+          returned: j.returned ?? 0,
+          rejected: j.rejected ?? 0,
+          retries: j.retries ?? 0,
+          budgetPaused: !!j.budgetPaused,
           remaining: j.inbox?.length ?? 0,
           attempted: j.attempted ?? 0,
           fallback: j.fallback,
