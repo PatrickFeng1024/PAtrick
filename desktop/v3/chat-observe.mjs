@@ -94,16 +94,16 @@ export async function nativeObservation(ctx, w, text) {
       return;
     }
   }
-  const advice = ctx.advise?.(row, q);
+  const advice = ctx.advise?.(row, row.question);
   if (advice?.auto) {
     try {
       await verify(ctx, row);
       await ctx.answerNative(
         {
           id: w.id,
-          generation: w.generation,
-          questionId: q.id,
-          revision: q.revision,
+          generation: row.generation,
+          questionId: row.question.id,
+          revision: row.question.revision,
           optionId: advice.optionId,
         },
         advice,

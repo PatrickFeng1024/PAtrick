@@ -303,3 +303,41 @@ test("an owner's later message wins while assessment is pending", async () => {
     "应选择哪一种方案？",
   );
 });
+
+test("automatic reply uses the persisted question generation, not the observed turn", async () => {
+  const start = {
+    id: "owner",
+    rev: 7,
+    generation: 4,
+    native: true,
+    dispatch: "settled",
+    settingsRev: 1,
+    messages: [],
+    roots: [],
+    ids: {},
+  };
+  let current = start,
+    received;
+  await nativeObservation(
+    {
+      dir: tmpdir(),
+      db: { get: () => current },
+      settings: () => ({ rev: 1 }),
+      assess: async () => ({ answer: "25 行" }),
+      save: async (_key, row) => {
+        current = { ...row, rev: 8 };
+        return current;
+      },
+      advise: () => ({ auto: true, text: "25 行" }),
+      answerNative: async (input, advice) => {
+        received = { input, advice };
+      },
+    },
+    start,
+    "每页显示多少条？",
+  );
+  assert.equal(received.input.generation, 5);
+  assert.equal(received.input.generation, current.generation);
+  assert.equal(received.input.questionId, current.question.id);
+  assert.equal(received.advice.text, "25 行");
+});
