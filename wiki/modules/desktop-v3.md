@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/desktop-upgrade.mjs
   - desktop/v3/test/journal-bench.mjs
   - desktop/v3/test/fixtures/scenario-agent.mjs
   - desktop/v3/ChatActivity.jsx
@@ -151,6 +152,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T11f**　在临时目录独立安装两份签名 App，核对原草稿空格、编排、代答偏好、原有 Markdown 的摘要和逐字内容。
 
 **P10-T04b**　重复点击可命中相同原文，换正文或换附件的请求被拒绝。移除队列项后只保留已作废标识，迟到重试不能重新派发。
 
