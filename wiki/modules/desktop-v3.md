@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/history-source.mjs
+  - desktop/v3/test/history-source.test.mjs
   - desktop/v3/Brand.jsx
   - desktop/v3/brand.css
   - desktop/v3/test/brand.test.mjs
@@ -139,6 +141,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T08a**　Codex 独立只读会话核验账号与修订，区分协议、安装和超时。Antigravity 分开检查索引，保留可核验的完整轮次和缺口定位。
 
 **P10-T01a**　统一首启、侧栏、安装包与运行图标，校验母版摘要和十档像素，保留可中断动效和减少动态效果选项。
 

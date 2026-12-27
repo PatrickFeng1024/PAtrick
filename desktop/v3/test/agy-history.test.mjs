@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { agyPage, agyGrants } from "../agy-history.mjs";
 import { fixture, memory, standard } from "./agy-index-fixture.mjs";
 async function setup(t) {
@@ -119,4 +120,216 @@ test("unknown schema, changed file, WAL, missing and symlink source produce part
   const c = new AbortController();
   c.abort();
   await assert.rejects(agyPage(prior, c.signal, home), /abort/i);
+});
+
+test("unassigned summaries are counted once, apart from ineligible users, children, cutoff and lag", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("missing", false, [memory], { missing: true });
+  a.add("busy", false, [memory], { busy: 1 });
+  a.add("child", false, [memory], { spawner: "root" });
+  a.add("lag", false, [memory], { steps: 12 });
+  a.add("later", false, [memory], { time: 1710000000000 });
+  a.add("imported");
+  a.add("foreign");
+  a.add("valid");
+  a.add("archived", true);
+  a.db.exec(`
+    UPDATE conversation_summaries SET source='import' WHERE conversation_id='imported';
+    ALTER TABLE conversation_summaries ADD COLUMN account_id TEXT;
+    UPDATE conversation_summaries SET account_id='different' WHERE conversation_id='foreign';
+  `);
+  a.db.close();
+  const active = { ...(await job(home)), cutoff: 1710000000000 };
+  const first = await agyPage(active, undefined, home);
+  assert.deepEqual(
+    first.gaps.map((g) => [g.threadId, g.code, g.partition]),
+    [
+      ["missing", "METADATA", null],
+      ["lag", "INDEX_LAG", "active"],
+    ],
+  );
+  assert.deepEqual(first.excluded, {
+    unfinished: 1,
+    child: 1,
+    cutoff: 1,
+    foreign: 2,
+  });
+  assert.equal(first.skipped, 5);
+  assert.deepEqual(
+    first.rows.map((r) => r.threadId),
+    ["valid"],
+  );
+  assert.equal(first.rows[0].ownerVerified, false);
+  assert.ok(first.partial);
+  const archive = await agyPage(
+    { ...active, partition: "archive" },
+    undefined,
+    home,
+  );
+  assert.deepEqual(archive.gaps, []);
+  assert.equal(archive.partial, undefined);
+  assert.deepEqual(
+    archive.rows.map((r) => r.threadId),
+    ["archived"],
+  );
+});
+
+test("retry reads only the missing native ID in the original library and rechecks the authorized summary", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("done");
+  a.add("waiting", false, [standard], { steps: 11 });
+  a.add("changed", false, [standard], { steps: 11 });
+  a.db.close();
+  const j = await job(home);
+  const first = await agyPage(j, undefined, home);
+  assert.deepEqual(
+    first.rows.map((r) => r.threadId),
+    ["done"],
+  );
+  const [retry, changed] = first.gaps.map((g) => g.locator);
+  const db = new DatabaseSync(a.path);
+  db.exec(`
+    UPDATE conversations_fts SET step_count=11 WHERE chunk_index=-1 AND conversation_id IN ('waiting','changed');
+    UPDATE conversations_fts SET chunk_last_step=10 WHERE chunk_index=0 AND conversation_id IN ('waiting','changed');
+    UPDATE conversation_summaries SET last_modified_time='2023-11-15T00:00:00.000Z' WHERE conversation_id='changed';
+  `);
+  db.close();
+  const partial = await agyPage(j, undefined, home);
+  assert.deepEqual(partial.rows, []);
+  assert.equal(partial.gaps[0].code, "CHANGED");
+  const second = await agyPage(j, undefined, home, retry);
+  assert.deepEqual(
+    second.rows.map((r) => r.threadId),
+    ["waiting"],
+  );
+  assert.equal(second.next, null);
+  assert.deepEqual(second.gaps, []);
+  assert.equal(second.rows[0].sourceRef, first.rows[0].sourceRef);
+  assert.notEqual(second.snapshotRef, first.snapshotRef);
+  const refresh = await agyPage(j, undefined, home, second.rows[0].locator);
+  assert.deepEqual(refresh.rows, second.rows);
+  assert.deepEqual((await agyPage(j, undefined, home, changed)).rows, []);
+  for (const extra of [
+    { status: "revoked" },
+    { source: "Codex" },
+    { account: "foreign" },
+    { cutoff: j.cutoff + 1 },
+    { partition: "archive" },
+  ])
+    assert.deepEqual(
+      (await agyPage({ ...j, ...extra }, undefined, home, retry)).rows,
+      [],
+    );
+  await rename(a.path, a.path + ".prior");
+  const b = fixture(home);
+  b.add("waiting", false, [standard], { steps: 11 });
+  b.db.close();
+  assert.equal(
+    (await agyPage(j, undefined, home, retry)).gaps[0].code,
+    "SOURCE",
+  );
+});
+
+test("a corrupt body chunk leaves verified adjacent UTF-8 steps usable, conflicting archive flags never leak", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.add("split", true);
+  a.add("both");
+  a.db.exec(`
+    UPDATE conversations_fts SET chunk_last_step=4 WHERE conversation_id='split' AND chunk_index=0;
+    INSERT INTO conversations_fts SELECT conversation_id,1,5,9,0,0,0,0,'[[6,1]]',null,'','','','bad',''
+      FROM conversations_fts WHERE conversation_id='split' AND chunk_index=0;
+    INSERT INTO conversations_fts SELECT conversation_id,-1,0,0,last_modified_time,step_count,0,1,null,null,'','','','',''
+      FROM conversations_fts WHERE conversation_id='both' AND chunk_index=-1;
+  `);
+  a.db.close();
+  const j = await job(home);
+  const a1 = await agyPage(j, undefined, home);
+  assert.equal(a1.gaps[0].code, "METADATA");
+  assert.deepEqual(a1.rows, []);
+  const a2 = await agyPage({ ...j, partition: "archive" }, undefined, home);
+  assert.equal(a2.gaps[0].code, "MALFORMED");
+  assert.deepEqual(
+    a2.rows.map((r) => [r.threadId, r.text]),
+    [["split", memory]],
+  );
+  assert.ok(a2.partial);
+  const fix = new DatabaseSync(a.path);
+  fix
+    .prepare(
+      "UPDATE conversations_fts SET user_step_byte_offsets='[[6,0]]', user_body=? WHERE conversation_id='split' AND chunk_index=1",
+    )
+    .run(standard);
+  fix.close();
+  const repaired = await agyPage(
+    { ...j, partition: "archive" },
+    undefined,
+    home,
+    a2.gaps[0].locator,
+  );
+  assert.deepEqual(
+    repaired.rows.map((r) => r.text),
+    [standard],
+  );
+  assert.equal(repaired.duplicates, 1);
+  assert.deepEqual(repaired.gaps, []);
+});
+
+test("empty, unavailable, waiting for journal and duplicate native IDs in separate libraries remain distinct", async (t) => {
+  const home = await setup(t);
+  assert.equal(
+    (await agyPage(await job(home), undefined, home)).gaps[0].code,
+    "MISSING",
+  );
+  const a = fixture(home);
+  a.db.close();
+  const empty = await agyPage(await job(home), undefined, home);
+  assert.deepEqual(empty.rows, []);
+  assert.deepEqual(empty.gaps, []);
+  assert.equal(empty.partial, undefined);
+  await writeFile(a.path + "-journal", "pending");
+  assert.equal(
+    (await agyPage(await job(home), undefined, home)).gaps[0].code,
+    "JOURNAL",
+  );
+  await rm(a.path + "-journal");
+  await rename(a.path, a.path + ".empty");
+  const local = fixture(home),
+    desktop = fixture(home, "antigravity");
+  local.add("same");
+  desktop.add("same");
+  local.db.close();
+  desktop.db.close();
+  const j = await job(home);
+  const p = await agyPage(j, undefined, home);
+  const q = await agyPage({ ...j, cursor: p.next }, undefined, home);
+  assert.notEqual(p.rows[0].sourceRef, q.rows[0].sourceRef);
+  assert.equal(JSON.stringify(p).includes(home), false);
+  const wrong = await agyPage(j, undefined, home, {
+    ...p.rows[0].locator,
+    name: "antigravity",
+  });
+  assert.deepEqual(wrong.rows, []);
+});
+
+test("cold WAL inspection leaves no journal, live WAL remains a visible gap", async (t) => {
+  const home = await setup(t),
+    a = fixture(home);
+  a.db.exec("PRAGMA journal_mode=WAL");
+  a.add("one");
+  const live = await agyPage(await job(home), undefined, home);
+  assert.equal(live.gaps[0].code, "JOURNAL");
+  a.db.close();
+  const bytes = await readFile(a.path);
+  const p = await agyPage(await job(home), undefined, home);
+  assert.deepEqual(
+    p.rows.map((r) => r.threadId),
+    ["one"],
+  );
+  assert.deepEqual(await readFile(a.path), bytes);
+  assert.deepEqual(await readdir(join(home, ".gemini", "antigravity-cli")), [
+    "conversation_summaries.db",
+  ]);
 });
