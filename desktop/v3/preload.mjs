@@ -9,6 +9,7 @@ const methods = [
   "dictate",
   "project",
   "draft",
+  "chat",
   "preferences",
   "preview",
   "submit",

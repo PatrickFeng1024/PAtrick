@@ -135,7 +135,7 @@ export async function installWorkflow(ctx) {
     await Promise.allSettled([...jobs]);
   });
   for (const w of db.all("work:"))
-    if (w.status === "active")
+    if (!w.native && w.status === "active")
       await store(w, {
         status: "paused",
         uncertain: true,
@@ -166,6 +166,8 @@ export async function installWorkflow(ctx) {
     )
       throw Error("目录或授权已变化，请重新确认");
   }
+  ctx.investigateNative = investigate;
+  ctx.answerNative = answer;
   async function investigate(w, model) {
     const q = w.question;
     const agent = w.agent;
@@ -184,6 +186,7 @@ export async function installWorkflow(ctx) {
         model,
         id: w.id,
         write: false,
+        reviewer: !!w.native,
         ...input,
       });
       researching.set(w.id, request);
@@ -199,10 +202,10 @@ export async function installWorkflow(ctx) {
       );
       if (!live(w) || closing) return;
       const prompt = researchRequest(w, q, internet);
-      messages.push(msg("PAtrick", prompt, agent));
+      if (!w.native) messages.push(msg("PAtrick", prompt, agent));
       const result = await call({ prompt });
       if (!live(w) || closing) return;
-      messages.push(msg(agent, result.text, "PAtrick"));
+      if (!w.native) messages.push(msg(agent, result.text, "PAtrick"));
       comparison = compare(prompt, parsed(result));
     } catch {
       comparison = {
@@ -674,6 +677,13 @@ export async function installWorkflow(ctx) {
             }
           : { channel: channel || "desktop" }),
     };
+    const nativeId = randomUUID();
+    const outgoing = msg(
+      option || automatic || acceptedSuggestion ? "PAtrick" : "你",
+      raw,
+      w.agent,
+      attachments,
+    );
     const row = await saveWithAttachments(
       ctx,
       attachments,
@@ -704,12 +714,7 @@ export async function installWorkflow(ctx) {
         answers: [...(w.answers || []), raw],
         messages: [
           ...w.messages,
-          msg(
-            option || automatic || acceptedSuggestion ? "PAtrick" : "你",
-            raw,
-            w.agent,
-            attachments,
-          ),
+          w.native ? { ...outgoing, native: true, id: nativeId } : outgoing,
         ],
         pendingText: attachments.length
           ? JSON.stringify({ ownerText: raw, attachments })
@@ -717,6 +722,18 @@ export async function installWorkflow(ctx) {
         generation: generation + 1,
         status: "active",
         phase: "execute",
+        ...(w.native
+          ? {
+              phase: "chat",
+              pendingText: undefined,
+              pendingId: nativeId,
+              dispatch: "prepared",
+              request: null,
+              tools: [],
+              turnId: null,
+              warning: "",
+            }
+          : {}),
       },
       "answer:" + id + ":" + q.id + ":" + q.revision,
     );
@@ -725,7 +742,10 @@ export async function installWorkflow(ctx) {
       active.get(id)?.abort();
       await review.catch(() => {});
     }
-    if (!closing && live(row)) ctx.execute(row);
+    if (!closing && live(row)) {
+      if (w.native) ctx.continueNative(row);
+      else ctx.execute(row);
+    }
     launch(async () => {
       if (
         !automatic &&
@@ -747,6 +767,11 @@ export async function installWorkflow(ctx) {
   }
   api.control = async ({ id, action, rev, generation, supplement = "" }) => {
     const w = get(id);
+    if (w?.native) {
+      if (action === "interrupt")
+        return api.chat({ action: "stop", id, generation });
+      throw Error("请使用当前会话的操作");
+    }
     if (!w || !["waiting", "active", "paused"].includes(w.status))
       throw Error("工作已结束");
     if (action === "interrupt") {

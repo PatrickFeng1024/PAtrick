@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/native-chat.mjs
+  - desktop/v3/chat-observe.mjs
+  - desktop/v3/test/native-chat.test.mjs
   - desktop/v3/chat-pool.mjs
   - desktop/v3/test/chat-pool.test.mjs
   - desktop/v3/test/journal-views.test.mjs
@@ -130,6 +133,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T04-C2**　原生工作通过 chat 命令登记本人输入与原生会话，先记录写入边界再发送。保留 Preview 9 在途任务。已写出而接收不明时暂停，不能静默重试。原生审批按轮次作废，本人排队优先于自然问句判定。
 
 **P10-T05**　同时至多四个会话，建连即占位。只淘汰空闲且可恢复的会话。工作、模型、身份或副本不符时不能复用。
 

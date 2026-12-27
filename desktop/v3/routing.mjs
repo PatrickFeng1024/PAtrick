@@ -100,10 +100,15 @@ export function installRouting(ctx) {
   let streamId = 0;
   const partial = new Map(),
     planningTasks = new Set();
+  ctx.nextNativeStream = () => ++streamId;
+  ctx.nativePartial = partial;
   ctx.views.push(() => ({ quota, streaming: Object.fromEntries(partial) }));
   ctx.abortDisabled = (agents) => {
     for (const [id, controller] of active) {
-      if (!agents.includes(db.get("work:" + id)?.agent)) controller.abort();
+      if (!agents.includes(db.get("work:" + id)?.agent)) {
+        ctx.cancelNative?.(id);
+        controller.abort();
+      }
     }
   };
   ctx.dispose.push(async () => {
@@ -128,6 +133,7 @@ export function installRouting(ctx) {
     if (!providers[agent] || !settings().agents.includes(agent))
       throw Error("该端没有处理许可");
     const c = new AbortController();
+    c.done = Promise.withResolvers();
     c.reviewer = reviewer;
     c.searching = searchQuery != null;
     if (active.has(id)) throw Error("正在处理上一轮");
@@ -227,6 +233,7 @@ export function installRouting(ctx) {
       clearTimeout(flush);
       partial.delete(id);
       active.delete(id);
+      c.done.resolve();
       if (tmp) await rm(tmp, { force: true, recursive: true });
     }
   };

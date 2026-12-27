@@ -4,6 +4,7 @@ import { installProjects } from "./projects.mjs";
 import { installRouting } from "./routing.mjs";
 import * as Codex from "./codex.mjs";
 import * as Antigravity from "./agy.mjs";
+import { installChat } from "./native-chat.mjs";
 import { installWorkflow } from "./workflow.mjs";
 import { installDelivery } from "./review.mjs";
 import { installLearning } from "./learning.mjs";
@@ -118,6 +119,7 @@ export async function runtime(env) {
   await installLearning(ctx);
   await installTwin(ctx);
   installStandards(ctx);
+  await installChat(ctx);
   await installFeishu(ctx);
   api.preferences = async (data) => {
     const old = settings();
