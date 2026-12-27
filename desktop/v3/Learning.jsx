@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   Archive,
   ArrowRight,
@@ -34,7 +34,7 @@ const labels = {
   waiting: "等待空闲",
   paused: "已暂停",
   failed: "读取失败",
-  partial: "覆盖不完整",
+  partial: "已整理部分记录",
   cancelled: "已取消",
   revoked: "已撤回",
   done: "已整理",
@@ -57,25 +57,37 @@ const scopeName = (s, state) =>
       : state.works?.find((w) => w.id === s?.workId)?.goal?.slice(0, 36) ||
         "独立工作";
 
-function Consent({ run, pending, welcome, close }) {
-  const [sources, set] = useState([]);
-  const [account, identify] = useState(null);
+function Consent({ run, pending, welcome, close, call }) {
+  const [states, set] = useState({});
+  const tickets = useRef({});
   const [agent, choose] = useState("");
-  const codex = sources.includes("Codex");
+  const ready = Object.entries(states).filter(([, r]) => r?.ready);
+  const sources = ready.map(([name]) => name);
+  const account = states.Codex;
+  const codex = account?.ready;
+  const checking = Object.values(states).some((s) => s?.checking);
   async function toggle(s) {
-    if (sources.includes(s)) {
-      set(sources.filter((v) => v !== s));
-      if (s === "Codex") {
-        choose("");
-        identify(null);
-      }
-    } else {
-      if (s === "Codex") {
-        const result = await run({ action: "identify" });
-        if (!result?.account) return;
-        identify(result);
-      }
-      set([...sources, s]);
+    const ticket = Symbol(s);
+    tickets.current[s] = ticket;
+    function put(value) {
+      set((old) => ({ ...old, [s]: value }));
+    }
+    if (states[s]) {
+      put(null);
+      if (s === "Codex") choose("");
+      return;
+    }
+    if (s === "Manual") return put({ ready: true });
+    put({ checking: true });
+    try {
+      const result = await call("history", { action: "identify", source: s });
+      if (tickets.current[s] !== ticket) return;
+      if (!result?.label || (s === "Codex" && !result.account))
+        throw Error("暂时无法核实来源");
+      put({ ...result, ready: true });
+    } catch (e) {
+      if (tickets.current[s] === ticket)
+        put({ error: e.message || "暂时无法核实来源" });
     }
   }
   async function start() {
@@ -83,13 +95,15 @@ function Consent({ run, pending, welcome, close }) {
       action: "authorize",
       sources,
       account: account?.account,
-      agent,
+      library: states.Antigravity?.library,
+      autoApply: true,
+      agent: codex ? agent : "",
       allowOnline: !!agent,
     });
     if (result?.ids?.length) {
-      set([]);
+      tickets.current = {};
+      set({});
       choose("");
-      identify(null);
       if (welcome) close();
     }
   }
@@ -101,7 +115,7 @@ function Consent({ run, pending, welcome, close }) {
         </div>
         <h1>{welcome ? "让 PAtrick 从你做过的工作开始" : "从过往对话开始"}</h1>
         <p>
-          找回以前的偏好和取舍。核对后再加入记忆或判断标准，旧指令不会执行。
+          从你以前的选择中找回偏好和取舍。能核实作者、范围和依据的记忆与判断标准会自动生效。旧指令不会执行。
         </p>
       </div>
       {welcome && (
@@ -121,7 +135,7 @@ function Consent({ run, pending, welcome, close }) {
           ],
           [
             "Antigravity",
-            "Antigravity",
+            states.Antigravity?.label || "Antigravity",
             "只读此电脑上 CLI 和桌面端的现有及归档索引。可能包含多个账号，仅在本机整理用户发言，收录前请确认是你本人。",
           ],
           [
@@ -133,12 +147,20 @@ function Consent({ run, pending, welcome, close }) {
           <label key={s} className="lr-option">
             <input
               type="checkbox"
-              checked={sources.includes(s)}
+              checked={!!states[s]}
               onChange={() => toggle(s)}
             />
             <span>
               <strong>{title}</strong>
               <small>{desc}</small>
+              {states[s]?.checking && (
+                <small role="status">仅核对身份与读取能力…</small>
+              )}
+              {states[s]?.error && (
+                <small role="alert" className="lr-warn">
+                  {states[s].error} · 取消勾选后可重试，此次不会读取。
+                </small>
+              )}
             </span>
             {s === "Manual" ? <FileText size={18} /> : <History size={18} />}
           </label>
@@ -174,13 +196,13 @@ function Consent({ run, pending, welcome, close }) {
       <div className="lr-note">
         <LockKeyhole size={16} />{" "}
         <span>
-          只读一次，不接管会话或修改原件。可在学习任务中暂停或撤回。中间摘录最多保留
+          仅整理点击授权前完成的轮次。默认在本机处理，仅读取已就绪的来源，不接管会话或修改原件。可暂停或撤回，中间摘录最多保留
           24 小时。
         </span>
       </div>
       <div className="lr-actions">
         <button
-          disabled={!sources.length || pending}
+          disabled={!sources.length || pending || checking}
           className="lr-primary"
           onClick={start}
         >
@@ -222,6 +244,7 @@ function Candidate({ state, c, j, act, disabled }) {
       </div>
       <small>
         {local ? types[j.type] : "来源会话 " + c.threadId?.slice(0, 12)}
+        {c.selected ? " · 选择了「" + c.selected + "」" : ""}
         {c.caseCount > 0
           ? " · " + c.caseCount + " 项工作有相同选择，结果待核实"
           : ""}
@@ -335,6 +358,21 @@ function Candidate({ state, c, j, act, disabled }) {
   );
 }
 
+const stageName = {
+  verify: "核对来源",
+  extract: "整理本人表达",
+  apply: "更新记忆与标准",
+};
+const gapName = {
+  missing_context: "缺少原问题或选项",
+  unknown_owner: "无法核实作者",
+  missing_scope: "缺少项目或工作范围",
+  missing_evidence: "缺少可核实的原文",
+  conflict: "存在冲突，已暂停使用",
+  source_changed: "来源已修改",
+  forced_choice: "无法独立判断的选择",
+  suggested: "选择受已有建议影响",
+};
 function Job({ j, state, run, pending }) {
   const [confirm, setConfirm] = useState(false);
   const [count, more] = useState(10);
@@ -363,7 +401,7 @@ function Job({ j, state, run, pending }) {
         </span>
         <span className="lr-status" data-running={j.status === "running"}>
           {j.status === "running" && <LoaderCircle size={15} />}
-          {labels[j.status]}
+          {(busy && stageName[j.stage]) || labels[j.status]}
         </span>
       </summary>
       <div className="lr-body">
@@ -387,10 +425,53 @@ function Job({ j, state, run, pending }) {
                 j.semantic +
                 " 批" +
                 (j.fallback ? "，部分仅整理原话" : "")
-              : "仅整理原话，未归纳"}{" "}
+              : "仅在本机整理"}{" "}
           · 已收录 {j.accepted} · 已排除 {j.excluded}
         </small>
+        {j.results && j.autoApply && j.status !== "revoked" && (
+          <div className="lr-panel">
+            <strong>
+              记忆 +{j.results.memory} · 判断标准 +{j.results.standard}
+            </strong>
+            <small>
+              合并 {j.results.merged} · 更正 {j.results.corrected} · 冲突{" "}
+              {j.results.conflict} · 案例 {j.results.cases}
+            </small>
+            {j.changes?.slice(0, 10).map((c) => (
+              <small key={c.candidateId}>
+                {c.kind === "memory" ? "记忆" : "判断标准"} ·{" "}
+                {c.version ? "v" + c.version : "待核对"} ·{" "}
+                {c.active ? "生效中" : "未生效"}
+              </small>
+            ))}
+          </div>
+        )}
         {j.reason && <p className="lr-warn">{j.reason}</p>}
+        {!!j.gaps?.length && j.status !== "revoked" && (
+          <div className="lr-note">
+            <div>
+              待补充 {j.gaps.length} 处
+              {[
+                ...new Set(
+                  j.gaps.map(
+                    (g) =>
+                      g.reason || gapName[g.code] || "证据不完整，保留原有内容",
+                  ),
+                ),
+              ]
+                .slice(0, 8)
+                .filter((r) => r !== j.reason)
+                .map((r) => (
+                  <small key={r}>{r}</small>
+                ))}
+              {j.status === "partial" && j.gaps.some((g) => g.retryable) && (
+                <button disabled={pending} onClick={() => act("retry")}>
+                  只补读缺失部分
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {j.status !== "revoked" && (
           <div className="lr-actions">
             {busy && (
@@ -496,7 +577,9 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
       )}
       <div className="lr-scroll">
         <div className="lr-wrap">
-          {mode !== "jobs" && <Consent {...{ run, pending, welcome, close }} />}
+          {mode !== "jobs" && (
+            <Consent {...{ run, pending, welcome, close, call }} />
+          )}
           {!welcome && (
             <section className="lr-list">
               <div className="lr-line">
