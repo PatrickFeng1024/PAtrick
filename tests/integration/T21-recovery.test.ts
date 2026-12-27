@@ -235,16 +235,26 @@ test('projection readback settles at its abort deadline even when an observer do
     expect((await f.post('/settings/changes/' + f.changeId + '/recovery', 'host-only', 1, payload)).status).toBe(503);
     f.reopen();
     const fresh = await f.authorize(f.draft, 1);
-    f.onReadback(() => new Promise<void>(() => {}));
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(), 0);
-      return controller.signal;
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+    let entered!: () => void;
+    const observing = new Promise<void>((resolve) => { entered = resolve; });
+    f.onReadback(() => {
+      entered();
+      return new Promise<void>(() => {});
     });
     try {
       const response = f.post('/settings/changes/' + f.changeId + '/recovery', 'bounded-projection', 1, fresh);
-      const result = await Promise.race([response.then(() => 'settled'), new Promise<string>((resolve) => setTimeout(() => resolve('pending'), 25))]);
-      expect(result).toBe('settled');
+      // Measure abort handling only after the observer has actually blocked.
+      // Request verification and database setup can exceed 25 ms on busy hosts.
+      expect(await Promise.race([observing.then(() => 'observing'), response.then(() => 'premature')])).toBe('observing');
+      expect(timeout).toHaveBeenCalledWith(Math.min(15_000, f.policy.limits.deadline_ms));
+      controller.abort();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const guard = new Promise<string>((resolve) => { timer = setTimeout(() => resolve('pending'), 25); });
+        expect(await Promise.race([response.then(() => 'settled'), guard])).toBe('settled');
+      } finally { clearTimeout(timer); }
       expect(await (await response).json()).toMatchObject({ data: { receipt: { verified: false, issues: ['network_recheck'] } } });
     } finally { timeout.mockRestore(); }
   } finally { f.dispose(); }

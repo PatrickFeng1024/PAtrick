@@ -1,8 +1,9 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-26
+updated: 2026-12-27
 sources:
+  - tests/integration/T21-recovery.test.ts
   - deploy/runtime/upgrade-research.ts
   - tests/support/pilot-rehearsal.ts
   - tests/e2e/T15.spec.ts
@@ -65,6 +66,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+T21 恢复测试先等待观察器开始读回，再触发受控的中止信号。从中止开始检查原有的 25 ms 响应界限，避免把前置鉴权和数据库准备计入读回。测试同时校验生产代码传入的策略期限。
 
 `T15` 使用跨页任务测试全选、跳过不可操作项、暂停与停止、两个决定、自填和委托。飞书回归使用隔离长连接服务，核对本人回复、未配置、额度不足、账务状态及撤销权限。
 

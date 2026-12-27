@@ -1,8 +1,9 @@
 ---
 title: "工程不变量、锁定资产与编码红线"
 category: operations
-updated: 2026-12-26
+updated: 2026-12-27
 sources:
+  - tests/integration/T21-recovery.test.ts
   - packages/storage/migrations/0038_source_suggestions.sql
   - packages/integrations/sources/suggestions.ts
   - packages/integrations/feishu/live-adapter.ts
@@ -28,6 +29,8 @@ tags: [invariants, guardrails, nodejs26, typescript, eslint]
 ---
 
 # 工程不变量、锁定资产与编码红线
+
+T21 恢复读回必须遵守策略期限。观察器没有返回时，中止信号仍要结束请求，保留 `verified: false` 与 `network_recheck`，不把未知网络状态标为正常。
 
 旧版来源停用后保留历史数据及不可变迁移。所有者未选中的采集建议不得派发。生成飞书测试消息、提交决定与停止任务均保留授权及回执核验。
 
