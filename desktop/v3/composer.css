@@ -1,14 +1,43 @@
 .chat {
   background: #15171a;
   container: chat / size;
+  --chat-width: 46rem;
+  --chat-gutter: clamp(10px, 2.5cqw, 16px);
 }
 .chat .chat-scroll {
   background: #15171a;
+  padding: 5px 0;
+  scrollbar-gutter: stable both-edges;
+  overscroll-behavior-y: contain;
+}
+.chat-column,
+.chat-dock {
+  width: min(var(--chat-width), 100cqw - 2 * var(--chat-gutter));
+  max-width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+}
+.chat-dock {
+  position: relative;
+  margin-block: 10px clamp(10px, 2.6cqh, 25px);
+  flex: none;
+}
+.chat .chat-latest {
+  position: relative;
+  z-index: 1;
+  margin: -34px auto 2px;
+  padding: 5px 12px;
+  background: #30353d;
+  color: #e9eff5;
+  font-size: 13px;
+  border: 1px solid #49515c;
+  border-radius: 18px;
+  box-shadow: 0 2px 5px #0004;
 }
 .chat .composer {
   position: relative;
   flex: none;
-  margin: 12px 4% 28px;
+  margin: 0;
   padding: 6px;
   border-radius: 12px;
   border: 1px solid #404752;
@@ -24,7 +53,7 @@
   field-sizing: content;
   width: 100%;
   padding: 4px 8px;
-  min-height: 39px;
+  min-height: 48px;
   max-height: min(
     clamp(calc(8lh + 8px), calc(50cqh - 100px), calc(20lh + 8px)),
     max(48px, calc(60cqh - 100px))
@@ -33,8 +62,8 @@
   overscroll-behavior: contain;
   margin-bottom: 4px;
   font: inherit;
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 0.875rem;
+  line-height: 1.57;
   background: none;
   border: none;
   border-radius: 4px;
@@ -89,8 +118,8 @@
   gap: 5px;
   border: 0;
   padding: 0;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   font-size: 13px;
   border-radius: 6px;
   flex-shrink: 0;
@@ -136,13 +165,28 @@
     transform 0.12s,
     opacity 0.12s;
 }
-.dock-row .dock-primary:is(:hover, :focus-visible):not(:disabled) {
+.dock-row .dock-primary:is(:hover, :focus-visible):not([aria-disabled="true"]) {
   background: #e2ffa0;
   color: #0a0d08;
 }
-.dock-row .dock-primary:disabled:hover {
+.dock-row .dock-primary[aria-disabled="true"] {
   background: #d6fc80;
   color: #10150d;
+  cursor: default;
+  opacity: 0.45;
+}
+.dock-row .dock-primary[aria-busy="true"] {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock-primary[aria-busy="true"] svg {
+    animation: chat-busy 0.85s linear infinite;
+  }
+  @keyframes chat-busy {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 }
 .dock-row button.is-running svg {
   width: 14px;
@@ -253,9 +297,6 @@
   .dock-picker.models-trigger span {
     max-width: 25cqw;
   }
-  .chat .composer {
-    margin: 9px 14px 15px;
-  }
 }
 @container chat (max-width: 510px) {
   .dock-pop.models,
@@ -284,12 +325,26 @@
   }
 }
 
+.dock-workspace,
 .dock-directories {
   display: flex;
+  font-size: 12px;
+  color: #adb6c3;
+  gap: 10px;
+  padding: 4px 6px 0;
   align-items: center;
   min-width: 0;
   overflow: auto;
   scrollbar-width: thin;
+}
+.dock-workspace span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-directories > button,
+.dock-directories .line button {
+  padding: 5px;
 }
 .dock-directories .line {
   min-width: 72px;
@@ -302,7 +357,7 @@
 .dock-directories .line button {
   position: sticky;
   right: 0;
-  background: #21242a;
+  background: #15171a;
 }
 .dock-directories .line svg {
   width: 14px;
@@ -332,4 +387,208 @@
 .chat .work-options button {
   font-size: 13px;
   color: #bbbfc9;
+}
+
+.chat-queue,
+.native-request {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid #39414b;
+  border-radius: 12px;
+  background: #1b1e23;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.native-request {
+  background: #1d2420;
+  border-color: #abc99840;
+}
+.tray-title,
+.chat-queue li,
+.turn-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #bac4d0;
+}
+.tray-title {
+  font-size: 12px;
+  min-height: 28px;
+}
+.tray-title > svg,
+.chat-queue li svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.native-request .tray-title {
+  color: #d6fc80;
+}
+.chat-queue button,
+.native-request button,
+.turn-state button,
+.dock-speaking button {
+  min-height: 28px;
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 4px 7px;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.chat-queue button:hover,
+.native-request button:hover,
+.turn-state button:hover {
+  background: #ffffff12;
+}
+.chat-queue ol,
+.request-content,
+.queued-text,
+.chat-queue textarea {
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.chat-queue ol {
+  max-height: clamp(50px, 18cqh, 180px);
+}
+.chat-queue li {
+  padding-block: 3px;
+  border-top: 1px solid #ffffff0f;
+}
+.chat-queue li > span {
+  min-width: 1.25em;
+  font-variant-numeric: tabular-nums;
+  color: #929dac;
+}
+.queued-text,
+.chat-queue textarea {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  max-height: 5lh;
+  color: #edf2f7;
+  overflow-wrap: anywhere;
+}
+.chat-queue textarea {
+  padding: 4px 7px;
+  min-height: 2lh;
+  max-height: min(8lh + 8px, 16cqh);
+  field-sizing: content;
+  resize: none;
+}
+.request-content {
+  padding: 3px 3px 6px;
+  max-height: clamp(76px, 30cqh, 320px);
+}
+.request-content strong {
+  display: block;
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+}
+.request-content pre {
+  margin-block: 6px;
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.request-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 8px;
+}
+.request-options button {
+  background: #ffffff0a;
+  border: 1px solid #ffffff26;
+  flex-direction: column;
+  align-items: start;
+  padding: 6px 12px;
+  max-width: 100%;
+  text-align: start;
+  white-space: pre-wrap;
+}
+.request-options button:is(:focus-visible, :hover) {
+  border-color: #d6fc80;
+}
+.request-options small {
+  color: #bac5bd;
+}
+.turn-state {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 4px 0;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.turn-state button {
+  color: #d6fc80;
+}
+.turn-state.uncertain,
+.turn-state.uncertain button {
+  color: #ffd28b;
+}
+.chat .chat-dock:has(.native-request) .composer textarea {
+  max-height: calc(3lh + 8px);
+}
+.chat-dock:has(.native-request) .chat-queue ol {
+  max-height: clamp(40px, 10cqh, 88px);
+}
+.chat-dock:has(.chat-queue) .composer textarea {
+  max-height: min(8lh + 8px, max(48px, 50cqh - 160px));
+}
+.chat-dock:has(.native-request, .chat-queue) .dock-pop {
+  max-height: min(260px, 32cqh);
+}
+.chat .composer:has(.dock-files) .dock-files {
+  max-height: 48px;
+}
+@container chat (max-width: 410px) {
+  .dock-row,
+  .dock-right,
+  .dock-left {
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .dock-row {
+    justify-content: end;
+  }
+  .dock-left {
+    margin-right: auto;
+  }
+  .dock-right {
+    max-width: 100%;
+    justify-content: end;
+  }
+  .chat-queue li button svg {
+    display: none;
+  }
+  .chat-queue li {
+    gap: 2px;
+  }
+}
+@container chat (max-height: 460px) {
+  .chat-dock {
+    margin-block: 4px;
+  }
+  .chat-dock:has(.native-request) .chat-queue ol {
+    max-height: 40px;
+  }
+  .request-content {
+    max-height: max(60px, 22cqh);
+  }
+  .chat-dock:has(.native-request, .chat-queue) .dock-workspace {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .dock-row button,
+  .dock-row .dock-primary,
+  .chat-queue button,
+  .native-request button {
+    min-width: 40px;
+    min-height: 40px;
+  }
 }

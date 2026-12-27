@@ -1,19 +1,57 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChatMessage } from "./ChatMessage.jsx";
 import { appendFlow } from "./chat-flow.mjs";
 
-// This row alone subscribes to deltas. The main view still owns committed turns.
-export default function LiveReply({ id, rev, en, initial, scroll, follow }) {
-  const [row, set] = useState(initial);
+// The parent keys native rows by generation. Queue, tool and request events
+// advance the work revision, but do not start a new reply.
+export default function LiveReply({
+  id,
+  rev,
+  en,
+  initial,
+  scroll,
+  follow,
+  native,
+  editor,
+  generation,
+}) {
+  const [row, set] = useState(() =>
+    initial?.rev === rev
+      ? initial
+      : native && editor?.partial?.generation === generation
+        ? editor?.partial?.row
+        : undefined,
+  );
+  const current = useRef(row);
   useLayoutEffect(() => {
-    let current = initial,
-      mounted = true,
-      recovering = false;
+    if (initial?.rev !== rev) return;
+    const prior = current.current;
+    if (
+      prior &&
+      (initial.stream < prior.stream ||
+        (initial.stream === prior.stream &&
+          initial.text.length <= prior.text.length))
+    )
+      return;
+    set((current.current = initial));
+  }, [initial, rev]);
+  useLayoutEffect(() => {
+    let mounted = true,
+      recovering = false,
+      frame;
+    function commit(next) {
+      current.current = next;
+      if (native && editor) editor.partial = { generation, row: next };
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        set(current.current);
+      });
+    }
     const unsubscribe = window.patrick.subscribe(({ flow }) => {
-      if (!flow || flow.id !== id) return;
-      const next = appendFlow(current, flow, rev);
+      if (!flow || flow.id !== id || flow.rev !== rev) return;
+      const next = appendFlow(current.current, flow, rev);
       if (next !== null) {
-        if (next !== current) set((current = next));
+        if (next !== current.current) commit(next);
         return;
       }
       if (recovering) return;
@@ -22,16 +60,17 @@ export default function LiveReply({ id, rev, en, initial, scroll, follow }) {
         .snapshot({ compact: true })
         .then((s) => {
           const latest = s.streaming?.[id];
+          const prior = current.current;
           if (
             !mounted ||
             latest?.rev !== rev ||
-            (current &&
-              (latest.stream < current.stream ||
-                (latest.stream === current.stream &&
-                  latest.text.length <= current.text.length)))
+            (prior &&
+              (latest.stream < prior.stream ||
+                (latest.stream === prior.stream &&
+                  latest.text.length <= prior.text.length)))
           )
             return;
-          set((current = latest));
+          commit(latest);
         })
         .catch(() => {})
         .finally(() => {
@@ -40,18 +79,21 @@ export default function LiveReply({ id, rev, en, initial, scroll, follow }) {
     });
     return () => {
       mounted = false;
+      if (frame != null) cancelAnimationFrame(frame);
       unsubscribe();
     };
-  }, [id, rev, initial]);
+  }, [id, rev, native, editor, generation]);
   useLayoutEffect(() => {
+    if (native && editor && row) editor.partial = { generation, row };
     if (follow.current && scroll.current)
       scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [row]);
-  return row?.rev === rev ? (
+  }, [row, scroll, follow, native, editor, generation]);
+  return row && (native || row.rev === rev) ? (
     <ChatMessage
       by={row.agent}
       to="PAtrick"
       text={row.text}
+      native={native === true || row.native === true}
       streaming
       en={en}
     />

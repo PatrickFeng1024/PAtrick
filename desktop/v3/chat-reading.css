@@ -177,3 +177,116 @@
   max-height: 13rem;
   overflow: auto;
 }
+
+.chat-column .chat-message.incoming {
+  width: 100%;
+  max-width: 100%;
+}
+.chat-column .chat-message.outgoing {
+  max-width: 100%;
+}
+.chat-column .chat-message.outgoing .message-body {
+  max-width: min(100%, 80cqw - 28px, var(--chat-width) * 0.8);
+  padding: 10px 14px;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  border-radius: 12px;
+}
+.chat-column .chat-message.incoming .message-body {
+  font-size: 0.875rem;
+}
+.message-plain {
+  tab-size: 4;
+}
+.message-delivery,
+.message-incomplete {
+  font-size: 12px;
+  color: #abb8c7;
+  margin-top: 5px;
+}
+.message-delivery {
+  text-align: end;
+}
+.message-incomplete {
+  color: #ffd28b;
+}
+.answered-decision {
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: #202d24;
+  font-size: 13px;
+}
+.answered-decision strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #d6fc80;
+}
+.answered-decision svg {
+  width: 16px;
+}
+.answered-decision > div {
+  margin-block: 8px;
+}
+.chat-tools {
+  margin: 8px 0 12px;
+  padding-left: 9px;
+  border-left: 1px solid #404752;
+  color: #b5bfcd;
+}
+.chat-tools details {
+  margin: 0;
+}
+.chat-tools summary,
+.chat-tools > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8125rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.chat-tools summary::after {
+  content: "⌄";
+}
+.chat-tools details[open] summary::after {
+  transform: rotate(180deg);
+}
+.chat-tools span:last-child {
+  color: #a5afbb;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.chat-tools svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.chat-tools .tool-ok {
+  color: #c4e785;
+}
+.chat-tools .tool-error {
+  color: #ffad95;
+}
+.chat-tools pre {
+  overflow: auto;
+  white-space: pre;
+  max-height: 16em;
+  padding: 10px;
+  tab-size: 4;
+  border-radius: 8px;
+  font-size: 13px;
+  background: #101215;
+}
+@container chat (max-width: 590px) {
+  .chat-scroll .outgoing.decision-card {
+    max-width: 100%;
+    width: 100%;
+    overflow-wrap: anywhere;
+    padding: 12px;
+  }
+  .decision-card .choices > div {
+    flex-basis: 100%;
+  }
+}

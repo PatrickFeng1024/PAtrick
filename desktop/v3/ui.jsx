@@ -691,43 +691,64 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
 }
 function Chat({ w, project, call, go, state, notice, replyDrafts }) {
   const draftMode = w.status === "draft";
+  const native = w.native === true;
+  const en = state.settings.language === "en";
+  // Snapshots clone messages, including when only another work changed.
   const earlier = useMemo(
     () =>
       w.previousTurns?.flatMap((t) =>
         conversation(t.messages ?? [], t.decisions),
       ) ?? [],
-    [w.previousTurns],
+    [w.id, w.reconciledRevision],
   );
   const rows = useMemo(
     () => conversation(w.messages ?? [], w.decisions),
-    [w.messages, w.decisions],
+    [w.id, w.rev],
   );
-  const [text, set] = useState(
-      draftMode ? w.goal : replyDrafts.current.get(w.id) || "",
-    ),
-    [paths, change] = useState(w.roots),
-    [preview, see] = useState(),
-    [exclude, omit] = useState([]),
-    [targets, pick] = useState([]),
-    [independentId, attest] = useState(""),
-    [busy, wait] = useState(false);
-  const [choice, select] = useState({
-    manual: "auto",
-    permission: "confirm",
-    attachments: [],
+  const [editor] = useState(() => {
+    const existing = replyDrafts.current.get(w.id);
+    if (existing && existing.reconciledRevision === w.reconciledRevision)
+      return existing;
+    const saves = draftQueue((data) => call("draft", data));
+    const next = createChatEditor(w, call, saves);
+    replyDrafts.current.set(w.id, next);
+    return next;
   });
-  function update(patch) {
-    see(null);
-    select((current) => ({ ...current, ...patch }));
+  const { text, paths, choice, busy, stopping } = useEditor(editor, w);
+  const [targets, pick] = useState([]);
+  const [independentId, attest] = useState("");
+  const { scroll, follow, away, latest, remember } = useReadingPosition(
+    editor,
+    draftMode,
+  );
+  const mode = composerMode(
+    w,
+    { text, attachments: choice.attachments },
+    false,
+    stopping,
+  );
+  const draft = (value, roots) => editor.draft(w, value, roots);
+  const update = editor.choose;
+  function failed(error) {
+    notice(error.message);
+    return false;
   }
-  const [sending, setSending] = useState(false),
-    [stopping, setStopping] = useState(false);
-  const pending = useRef(),
-    stoppingNow = useRef(false);
-  const [queue] = useState(() => draftQueue((data) => call("draft", data)));
-  const scroll = useRef(),
-    follow = useRef(true);
-  const mode = composerMode(w, preview, sending, stopping);
+  const act = (action, data) => editor.act(w, action, data).catch(failed);
+  const interrupt = () => editor.interrupt(w).catch(failed);
+  const send = () =>
+    editor
+      .send(w, !!w.independent && independentId === w.question?.id)
+      .catch(failed);
+  const delivery = useMemo(
+    () =>
+      native &&
+      (w.pendingId
+        ? rows.find((m) => m.id === w.pendingId)
+        : rows.findLast(
+            (m) => m.native && (m.by === "你" || m.by === "PAtrick"),
+          )),
+    [native, rows, w.pendingId],
+  );
   const history = earlier.length > 0 && (
     <details className="turn-history">
       <summary>已中断的对话</summary>
@@ -744,98 +765,6 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
       ))}
     </details>
   );
-  useEffect(() => {
-    if (follow.current && scroll.current)
-      scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [w.rev]);
-  function draft(value, roots = paths) {
-    see(null);
-    set(value);
-    if (draftMode)
-      queue.put({ id: w.id, projectId: w.projectId, text: value, roots });
-    else if (value) replyDrafts.current.set(w.id, value);
-    else replyDrafts.current.delete(w.id);
-  }
-  async function stopGeneration(generation) {
-    try {
-      await call("control", { id: w.id, action: "interrupt", generation });
-    } catch (e) {
-      notice(e.message);
-    } finally {
-      stoppingNow.current = false;
-      setStopping(false);
-    }
-  }
-  async function interrupt() {
-    if (stoppingNow.current) return;
-    stoppingNow.current = true;
-    setStopping(true);
-    // A click between dispatch and the IPC receipt belongs to that dispatch.
-    if (pending.current) {
-      pending.current.cancelled = true;
-      return;
-    }
-    await stopGeneration(w.generation);
-  }
-  async function send() {
-    if (
-      busy ||
-      pending.current ||
-      stoppingNow.current ||
-      !text.trim() ||
-      !["preview", "send"].includes(mode)
-    )
-      return;
-    const ticket = {};
-    pending.current = ticket;
-    wait(true);
-    const req = {
-      id: w.id,
-      ...choice,
-      model: choice.model || undefined,
-      exclude,
-    };
-    try {
-      if (draftMode) {
-        await queue.flush();
-        if (!preview) {
-          if (
-            !Object.keys(state.quota).length ||
-            Object.values(state.quota).some((q) => Date.now() - q.at >= 60000)
-          )
-            await call("probe");
-          see(await call("preview", req));
-          return;
-        }
-      }
-      setSending(true);
-      if (draftMode) await call("submit", { ...req, digest: preview.digest });
-      else
-        await call("reply", {
-          id: w.id,
-          text,
-          generation: w.generation,
-          independent: w.independent && independentId === w.question?.id,
-          questionId: w.question?.id,
-          revision: w.question?.revision,
-          attachments: choice.attachments,
-        });
-      replyDrafts.current.delete(w.id);
-      set("");
-      update({ attachments: [] });
-      follow.current = true;
-      if (ticket.cancelled) await stopGeneration((w.generation || 0) + 1);
-    } catch (e) {
-      notice(e.message);
-      see(null);
-    } finally {
-      pending.current = null;
-      wait(false);
-      setSending(false);
-      setStopping(false);
-      stoppingNow.current = false;
-    }
-  }
   return (
     <div className="chat">
       {draftMode ? (
@@ -845,7 +774,7 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
               <em key={k} />
             ))}
           </div>
-          <h1>{preview ? "首条消息预览" : "今天想完成什么？"}</h1>
+          <h1>今天想完成什么？</h1>
           <small>
             {project?.name || "无项目"}　/　{(project?.roots || paths).length}{" "}
             个目录
@@ -856,206 +785,217 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
             </button>
           )}
           {history}
-          {preview && (
-            <div className="card preview">
-              <ChatMessage
-                key={preview.digest}
-                by="PAtrick"
-                to={preview.agent}
-                text={preview.text}
-                en={state.settings.language === "en"}
-              />
-              <details className="attachment-list">
-                <summary>{preview.agent} · 核对附带内容</summary>
-                <p>
-                  {preview.reason} · {preview.model}
-                </p>
-                {choice.attachments.map((a, i) => (
-                  <details key={i}>
-                    <summary>{a.name}</summary>
-                    <pre>{a.text}</pre>
-                  </details>
-                ))}
-                {!!preview.deferred?.length && (
-                  <p>
-                    另有 {preview.deferred.length}{" "}
-                    条相关标准超出首条预算，未附在首条消息中。代答前将按授权分批核对。
-                  </p>
-                )}
-                {[...preview.context, ...(preview.deferred ?? [])].map((x) => (
-                  <button
-                    key={x.id}
-                    onClick={() => {
-                      omit([...exclude, x.id]);
-                      see(null);
-                    }}
-                  >
-                    移除 {x.text.slice(0, 30)}
-                  </button>
-                ))}
-              </details>
-            </div>
-          )}
         </div>
       ) : (
-        <div
-          className="scroll chat-scroll"
-          ref={scroll}
-          onScroll={(e) => {
-            const n = e.currentTarget;
-            follow.current = n.scrollHeight - n.scrollTop - n.clientHeight < 80;
-          }}
-        >
-          {history}
-          {rows.map((m) => (
-            <ChatMessage
-              key={w.id + "-" + m.index + "-" + m.at}
-              by={m.by}
-              to={m.to}
-              at={m.at}
-              text={m.text}
-              view={m}
-              matchReason={
-                m === rows.at(-1) &&
-                w.question?.matchIssue &&
-                w.advice?.mode === "ask"
-                  ? w.advice.reason
-                  : undefined
-              }
-              en={state.settings.language === "en"}
-            />
-          ))}
-          {w.status === "active" && (
-            <LiveReply
-              key={w.id + "-" + w.rev}
-              id={w.id}
-              rev={w.rev}
-              en={state.settings.language === "en"}
-              initial={state.streaming?.[w.id]}
-              scroll={scroll}
-              follow={follow}
-            />
-          )}
-          {w.warning && <p role="alert">{w.warning}</p>}
-          {w.phase === "confirm" && (
-            <div className="card">
-              <h3>主办计划　·　确认前未读取文件</h3>
-              <details>
-                <summary>查看分工</summary>
-                {w.steps.map((s, i) => (
-                  <p key={i}>
-                    {i + 1}　{s.agent} · {s.model || "默认模型"}　{s.task}
-                  </p>
-                ))}
-              </details>
-              <p>工作副本内允许修改的目录</p>
-              <small>
-                Codex 可按需读取副本。若由 Antigravity
-                执行，会随步骤发送副本中最多 32
-                份短文本（含只读目录）。仅允许改动勾选的目录，两端均可能在线处理。
-              </small>
-              {w.permission === "readOnly" && (
-                <small>只读，无法勾选修改目录</small>
-              )}
-              {w.roots.map((r) => (
-                <label key={r}>
-                  <input
-                    type="checkbox"
-                    disabled={w.permission === "readOnly"}
-                    checked={w.permission !== "readOnly" && targets.includes(r)}
-                    onChange={(e) =>
-                      pick(
-                        e.target.checked
-                          ? [...targets, r]
-                          : targets.filter((x) => x !== r),
-                      )
-                    }
-                  />
-                  {r}
-                </label>
-              ))}
-              <small>确认后允许读取所列目录，写回原件需另行确认。</small>
-              <button
-                onClick={async () => {
-                  await call("confirm", { id: w.id, rev: w.rev, reset: true });
-                  pick([]);
-                  set(w.goal);
-                }}
-              >
-                修改要求
-              </button>
-              <button
-                className="prime"
-                disabled={!w.steps.length}
-                onClick={() =>
-                  call("confirm", {
-                    id: w.id,
-                    rev: w.rev,
-                    targets: w.permission === "readOnly" ? [] : targets,
-                  })
+        <div className="scroll chat-scroll" ref={scroll} onScroll={remember}>
+          <div className="chat-column">
+            {history}
+            {w.fallback && w.reason && <p role="status">{w.reason}</p>}
+            {rows.map((m) => (
+              <ChatMessage
+                key={m.id ?? w.id + "-" + m.index + "-" + m.at}
+                delivery={m === delivery ? deliveryLabel(w, en) : undefined}
+                by={m.by}
+                to={m.to}
+                at={m.at}
+                text={m.text}
+                view={m}
+                matchReason={
+                  m === rows.at(-1) &&
+                  w.question?.matchIssue &&
+                  w.advice?.mode === "ask"
+                    ? w.advice.reason
+                    : undefined
                 }
-              >
-                确认并开始
-              </button>
-            </div>
-          )}
-          <WorkActions {...{ w, state, call }} supplement={text} />
+                en={state.settings.language === "en"}
+              />
+            ))}
+            {native && <Tools tools={w.tools} en={en} />}
+            {(w.status === "active" ||
+              (native && w.phase === "request" && w.status === "waiting")) && (
+              <LiveReply
+                key={w.id + "-" + (native ? w.generation : w.rev)}
+                native={native}
+                editor={editor}
+                generation={w.generation}
+                id={w.id}
+                rev={w.rev}
+                en={state.settings.language === "en"}
+                initial={state.streaming?.[w.id]}
+                scroll={scroll}
+                follow={follow}
+              />
+            )}
+            {native &&
+              ["paused", "stopped"].includes(w.status) &&
+              editor.partial?.generation === w.generation &&
+              editor.partial?.row.text &&
+              !rows.at(-1)?.incomplete && (
+                <ChatMessage
+                  by={editor.partial.row.agent}
+                  to="PAtrick"
+                  text={editor.partial.row.text}
+                  native
+                  incomplete
+                  en={en}
+                />
+              )}
+            {w.warning && <p role="alert">{w.warning}</p>}
+            {!native && w.phase === "confirm" && (
+              <div className="card">
+                <h3>主办计划　·　确认前未读取文件</h3>
+                <details>
+                  <summary>查看分工</summary>
+                  {w.steps.map((s, i) => (
+                    <p key={i}>
+                      {i + 1}　{s.agent} · {s.model || "默认模型"}　{s.task}
+                    </p>
+                  ))}
+                </details>
+                <p>工作副本内允许修改的目录</p>
+                <small>
+                  Codex 可按需读取副本。若由 Antigravity
+                  执行，会随步骤发送副本中最多 32
+                  份短文本（含只读目录）。仅允许改动勾选的目录，两端均可能在线处理。
+                </small>
+                {w.permission === "readOnly" && (
+                  <small>只读，无法勾选修改目录</small>
+                )}
+                {w.roots.map((r) => (
+                  <label key={r}>
+                    <input
+                      type="checkbox"
+                      disabled={w.permission === "readOnly"}
+                      checked={
+                        w.permission !== "readOnly" && targets.includes(r)
+                      }
+                      onChange={(e) =>
+                        pick(
+                          e.target.checked
+                            ? [...targets, r]
+                            : targets.filter((x) => x !== r),
+                        )
+                      }
+                    />
+                    {r}
+                  </label>
+                ))}
+                <small>确认后允许读取所列目录，写回原件需另行确认。</small>
+                <button
+                  onClick={async () => {
+                    await call("confirm", {
+                      id: w.id,
+                      rev: w.rev,
+                      reset: true,
+                    });
+                    pick([]);
+                    draft(w.goal);
+                  }}
+                >
+                  修改要求
+                </button>
+                <button
+                  className="prime"
+                  disabled={!w.steps.length}
+                  onClick={() =>
+                    call("confirm", {
+                      id: w.id,
+                      rev: w.rev,
+                      targets: w.permission === "readOnly" ? [] : targets,
+                    })
+                  }
+                >
+                  确认并开始
+                </button>
+              </div>
+            )}
+            <WorkActions
+              {...{ w, state, call, act }}
+              busy={busy || stopping}
+              supplement={text}
+            />
+            {native && ended(w) && <ChatTray {...{ w, act, en }} busy />}
+          </div>
         </div>
       )}
+      {away && !draftMode && (
+        <button className="chat-latest" onClick={latest}>
+          {en ? "↓ Latest" : "↓ 回到底部"}
+        </button>
+      )}
       {!ended(w) && (
-        <Composer
-          {...{
-            w,
-            state,
-            call,
-            notice,
-            text,
-            draft,
-            mode,
-            busy,
-            send,
-            interrupt,
-            choice,
-            update,
-            preview,
-          }}
-          independent={
-            w.independent &&
-            w.question && (
-              <label className="dock-independent">
-                <input
-                  type="checkbox"
-                  checked={independentId === w.question.id}
-                  onChange={(e) =>
-                    attest(e.target.checked ? w.question.id : "")
-                  }
+        <div className="chat-dock">
+          {native && (
+            <ChatTray
+              {...{ w, act, en }}
+              busy={busy || stopping}
+              attached={!!choice.attachments.length}
+            />
+          )}
+          <Composer
+            {...{
+              w,
+              state,
+              call,
+              notice,
+              text,
+              draft,
+              mode,
+              busy,
+              send,
+              interrupt,
+              choice,
+              update,
+              stopping,
+            }}
+            roots={draftMode ? (project?.roots ?? paths) : w.roots}
+            independent={
+              w.independent &&
+              w.phase === "reply" &&
+              w.question && (
+                <label className="dock-independent">
+                  <input
+                    type="checkbox"
+                    checked={independentId === w.question.id}
+                    onChange={(e) =>
+                      attest(e.target.checked ? w.question.id : "")
+                    }
+                  />
+                  未参考建议，由我独立作答
+                </label>
+              )
+            }
+            directories={
+              draftMode &&
+              !project && (
+                <Directories
+                  compact
+                  scope={"draft:" + w.id}
+                  paths={paths}
+                  call={call}
+                  change={(r) => draft(editor.snapshot().text, r)}
                 />
-                未参考建议，由我独立作答
-              </label>
-            )
-          }
-          directories={
-            draftMode &&
-            !project && (
-              <Directories
-                compact
-                scope={"draft:" + w.id}
-                paths={paths}
-                call={call}
-                change={(r) => {
-                  change(r);
-                  draft(text, r);
-                }}
-              />
-            )
-          }
-        />
+              )
+            }
+          />
+        </div>
       )}
     </div>
   );
 }
-function WorkActions({ w, call, state, supplement }) {
-  const q = w.question,
+
+import { createChatEditor, unconfirmed } from "./composer-state.mjs";
+import {
+  ChatTray,
+  NativeActions,
+  Tools,
+  deliveryLabel,
+  useEditor,
+  useReadingPosition,
+} from "./ChatActivity.jsx";
+
+function WorkActions({ w, call, state, supplement, act, busy }) {
+  const q = w.phase === "reply" || !w.native ? w.question : null,
     [show, set] = useState(false);
   function renderQuestion(q, done) {
     return (
@@ -1131,15 +1071,8 @@ function WorkActions({ w, call, state, supplement }) {
             </small>
             <button
               className="prime"
-              onClick={() =>
-                call("reply", {
-                  id: w.id,
-                  generation: w.generation,
-                  questionId: q.id,
-                  revision: q.revision,
-                  useAdvice: true,
-                })
-              }
+              disabled={busy}
+              onClick={() => act("reply", { useAdvice: true })}
             >
               按标准回复
             </button>
@@ -1164,15 +1097,8 @@ function WorkActions({ w, call, state, supplement }) {
               {!done && (
                 <button
                   className="prime"
-                  onClick={() =>
-                    call("reply", {
-                      id: w.id,
-                      generation: w.generation,
-                      questionId: q.id,
-                      revision: q.revision,
-                      optionId: o.id,
-                    })
-                  }
+                  disabled={busy}
+                  onClick={() => act("reply", { optionId: o.id })}
                 >
                   选择{o.title}
                 </button>
@@ -1198,13 +1124,19 @@ function WorkActions({ w, call, state, supplement }) {
   return (
     <>
       <Receipt w={w} call={call} />
+      {w.native === true && !ended(w) && (
+        <NativeActions
+          {...{ w, act, busy }}
+          en={state.settings.language === "en"}
+        />
+      )}
       {q &&
         (show ? (
           <button onClick={() => set(false)}>继续决定</button>
         ) : (
-          renderQuestion(q, w.status !== "waiting")
+          renderQuestion(q, w.status !== "waiting" || unconfirmed(w))
         ))}
-      {!ended(w) && (
+      {!ended(w) && w.native !== true && (
         <div className="line">
           {w.uncertain && w.status === "paused" && (
             <button

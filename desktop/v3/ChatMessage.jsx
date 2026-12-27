@@ -226,15 +226,18 @@ export const ChatMessage = memo(function ChatMessage({
   en,
   streaming = false,
   view,
+  native = false,
+  incomplete = false,
+  delivery,
   matchReason,
 }) {
   const [raw, showRaw] = useState(false);
   const { body, markdown, owner, decision, related } =
-    view ?? transcript(text, by, { streaming });
+    view ?? transcript(text, by, { streaming, native });
   const self = by === "你" || owner;
   const automatic = decision?.channel === "auto";
   const outgoing = self || by === "PAtrick";
-  const author = by === "你" && en ? "You" : by;
+  const author = self ? (en ? "You" : "你") : by;
   return (
     <article
       className={[
@@ -247,6 +250,26 @@ export const ChatMessage = memo(function ChatMessage({
       tabIndex={streaming ? undefined : 0}
       aria-live="off"
     >
+      {decision?.options?.length > 0 && (
+        <details className="answered-decision">
+          <summary>
+            {decision.title} · {en ? "Answered" : "已答复"}
+          </summary>
+          {decision.options.map((option, index) => (
+            <div key={option.id}>
+              <strong>
+                {decision.choiceIndex === index && <Check />} {option.title}
+              </strong>
+              <div>
+                {en ? "Pros" : "优点"}　{option.pros?.join(" · ")}
+              </div>
+              <div>
+                {en ? "Cons" : "缺点"}　{option.cons?.join(" · ")}
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
       {view?.attachments?.map((file, index) => (
         <details key={index} className="sent-file">
           <summary>{file.name}</summary>
@@ -271,6 +294,16 @@ export const ChatMessage = memo(function ChatMessage({
           />
         )}
       </div>
+      {delivery && (
+        <div role="status" className="message-delivery">
+          {to} · {delivery}
+        </div>
+      )}
+      {(view?.incomplete || incomplete) && (
+        <div className="message-incomplete">
+          {en ? "Interrupted" : "输出未完成"}
+        </div>
+      )}
       {!streaming && (
         <div className="message-tools">
           {to && (

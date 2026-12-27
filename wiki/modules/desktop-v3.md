@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/ChatActivity.jsx
+  - desktop/v3/test/direct-editor.test.mjs
   - desktop/v3/experience.mjs
   - desktop/v3/test/experience.test.mjs
   - desktop/v3/codex-chat.mjs
@@ -147,6 +149,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T06**　新工作从输入框直接发送，按工作保存草稿、滚动和排队状态。原生对话保留输入、正文与附件独立来源。权限必须本人单次选择，未知送达不复投，旧工作继续使用原流程。
 
 **P10-T08c**　勾选来源只核对账号或本机资料库，按来源隔离失败与迟到结果。授权后展示记忆、标准、修订、冲突和缺失原因，能定位的记录可单独补读。
 

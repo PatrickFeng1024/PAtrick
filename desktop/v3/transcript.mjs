@@ -314,7 +314,15 @@ function project(text, by, streaming, wrapped = false) {
   return { body: streaming ? "" : text, markdown: trimmed.startsWith("\x60") };
 }
 
-export function transcript(text, by, { streaming = false } = {}) {
+export function transcript(
+  text,
+  by,
+  { streaming = false, native = false } = {},
+) {
+  // Native adapters already separated visible text from protocol traffic.
+  // Even a complete legacy packet here is a literal example, including in flight.
+  if (native === true)
+    return { body: text, markdown: agent(by) && !/^\s*\{/.test(text) };
   if (!agent(by) && by !== "PAtrick") return { body: text, markdown: false };
   if (!streaming) return project(text, by, false);
   const view = project(text.slice(0, limit), by, true);
@@ -336,12 +344,14 @@ export function conversation(messages, decisions = []) {
     const decision =
       outgoing && next && m.text === answer ? decisions[cursor++] : undefined;
     const previous = rows.at(-1);
-    if (research && !outgoing) {
+    if (research && !outgoing && m.native !== true) {
       (previous?.related ?? leading).push(m);
       research = false;
       continue;
     }
-    const view = decision ? { body: m.text } : transcript(m.text, m.by);
+    const view = decision
+      ? { body: m.text }
+      : transcript(m.text, m.by, { native: m.native });
     if (view.internal) {
       research = !!view.research;
       if (view.feedback) {
