@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { verifyCopy } from "./delivery.mjs";
 import { checkedAttachments, saveWithAttachments } from "./attachments.mjs";
 import { msg, route, verify } from "./routing.mjs";
@@ -160,11 +161,22 @@ export async function installChat(ctx) {
   };
   async function enqueue(d, w) {
     requireThat(valid(d.requestId), "缺少发送标识");
-    if (
-      w.messages?.some((m) => m.id === d.requestId) ||
-      w.queue?.some((m) => m.id === d.requestId)
-    )
+    const existing =
+      w.messages?.find((m) => m.id === d.requestId) ??
+      w.queue?.find((m) => m.id === d.requestId);
+    if (existing) {
+      requireThat(
+        existing.by === "你" &&
+          existing.text === d.text &&
+          isDeepStrictEqual(existing.attachments ?? [], d.attachments ?? []),
+        "同一发送标识不能改换正文或附件",
+      );
       return { generation: w.generation };
+    }
+    requireThat(
+      !w.removedInputs?.includes(d.requestId),
+      "这条消息已从队列移除",
+    );
     const first = w.status === "draft";
     if (!Object.keys(ctx.quota).length) await api.probe();
     const files = checkedAttachments(ctx, d.attachments);
@@ -293,6 +305,9 @@ export async function installChat(ctx) {
           if (d.action === "edit")
             requireThat(textOK(d.text), "请填写消息正文");
           await store(w, {
+            ...(d.action === "remove"
+              ? { removedInputs: [...(w.removedInputs ?? []), item.id] }
+              : {}),
             queue:
               d.action === "edit"
                 ? w.queue.map((m) => (m === item ? { ...m, text: d.text } : m))

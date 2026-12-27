@@ -98,10 +98,21 @@ test("raw Codex text, same-id duplicate and queued edits use one connection; rec
   });
   const nonce = randomUUID();
   await Promise.all([a.send(goal, nonce), a.send(goal, nonce)]);
+  await assert.rejects(a.send("不同正文", nonce), /发送标识/);
+  await assert.rejects(
+    a.call({
+      action: "send",
+      requestId: nonce,
+      text: goal,
+      attachments: [{ name: "altered.md", text: "altered" }],
+    }),
+    /附件/,
+  );
   await a.until((w) => w.dispatch === "accepted");
   await a.send("第一条", "second");
   await a.send("删掉", "third");
   await a.call({ action: "remove", queueId: "third" });
+  await assert.rejects(a.send("删掉", "third"), /队列移除/);
   await a.call({ action: "edit", queueId: "second", text: "  编辑后\n" });
   defer.resolve();
   const w = await a.until(
