@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/chat-pool.mjs
+  - desktop/v3/test/chat-pool.test.mjs
   - desktop/v3/test/journal-views.test.mjs
   - desktop/v3/chat-rpc.mjs
   - desktop/v3/test/chat-rpc.test.mjs
@@ -128,6 +130,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T05**　同时至多四个会话，建连即占位。只淘汰空闲且可恢复的会话。工作、模型、身份或副本不符时不能复用。
 
 **P10-T02**　单写 Worker 完成后按工作、项目、学习和条目失效各自缓存。投影冻结，返回列表可独立排序。保留原 SQLite 与修订冲突检查。
 
