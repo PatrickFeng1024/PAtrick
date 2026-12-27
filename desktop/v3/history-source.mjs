@@ -695,13 +695,25 @@ async function readPage(request, job, owner, binding) {
       // legacy imports. Keep these local until the host binds their author.
       if (selected.source === "appServer" || selected.historyMode === "legacy")
         for (const row of current.rows) row.ownerVerified = false;
-      const committed = new Set(lookup ? [] : job.seen);
-      result.rows = current.rows.filter(
-        (row) =>
-          !committed.has(
-            digest(row.threadId, row.turnId, row.itemId).slice(0, 32),
-          ),
-      );
+      // A gap repair may encounter the same message again. Skip only the
+      // committed bytes for this source/account. A changed text must reach
+      // the host so it can invalidate the old evidence. Strict re-reads must
+      // always return the original row for independent verification.
+      const committed = new Map();
+      if (!lookup && job.candidates?.length) {
+        for (const c of job.candidates)
+          committed.set(c.origin, c.messageHash ?? c.hash);
+      }
+      result.rows = current.rows.filter((row) => {
+        const key = digest(
+          "Codex",
+          row.sourceRef ?? job.account,
+          row.threadId,
+          row.turnId,
+          row.itemId,
+        );
+        return !committed.has(key) || committed.get(key) !== digest(row.text);
+      });
       result.duplicates += current.rows.length - result.rows.length;
       result.skipped += current.skipped;
       result.duplicates += current.duplicates;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -393,4 +394,36 @@ test("an account-visible app-server thread cannot attest to user authorship", as
   });
   const p = await f.read();
   assert.equal(p.rows[0].ownerVerified, false);
+});
+
+test("gap repair skips only matching evidence in the same account, preserving changed input and strict re-reads", async () => {
+  const f = await setup();
+  const digest = (...args) =>
+    createHash("sha256").update(JSON.stringify(args)).digest("hex");
+  const one = await f.read();
+  const row = one.rows[0];
+  const origin = digest(
+    "Codex",
+    f.job.account,
+    row.threadId,
+    row.turnId,
+    row.itemId,
+  );
+  const evidence = { candidates: [{ origin, messageHash: digest(row.text) }] };
+  const replay = await f.read(undefined, evidence);
+  assert.equal(replay.rows.length, 0);
+  assert.equal(replay.duplicates, 1);
+  const anchored = await f.read(
+    { ...row.locator, threads: [row.threadId] },
+    evidence,
+  );
+  assert.equal(anchored.rows[0].text, row.text);
+  f.reply["thread/items/list"] = ({ turnId }) =>
+    page([{ turnId, item: input("本人更正") }]);
+  const changed = await f.read(undefined, evidence);
+  assert.equal(changed.rows[0].text, "本人更正");
+  const unbound = await f.read(undefined, {
+    candidates: [{ origin: digest("other"), messageHash: digest("本人更正") }],
+  });
+  assert.equal(unbound.rows.length, 1);
 });
