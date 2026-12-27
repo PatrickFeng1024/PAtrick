@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/journal-bench.mjs
   - desktop/v3/test/fixtures/scenario-agent.mjs
   - desktop/v3/ChatActivity.jsx
   - desktop/v3/test/direct-editor.test.mjs
@@ -150,6 +151,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T02b**　基准从上版基线获取实际读写模块，用同一份落盘样本轮换测量工作、条目和学习列表，多轮比较结果顺序及写后失效，独立于实包性能判断。
 
 **P10-T11e**　真实安装包连接隔离的协议替身，验证先查标准、无关标准不拦截三案调研、两项取舍、独立样本、审批、修订、越权拒绝、重启和损坏保护。21 项全部通过。
 
