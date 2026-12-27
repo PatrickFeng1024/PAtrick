@@ -537,6 +537,7 @@ async function start(
   return r;
 }
 
+export { openSession } from "./codex-chat.mjs";
 export async function probe() {
   const state = {
     available: false,

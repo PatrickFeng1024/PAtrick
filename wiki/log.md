@@ -400,3 +400,6 @@
 
 ## [2026-12-27] commit-sync | P10-T05b 让 Antigravity 在隔离 ACP 会话中接收原文和本轮授权
 - Antigravity 通过原生 ACP 逐轮收发原文，核实模型与权限，恢复时隔离回放。停止须等提示和工具退出，断线不重投。
+
+## [2026-12-27] commit-sync | P10-T05a 在 Codex App Server 按线程和轮次关联输入、审批及中断
+- 前台 Codex 以 App Server 原生线程接收输入，隔离早到回显和迟到工具事件，停止按实际轮次执行，身份或模型不符不续投。
