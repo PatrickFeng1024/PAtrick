@@ -41,6 +41,27 @@ PAtrick学习中|PAtrick is learning
 添加目录|Add directory
 正在校验本地原稿…|Checking local originals…
 ← 返回对话|← Back to chat
+编排|Orchestration
+智能体|Agents
+聊天|Chat
+学习|Learning
+本轮已结束|Turn complete
+等待授权|Approval needed
+记忆检索上限（字节，最多 2048）|Recall limit in bytes (up to 2048)
+新对话 · 发送前不读取工作文件|New conversation · No files read before sending
+已是最新|Up to date
+有新版本|Update available
+本机版本高于渠道版本|Installed version is newer than the release channel
+正在检查版本…|Checking version…
+未安装|Not installed
+未识别本机版本|Unrecognized local version
+此渠道暂未公布版本|No published version on this channel
+暂时无法检查|Check unavailable
+新版本的兼容性尚未验证|Compatibility of the new version is unverified
+查看更新说明|Release notes
+暂时无法打开官方说明|Could not open release notes
+编排偏好保存在本机，不会拼进你的消息。自动选择优先按可用额度安排。|Orchestration preferences stay local. Your messages are sent unchanged. Automatic routing prioritizes available quota.
+允许所选 Agent 在线处理工作要求与已核对的资料。历史学习单独授权。联网调研和标准代答可在「编排」中调整。|Let selected agents process requests and verified material online. Learning from history needs separate permission. Adjust web research and replies in Orchestration.
 偏好|Preferences
 任务分配|Task allocation
 Agent 检查与更新|Agent checks and updates
@@ -638,6 +659,10 @@ export async function localizeJSX(source, file) {
           component === "Utilities" && ["tab", "t"].includes(expr.name)
             ? [
                 "偏好",
+                "编排",
+                "智能体",
+                "聊天",
+                "学习",
                 "任务分配",
                 "Agent 检查与更新",
                 "移动聊天配置",

@@ -28,7 +28,17 @@ contextBridge.exposeInMainWorld("patrick", {
   ...Object.fromEntries(
     methods.map((name) => [
       name,
-      (data) => ipcRenderer.invoke("patrick", name, data),
+      async (data) => {
+        try {
+          return await ipcRenderer.invoke("patrick", name, data);
+        } catch (error) {
+          const message = String(error?.message || "").replace(
+            /^Error invoking remote method ['"]patrick['"]:\s*(?:Error:\s*)?/,
+            "",
+          );
+          throw new Error(message || "操作未完成，请重试", { cause: error });
+        }
+      },
     ]),
   ),
   subscribe(cb) {

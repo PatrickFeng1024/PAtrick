@@ -739,3 +739,18 @@ pre {
   width: auto;
   display: inline;
 }
+
+.channel-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #c8ccd3;
+}
+.channel-info button {
+  color: #d7fa76;
+  background: none;
+  padding: 5px 0;
+}

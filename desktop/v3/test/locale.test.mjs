@@ -117,11 +117,16 @@ test(
       plugins: [localePlugin()],
     });
     const css = result.outputFiles.find((f) => f.path.endsWith("ui.css")).text;
-    assert.match(css, /\.brand::?before\{[^}]*data:image\/svg\+xml/);
+    assert.match(css, /\.patrick-brand\{/);
+    assert.doesNotMatch(css, /\.brand::?before\{/);
     const output = result.outputFiles.find((f) =>
       f.path.endsWith("ui.js"),
     ).text;
     for (const label of [
+      "./patrick.png",
+      "Orchestration",
+      "Agents",
+      "Learning",
       "Save settings",
       "My twin",
       "Feishu settings",

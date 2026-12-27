@@ -99,7 +99,7 @@ function Consent({ run, pending, welcome, close }) {
         <div className="lr-kicker">
           <BookOpen size={18} /> 本机学习
         </div>
-        <h1>{welcome ? "让 PAtrick 从你做过的工作开始" : "从历史会话学习"}</h1>
+        <h1>{welcome ? "让 PAtrick 从你做过的工作开始" : "从过往对话开始"}</h1>
         <p>
           找回以前的偏好和取舍。核对后再加入记忆或判断标准，旧指令不会执行。
         </p>
@@ -108,7 +108,7 @@ function Consent({ run, pending, welcome, close }) {
         <p>
           授权 Agent
           后，新工作默认允许用公开关键词联网调研，并按生效的判断标准自动代答。可在「设置
-          → 任务分配」关闭。
+          → 编排」关闭。
         </p>
       )}
       <fieldset disabled={pending}>
@@ -478,19 +478,17 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
   }
   return (
     <section className="lr-pane" aria-label="历史与学习">
-      <div className="lr-top">
-        <span className="lr-title">
-          {welcome && <StartupIcon alt="" />}
-          {welcome ? "PAtrick" : mode === "jobs" ? "学习任务" : "历史会话"}
-        </span>
-        <button
-          onClick={close}
-          disabled={pending}
-          aria-label={welcome ? "跳过，直接开工" : "关闭学习面板"}
-        >
-          <X size={19} />
-        </button>
-      </div>
+      {welcome && (
+        <div className="lr-top">
+          <span className="lr-title">
+            <StartupIcon alt="" />
+            PAtrick
+          </span>
+          <button onClick={close} disabled={pending} aria-label="关闭学习面板">
+            <X size={19} />
+          </button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="lr-warn">
           {error}
@@ -502,7 +500,9 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
           {!welcome && (
             <section className="lr-list">
               <div className="lr-line">
-                <h2>{state.learning ? "PAtrick学习中" : "学习任务"}</h2>
+                {mode !== "jobs" && (
+                  <h2>{state.learning ? "PAtrick学习中" : "学习任务"}</h2>
+                )}
                 <label>
                   <input
                     type="checkbox"
@@ -516,7 +516,7 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
                 <div className="lr-empty">
                   <Archive size={26} />
                   <p>{filter ? "没有待核对的内容" : "还没有学习任务"}</p>
-                  <small>在设置的历史会话中选择来源，或从当前工作开始。</small>
+                  <small>在设置的学习页中选择来源，或从当前工作开始。</small>
                 </div>
               )}
               {list.slice(0, limit).map((j) => (

@@ -23,6 +23,7 @@ import Brand from "./Brand.jsx";
 import Composer from "./Composer.jsx";
 import { draftQueue, composerMode } from "./composer-state.mjs";
 import { ChatMessage } from "./ChatMessage.jsx";
+import { compareVersion } from "./agent-updates.mjs";
 const api = window.patrick;
 const initial = (id) => ({
   id: crypto.randomUUID(),
@@ -71,7 +72,7 @@ function App() {
       await refresh();
       return result;
     } catch (e) {
-      if (method !== "item") notice(e.message);
+      if (!["item", "history"].includes(method)) notice(e.message);
       throw e;
     }
   };
@@ -137,9 +138,14 @@ function App() {
         >
           <span className={"dot " + item.status} />
           <span>
-            {item.goal?.slice(0, 28) || "新对话"}
+            {item.goal?.trim().split("\n")[0].slice(0, 28) || "新对话"}
             <small>
-              {item.agent}　{stages[item.status]}
+              {item.agent}　
+              {item.native && item.phase === "chat" && item.status === "waiting"
+                ? "本轮已结束"
+                : item.request?.kind === "permission"
+                  ? "等待授权"
+                  : stages[item.status]}
             </small>
           </span>
         </button>
@@ -257,7 +263,7 @@ function App() {
                     w.agent +
                     " · " +
                     (w.model || "模型未确认")
-                  : "新对话 · 确认前不读取工作文件"
+                  : "新对话 · 发送前不读取工作文件"
                 : "PAtrick　/　你的本地 AI 分身"}
             </small>
           </div>
@@ -392,6 +398,39 @@ function Directories({ scope, paths, change, call, compact = false }) {
     </div>
   );
 }
+function Version({ agent, result, installed, reason }) {
+  const status = compareVersion(installed, result);
+  const label = {
+    current: "已是最新",
+    newer: "有新版本",
+    unverified: "本机版本高于渠道版本",
+    checking: "正在检查版本…",
+    unknown: /未找到|安装路径/.test(reason ?? "") ? "未安装" : "未识别本机版本",
+    unsupported: "此渠道暂未公布版本",
+    offline: "暂时无法检查",
+  }[status];
+  const [fail, error] = useState(false);
+  return (
+    <div className="channel-info">
+      <span role="status">
+        {label}
+        {result?.latest && (
+          <>
+            {" "}
+            · {result.latest} · {new Date(result.at).toLocaleString()}
+          </>
+        )}
+      </span>
+      {status === "newer" && <small>新版本的兼容性尚未验证</small>}
+      <button
+        onClick={() => api.releaseNotes({ agent }).catch(() => error(true))}
+      >
+        查看更新说明
+      </button>
+      {fail && <small>暂时无法打开官方说明</small>}
+    </div>
+  );
+}
 function Utilities({ state, call, page, go, project, preferenceDraft }) {
   const [tab, set] = useState("偏好"),
     [s, edit] = useState(() =>
@@ -400,6 +439,23 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
         : state.settings,
     ),
     [saved, save] = useState(false);
+  const [versions, showVersions] = useState({});
+  useEffect(() => {
+    if (page !== "settings" || tab !== "智能体") return;
+    let current = true;
+    void api.probe().catch(() => {});
+    for (const agent of ["Codex", "Antigravity"]) {
+      void api
+        .probe({ check: agent })
+        .catch(() => ({ status: "offline" }))
+        .then((result) => {
+          if (current) showVersions((old) => ({ ...old, [agent]: result }));
+        });
+    }
+    return () => {
+      current = false;
+    };
+  }, [page, tab]);
   const exit = () => go("chat");
   const update = (data) => {
     save(false);
@@ -419,13 +475,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
       {page === "settings" && (
         <>
           <div className="tabs">
-            {[
-              "偏好",
-              "任务分配",
-              "Agent 检查与更新",
-              "移动聊天配置",
-              "历史会话",
-            ].map((t) => (
+            {["偏好", "编排", "智能体", "聊天", "学习"].map((t) => (
               <button
                 key={t}
                 onClick={() => set(t)}
@@ -435,11 +485,10 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
               </button>
             ))}
           </div>
-          <h2>{tab}</h2>
-          {tab === "历史会话" && (
+          {tab === "学习" && (
             <Learning mode="history" state={state} call={call} close={exit} />
           )}
-          {tab === "移动聊天配置" && (
+          {tab === "聊天" && (
             <>
               {!state.caps.secure && (
                 <div className="card">
@@ -495,7 +544,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                     : "系统凭据库尚未启用"}
               </p>
               {[
-                ["memory", "首条记忆上限（字节，单次发送最多 2048）"],
+                ["memory", "记忆检索上限（字节，最多 2048）"],
                 ["capacity", "最大占用空间（MB）"],
               ].map(([key, label]) => (
                 <label key={key}>
@@ -509,10 +558,13 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
               ))}
             </>
           )}
-          {tab === "任务分配" && (
+          {tab === "编排" && (
             <>
-              <p>这段话将随首条消息发送。主办根据任务选择模型，安排每一步。</p>
+              <p>
+                编排偏好保存在本机，不会拼进你的消息。自动选择优先按可用额度安排。
+              </p>
               <textarea
+                aria-label="编排"
                 rows={6}
                 placeholder="调研用 Antigravity，实施优先 Codex，交回主办复核。"
                 value={s.policy}
@@ -567,13 +619,13 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
               )}
             </>
           )}
-          {tab === "Agent 检查与更新" && (
+          {tab === "智能体" && (
             <>
               <p>
                 允许所选 Agent
-                在线处理工作要求与已核对的资料。历史学习单独授权。联网调研和标准代答可在「任务分配」中调整。
+                在线处理工作要求与已核对的资料。历史学习单独授权。联网调研和标准代答可在「编排」中调整。
               </p>
-              <button onClick={() => call("probe")}>刷新状态</button>
+
               {["Codex", "Antigravity"].map((a) => {
                 const q = state.quota[a];
                 return (
@@ -603,19 +655,12 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                           ].join(" · ")
                         : "待检查"}
                     </small>
-                    <button
-                      onClick={async () => {
-                        const r = await call("probe", { check: a });
-                        window.alert(
-                          a +
-                            " 最新版本 " +
-                            r.latest +
-                            "，请通过官方安装渠道更新后再刷新状态。",
-                        );
-                      }}
-                    >
-                      检查版本
-                    </button>
+                    <Version
+                      agent={a}
+                      result={versions[a]}
+                      installed={q?.version}
+                      reason={q?.reason}
+                    />
                     {q?.windows?.map(([m, v]) => (
                       <span key={m}>
                         {m / 60} 小时剩 {v}%　
@@ -626,7 +671,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
               })}
             </>
           )}
-          {(!["移动聊天配置", "历史会话"].includes(tab) ||
+          {(!["聊天", "学习"].includes(tab) ||
             JSON.stringify(state.settings) !== JSON.stringify(s)) && (
             <button
               className="prime"
