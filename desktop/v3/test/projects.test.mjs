@@ -29,3 +29,77 @@ test("grouped drafts and equal directories", async () => {
     rmSync(p, { recursive: true });
   }
 });
+
+test("revoking a directory during a native request aborts the lease and forbids late approval", async (t) => {
+  const p = mkdtempSync(tmpdir() + "/native-scope-"),
+    a = p + "/alpha",
+    b = p + "/beta";
+  mkdirSync(a);
+  mkdirSync(b);
+  const ready = Promise.withResolvers(),
+    abort = Promise.withResolvers();
+  const h = await runtime({
+    dir: p + "/data",
+    changed() {},
+    pick: async () => [a, b],
+    providers: {
+      Codex: {
+        probe: async () => ({
+          available: true,
+          model: "M",
+          models: ["M"],
+          account: "a",
+        }),
+        openSession: async () => ({
+          sessionId: "one",
+          close() {},
+          async send(input) {
+            await input.onWriting();
+            await input.onAccepted({ turnId: "T" });
+            input.signal.addEventListener("abort", () => abort.resolve(), {
+              once: true,
+            });
+            ready.resolve();
+            const choice = await input.onRequest({
+              kind: "permission",
+              title: "写入",
+              options: [{ id: "yes", label: "仅一次" }],
+            });
+            assert.ok(choice.cancelled);
+            return { cancelled: true };
+          },
+        }),
+      },
+    },
+  });
+  t.after(async () => {
+    await h.close();
+    rmSync(p, { recursive: true, force: true });
+  });
+  const api = h.api,
+    read = () => api.snapshot().works.find((w) => w.id === "native");
+  await api.preferences({ ...api.snapshot().settings, agents: ["Codex"] });
+  const project = await api.project({ name: "目标", roots: await api.pick() });
+  await api.draft({ id: "native", projectId: project.id, text: "做一次检查" });
+  await api.chat({
+    action: "send",
+    id: "native",
+    text: "做一次检查",
+    requestId: "first",
+    manual: "Codex",
+  });
+  await ready.promise;
+  for (let i = 0; !read().request && i < 200; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  const requestId = read().request.id;
+  await api.project({ ...project, roots: project.roots.slice(0, 1) });
+  await abort.promise;
+  await assert.rejects(
+    api.chat({ action: "answer", id: "native", requestId, optionId: "yes" }),
+  );
+  for (let i = 0; read().status !== "paused" && i < 200; i++)
+    await new Promise((r) => setTimeout(r, 10));
+  assert.equal(read().request, null);
+  assert.equal(read().status, "paused");
+  await assert.rejects(api.chat({ action: "resume", id: "native" }), /项目/);
+});

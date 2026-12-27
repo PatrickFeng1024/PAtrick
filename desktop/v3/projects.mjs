@@ -81,9 +81,22 @@ export function installProjects(ctx) {
       rev,
     );
     chosen.delete(scope);
+    if (old) {
+      // An in-flight CLI must lose its lease as soon as this project revision
+      // replaces the one authorizing the work, including pending approvals.
+      for (const work of db.all("work:"))
+        if (work.native && work.projectId === id && work.projectRev !== row.rev)
+          ctx.cancelNative?.(work.id);
+    }
     return row;
   };
-  api.draft = async ({ id, projectId = null, text, roots: paths = [] }) => {
+  api.draft = async ({
+    id,
+    projectId = null,
+    text,
+    roots: paths = [],
+    keepEmpty = false,
+  }) => {
     const key = "work:" + id,
       old = db.get(key);
     if (
@@ -95,7 +108,7 @@ export function installProjects(ctx) {
       throw Error("草稿已变化");
     const project = projectId ? db.get("project:" + projectId) : null;
     if (projectId && !project) throw Error("项目不存在");
-    if (!old && !text) return;
+    if (!old && !text && keepEmpty !== true) return;
     const scope = "draft:" + id;
     const ids = project?.ids || (await ctx.selected(paths, old, scope));
     const row = await save(

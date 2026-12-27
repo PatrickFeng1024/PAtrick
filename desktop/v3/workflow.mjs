@@ -624,6 +624,8 @@ export async function installWorkflow(ctx) {
       throw Error("问题已关闭或收件人已变");
     allowed(w, w.agent);
     const attachments = checkedAttachments(ctx, input);
+    if (w.native && w.agent === "Codex" && attachments.length)
+      throw Error("Codex 暂不支持独立发送文本附件，请移除后重试。");
     if (
       attachments.length &&
       (automatic ||

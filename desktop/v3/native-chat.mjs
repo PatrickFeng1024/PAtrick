@@ -127,7 +127,10 @@ export async function installChat(ctx) {
     if (c?.native) {
       cancelPending(id);
       c.abort();
-    } else pool.discard(id);
+    } else {
+      if (c?.reviewer || c?.searching) c.abort();
+      pool.discard(id);
+    }
   };
   const start = (w) => run(() => execute(w));
   ctx.continueNative = start;
@@ -198,6 +201,10 @@ export async function installChat(ctx) {
       requireThat(
         !stale(w) && settings().rev === s.rev && ctx.quota[agent] === q,
       );
+      requireThat(
+        agent !== "Codex" || !files.length,
+        "Codex 暂不支持独立发送文本附件。请移除附件或改选支持的智能体。",
+      );
       const base = {
         ...w,
         native: true,
@@ -235,6 +242,10 @@ export async function installChat(ctx) {
         !w.question &&
         ["active", "waiting", "paused"].includes(w.status),
       "请先处理当前请求或核对送达情况",
+    );
+    requireThat(
+      w.agent !== "Codex" || !files.length,
+      "Codex 暂不支持独立发送文本附件，请移除后重试。",
     );
     requireThat(!d.model || w.model === d.model, "当前会话的模型已改变");
     await check(w);

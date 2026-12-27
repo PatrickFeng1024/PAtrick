@@ -130,7 +130,15 @@ export function createChatEditor(
     for (const listener of listeners) listener();
   }
   function saveDraft() {
-    saves.put({ id, projectId, text: value.text, roots: value.paths });
+    saves.put({
+      id,
+      projectId,
+      text: value.text,
+      roots: value.paths,
+      ...(!value.text && value.choice.attachments.length
+        ? { keepEmpty: true }
+        : {}),
+    });
   }
   function draft(w, text, paths = value.paths) {
     revision++;
