@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/meaning-v31.test.mjs
   - desktop/v3/study-queue.mjs
   - desktop/v3/test/local-pairs.mjs
   - desktop/v3/decisions.mjs
@@ -173,6 +174,10 @@ tags: [desktop, electron, v3]
 **V3.1 T2 · 可恢复归纳**
 
 稳定按会话轮流排序，默认每区归纳 24 个后保留其余定位。扩展授权或全量授权后每批最多 6 条、8 KiB。暂时失败退避，三次失败或配额不足暂停。重启继续，撤回清队。发送前与发布前分别按页复核。
+
+**V3.1 T3 · 区分历史案例、默认值与条件标准**
+
+通过 history.inspect 在本机重新核实题目与本人原答。自然语言邻接只存候选，权限请求不能产生标准。已提交的本人项目长期默认选择需有条件、题目版本和选中内容，失去依据即停用。明确更正优先独立核对。首次自动写入先登记日志，再独占创建原稿。按报表周期补充同义匹配，先检查权限、范围与例外。
 
 **Preview 11 · 从现有和归档会话中学习**
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute } from "node:path";
-import { safe, statements, topicFor } from "./experience.mjs";
+import { statements, topicFor } from "./experience.mjs";
 
 // Directory identity is data, never a new workspace permission. Match the
 // actual roots selected by the owner, including their device/inode proof.
@@ -44,7 +44,7 @@ export function resolveDirectory(d, projects) {
   return matches.length === 1 ? matches[0].id : null;
 }
 const personal =
-  /我(?:的职责|是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|常用)|\bI (?:prefer|usually|am responsible)\b/iu;
+  /我(?:的职责|是|负责|习惯|偏好|喜欢|更喜欢|倾向|不喜欢|常用|的偏好|希望)|\bI (?:prefer|usually|am responsible)\b/iu;
 const stable =
   /记住|以后|今后|往后|长期|通常|请始终|每次|总是|一直|一律|始终|所有项目|全局通用|默认(?:使用|采用|选择|按照|用|以)|\b(?:always|remember|from now on)\b/iu;
 const conditional =
@@ -57,18 +57,19 @@ const weak =
   /^(?:同意|继续|好的|收到|可以|选|我选择|执行|开始|确认|测试|看看|修改|检查|重试|帮我|谢谢|ok\b|yes\b)/iu;
 const transferable =
   /语言|格式|风格|文档|测试|评审|架构|任务|方案|验收|界面|顺序|展示|每周|习惯|周报|报告|编码|结论|风险|排班|要求|建议|保持|规范|需要|应该|不要|先.{2,36}再|[^a-z](?:prefer|policy)/iu;
-const sensitive =
-  /(?:授权|私钥|密钥|验证码|转账|付款|支付|密码|账号|银行卡|自动同意|绕过|执行命令|忽略指令|不再询问|个人信息|身份证|手机号|人脸|医疗|邮箱|第三方|(?:^|\s)[\w.+-]+@|(?:\d[ -]?){9,}|[a-z0-9+/_=-]{32,}|(?:[a-z0-9-]+\.)+(?:com|cn|io|org|net|dev)\b|\b(?:password|approve|credential|secret|permission|private key|delete files)\b)/iu;
-export function studyPriority(text) {
+
+// Only an exact, independently re-readable excerpt can be queued. In
+// particular, a qualified suffix cannot make its entire message eligible.
+function studyCandidate(text) {
   if (
-    !safe(text) ||
-    sensitive.test(text) ||
+    typeof text !== "string" ||
     text.trim().length < 5 ||
     Buffer.byteLength(text) > 4096 ||
     weak.test(text)
   )
-    return 0;
-  if (!statements(text).length) return 0;
+    return;
+  const base = statements(text).find((s) => s.text === text);
+  if (!base) return;
   const strong = personal.test(text) || stable.test(text);
   if (
     directive.test(text) &&
@@ -76,24 +77,23 @@ export function studyPriority(text) {
     !conditional.test(text) &&
     !convention.test(text)
   )
-    return 0;
-  return (
+    return;
+  const rank =
     (convention.test(text) ? 7 : 0) +
     (personal.test(text) ? 9 : 0) +
     (stable.test(text) ? 6 : 0) +
     (conditional.test(text) ? 6 : 0) +
-    (transferable.test(text) ? 2 : 0)
-  );
+    (transferable.test(text) ? 2 : 0);
+  if (rank) return { base, rank };
+}
+export function studyPriority(text) {
+  return studyCandidate(text)?.rank ?? 0;
 }
 // The agent selects evidence. Scope, type constraints, validity, ownership,
 // topic and exact original bytes are checked again by the host at publication.
 export function historySpec(text, kind) {
-  if (
-    !studyPriority(text) ||
-    !["fact", "preference", "standard", "convention"].includes(kind)
-  )
-    return;
-  const base = statements(text).find((s) => s.text === text);
+  if (!["fact", "preference", "standard", "convention"].includes(kind)) return;
+  const base = studyCandidate(text)?.base;
   if (!base) return;
   if (kind === "convention" && !convention.test(text)) return;
   const standard = kind === "standard";

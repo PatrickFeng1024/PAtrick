@@ -487,3 +487,8 @@
 
 - **Commit Scope**　desktop/v3/learning.mjs、study-queue.mjs、experience.test.mjs
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.1 T3 · 区分历史案例、默认值与条件标准
+
+- **Commit Scope**　学习、原始陈述、来源复核、分身发布及检索
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

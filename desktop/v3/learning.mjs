@@ -1,3 +1,4 @@
+import { choiceLabel, resolveChoice, pairRisk } from "./decisions.mjs";
 import { fairOrder, studyBudget, nextGroup } from "./study-queue.mjs";
 import {
   directoryClaim,
@@ -26,6 +27,7 @@ import {
   isChoice,
   outcome,
   ownerInput,
+  topicFor,
 } from "./experience.mjs";
 
 const DAY = 86400000,
@@ -226,6 +228,46 @@ function evidence(job, row, kind, spec = {}) {
     preview: randomUUID(),
   };
 }
+// A parsed answer is a local case, never a grant, an independent receipt or
+// a substitute for a native decision. Only digests survive the read.
+function pairRef(pair) {
+  return {
+    anchor: pair.anchor,
+    hash: pair.hash,
+    risk: pair.risk,
+    selection: digest(pair.selected),
+    label: pair.answer,
+  };
+}
+function workPair(w, msg) {
+  if (!w?.native || !msg || !ownerInput(msg) || msg.by !== "你") return;
+  const n = w.messages.indexOf(msg);
+  const q = w.messages[n - 1];
+  const label = choiceLabel(msg.text);
+  if (
+    !label ||
+    !q?.native ||
+    !q.id ||
+    q.by !== w.agent ||
+    !tools.includes(q.by) ||
+    q.automatic ||
+    q.injected ||
+    q.forwarded ||
+    q.truncated ||
+    (n > 1 && tools.includes(w.messages[n - 2].by))
+  )
+    return;
+  const parsed = resolveChoice(q.text, label);
+  if (parsed.gap) return;
+  return {
+    question: q.text,
+    answer: label,
+    selected: parsed.selected.body,
+    anchor: digest(w.id, q.id, q.text),
+    hash: digest(q.text),
+    risk: pairRisk(q.text),
+  };
+}
 async function extract(ctx, job, rows, signal, verify) {
   const proposals = [];
   const inputs = [];
@@ -251,6 +293,17 @@ async function extract(ctx, job, rows, signal, verify) {
         (!Number.isSafeInteger(row.at) || row.at <= 0 || row.at >= job.cutoff))
     ) {
       skipped++;
+      continue;
+    }
+    if (
+      job.context &&
+      job.source === "Codex" &&
+      !job.files &&
+      row.ownerVerified !== false &&
+      row.pair &&
+      choiceLabel(row.text)
+    ) {
+      proposals.push({ row, kind: "case", pair: pairRef(row.pair) });
       continue;
     }
     if (safe(row.text, 1) && isChoice(row.text)) {
@@ -283,7 +336,17 @@ async function extract(ctx, job, rows, signal, verify) {
       }
       for (const spec of parts) {
         const rank = studyPriority(spec.text);
-        if (job.agent && trusted && rank > 0) {
+        // Explicit owner corrections must survive a small online allowance.
+        // A later correction wins by source time, even when scanning archives.
+        if (
+          trusted &&
+          rank > 0 &&
+          spec.correction &&
+          spec.topic &&
+          /更正|纠正|以后|今后|不再/.test(spec.text)
+        ) {
+          proposals.push({ row, spec, kind: spec.kind });
+        } else if (job.agent && trusted && rank > 0) {
           study.push({ row, spec, rank });
         } else if (
           spec.kind !== "uncertain" &&
@@ -533,6 +596,7 @@ export async function installLearning(ctx) {
       ix.reviews.get(id)?.state === "accepted" &&
       db.get("item:" + ix.reviews.get(id).id)?.status !== "forgotten" &&
       ix.latest.get(item.origin) === (item.messageHash ?? item.hash) &&
+      (!item.declared || !!declared(owner, item)) &&
       (item.inferred
         ? studyFor(owner, item).supported
         : (item.cases ?? []).every((k) => {
@@ -908,9 +972,11 @@ export async function installLearning(ctx) {
       if (!c.pending) continue;
       signal?.throwIfAborted();
       const text = previews.get(c);
-      const spec = c.studyKind
-        ? historySpec(text, c.studyKind)
-        : statements(text).find((s) => s.text === text && s.kind === c.kind);
+      const spec = c.declared
+        ? declared(j, c)
+        : c.studyKind
+          ? historySpec(text, c.studyKind)
+          : statements(text).find((s) => s.text === text && s.kind === c.kind);
       const updated = { ...c, pending: false };
       candidates[i] = updated;
       if (!spec || digest(text) !== c.hash) {
@@ -921,6 +987,7 @@ export async function installLearning(ctx) {
         const verify = () => {
           signal?.throwIfAborted();
           checkSource(j, c);
+          if (c.declared) check(declared(j, c), "原题已发生变化");
         };
         verify();
         const result = await ctx.applyLearning(
@@ -1096,6 +1163,7 @@ export async function installLearning(ctx) {
         let duplicates = j.duplicates + (result.duplicates ?? 0);
         for (const p of analysis.proposals) {
           const c = prepare(j, p.row, p.spec, p.kind);
+          if (p.pair) c.pair = p.pair;
           if (p.study) {
             const context = { ...p.study };
             delete context.selected;
@@ -1178,6 +1246,9 @@ export async function installLearning(ctx) {
           seen: [...seen],
           threads: [...threads],
           read: j.read - (j.seen?.length ?? 0) + seen.size,
+          ambiguous:
+            (j.ambiguous ?? 0) +
+            analysis.gaps.filter((g) => g === "missing_context").length,
           missing: [...new Set([...(j.missing ?? []), ...analysis.gaps])],
           skipped: j.skipped + (result.skipped || 0) + analysis.skipped,
           inbox: end ? fairOrder(inbox) : inbox,
@@ -1369,14 +1440,25 @@ export async function installLearning(ctx) {
         const context = { ...study };
         delete context.selected;
         const c = evidence(j, row, "case");
-        c.episode = context;
-        c.gap = study.gap;
-        if (!["forced_choice", "suggested"].includes(study.gap)) {
+        const parsed = !answer && type === "owner" && workPair(work, message);
+        if (parsed) c.pair = pairRef(parsed);
+        else c.episode = context;
+        c.gap = parsed ? undefined : study.gap;
+        if (!parsed && !["forced_choice", "suggested"].includes(study.gap)) {
           const prior = casesFor(j, c);
           if (prior.length) {
             c.cases = [...prior, id];
             c.kind = "standard";
           }
+        }
+        if (answer && j.autoApply && declared(j, c)) {
+          const spec = declared(j, c);
+          c.declared = true;
+          c.kind = spec.kind;
+          c.claim = { scope: "project", projectId };
+          c.pending = true;
+          delete c.cases;
+          delete c.gap;
         }
         writes.push([c, row.text]);
       } else {
@@ -1438,6 +1520,42 @@ export async function installLearning(ctx) {
     if (!selected || digest(context) !== digest(c.episode)) return;
     return { q, selected };
   }
+  // Only a committed, versioned project decision can state a new default.
+  // An unstructured answer from a terminal can never reach this path.
+  function declared(j, c) {
+    if (!j.projectId || !c.episode || c.episode.gap) return;
+    const verified = decisionFor(j, c);
+    if (!verified) return;
+    const { q, selected } = verified;
+    if (
+      !Number.isInteger(q.choiceIndex) ||
+      q.options[q.choiceIndex]?.title !== selected ||
+      !/(?:本|此|当前)项目/.test(q.title) ||
+      !/(?:以后|今后|长期).{0,30}(?:默认|一律|规则|标准)/.test(q.title) ||
+      /本次|这次|暂时|临时|试用|仅限|可能|是否|不设置|取消默认|不再/.test(
+        q.title,
+      ) ||
+      pairRisk(q.title + " " + selected) !== "unknown"
+    )
+      return;
+    const text = [
+      q.title,
+      "适用条件：" + q.constraints.join("、"),
+      "本人选择：" + selected,
+    ].join("\n");
+    if (!safe(text)) return;
+    const kind = /(?:如果|当.+时|遇到|时[，, ]*默认|规则|标准|一律)/.test(
+      q.title,
+    )
+      ? "standard"
+      : "memory";
+    return {
+      text,
+      topic: topicFor(q.title + " " + selected, kind),
+      category: "本人设定",
+      kind,
+    };
+  }
   function studyFor(j, c) {
     const support = new Map(),
       counters = [],
@@ -1466,6 +1584,7 @@ export async function installLearning(ctx) {
         other = entry?.episode;
       if (
         x.type !== "decision" ||
+        entry?.declared ||
         !x.autoApply ||
         other?.questionKey !== group.questionKey ||
         other.gap ||
@@ -1497,7 +1616,7 @@ export async function installLearning(ctx) {
     for (const x of questions) {
       const c = x.candidates[0];
       const study = studyFor(x, c);
-      if (!study.supported) continue;
+      if (c.declared || !study.supported) continue;
       const { q, selected } = decisionFor(x, c);
       const text =
         "条件：" +
@@ -1598,6 +1717,7 @@ export async function installLearning(ctx) {
           newJob("Codex", partition, {
             account: d.account,
             agent: agent === "source" ? "Codex" : agent,
+            context: d.context === true,
             study,
             reuse: study && d.reuse === true,
           }),
@@ -1697,6 +1817,7 @@ export async function installLearning(ctx) {
       await replace(j, { ...c, review: { state: "excluded" } });
       return;
     }
+    check(!c.pair, "原始选择仅供本机核对");
     if (d.action === "claim") {
       check(!current(j), "工作范围已绑定");
       await replace(j, { ...c, claim: scopeOf(d) });
@@ -1809,6 +1930,15 @@ export async function installLearning(ctx) {
     }).decode(bytes);
     if (digest(text) === c.hash && safe(text, 1)) {
       const exact = { ...row, text };
+      if (c.pair) {
+        if (
+          !row.pair ||
+          row.ownerVerified === false ||
+          digest(pairRef(row.pair)) !== digest(c.pair)
+        )
+          return;
+        Object.defineProperty(exact, "pair", { value: row.pair });
+      }
       if (row.cwd) Object.defineProperty(exact, "cwd", { value: row.cwd });
       return exact;
     }
@@ -1839,7 +1969,7 @@ export async function installLearning(ctx) {
         q?.answer ??
         (c.itemId === w.id + "-goal" ? w.goal : undefined);
       return typeof text === "string"
-        ? anchored([{ ...c, text }], c)
+        ? anchored([{ ...c, text, pair: workPair(w, msg) }], c)
         : undefined;
     }
     j = partitionJob(j);
@@ -1907,6 +2037,27 @@ export async function installLearning(ctx) {
       } catch (e) {
         throw Error(failure(e), { cause: e });
       }
+    }
+    if (d.action === "inspect") {
+      const j = matching(d),
+        c = j.candidates.find((x) => x.id === d.candidateId);
+      check(
+        (current(j) || j.context === true) &&
+          j.status !== "cancelled" &&
+          c?.pair &&
+          eligible(c, index()),
+        "问答不可核对",
+      );
+      const row = await refresh(j, c).catch(() => null);
+      return serial(async () => {
+        matching(d);
+        check(
+          row?.pair && eligible(c, index()),
+          "题目、选择或授权已变化，请重新核对",
+        );
+        const { question, selected } = row.pair;
+        return { question, selected, answer: row.text };
+      });
     }
     if (d.action === "refresh" || d.action === "verify") {
       const j = matching(d),
@@ -2038,6 +2189,7 @@ export async function installLearning(ctx) {
                 threads: [],
                 outcome: undefined,
                 missing: [],
+                ambiguous: 0,
                 snapshotRef: undefined,
               }
             : {}),
@@ -2110,7 +2262,7 @@ export async function installLearning(ctx) {
               candidateId: c.id,
               retryable: false,
             });
-          if (c.episode) results.cases++;
+          if (c.episode || c.pair) results.cases++;
           if (c.operation === "conflict")
             gaps.push({
               code: "conflict",
@@ -2144,6 +2296,8 @@ export async function installLearning(ctx) {
           candidates.push({
             id: c.id,
             kind: c.kind,
+            paired: !!c.pair,
+            risk: c.pair?.risk,
             text,
             expires: c.expires,
             at: c.at,
@@ -2182,6 +2336,8 @@ export async function installLearning(ctx) {
           stage: running === j.id ? active.stage : status,
           autoApply: j.autoApply === true,
           checkedThreads: j.threads?.length,
+          paired: j.candidates.filter((c) => c.pair).length,
+          ambiguous: j.ambiguous ?? 0,
           excludedByReason: j.excludedByReason,
           results: { ...results, excluded },
           changes,

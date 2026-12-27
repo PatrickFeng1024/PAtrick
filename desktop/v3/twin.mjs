@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { meaning, safe } from "./experience.mjs";
+import { meaning, reportTerms, safe } from "./experience.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = (value) => hash(JSON.stringify(value));
@@ -386,14 +386,27 @@ function eligible(items, projectId, now, agent, workId) {
   return { result, blocked };
 }
 
-function relevance(x, goal) {
+function relevance(x, goal, expand = true) {
   const topic = normalize(x.topic);
-  const body = normalize(x.body);
+  const body = normalize(
+    x.kind === "standard" ? x.body.split(/^##\s+案例\s*$/m)[0] : x.body,
+  );
   if (goal.includes(normalize(x.id))) return 100;
   if (goal.includes(topic)) return 80;
-  if (body.includes(goal) || goal.includes(body)) return 70;
+  if (body && (body.includes(goal) || goal.includes(body))) return 70;
   if (x.aliases.some((a) => goal.includes(normalize(a)))) return 60;
-  const tokens = goal.match(/[\p{Script=Han}]+|[\p{L}\d][\p{L}\d._-]*/gu) ?? [];
+  // Only expand specific report names in the reusable part of the item.
+  // A case alone cannot make an unrelated standard relevant.
+  const terms = expand ? reportTerms(goal) : goal;
+  const subject = expand && terms.match(/[周月日]报/u)?.[0];
+  if (
+    subject &&
+    (reportTerms(topic).includes(subject) ||
+      reportTerms(body).includes(subject))
+  )
+    return 50;
+  const tokens =
+    terms.match(/[\p{Script=Han}]+|[\p{L}\d][\p{L}\d._-]*/gu) ?? [];
   let best = 0;
   for (const token of tokens) {
     if (
@@ -407,7 +420,7 @@ function relevance(x, goal) {
       for (let i = 0; i < token.length - 1; i++) {
         const part = token.slice(i, i + 2);
         if (
-          !/^(请问|这个|项目|本次|需要|使用|一个|一下|我们|进行|可以|帮我)$/.test(
+          !/^(请问|这个|项目|本次|需要|使用|一个|一下|我们|进行|可以|帮我|每[周月日]|[周月]度)$/.test(
             part,
           ) &&
           body.includes(part)
@@ -436,7 +449,7 @@ function recall(items, query, settings, now) {
     const score = Math.max(
       ...group
         .filter((v) => v.agents.includes(agent) && !skip.has(v.id))
-        .map((v) => relevance(v, search)),
+        .map((v) => relevance(v, search, v === x)),
     );
     if (!score) continue;
     const required =
@@ -814,6 +827,7 @@ export async function installTwin(ctx) {
       problem = "来源已撤销或依据发生变化，已暂停引用";
     if (r.conflicts?.some((id) => ctx.learningSourceActive?.(id)))
       problem = "同一范围存在相反依据，已暂停引用";
+    if (r.projecting) problem = "新条目尚未完成来源复核";
     if (r.pending) {
       problem = "上次保存中断，需核对";
       try {
@@ -947,6 +961,19 @@ export async function installTwin(ctx) {
   };
   ctx.checkRule = (rule, query) => decide(rule, query, now());
 
+  // A crash after recording the first automatic version must not strand
+  // unowned Markdown. Replay can install missing bytes or confirm the original
+  // digest, never overwrite an independently edited file.
+  async function finishProjection(r, verify) {
+    verify();
+    const target = fs.current(r),
+      version = last(r);
+    if (!lstatSync(target, { throwIfNoEntry: false }))
+      fs.write(target, fs.snapshot(version).text);
+    check(fs.disk(r).digest === version.digest, conflict);
+    verify();
+    return save({ ...r, projecting: false }, "project");
+  }
   async function publish(
     r,
     content,
@@ -997,6 +1024,10 @@ export async function installTwin(ctx) {
       pending: null,
     };
     if (!r.versions.length) {
+      if (verify && next.learned) {
+        const registered = await save({ ...next, projecting: true }, "create");
+        return finishProjection(registered, verify);
+      }
       fs.write(original, content.text);
       return save(next, "create");
     }
@@ -1220,6 +1251,16 @@ export async function installTwin(ctx) {
       (r) =>
         r.id === id || r.evidenceIds?.includes(id) || r.conflicts?.includes(id),
     );
+    if (same?.projecting) {
+      check(
+        same.id === id &&
+          same.learned?.signature === signature &&
+          last(same).digest === hash(d.text),
+        "原始依据已变化",
+      );
+      await finishProjection(same, verify);
+      return { id: same.id, version: last(same).version, operation: "created" };
+    }
     if (same)
       return {
         id: same.id,
@@ -1232,6 +1273,10 @@ export async function installTwin(ctx) {
     const existing =
       all.find((r) => r.learned?.subject === subject) ??
       all.find((r) => {
+        // The immutable subject covers kind, scope, topic and expiry. The
+        // preceding lookup ruled these out. Read snapshots only for manually
+        // edited or legacy records whose current topic may differ.
+        if (r.learned?.subject && !r.learned.manual) return false;
         if (
           r.status === "forgotten" ||
           r.kind !== d.kind ||

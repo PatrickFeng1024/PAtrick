@@ -934,3 +934,198 @@ test("V3.1 quota pauses without spending budget; late revoked replies cannot dra
   assert.equal(active().remaining, 0);
   assert.equal(f.items.length, 0);
 });
+
+test("V3.1 inspect reads local question by source and version only, never sends an assistant prompt or permits promotion", async (t) => {
+  const f = await fixture(t);
+  let q =
+    "项目的周报本次如何交付？\nA. 生成网页\nB. 整理表格\nC. 会议沟通\n建议第二项。";
+  function attach() {
+    syntheticHistory(f, { revision: "stable", messages: ["B", "B"] });
+    const open = f.ctx.openHistoryCodex;
+    f.ctx.openHistoryCodex = async () => {
+      const cli = await open(),
+        orig = cli.request;
+      cli.request = async (m, p) => {
+        const r = await orig(m, p);
+        if (m === "thread/items/list")
+          r.data.unshift({
+            turnId: "turn",
+            item: {
+              type: "agentMessage",
+              phase: "final_answer",
+              id: "original",
+              text: q,
+            },
+          });
+        return r;
+      };
+      return cli;
+    };
+  }
+  attach();
+  const api = f.ctx.api.history,
+    { account } = await api({ action: "identify" });
+  const start = async (context) => {
+    const { batch } = await api({
+      action: "authorize",
+      account,
+      sources: ["Codex"],
+      agent: "source",
+      study: true,
+      context,
+      allowOnline: true,
+    });
+    await f.wait();
+    return () =>
+      f.jobs.find((j) => j.batch === batch && j.partition === "active");
+  };
+  const off = await start(false);
+  assert.equal(off().paired, 0);
+  assert.equal(off().ambiguous, 2);
+  const job = await start(true);
+  assert.equal(job().paired, 1);
+  assert.equal(job().ambiguous, 1);
+  assert.equal(job().sent, 0);
+  assert.equal(job().results.cases, 1);
+  assert.equal(f.items.length, 0);
+  const c = job().candidates[0];
+  assert.equal(c.risk, "suggested");
+  const inspect = () => f.control(job(), "inspect", { candidateId: c.id });
+  assert.deepEqual(await inspect(), {
+    question: q,
+    answer: "B",
+    selected: "整理表格",
+  });
+  await assert.rejects(
+    f.control(job(), "claim", { candidateId: c.id, scope: "global" }),
+  );
+  await assert.rejects(
+    f.control(job(), "accept", { candidateId: c.id, scope: "global" }),
+  );
+  assert.ok(
+    !JSON.stringify([f.jobs, f.ctx.db.all("learning:")]).includes("整理表格"),
+  );
+  await f.boot();
+  attach();
+  assert.equal((await inspect()).selected, "整理表格");
+  q = q.replace("整理表格", "收件人已变更");
+  await assert.rejects(inspect(), /变化/);
+  await f.control(job(), "revoke");
+  await assert.rejects(inspect());
+  assert.equal(job().paired, 0);
+});
+
+test("V3.1 live native conversation can resolve an answer but assistant intent cannot become a rule", async (t) => {
+  const f = await fixture(t);
+  const q = {
+    id: "question",
+    native: true,
+    by: "Codex",
+    text: "是否批准发送？\nA. 批准\nB. 取消",
+  };
+  const user = { id: "owner", native: true, by: "你", text: "A" };
+  await f.put("work", { native: true, agent: "Codex", messages: [q, user] });
+  await f.owner("work", "A");
+  assert.equal(f.items.length, 0);
+  const j = f.jobs[0];
+  assert.equal(j.paired, 1);
+  assert.equal(j.candidates[0].risk, "approval");
+  const inspect = () =>
+    f.control(j, "inspect", { candidateId: j.candidates[0].id });
+  assert.equal((await inspect()).selected, "批准");
+  await f.put("work", {
+    native: true,
+    agent: "Codex",
+    messages: [q, { ...q, id: "later" }, user],
+  });
+  await assert.rejects(inspect());
+});
+
+test("V3.1 explicit corrections are not stranded behind the 24 online slots", async (t) => {
+  const { f, active, start, src, sent } = await studyFixture(t, 30, false);
+  const fix = "以后所有项目的周报改为先列风险。";
+  src.messages.push(fix);
+  await start();
+  await f.wait();
+  assert.equal(active().budgetPaused, true);
+  assert.ok(f.items.some((x) => x.text === fix && !x.problem));
+  assert.equal(sent.includes(fix), false);
+});
+
+test("V3.1 automatic materialization registers before creation and never clobbers a competing personal file", async (t) => {
+  const f = await fixture(t);
+  const data = {
+    ...statements(preference)[0],
+    scope: "global",
+    evidence: { id: "evidence31", origin: "event31", at: Date.now() },
+    source: "本人陈述",
+  };
+  const original = f.ctx.save;
+  let fail = true;
+  f.ctx.save = async (...args) => {
+    const x = await original(...args);
+    if (args[0] === "item:evidence31" && fail) {
+      fail = false;
+      throw Error("power loss");
+    }
+    return x;
+  };
+  await assert.rejects(
+    f.ctx.applyLearning(data, () => {}),
+    /power loss/,
+  );
+  const [item] = f.items;
+  assert.ok(item.problem);
+  const path = join(f.dir, item.path);
+  await assert.rejects(readFile(path), { code: "ENOENT" });
+  await f.boot();
+  await writeFile(path, "保留我的手动内容", { flag: "wx" });
+  await assert.rejects(f.ctx.applyLearning(data, () => {}));
+  assert.equal(await readFile(path, "utf8"), "保留我的手动内容");
+  await rm(path);
+  await f.ctx.applyLearning(data, () => {});
+  assert.equal(f.items.length, 1);
+  assert.equal(await readFile(path, "utf8"), preference);
+  assert.equal(f.ctx.db.get("item:evidence31").projecting, false);
+});
+
+test("V3.1 a versioned project default resolves the selected content; changed or suggested answers never lend authority", async (t) => {
+  const f = await fixture(t);
+  const set = {
+    ...question,
+    title: "本项目以后验收缺证明时默认如何处理？",
+    answer: "退回补齐",
+    options: [
+      { id: "A", title: "允许通过" },
+      { id: "B", title: "退回补齐" },
+    ],
+    constraints: ["缺证明"],
+    choiceIndex: 1,
+  };
+  const submit = async (w, q) => {
+    await f.put(w, { decisions: [q] });
+    await f.ctx.learn({
+      type: "decision",
+      id: q.id,
+      workId: w,
+      projectId: "p",
+      text: q.answer,
+      questionRev: q.revision,
+    });
+  };
+  await submit("suggested", { ...set, recommended: true });
+  await submit("consent", { ...set, requiresApproval: true });
+  assert.equal(f.items.length, 0);
+  await submit("direct", set);
+  assert.equal(f.items.length, 1);
+  assert.equal(f.items[0].kind, "standard");
+  assert.equal(f.items[0].projectId, "p");
+  assert.match(f.items[0].text, /退回补齐/);
+  assert.ok(!f.items[0].problem);
+  await f.put("direct", {
+    decisions: [
+      { ...set, revision: 3, options: set.options.slice().reverse() },
+    ],
+  });
+  assert.ok(f.items[0].problem);
+});
