@@ -512,3 +512,8 @@
 
 - **Commit Scope**　docs/plans/PAtrick-V3.1、desktop/v3/test/local-pairs.mjs、AGENTS.md
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.1 · 首页侧栏对齐
+
+- **Commit Scope**　desktop/v3 的品牌与导航样式、两项桌面测试及图标说明
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

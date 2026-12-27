@@ -2,13 +2,14 @@
   display: flex;
   flex: none;
   align-items: flex-start;
-  gap: 4.5px;
-  /* Preserve the old row height and the sidebar's 18px inset. */
-  font-size: 21px;
-  height: calc(52px + 1lh);
-  padding: 15px 2px 0;
+  gap: 2px;
+  padding: 15px 0 16px;
   user-select: none;
   -webkit-app-region: drag;
+}
+/* The hiddenInset toolbar floats above the page on macOS. */
+aside[data-platform="darwin"] .patrick-brand {
+  padding-top: 38px;
 }
 .patrick-brand strong {
   font-size: 26px;
@@ -24,6 +25,8 @@
   position: relative;
   display: block;
   flex: none;
+  /* Align the ribbon itself with the project column. */
+  margin-inline-start: -10px;
   width: 49px;
   height: 49px;
   border: none;
@@ -31,6 +34,14 @@
   background: none;
   transform: none;
   transition: none;
+}
+/* Outline and counter of the 49px ribbon. Leave the shared startup and
+   application artwork intact. */
+.patrick-mark .patrick-icon {
+  clip-path: path(
+    evenodd,
+    "M11.64 41.22 C12.82 36.54 14.5 30.56 15.75 26.61 C11.88 22.7 11.37 22.74 12.66 18.21 L14.03 13.29 C14.77 10.67 16.8 10.04 19.38 9.3 C22.82 8.4 27.31 7.93 29.35 8.05 C37.43 8.09 39.82 13.48 39.27 18.48 C38.88 23.02 35.17 27.78 29.66 28.76 C27.78 29.07 25.44 29.19 23.37 29.58 L19.89 40.33 Q19.58 41.34 18.09 41.46 L12.58 42.2 Q11.37 42.36 11.64 41.22 Z M18.17 17 C21.61 15.71 28.17 14.5 30.48 14.65 C31.89 14.73 32.43 15.43 32.31 17.11 C32.16 19.07 31.18 21.33 27.7 22.08 C26.22 22.39 24.15 22.55 22.7 22.82 Z"
+  );
 }
 .patrick-brand button.patrick-mark {
   -webkit-app-region: no-drag;

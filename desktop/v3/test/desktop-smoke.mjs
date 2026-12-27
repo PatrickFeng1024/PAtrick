@@ -35,6 +35,19 @@ try {
     page.evaluate(() => globalThis.patrick.snapshot({ compact: true }));
   const { caps, settings } = await snapshot();
   assert.equal(caps.platform, process.platform);
+  const mark = await page.locator("aside .patrick-mark").boundingBox();
+  if (process.platform === "darwin") assert.ok(mark.y >= 36);
+  const folder = page.locator("nav section .line > svg").first();
+  const archive = page.getByRole("button", { name: /已完成工作/ });
+  const archiveIcon = archive.locator("svg").first();
+  assert.equal(
+    (await archiveIcon.boundingBox()).x,
+    (await folder.boundingBox()).x,
+  );
+  await archive.click();
+  assert.equal(await archive.getAttribute("aria-expanded"), "true");
+  await archive.click();
+  assert.equal(await archive.getAttribute("aria-expanded"), "false");
   assert.deepEqual(settings.agents, []);
   const box = await page.locator(".composer").boundingBox();
   assert.ok(

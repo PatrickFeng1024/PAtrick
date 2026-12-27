@@ -21,7 +21,7 @@ const fixture = `
   window.actions = 0;
   window.show = work => flushSync(() => root.render(
     <div className="shell">
-      <aside onClick={() => window.actions++}>
+      <aside data-platform="darwin" onClick={() => window.actions++}>
         <Brand work={work}/>
         <div className="line"><button id="next">新建项目</button></div>
       </aside>
@@ -96,12 +96,36 @@ test("offline build, sidebar interactions and first authorization", async (t) =>
     async () => {
       await button.waitFor();
       assert.deepEqual(await motion(), []);
-      assert.deepEqual(await button.boundingBox(), {
-        x: 20,
-        y: 15,
-        width: 49,
-        height: 49,
-      });
+      const box = await button.boundingBox();
+      assert.ok(box.y >= 36, "leave the macOS window controls clear");
+      assert.equal(box.width, 49);
+      assert.equal(box.height, 49);
+      const logo = await button.screenshot();
+      const pixels = await page.evaluate(async (png) => {
+        const sample = new Image();
+        sample.src = "data:image/png;base64," + png;
+        await sample.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 49;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(sample, 0, 0, 49, 49);
+        return [
+          [5, 24],
+          [44, 24],
+          [24, 4],
+          [24, 45],
+          [25, 18],
+          [25, 12],
+        ].map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data));
+      }, logo.toString("base64"));
+      const ink = pixels.pop();
+      assert.ok(ink[1] > 200 && ink[2] < 140, "retain the lime ribbon");
+      for (const pixel of pixels)
+        assert.deepEqual(
+          pixel,
+          [10, 12, 14, 255],
+          "sidebar visible on all four sides and through P",
+        );
       assert.equal(await page.locator("main img").count(), 1);
       assert.equal(await page.locator("main button").count(), 0);
       const [images, sizes] = await page.evaluate(async (png) => {
@@ -176,9 +200,10 @@ test("offline build, sidebar interactions and first authorization", async (t) =>
       assert.deepEqual(await show(active), []);
       assert.deepEqual(await show({ ...waiting, request: { id: "a" } }), [160]);
       assert.deepEqual(await mark(), ["#ffca83"]);
+      const icon = await button.boundingBox();
       assert.deepEqual(await page.locator(".patrick-badge").boundingBox(), {
-        x: 53,
-        y: 48,
+        x: icon.x + 33,
+        y: icon.y + 33,
         width: 13,
         height: 13,
       });
@@ -234,7 +259,8 @@ test("offline build, sidebar interactions and first authorization", async (t) =>
       await page.mouse.move(160, 120);
       assert.deepEqual(await motion(), [120]);
       // Even returning inside before release must not reactivate the gesture.
-      await page.mouse.move(44, 39);
+      const { x, y, width, height } = await button.boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
       await page.mouse.up();
       await settle();
       assert.deepEqual(await motion(), []);

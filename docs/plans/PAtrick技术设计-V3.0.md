@@ -598,13 +598,13 @@ CREATE TABLE events (
 
 ### 7.1　流光 P · 静态资产和工作反馈
 
-[产品规则与原图](../requirements/PAtrick-V3.0/流光P/README.md) · [可播放样例](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=99%3A32029&node-id=101-4116&starting-point-node-id=101%3A4116&scaling=scale-down&content-scaling=fixed) · [原尺寸对照](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=101-4116)。以下为工程目标。原型已经提供，当前安装包和渲染层待接入。
+[产品规则与原图](../requirements/PAtrick-V3.0/流光P/README.md) · [可播放样例](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=99%3A32029&node-id=101-4116&starting-point-node-id=101%3A4116&scaling=scale-down&content-scaling=fixed) · [原尺寸对照](https://www.figma.com/design/9LYIMyfiII47LICyqeXhRp/PAtrick?node-id=101-4116)。原型用于对照动效，V3.1 侧栏布局按下表核对。
 
 **一份原图。** 以[方案 A 的透明 PNG](../requirements/PAtrick-V3.0/流光P/PAtrick-A.png)为发布输入，1254 × 1254 px。构建准备阶段校验尺寸、透明通道和清单摘要，按用途等比缩放。客户端只读随包资源，离线可用。禁止运行时读取文档目录、访问 Figma 或另外绘制一个 P。
 
 | 接入点 | 实施约定 |
 |---|---|
-| 侧栏和首次授权 | 将 `desktop/v3/ui.jsx` 的品牌位改为独立图标与文字。替换 `ui.css` 中从 50 px 图裁出 28 × 29 px 的旧伪元素。侧栏 49 px、首次授权 50 px，使用完整画布和 `object-fit: contain`。原图、光层、角标依次叠放，后两层绝对定位且不截获指针 |
+| 侧栏和首次授权 | `desktop/v3/ui.jsx` 使用已有的 `caps.platform`。macOS 的侧栏顶部预留 38 px，其他平台 15 px。仅对 49 px 侧栏图片用 `clip-path` 取出丝带外轮廓并挖空内孔。光层和角标独立定位且不截获指针。首次授权页保留 50 px 完整母版 |
 | macOS | `desktop/v3/pack.mjs` 将同一 PNG 交给 `mac-installer.mjs` 的图标生成步骤，替换旧的 `patrick.svg` 输入。按现有 16、32、128、256、512 pt 的 1× / 2× 档从原图独立生成。复用 `PAtrick.icns`、`CFBundleIconFile` 与卷图标 `.VolumeIcon.icns`。应用、安装介质与 Dock 都不写入动效层 |
 | Windows、Linux | 同一输入派生 .ico 与分档 PNG。仅在对应平台打包时验证。菜单栏和托盘遵循系统模板及可用能力，禁止轮询刷新图标 |
 
@@ -619,7 +619,7 @@ CREATE TABLE events (
 | 进入执行 | 一次 480 ms 流光 | 用实时、首次进入本次执行的事件触发。重复快照、输出分片、工具进度、同轮重连和后台切换均不重播。完成后保持原图 |
 | 其他 | 原图 | 状态原因由原工作行和对话呈现 |
 
-**动画细节。** 固定母版，以 128 × 128 归一化坐标定义笔画上的光心。一次从 (43,92) 经 (52,71)、(82,62)、(94,44) 到 (73,30)，再淡出。用单个局部径向渐变叠层，只改变 `transform` 和 `opacity`，保持笔画、底板和布局静止。右下角 13 px 标记在 49 px 画布内距左上各 33 px，下方不挤占文字。首次授权无交互层。
+**动画细节。** 固定母版，以 128 × 128 归一化坐标定义笔画上的光心。一次从 (43,92) 经 (52,71)、(82,62)、(94,44) 到 (73,30)，再淡出。用单个局部径向渐变叠层，只改变 `transform` 和 `opacity`，保持笔画和布局静止。右下角 13 px 标记在 49 px 画布内距左上各 33 px，下方不挤占文字。首次授权无交互层。
 
 - **手势。** 侧栏图标点击区独立于窗口拖动区，使用原生按钮及可见焦点，名称“重播流光”。悬停或键盘聚焦 140 ms，按下 80 ms，移出、失焦、取消 120 ms 回落。仅激活事件启动重播，避免指针抬起和点击触发两次。Enter 和空格使用按钮原生行为，键盘长按不连播。重播不覆盖角标、改变工作、发送消息或产生授权。
 - **中断。** 单实例只保留一个动画句柄。新业务状态优先，取消旧动画并按当前数据重绘。手动和自动重叠只保留一次。隐藏、卸载或开启减少动态效果立即取消，回到前台只恢复静态帧。结束回调只能清理自己的效果，不改业务状态。动画不可用时直接显示终态。

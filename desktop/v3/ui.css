@@ -133,6 +133,9 @@ nav {
   border-block: 1px solid #25282d;
   padding-top: 12px;
 }
+.archive-toggle {
+  padding-inline-start: 0;
+}
 section {
   margin-bottom: 20px;
 }

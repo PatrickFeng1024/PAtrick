@@ -152,7 +152,7 @@ function App() {
       ));
   return (
     <div className={"shell " + (side ? "opened" : "")}>
-      <aside>
+      <aside data-platform={state.caps.platform}>
         <Brand work={page === "chat" ? w : undefined} />
         <div className="line">
           <strong>项目</strong>
@@ -198,7 +198,11 @@ function App() {
               {list(works.filter((x) => x.projectId === p.id && !ended(x)))}
             </section>
           ))}
-          <button onClick={() => toggle(!archive)}>
+          <button
+            className="line archive-toggle"
+            aria-expanded={archive}
+            onClick={() => toggle(!archive)}
+          >
             <Archive />
             已完成工作　{works.filter((x) => x.status === "done").length}
             <ChevronDown />

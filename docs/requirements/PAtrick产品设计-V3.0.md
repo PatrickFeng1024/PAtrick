@@ -353,7 +353,7 @@ PAtrick 只长期学习两类内容。**记忆**帮你少交代一次，**判断
 
 [![流光 P 的五种状态与原尺寸预览](PAtrick-V3.0/流光P/动效预览.png)](https://www.figma.com/proto/9LYIMyfiII47LICyqeXhRp/PAtrick?page-id=99%3A32029&node-id=101-4116&starting-point-node-id=101%3A4116&scaling=scale-down&content-scaling=fixed)
 
-**同一张原图。** 安装包、应用、Finder、Dock、首次授权和侧栏使用[同一母版](PAtrick-V3.0/流光P/PAtrick-A.png)，保留深色底、圆角和透明边距。系统图标与首次授权页静止。只有展开的工作侧栏响应交互。侧栏原位显示 49 × 49 px 图标，文字、项目和输入框保持原位。
+**同一张原图。** 安装包、应用、Finder、Dock、首次授权和侧栏使用[同一母版](PAtrick-V3.0/流光P/PAtrick-A.png)。系统图标与首次授权页保留深色底板、圆角和透明边距，保持静止。V3.1 的工作侧栏仅显示丝带 P，保留 49 × 49 px 交互区。macOS 上图标和文字一起避开窗口控制按钮。已完成工作的图标与项目文件夹左对齐。
 
 | 发生了什么 | 你会看到什么 |
 |---|---|

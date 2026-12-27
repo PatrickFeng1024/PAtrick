@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - docs/plans/PAtrick技术设计-V3.0.md
+  - docs/requirements/PAtrick产品设计-V3.0.md
+  - docs/requirements/PAtrick-V3.0/流光P/README.md
   - docs/plans/PAtrick-V3.1/验收.md
   - desktop/v3/test/learning-bench-v31.mjs
   - desktop/v3/test/desktop-decisions.mjs
@@ -197,6 +200,10 @@ tags: [desktop, electron, v3]
 **V3.1 T5 · 分支验收**
 
 [验收记录](../../docs/plans/PAtrick-V3.1/验收.md)包含只读核对、两端合成控制组、单元和集成、15 组实包脚本、旧版升级与性能复测。13 个目标会话的 240 条字母回复中，239 条能定位选项并在原位置复读一致。余下 1 条只确认存在先前消息，不自动补全。性能改善有实测边界，缺乏个人盲评时保持自然语言选择仅供核对。
+
+**V3.1 · 首页侧栏对齐**
+
+Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平台保留 15 px。仅侧栏的 49 px 图片沿丝带 P 的外轮廓与内孔显示，保留流光、角标和键盘焦点。首次授权和系统图标仍用完整母版。已完成工作与项目行共用左侧图标列。用 `node test/desktop-brand.mjs` 核对透明边缘、内孔和动效，用 `node test/desktop-smoke.mjs` 核对实包布局和展开状态。
 
 **Preview 11 · 从现有和归档会话中学习**
 
