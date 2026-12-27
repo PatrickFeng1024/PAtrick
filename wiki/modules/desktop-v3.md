@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/journal-views.test.mjs
   - desktop/v3/chat-rpc.mjs
   - desktop/v3/test/chat-rpc.test.mjs
   - desktop/v3/patrick.svg
@@ -127,6 +128,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T02**　单写 Worker 完成后按工作、项目、学习和条目失效各自缓存。投影冻结，返回列表可独立排序。保留原 SQLite 与修订冲突检查。
 
 **P10-C1**　前台的两端适配器共享逐行 RPC 传输，各会话独占子进程。请求号按方向隔离，断线清理，未知工具默认拒绝。
 

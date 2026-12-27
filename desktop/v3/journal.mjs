@@ -15,9 +15,27 @@ export async function openJournal(dir, onPreview) {
   }
   // Batches remain private until the final verification result arrives.
   const records = new Map();
+  // Memoize only the fixed record families. Do not grow with user-supplied keys.
+  const groups = new Map();
+  const cacheable = new Set(["work:", "project:", "item:", "learning:"]);
+  const freeze = (value) => {
+    if (value && typeof value === "object" && !Object.isFrozen(value)) {
+      Object.freeze(value);
+      for (const v of Object.values(value)) freeze(v);
+    }
+    return value;
+  };
+  const remember = (row) => {
+    const group = row.key.slice(0, row.key.indexOf(":") + 1);
+    if (cacheable.has(group)) {
+      freeze(row.value);
+      groups.delete(group);
+    }
+    records.set(row.key, row);
+  };
   w.on("message", ({ id, error, value, preview, batch }) => {
     if (batch) {
-      for (const r of batch) records.set(r.key, r);
+      for (const r of batch) remember(r);
       return;
     }
     if (preview) return onPreview?.(preview);
@@ -44,11 +62,15 @@ export async function openJournal(dir, onPreview) {
     cleaned: state.cleaned,
     seq: state.seq,
     get: (key) => records.get(key)?.value,
-    all: (prefix) =>
-      Array.from(records.values())
+    all(prefix) {
+      if (groups.has(prefix)) return groups.get(prefix).slice();
+      const values = Array.from(records.values())
         .filter((r) => r.key.startsWith(prefix))
         .sort((a, b) => b.seq - a.seq)
-        .map((r) => r.value),
+        .map((r) => r.value);
+      if (cacheable.has(prefix)) groups.set(prefix, values.slice());
+      return values;
+    },
     save(key, value, expected = 0, op = randomUUID(), kind = "save") {
       const job = q.then(async () => {
         if (db.error) throw Error(db.error);
@@ -61,7 +83,7 @@ export async function openJournal(dir, onPreview) {
         });
         if (!repeat) {
           db.seq = row.seq;
-          records.set(key, row);
+          remember(row);
         }
         return row.value;
       });
