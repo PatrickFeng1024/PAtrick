@@ -21,7 +21,16 @@ async function launch(first = false) {
   if (app) await app.close();
   app = await _electron.launch({
     executablePath: process.env.APP_BIN,
-    env: { ...process.env, PATRICK_V3_HOME: home },
+    args: ["--use-mock-keychain", "--disable-background-networking"],
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      CFFIXED_USER_HOME: home,
+      CODEX_HOME: join(home, ".codex"),
+      PATRICK_CODEX_PATH: join(home, "no-codex"),
+      PATRICK_AGY_PATH: join(home, "no-agy"),
+      PATRICK_V3_HOME: home,
+    },
     timeout: 35000,
   });
   page = await app.firstWindow({ timeout: 20000 });
@@ -31,10 +40,17 @@ async function launch(first = false) {
     await click("跳过，直接开工");
   }
   await click("设置");
-  await click("任务分配");
+  await click("编排");
+  await page.getByRole("textbox", { name: "编排", exact: true }).waitFor();
 }
 async function check(enabled, judgmentMode) {
   assert.equal(await web().isChecked(), enabled);
+  assert.deepEqual(
+    await mode()
+      .locator("option")
+      .evaluateAll((options) => options.map((option) => option.value).sort()),
+    ["auto", "blind", "suggest"],
+  );
   assert.equal(await mode().inputValue(), judgmentMode);
   const stored = await read();
   assert.equal(stored.onlineResearch, enabled);
@@ -50,6 +66,8 @@ try {
   await launch();
   await check(false, "suggest");
   await click("恢复默认值（开启联网调研和自动代答）");
+  assert.equal(await web().isChecked(), true);
+  assert.equal(await mode().inputValue(), "auto");
   assert.equal((await read()).onlineResearch, false);
   assert.equal((await read()).judgmentMode, "suggest");
   await save();

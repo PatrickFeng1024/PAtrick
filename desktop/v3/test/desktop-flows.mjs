@@ -45,6 +45,7 @@ const build = () => {
     "index.html",
     "ui.js",
     "ui.css",
+    "patrick.png",
   ])
     h.update(readFileSync(join(cwd, "dist", name)));
   return h.digest("hex").slice(0, 16);
@@ -87,6 +88,11 @@ const button = (name, container = page) =>
   container.getByRole("button", { name, exact: true });
 const title = (name) => page.getByTitle(name, { exact: true });
 const input = () => page.getByLabel("工作要求", { exact: true });
+const policyInput = (name = "编排") =>
+  page.getByRole("textbox", { name, exact: true });
+const memoryLimit = () =>
+  page.getByRole("spinbutton", { name: /记忆检索上限/ });
+const directories = () => page.locator(".chat-dock .dock-directories");
 const snapshot = () => page.evaluate(() => globalThis.patrick.snapshot());
 const invoke = (name, data) =>
   page.evaluate(
@@ -284,6 +290,7 @@ async function flows() {
     PATRICK_V3_HOME: profile,
     CODEX_HOME: folder("empty-codex"),
     PATRICK_CODEX_PATH: join(root, "missing-codex"),
+    PATRICK_AGY_PATH: join(root, "missing-agy"),
     LANG: "en_US.UTF-8",
   };
   const args = [
@@ -333,6 +340,12 @@ async function flows() {
   assert.match(
     await page.locator(".chat .center small").innerText(),
     /2\s*个目录/,
+  );
+  assert.deepEqual(
+    await page
+      .locator(".chat-dock .dock-workspace span")
+      .evaluateAll((nodes) => nodes.map((node) => node.title)),
+    [a, b],
   );
   pass(
     "UI project creation, multi-selection, duplicate paths, alias and picker cancellation",
@@ -386,9 +399,7 @@ async function flows() {
   assert.equal(await input().inputValue(), "");
   await input().fill("独立工作 A");
   const zero = await savedDraft("独立工作 A", null, []);
-  await choose([a], () =>
-    button("添加目录", page.locator(".composer")).click(),
-  );
+  await choose([a], () => button("添加目录", directories()).click());
   const solo = await savedDraft("独立工作 A", null, [a]);
   assert.equal(solo.id, zero.id);
   await title("无项目对话").click();
@@ -396,12 +407,10 @@ async function flows() {
   const blank = await savedDraft("独立工作 B", null, []);
   assert.notEqual(blank.id, solo.id);
   await openDraft(solo, "无项目");
-  await page.locator(".composer").getByText(a, { exact: true }).waitFor();
+  await directories().getByText(a, { exact: true }).waitFor();
   await openDraft(blank, "无项目");
-  assert.equal(
-    await page.locator(".composer").getByText(a, { exact: true }).count(),
-    0,
-  );
+  await button("添加目录", directories()).waitFor();
+  assert.equal(await directories().getByText(a, { exact: true }).count(), 0);
   pass(
     "standalone conversations do not inherit project or one another's roots in UI",
   );
@@ -410,10 +419,10 @@ async function flows() {
     policy = "仅合成数据\n先核对范围";
   await button("设置", page.locator("aside")).click();
   await page.getByLabel("语言").selectOption("en");
-  await page.getByLabel(/首条记忆上限/).fill("4096");
+  await memoryLimit().fill("4096");
   await page.getByLabel(/最大占用空间/).fill("512");
-  await button("任务分配").click();
-  await page.locator(".pane textarea").fill(policy);
+  await button("编排").click();
+  await policyInput().fill(policy);
   await button("保存设置").click();
   await button("Saved").waitFor();
   const settings = (await state()).settings;
@@ -430,6 +439,16 @@ async function flows() {
   await page.getByLabel("Task request").waitFor();
   await button("Settings", page.locator("aside")).click();
   assert.equal(await page.getByLabel("Language").inputValue(), "en");
+  assert.deepEqual(await page.locator(".tabs button").allInnerTexts(), [
+    "Preferences",
+    "Orchestration",
+    "Agents",
+    "Chat",
+    "Learning",
+  ]);
+  await button("Orchestration").click();
+  assert.equal(await policyInput("Orchestration").inputValue(), policy);
+  await button("Preferences").click();
   await page.getByLabel("Language").selectOption("zh");
   await button("Save settings").click();
   await button("已保存").waitFor();
@@ -462,10 +481,10 @@ async function flows() {
   await openDraft(refreshed, renamed);
   await button("设置", page.locator("aside")).click();
   assert.equal(await page.getByLabel("语言").inputValue(), "zh");
-  assert.equal(await page.getByLabel(/首条记忆上限/).inputValue(), "4096");
+  assert.equal(await memoryLimit().inputValue(), "4096");
   assert.equal(await page.getByLabel(/最大占用空间/).inputValue(), "512");
-  await button("任务分配").click();
-  assert.equal(await page.locator(".pane textarea").inputValue(), policy);
+  await button("编排").click();
+  assert.equal(await policyInput().inputValue(), policy);
   await button("← 返回对话").click();
   pass(
     "cold restart restores persisted settings, projects, identities and four drafts",
@@ -645,9 +664,7 @@ async function flows() {
       await title("无项目对话").click();
       await input().fill("Scope donor");
       await savedDraft("Scope donor", null, []);
-      await choose([isolated], () =>
-        button("添加目录", page.locator(".composer")).click(),
-      );
+      await choose([isolated], () => button("添加目录", directories()).click());
       await savedDraft("Scope donor", null, [isolated]);
       await rejected(
         "draft",

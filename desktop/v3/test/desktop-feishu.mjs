@@ -17,9 +17,12 @@ try {
       "--no-first-run",
     ],
     env: {
-      ...process.env,
       HOME: dir,
       CFFIXED_USER_HOME: dir,
+      USERPROFILE: dir,
+      CODEX_HOME: join(dir, ".codex"),
+      PATRICK_CODEX_PATH: join(dir, "no-codex"),
+      PATRICK_AGY_PATH: join(dir, "no-agy"),
       PATRICK_V3_HOME: dir,
     },
   });
@@ -45,7 +48,13 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("跳过，直接开工").last().click();
   await button("设置").click();
-  await button("移动聊天配置").click();
+  await button("聊天").click();
+  await page.getByRole("region", { name: "飞书配置" }).waitFor();
+  const initial = await page.evaluate(
+    async () => (await globalThis.patrick.snapshot()).mobile,
+  );
+  assert.equal(initial.configured, false);
+  assert.equal(initial.stage, "idle");
   assert.equal(await button("连接飞书").isDisabled(), true);
   await button("启用系统凭据库").click();
   const sentinel = "synthetic-value-for-offline-sdk-check";
@@ -65,6 +74,7 @@ try {
   ]);
   await button("取消配对").click();
   await button("连接飞书").waitFor();
+  assert.equal(await page.getByLabel("App Secret").inputValue(), "");
   const end = await page.evaluate(
     async () => (await globalThis.patrick.snapshot()).mobile,
   );

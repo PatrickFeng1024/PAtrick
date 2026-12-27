@@ -15,26 +15,33 @@ const logPass = (name) => console.log(`PASS: ${name}`);
 async function launchInstance() {
   const app = await _electron.launch({
     executablePath: appBin,
-    env: { ...process.env, PATRICK_V3_HOME: home },
+    args: ["--use-mock-keychain", "--disable-background-networking"],
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      CFFIXED_USER_HOME: home,
+      CODEX_HOME: join(home, ".codex"),
+      PATRICK_CODEX_PATH: join(home, "no-codex"),
+      PATRICK_AGY_PATH: join(home, "no-agy"),
+      PATRICK_V3_HOME: home,
+    },
     timeout: 40000,
+  });
+  // Entering Agents now checks public release channels automatically.
+  await app.evaluate(() => {
+    globalThis.fetch = async () => {
+      throw Error("synthetic offline");
+    };
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(12000);
   return { app, page };
 }
 
-async function maybeDismissOnboarding(page) {
-  const skipBtn = page
-    .getByRole("button", { name: "跳过，直接开工", exact: true })
-    .last();
-  try {
-    await skipBtn.waitFor({ state: "visible", timeout: 4000 });
-    await skipBtn.click();
-    logPass("Onboarding skipped cleanly");
-  } catch {
-    // Already dismissed or not presented on cold restart
-  }
-}
+const tab = (page, name) =>
+  page.locator(".tabs").getByRole("button", { name, exact: true });
+const policyArea = (page) =>
+  page.getByRole("textbox", { name: "编排", exact: true });
 
 let currentApp = null;
 
@@ -44,37 +51,85 @@ try {
   currentApp = s1.app;
   const page1 = s1.page;
 
-  await maybeDismissOnboarding(page1);
+  await page1
+    .getByRole("button", { name: "跳过，直接开工", exact: true })
+    .last()
+    .click();
+  await page1.getByLabel("工作要求", { exact: true }).waitFor();
+  logPass("Onboarding skipped cleanly");
 
-  // 1. Settings & Tabs verification (Agent 检查与更新, 任务分配, 移动聊天配置, 保存设置)
-  await page1.getByRole("button", { name: "设置" }).first().click();
+  // 1. Automatic local probes must not grant either agent access.
+  await page1.getByRole("button", { name: "设置", exact: true }).click();
+  await tab(page1, "偏好").waitFor();
+  const tabs = ["偏好", "编排", "智能体", "聊天", "学习"];
+  assert.deepEqual(await page1.locator(".tabs button").allInnerTexts(), tabs);
+  await tab(page1, "智能体").click();
+  await page1.waitForFunction(async () => {
+    const { quota } = await globalThis.patrick.snapshot({ compact: true });
+    return ["Codex", "Antigravity"].every((name) =>
+      Number.isFinite(quota[name]?.at),
+    );
+  });
+  const versions = page1.locator(".channel-info").getByRole("status");
+  await versions
+    .filter({ hasText: /^(暂时无法检查|此渠道暂未公布版本)$/ })
+    .nth(1)
+    .waitFor();
+  assert.equal(await versions.count(), 2);
+  for (const name of ["Codex", "Antigravity"]) {
+    const grant = page1.getByRole("checkbox", {
+      name: "允许 " + name,
+      exact: true,
+    });
+    assert.equal(await grant.isChecked(), false);
+  }
+  assert.equal(
+    await page1.getByRole("button", { name: /^(刷新状态|检查版本)$/ }).count(),
+    0,
+  );
+  assert.equal(
+    await page1.getByRole("heading", { name: "智能体", exact: true }).count(),
+    0,
+  );
+  logPass("Settings: five tabs and automatic agent status checks");
 
-  const agentCheckEl = page1.getByText("Agent 检查与更新").first();
-  await agentCheckEl.waitFor({ state: "visible" });
-  logPass("Settings: Agent 检查与更新 visible");
+  await tab(page1, "学习").click();
+  const learning = page1.getByRole("region", { name: "历史与学习" });
+  await learning.waitFor();
+  assert.equal(
+    await learning.getByRole("checkbox", { checked: true }).count(),
+    0,
+  );
+  assert.equal(
+    await learning.getByRole("button", { name: "关闭学习面板" }).count(),
+    0,
+  );
 
   const policyText = "  QA-Policy-Line-1\n    Indented-Rule-2  ";
-  const taskAssignTab = page1.getByText("任务分配").first();
-  await taskAssignTab.click();
-  const policyArea = page1
-    .getByLabel("任务分配")
-    .or(page1.locator("textarea"))
-    .first();
-  await policyArea.waitFor({ state: "visible" });
-  await policyArea.fill(policyText);
+  await tab(page1, "编排").click();
+  await policyArea(page1).fill(policyText);
 
   // Mobile chat config tab: click only, verify 飞书 text, do NOT enable credentials
-  await page1.getByText("移动聊天配置").first().click();
-  const feishuText = await page1.getByText("飞书").first().isVisible();
-  assert.equal(feishuText, true, "Expected 飞书 label in 移动聊天配置");
-  logPass("Settings: 移动聊天配置 renders 飞书 without enabling credentials");
+  await tab(page1, "聊天").click();
+  await page1.getByRole("region", { name: "飞书配置" }).waitFor();
+  assert.ok(
+    await page1
+      .getByRole("button", { name: "连接飞书", exact: true })
+      .isDisabled(),
+  );
+  logPass("Settings: 聊天 renders 飞书 without enabling credentials");
 
   // Save settings and verify via snapshot API
-  await page1.getByRole("button", { name: "保存设置" }).first().click();
+  await page1.getByRole("button", { name: "保存设置", exact: true }).click();
+  // On Chat, the save button disappears once the local revision matches the persisted settings.
+  await page1
+    .getByRole("button", { name: "保存设置", exact: true })
+    .waitFor({ state: "detached" });
   const savedSettings1 = await page1.evaluate(
     async () => (await globalThis.patrick.snapshot()).settings,
   );
-  assert.ok(savedSettings1, "Snapshot settings object should exist");
+  assert.equal(savedSettings1.policy, policyText);
+  assert.deepEqual(savedSettings1.agents, []);
   logPass("Settings: Saved policy and verified settings snapshot");
 
   // Return to conversation view
@@ -154,7 +209,7 @@ try {
     .filter({ hasText: "DraftAlpha_Title" })
     .first();
   await alphaNav1.click();
-  await page1.waitForTimeout(300);
+  await alphaNav1.and(page1.locator(".here")).waitFor();
   assert.equal(
     await reqBox1.inputValue(),
     draftA,
@@ -166,7 +221,7 @@ try {
     .filter({ hasText: "DraftBeta_Title" })
     .first();
   await betaNav1.click();
-  await page1.waitForTimeout(300);
+  await betaNav1.and(page1.locator(".here")).waitFor();
   assert.equal(
     await reqBox1.inputValue(),
     draftB,
@@ -184,27 +239,18 @@ try {
   currentApp = s2.app;
   const page2 = s2.page;
 
-  await maybeDismissOnboarding(page2);
+  await page2.getByLabel("工作要求", { exact: true }).waitFor();
 
   // Verify settings persisted across cold restart
   const savedSettings2 = await page2.evaluate(
     async () => (await globalThis.patrick.snapshot()).settings,
   );
-  assert.ok(savedSettings2, "Settings missing after cold restart");
-  const serializedSettings = JSON.stringify(savedSettings2);
-  assert.ok(
-    serializedSettings.includes("QA-Policy-Line-1"),
-    "Task assignment policy text did not persist in snapshot settings after cold restart",
-  );
-
-  await page2.getByRole("button", { name: "设置" }).first().click();
-  await page2.getByText("任务分配").first().click();
-  const policyArea2 = page2
-    .getByLabel("任务分配")
-    .or(page2.locator("textarea"))
-    .first();
+  assert.equal(savedSettings2.policy, policyText);
+  assert.deepEqual(savedSettings2.agents, []);
+  await page2.getByRole("button", { name: "设置", exact: true }).click();
+  await tab(page2, "编排").click();
   assert.equal(
-    await policyArea2.inputValue(),
+    await policyArea(page2).inputValue(),
     policyText,
     "Settings textarea did not preserve exact policy text",
   );

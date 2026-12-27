@@ -5,10 +5,21 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 const dir = mkdtempSync(join(tmpdir(), "patrick-smoke-"));
 const app = await _electron.launch({
-  ...(process.env.APP_BIN
-    ? { executablePath: process.env.APP_BIN }
-    : { args: ["."] }),
-  env: { ...process.env, PATRICK_V3_HOME: dir },
+  ...(process.env.APP_BIN && { executablePath: process.env.APP_BIN }),
+  args: [
+    ...(process.env.APP_BIN ? [] : ["."]),
+    "--use-mock-keychain",
+    "--disable-background-networking",
+  ],
+  env: {
+    HOME: dir,
+    CFFIXED_USER_HOME: dir,
+    USERPROFILE: dir,
+    CODEX_HOME: join(dir, ".codex"),
+    PATRICK_CODEX_PATH: join(dir, "no-codex"),
+    PATRICK_AGY_PATH: join(dir, "no-agy"),
+    PATRICK_V3_HOME: dir,
+  },
   timeout: 20000,
 });
 try {
@@ -20,31 +31,53 @@ try {
     await page.evaluate(() => typeof globalThis.require),
     "undefined",
   );
-  const caps = await page.evaluate(
-    async () => (await globalThis.patrick.snapshot()).caps,
-  );
+  const snapshot = () =>
+    page.evaluate(() => globalThis.patrick.snapshot({ compact: true }));
+  const { caps, settings } = await snapshot();
   assert.equal(caps.platform, process.platform);
+  assert.deepEqual(settings.agents, []);
   const box = await page.locator(".composer").boundingBox();
   assert.ok(
     box.y + box.height > page.viewportSize()?.height - 90 ||
       box.y + box.height >
         (await page.evaluate(() => globalThis.innerHeight - 90)),
   );
-  await page.getByLabel("工作要求").fill("本地草稿，保留换行\n第二行");
+  const input = page.getByLabel("工作要求", { exact: true });
+  const send = page
+    .locator(".composer")
+    .getByRole("button", { name: "发送", exact: true });
+  assert.ok(await send.isDisabled());
+  const text = "  本地草稿，保留换行\n第二行  ";
+  await input.fill(text);
   await page.locator("nav .work").filter({ hasText: "本地草稿" }).waitFor();
+  const { works } = await snapshot();
+  assert.equal(works.length, 1);
+  assert.equal(works[0].status, "draft");
+  assert.equal(works[0].goal, text);
+  assert.deepEqual(works[0].messages, []);
+  // A single click goes directly to the authorization boundary. An offline
+  // rejection must leave the exact text and persisted draft intact.
+  await send.click();
+  await page
+    .locator(".toast")
+    .filter({ hasText: /允许处理|未授权|不可用/ })
+    .waitFor();
   assert.equal(
-    await page.evaluate(
-      async () => (await globalThis.patrick.snapshot()).works?.length,
-    ),
-    1,
+    await page.getByText("首条消息预览", { exact: true }).count(),
+    0,
   );
+  assert.equal(
+    await page.getByRole("button", { name: "确认并开始", exact: true }).count(),
+    0,
+  );
+  assert.equal(await input.inputValue(), text);
+  assert.deepEqual((await snapshot()).works, works);
   await page.reload();
   await page.locator("nav .work").first().click();
-  assert.equal(
-    await page.getByLabel("工作要求").inputValue(),
-    "本地草稿，保留换行\n第二行",
+  assert.equal(await input.inputValue(), text);
+  console.log(
+    "desktop offline, IPC, direct send rejection and draft reload OK",
   );
-  console.log("desktop offline, IPC, composer and draft reload OK");
 } finally {
   await app.close();
   rmSync(dir, { recursive: true, force: true });

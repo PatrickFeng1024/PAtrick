@@ -1,27 +1,170 @@
-// Exercise the real Electron layout, native picker boundary and draft queue.
-// Synthetic app data only. No voice capture, accounts or external services.
+// Real Electron renderer, preload, IPC, draft store and Codex adapter.
+// Disposable profile, synthetic stdio peer, no account, network or microphone.
 import { _electron } from "playwright";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
-const home = mkdtempSync(join(tmpdir(), "pat-composer-"));
-const app = await _electron.launch({
-  ...(process.env.APP_BIN
-    ? { executablePath: process.env.APP_BIN }
-    : { args: ["."] }),
-  env: { ...process.env, PATRICK_V3_HOME: join(home, "data") },
-  timeout: 30000,
-});
+import { isolatedProfile } from "./fixtures/live-learning-env.mjs";
+
+// Written only into the fixture profile. The probe uses an ephemeral thread,
+// while the conversation uses a resumable one. Echo only the actual input.
+async function composerPeer(hold) {
+  const { createInterface } = await import("node:readline");
+  const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\n");
+  let ephemeral;
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id, method, params: p } = JSON.parse(line);
+    const reply = (result) => send({ id, result });
+    const finish = (turnId, status, items = []) =>
+      send({
+        method: "turn/completed",
+        params: { threadId: p.threadId, turn: { id: turnId, status, items } },
+      });
+    switch (method) {
+      case "initialize":
+        reply({
+          codexHome: process.env.CODEX_HOME,
+          userAgent: "patrick/0.180.0 (composer-fixture)",
+        });
+        break;
+      case "initialized":
+        break;
+      case "account/read":
+        reply({ userId: "fixture", account: { type: "chatgpt" } });
+        break;
+      case "account/rateLimits/read":
+        reply({
+          rateLimits: { primary: { windowDurationMins: 300, usedPercent: 10 } },
+        });
+        break;
+      case "model/list":
+        reply({ data: [{ model: "composer-example", isDefault: true }] });
+        break;
+      case "thread/start":
+      case "thread/resume":
+        ephemeral = p.ephemeral === true;
+        if (
+          !ephemeral &&
+          ("baseInstructions" in p || "developerInstructions" in p)
+        )
+          throw Error("Unexpected chat instructions");
+        reply({
+          model: p.model,
+          modelProvider: "openai",
+          cwd: p.cwd,
+          approvalPolicy: p.approvalPolicy,
+          approvalsReviewer: p.approvalsReviewer,
+          isolatedDynamicTools: p.isolatedDynamicTools,
+          sandbox: { type: "readOnly", networkAccess: false },
+          instructionSources: [],
+          runtimeWorkspaceRoots: [],
+          thread: {
+            id: p.threadId ?? "demo",
+            cwd: p.cwd,
+            ephemeral,
+            environments: [],
+            turns: [],
+          },
+        });
+        break;
+      case "turn/start": {
+        if (
+          ephemeral ||
+          p.input.length !== 1 ||
+          p.input[0].type !== "text" ||
+          [
+            "baseInstructions",
+            "developerInstructions",
+            "additionalContext",
+            "outputSchema",
+          ].some((key) => key in p)
+        )
+          throw Error("Expected one native text input");
+        const text = p.input[0].text;
+        const turnId = p.clientUserMessageId;
+        reply({ turn: { id: turnId, status: "inProgress", items: [] } });
+        send({
+          method: "item/agentMessage/delta",
+          params: {
+            threadId: p.threadId,
+            turnId,
+            itemId: "answer",
+            delta: text,
+          },
+        });
+        // No timer. The second turn stays open until the real interrupt RPC.
+        if (text !== hold)
+          finish(turnId, "completed", [
+            { id: "answer", type: "agentMessage", phase: "final_answer", text },
+          ]);
+        break;
+      }
+      case "turn/interrupt":
+        reply({});
+        finish(p.turnId, "interrupted");
+        break;
+      default:
+        throw Error("Unexpected fixture method " + method);
+    }
+  }
+}
+
+const profile = await isolatedProfile();
+const hold = '{"status":"needs_input","question":"这是原文"}';
+let app;
 try {
+  const peer = join(profile.env.TMPDIR, "composer-peer.mjs");
+  writeFileSync(
+    peer,
+    "#!/usr/bin/env node\nawait (" +
+      composerPeer.toString() +
+      ")(" +
+      JSON.stringify(hold) +
+      ");\n",
+    { mode: 0o700 },
+  );
+  app = await _electron.launch({
+    ...(process.env.APP_BIN ? { executablePath: process.env.APP_BIN } : {}),
+    args: [
+      ...(process.env.APP_BIN ? [] : ["."]),
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+    ],
+    env: { ...profile.env, PATRICK_CODEX_PATH: peer },
+    timeout: 30000,
+  });
   const page = await app.firstWindow({ timeout: 20000 });
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(15000);
+  const profileHome = await app.evaluate(({ session }) => {
+    // The agent tab checks release channels automatically. Exercise the offline
+    // state and block network access in both main and renderer processes.
+    globalThis.fetch = async () => {
+      throw Error("Offline composer fixture");
+    };
+    session.defaultSession.webRequest.onBeforeRequest(
+      { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] },
+      (_, done) => done({ cancel: true }),
+    );
+    return process.getBuiltinModule("node:os").homedir();
+  });
+  assert.equal(profileHome, profile.env.HOME);
+  const snapshot = () =>
+    page.evaluate(() => globalThis.patrick.snapshot({ compact: true }));
   const button = (name) => page.getByRole("button", { name, exact: true });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", async (dialog) => {
+    errors.push("Unexpected dialog: " + dialog.type());
+    await dialog.dismiss();
+  });
   await button("跳过，直接开工").last().click();
   const editor = page.getByLabel("工作要求", { exact: true });
   await editor.waitFor();
+  assert.equal((await snapshot()).dir, profile.data);
+  assert.deepEqual((await snapshot()).works, []);
   async function geometry() {
     return page.evaluate(() => {
       const box = (s) =>
@@ -49,12 +192,24 @@ try {
   assert.ok(
     empty.bottom >= 6 && empty.bottom <= 8 && empty.right === empty.bottom,
   );
-  assert.equal(await button("核对首条").isDisabled(), true);
+  assert.equal(await button("发送").isDisabled(), true);
+  const assertDirect = async () => {
+    assert.equal(await page.locator(".preview").count(), 0);
+    assert.equal(await button("核对首条").count(), 0);
+    assert.equal(await button("确认并开始").count(), 0);
+  };
+  await assertDirect();
+  await editor.fill("   ");
+  assert.equal(await button("发送").isDisabled(), true);
   await editor.fill("新的对话");
   await editor.press("Shift+Enter");
   await editor.pressSequentially("abc");
   const multi = await geometry();
   assert.ok(multi.h > empty.h);
+  assert.equal(await editor.inputValue(), "新的对话\nabc");
+  await editor.fill("  1. 正文");
+  await editor.press("Shift+Enter");
+  assert.equal(await editor.inputValue(), "  1. 正文\n  2. ");
   const long = Array.from({ length: 100 }, (_, i) => "line " + i).join("\n");
   await editor.fill(long);
   const tall = await geometry();
@@ -63,8 +218,18 @@ try {
   );
   assert.equal(tall.y, empty.y);
   await editor.evaluate((el) => {
+    el.setSelectionRange(4, 4);
     el.scrollTop = 0;
   });
+  await editor.pressSequentially("x");
+  assert.equal((await editor.inputValue()).slice(0, 7), "linex 0");
+  assert.ok(
+    (await geometry()).diff > 100,
+    "Editing near the top moved to the end",
+  );
+  await editor.evaluate((el) =>
+    el.setSelectionRange(el.value.length, el.value.length),
+  );
   await editor.press("End");
   await editor.pressSequentially("!");
   assert.ok((await geometry()).diff < 2);
@@ -82,7 +247,10 @@ try {
     isComposing: true,
   });
   await page.locator("nav .work").filter({ hasText: "短句" }).waitFor();
-  assert.equal(await page.locator(".preview, .toast").count(), 0);
+  await assertDirect();
+  assert.equal(await page.locator(".toast").count(), 0);
+  assert.equal(await editor.inputValue(), "短句");
+  assert.equal((await snapshot()).works[0].status, "draft");
   await button("权限设置").click();
   await button("只读").click();
   assert.ok((await button("权限设置").textContent()).includes("只读"));
@@ -101,17 +269,30 @@ try {
   assert.equal(narrow.extra, 0);
   assert.ok(narrow.h < tall.h && narrow.diff <= 2);
   await editor.fill("恢复短句");
-  const file = join(home, "资料.md");
+  const file = join(profile.env.HOME, "资料.md");
+  const tooLarge = join(profile.env.HOME, "超限.txt");
+  writeFileSync(tooLarge, "a".repeat(32769));
   writeFileSync(file, "本次临时材料，供测试");
-  await app.evaluate(({ dialog }, path) => {
-    dialog.showOpenDialog = async () => ({
-      canceled: false,
-      filePaths: [path],
-    });
-  }, file);
+  await app.evaluate(
+    ({ dialog }, files) => {
+      dialog.showOpenDialog = async (_window, options) => {
+        if (!options.properties.includes("openFile") || !files.length)
+          throw Error("Unexpected picker");
+        return { canceled: false, filePaths: [files.shift()] };
+      };
+    },
+    [file, tooLarge],
+  );
   await button("添加附件").click();
   await button("资料.md").click();
   assert.match(await page.locator(".dock-pop pre").textContent(), /临时材料/);
+  await page.keyboard.press("Escape");
+  await button("添加附件").click();
+  const rejection = page.locator(".toast").filter({ hasText: "32 KiB" });
+  await rejection.waitFor();
+  assert.equal(await editor.inputValue(), "恢复短句");
+  assert.equal(await page.locator(".dock-chip").count(), 1);
+  await rejection.click();
   await button("移除 资料.md").click();
   assert.equal(await page.locator(".dock-files").count(), 0);
   assert.equal(await editor.inputValue(), "恢复短句");
@@ -127,6 +308,7 @@ try {
       const { EventEmitter } = process.getBuiltinModule("events");
       const { PassThrough } = process.getBuiltinModule("stream");
       const original = cp.spawn;
+      globalThis.speechCommands = [];
       cp.spawn = (exe, ...args) => {
         if (!exe.endsWith("/PAtrickDictation")) return original(exe, ...args);
         const child = new EventEmitter();
@@ -134,8 +316,9 @@ try {
         child.stdout = new PassThrough();
         child.kill = () => child.emit("close", null);
         child.stdin.once("data", (chunk) => {
-          const text =
-            String(chunk).trim() === "finish" ? "听写内容" : "不应出现的旧结果";
+          const command = String(chunk).trim();
+          globalThis.speechCommands.push(command);
+          const text = command === "finish" ? "听写内容" : "不应出现的旧结果";
           child.stdout.end(JSON.stringify({ text }));
           setImmediate(() => child.emit("close", 0));
         });
@@ -153,6 +336,10 @@ try {
         "恢复听写内容短句",
     );
     await button("语音输入").click();
+    await button("取消听写").click();
+    await button("语音输入").waitFor();
+    assert.equal(await editor.inputValue(), "恢复听写内容短句");
+    await button("语音输入").click();
     await button("结束听写").waitFor();
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].setSize(1200, 780),
@@ -165,13 +352,199 @@ try {
       .filter({ hasText: "恢复听写内容短句" })
       .click();
     assert.equal(await editor.inputValue(), "恢复听写内容短句");
+    assert.deepEqual(await app.evaluate(() => globalThis.speechCommands), [
+      "finish",
+      "cancel",
+      "cancel",
+    ]);
+    console.log("PASS simulated speech insertion, cancellation and navigation");
+  }
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].setSize(1200, 780),
+  );
+  await page.waitForFunction(() => globalThis.innerWidth > 860);
+
+  // No authorized agent yet. Rejection must leave the editable original intact.
+  const first =
+    '  {\n\t"status":"completed",\n  "result":"原文 **星号** e\u0301 🌍"\n}  ';
+  await editor.fill(first);
+  await button("发送").click();
+  await page.locator(".toast").waitFor();
+  assert.equal(await editor.inputValue(), first);
+  const [saved] = (await snapshot()).works;
+  assert.equal(saved.status, "draft");
+  assert.equal(saved.goal, first);
+  assert.deepEqual(saved.messages, []);
+  await assertDirect();
+  await page.locator(".toast").click();
+
+  await button("设置").click();
+  const tabs = page.locator(".pane .tabs button");
+  await tabs.first().waitFor();
+  assert.deepEqual(await tabs.allTextContents(), [
+    "偏好",
+    "编排",
+    "智能体",
+    "聊天",
+    "学习",
+  ]);
+  await button("编排").click();
+  const policy = "仅用于选路的合成偏好";
+  await page.getByLabel("编排", { exact: true }).fill(policy);
+  await page.getByLabel("允许联网调研").uncheck();
+  await button("智能体").click();
+  assert.equal(await button("刷新状态").count(), 0);
+  assert.equal(await button("检查版本").count(), 0);
+  // Native Codex process isolation is available on macOS.
+  if (process.platform === "darwin") {
+    await page
+      .locator(".pane .card")
+      .filter({ hasText: "composer-example" })
+      .waitFor();
+    await page
+      .getByRole("checkbox", { name: "允许 Codex", exact: true })
+      .check();
+    await button("保存设置").click();
+    await button("已保存").waitFor();
+    const settings = (await snapshot()).settings;
+    assert.equal(settings.policy, policy);
+    assert.deepEqual(settings.agents, ["Codex"]);
+    await button("← 返回对话").click();
+    assert.equal(await editor.inputValue(), first);
+    assert.match(await button("权限设置").textContent(), /只读/);
+
+    const work = async () =>
+      (await snapshot()).works.find((w) => w.id === saved.id);
+    const outgoing = page.locator(".chat-column .chat-message.outgoing.user");
+    const incoming = page.locator(
+      ".chat-column .chat-message.incoming:not(.streaming)",
+    );
+    const raw = page.locator(".message-source .raw-message");
+    async function original(row, expected, literal = true) {
+      const body = row.locator(".message-body");
+      await row.scrollIntoViewIfNeeded();
+      const before = await body.boundingBox();
+      await row.hover();
+      assert.deepEqual(
+        await body.boundingBox(),
+        before,
+        "Hover moved the message",
+      );
+      if (literal) assert.equal(await body.textContent(), expected);
+      await row.getByRole("button", { name: "查看原文" }).click();
+      assert.equal(await raw.textContent(), expected);
+      await button("返回正文").click();
+      await raw.waitFor({ state: "detached" });
+    }
+
+    // The echo is produced from the decoded turn/start input. An added prompt,
+    // a stripped character or projection as a legacy packet fails this check.
+    await editor.press("Enter");
+    await button("提交验收").waitFor();
+    await assertDirect();
+    const sent = await work();
+    assert.equal(sent.native, true);
+    assert.equal(sent.permission, "readOnly");
+    assert.equal(sent.phase, "chat");
+    assert.equal(sent.status, "waiting");
+    assert.equal(sent.dispatch, "settled");
+    assert.deepEqual(
+      sent.messages.map((m) => [m.by, m.native, m.text]),
+      [
+        ["你", true, first],
+        ["Codex", true, first],
+      ],
+    );
+    assert.equal(await editor.inputValue(), "");
+    await original(outgoing, first);
+    await original(incoming, first);
+    const background = (row) =>
+      row
+        .locator(".message-body")
+        .evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
+    assert.equal(await background(outgoing), "rgb(27, 65, 109)");
+    assert.equal(await background(incoming), "rgba(0, 0, 0, 0)");
+
+    await editor.fill(hold);
+    await button("发送").dblclick();
+    await button("停止本轮").waitFor();
+    const stream = page.locator(".chat-message.streaming .message-plain");
+    assert.equal(await stream.textContent(), hold);
+    const running = await work();
+    assert.equal(running.sessionId, sent.sessionId);
+    assert.equal(running.generation, sent.generation + 1);
+    assert.equal(running.dispatch, "accepted");
+
+    const queued = "  排队的追问  ";
+    const revised = "  修改后的原话\n\t保留缩进  ";
+    const unsent = "不要自动发送的草稿";
+    await editor.fill(queued);
+    await button("加入队列").click();
+    const editQueue = button("编辑排队消息 1");
+    await editQueue.waitFor();
+    await page.locator('.dock-primary[aria-busy="false"]').waitFor();
+    const [line] = (await work()).queue;
+    assert.equal(line.text, queued);
+    await editor.fill("移除这一条");
+    await editor.press("Enter");
+    await button("移除排队消息 2").click();
+    await button("移除排队消息 2").waitFor({ state: "detached" });
+    await page.locator('.dock-primary[aria-busy="false"]').waitFor();
+    await editor.fill(unsent);
+    const edit = page.getByLabel("编辑排队消息", { exact: true });
+    await editQueue.click();
+    await edit.fill("取消编辑");
+    await edit.press("Escape");
+    assert.equal(await editor.inputValue(), unsent);
+    await editQueue.click();
+    assert.equal(await edit.inputValue(), queued);
+    await edit.fill(revised);
+    await button("保存").click();
+    await editQueue.waitFor();
+    assert.deepEqual(
+      (await work()).queue.map((item) => [item.id, item.text]),
+      [[line.id, revised]],
+    );
+    assert.equal(await editor.inputValue(), unsent);
+
+    // Escape stops an active turn even when the main action is Queue.
+    await editor.press("Escape");
+    await button("恢复队列").waitFor();
+    const paused = await work();
+    assert.equal(paused.status, "paused");
+    assert.equal(paused.queue[0].text, revised);
+    assert.equal(await editor.inputValue(), unsent);
+    await button("恢复队列").click();
+    await button("提交验收").waitFor();
+    const resumed = await work();
+    assert.equal(resumed.sessionId, sent.sessionId);
+    assert.deepEqual(resumed.queue, []);
+    assert.deepEqual(
+      resumed.messages.filter((m) => m.by === "你").map((m) => m.text),
+      [first, hold, revised],
+    );
+    assert.equal(resumed.messages.at(-1).text, revised);
+    assert.equal(await editor.inputValue(), unsent);
+    await original(outgoing.last(), revised);
+    // The agent may render this plain follow-up as Markdown. The source must
+    // still preserve whitespace, including a trailing tab or space.
+    await original(incoming.last(), revised, false);
+    await assertDirect();
+    assert.equal(await page.locator(".toast").count(), 0);
     console.log(
-      "PASS simulated speech transcript, insertion and cancel on navigation",
+      "PASS native echo, source, colors, queue edit/remove, interrupt and explicit resume",
+    );
+  } else {
+    console.log(
+      "Native Codex echo requires macOS isolation. Only editor and picker checks ran.",
     );
   }
   assert.deepEqual(errors, []);
   console.log("PASS composer", JSON.stringify({ empty, multi, tall, narrow }));
 } finally {
-  await app.close();
-  rmSync(home, { recursive: true, force: true });
+  try {
+    await app?.close();
+  } finally {
+    await profile.clean();
+  }
 }
