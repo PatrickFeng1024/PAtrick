@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/fixtures/scenario-agent.mjs
   - desktop/v3/ChatActivity.jsx
   - desktop/v3/test/direct-editor.test.mjs
   - desktop/v3/experience.mjs
@@ -149,6 +150,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T11e**　真实安装包连接隔离的协议替身，验证先查标准、无关标准不拦截三案调研、两项取舍、独立样本、审批、修订、越权拒绝、重启和损坏保护。21 项全部通过。
 
 **P10-T06b**　代答向首答仲裁器提交已落盘的决定代次与问题修订号。实包发现已判为自动的回答仍拿上一轮的版本提交，现已加回归测试核对完整提交参数。
 

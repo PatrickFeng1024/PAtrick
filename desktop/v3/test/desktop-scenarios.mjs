@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,301 +39,42 @@ const makeDir = (...parts) => {
   return p;
 };
 
-// Create a 100% offline, deterministic local JSON-RPC stub for PATRICK_CODEX_PATH
-// so we can test the full packaged orchestration/decision/revision/delivery pipeline
-// without invoking any real AI CLI, credentials, or network.
+// Both adapters run the same offline executable under their normal sandbox.
+// Native turns cannot read a control file, the project or the packaged app.
+const samples = {
+  language,
+  retrieval,
+  reportGoal: "生成离线检索测试报告，附术语表，满足命中率要求",
+  markdownGoal: "请用表格和代码展示每页 25 行的分页示例",
+  reviewQuestion: retrieval.issue.question + "应选择哪种索引方案？",
+  stopGoal: "测试中断后补充",
+  lostGoal: "运行中断线，送达未知",
+  deniedGoal: "触发越权写入测试",
+};
 const stubDir = makeDir("stub-bin");
-const controlFile = join(sandboxRoot, "stub-control.json");
-const fakeCodexPath = join(stubDir, "fake-codex");
-
+const fakeCodexPath = join(stubDir, "scenario-agent.mjs");
+symlinkSync(realpathSync(process.execPath), join(stubDir, "node"));
 writeFileSync(
-  controlFile,
-  JSON.stringify({
-    mode: "normal",
-    usedPrimary: 25,
-    usedSecondary: 10,
-    hangTurnMs: 0,
-  }),
-  "utf8",
+  fakeCodexPath,
+  [
+    "#!/usr/bin/env node",
+    readFileSync(
+      new URL("./fixtures/scenario-agent.mjs", import.meta.url),
+      "utf8",
+    ),
+    "scenarioAgent(" + JSON.stringify(samples) + ");",
+  ].join("\n"),
+  { mode: 0o700 },
 );
 
-const fakeCodexScript = `#!/usr/bin/env node
-import fs from "node:fs";
-import readline from "node:readline";
-
-let canWrite = false;
-const controlPath = ${JSON.stringify(controlFile)};
-const readControl = () => JSON.parse(fs.readFileSync(controlPath, "utf8"));
-const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
-
-let pendingToolResolve = null;
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-
-rl.on("line", async (line) => {
-  if (!line.trim()) return;
-  const msg = JSON.parse(line);
-  if (msg.id != null && !msg.method && pendingToolResolve) {
-    const r = pendingToolResolve;
-    pendingToolResolve = null;
-    r(msg.result);
-    return;
-  }
-  const ctl = readControl();
-  const { id, method, params } = msg;
-  if (method === "initialized") return;
-  if (method === "turn/interrupt") {
-    if (id != null) send({ id, result: {} });
-    process.exit(0);
-  }
-  if (method === "initialize") {
-    send({
-      id,
-      result: {
-        codexHome: process.env.CODEX_HOME,
-        userAgent: "patrick/0.180.0 (darwin; synthetic-qa-stub)",
-      },
+function nativeThreads(temp) {
+  return readdirSync(temp)
+    .filter((n) => /^patrick-codex-chat-[a-f0-9]{64}$/.test(n))
+    .flatMap((n) => {
+      const path = join(temp, n, "state", "scenario.json");
+      return existsSync(path) ? [JSON.parse(readFileSync(path, "utf8"))] : [];
     });
-    return;
-  }
-  if (method === "account/read") {
-    send({
-      id,
-      result: {
-        userId: "qa-synthetic-user",
-        account: {
-          type: "chatgpt",
-          email: "qa@synthetic.invalid",
-          workspaceName: "SyntheticQA",
-        },
-        workspaceRouting: { chatgptAccountId: "ws-synthetic-qa" },
-      },
-    });
-    return;
-  }
-  if (method === "model/list") {
-    send({
-      id,
-      result: {
-        data: [
-          {
-            model: "gpt-synthetic-code",
-            isDefault: true,
-            hidden: false,
-            inputModalities: ["text"],
-          },
-          {
-            model: "gpt-synthetic-fast",
-            isDefault: false,
-            hidden: false,
-            inputModalities: ["text"],
-          },
-        ],
-        nextCursor: null,
-      },
-    });
-    return;
-  }
-  if (method === "account/rateLimits/read") {
-    send({
-      id,
-      result: {
-        accountId: "ws-synthetic-qa",
-        ordinaryUsageAllowed: !ctl.blocked,
-        rateLimits: {
-          limitId: "codex",
-          primary: { windowDurationMins: 300, usedPercent: ctl.usedPrimary ?? 25 },
-          secondary: { windowDurationMins: 10080, usedPercent: ctl.usedSecondary ?? 10 },
-        },
-      },
-    });
-    return;
-  }
-  if (method === "thread/start") {
-    canWrite=params.dynamicTools?.some(t=>t.name==="write_text");
-    send({
-      id,
-      result: {
-        model: params.model,
-        modelProvider: "openai",
-        serviceTier: "default",
-        isolatedDynamicTools: true,
-        approvalPolicy: "never",
-        sandbox: { type: "readOnly", networkAccess: false },
-        cwd: params.cwd,
-        runtimeWorkspaceRoots: [],
-        instructionSources: [],
-        thread: {
-          id: "thr-qa-1",
-          cwd: params.cwd,
-          ephemeral: true,
-          path: null,
-          environments: [],
-        },
-      },
-    });
-    return;
-  }
-  if (method === "turn/start") {
-    const turnId = "turn-qa-1";
-    const threadId = params.threadId;
-    const promptText = params.input?.[0]?.text || "";
-    send({ id, result: { turn: { id: turnId, status: "inProgress" } } });
-
-    send({method:"thread/tokenUsage/updated",params:{threadId, turnId,tokenUsage:{last:{totalTokens:640},total:{totalTokens:6000},modelContextWindow:2000}}});
-    if (ctl.liveComposer) {
-      send({method:"item/agentMessage/delta",params:{threadId,turnId,itemId:"live",delta:'{"plan":"正在整理对话示例'}});
-    }
-    if (ctl.hangTurnMs > 0) {
-      await new Promise((r) => setTimeout(r, ctl.hangTurnMs));
-    }
-
-    const callTool = (callId, tool, args) =>
-      new Promise((resolve) => {
-        pendingToolResolve = resolve;
-        send({
-          id: callId,
-          method: "item/tool/call",
-          params: { threadId, turnId, callId, tool, arguments: args },
-        });
-      });
-
-    let parsedPrompt = null;
-    try {
-      parsedPrompt = JSON.parse(promptText);
-    } catch {}
-
-    let replyObj;
-    // 1. Planning phase
-    const retrieval = ${JSON.stringify(retrieval)};
-    const language = ${JSON.stringify(language)};
-    if (parsedPrompt?.operation === "prepare-public-query") {
-      replyObj={query:""};
-    } else if (parsedPrompt?.operation === "review-standards") {
-      const paging=parsedPrompt.standards.find(row=>row.topic==="paging.size");
-      replyObj=paging && parsedPrompt.event.text.includes("每页")?{status:"answer",id:paging.id,answer:"25 行",evidence:"每页",reason:"每页沿用已确认的标准"}:{status:"none"};
-    } else if (parsedPrompt?.ownerText?.startsWith("合成分页")) {
-      replyObj={steps:[{task:"确认每页数量",agent:"Codex",model:"gpt-synthetic-fast"}]};
-    } else if (parsedPrompt?.goal?.startsWith("合成分页")){
-      replyObj={status:"needs_input",question:"每页展示多少行？",kind:"fact"};
-    } else if (parsedPrompt?.operation === "compare-alternatives" && parsedPrompt.sources.goal === retrieval.goal) {
-      replyObj = retrieval.review;
-    } else if ([retrieval.goal,language.goal].includes(parsedPrompt?.ownerText)) {
-      replyObj = {steps:[{task:"合成资料核对",agent:"Codex",model:"gpt-synthetic-fast"}]};
-    } else if (parsedPrompt?.goal === retrieval.goal) {
-      replyObj = retrieval.issue;
-    } else if (parsedPrompt?.goal === language.goal) {
-      replyObj = language.draft;
-    } else if (parsedPrompt && parsedPrompt.ownerText && parsedPrompt.scope) {
-      const filesInPlanCwd = fs.readdirSync(process.cwd());
-      replyObj = {
-        plan: "1. 读取规范并确认报告语言与细节\\n2. 生成交付报告到目标目录 (planCwdFiles=" + filesInPlanCwd.length + ")",
-        steps: parsedPrompt.ownerText.includes("独立留出")?[{task:"确认报告语言",agent:"Codex",model:"gpt-synthetic-fast"}]:[
-          { task: "核对规范与报告偏好", agent: "Codex", model: "gpt-synthetic-fast" },
-          { task: "写入报告产物", agent: "Codex", model: "gpt-synthetic-code" },
-        ],
-      };
-    } else if (parsedPrompt && parsedPrompt.stepNumber === 1) {
-      // Step 1: ask calibrated report.language 2-option decision question
-      if (parsedPrompt.goal.includes("触发越权写入测试")) {
-        // Attempt unauthorized write into read-only non-target directory "src/"
-        await callTool("call-unauth", "write_text", {
-          path: "src/spec.txt",
-          text: "UNAUTHORIZED OVERWRITE",
-        });
-        replyObj = { status: "completed", result: "不应到达此处" };
-      } else {
-        replyObj = {
-          status: "needs_input",
-          question: "本次报告使用哪种语言？",
-          options: [
-            {
-              title: "中文",
-              pros: ["便于中文读者阅读"],
-              cons: ["英文读者需要翻译"],
-              instruction: "仅将本次对话中的报告写成中文。",
-            },
-            {
-              title: "英文",
-              pros: ["便于英文读者阅读"],
-              cons: ["中文读者需要翻译"],
-              instruction: "仅将本次对话中的报告写成英文。",
-            },
-          ],
-        };
-      }
-    } else if (!parsedPrompt && params.additionalContext?.patrick_checkpoint) {
-      // Continuation after user answered a question!
-      const cp = JSON.parse(params.additionalContext.patrick_checkpoint.value);
-      if (canWrite && cp.question==="每页展示多少行？"){
-        await callTool("write-page-size","write_text",{path:"out/page-size.md",text:promptText});
-      }
-      if (cp.question === "本次报告使用哪种语言？" && promptText.includes("写成中文") && ctl.askSecondQuestion) {
-        replyObj = {
-          status: "needs_input",
-          kind: "fact",
-          question: "请补充验收备注原文（测试缩进与换行直发）",
-          options: [
-            {
-              title: "默认备注",
-              pros: ["无需手写"],
-              cons: ["缺少自定义代码片段"],
-              instruction: "使用默认备注。",
-            },
-            {
-              title: "精简备注",
-              pros: ["篇幅更短"],
-              cons: ["省略细节"],
-              instruction: "使用精简备注。",
-            },
-          ],
-        };
-      } else {
-        replyObj = {
-          status: "completed",
-          result: cp.question === "每页展示多少行？"
-           ? "# 分页结果\\n\\n每页 **"+promptText+"**\\n\\n| 位置 | 数量 |\\n|---|---|\\n| 列表 | 25 |\\n\\n~~~js\\nconst size = 25;\\n~~~\\n\\n![外部](https://example.invalid/no.png)"
-           : "已收到答复原文<<" + promptText + ">>",
-        };
-      }
-    } else if (parsedPrompt && parsedPrompt.stepNumber === 2) {
-      // Step 2: read from read-only src/spec.txt and write to writable out/result.md
-      const readRes = await callTool("call-read-1", "read_text", {
-        path: "src/spec.txt",
-      });
-      const srcContent = readRes?.contentItems?.[0]?.text || "";
-      const revTag = (parsedPrompt.ownerAnswers || []).join(" | ") || "initial";
-      const prevRes = (parsedPrompt.previousResults || []).map((r) => r.text).join(";");
-      const outText = "# 验收交付报告\\nsrc=" + srcContent.trim() + "\\nrev=" + revTag + "\\nprev=" + prevRes + "\\n";
-      await callTool("call-write-1", "write_text", {
-        path: "out/result.md",
-        text: outText,
-      });
-      replyObj = {
-        status: "completed",
-        result: "已在隔离副本生成 out/result.md (" + revTag + ")",
-      };
-    } else {
-      replyObj = { status: "completed", result: "默认完成" };
-    }
-
-    const finalText = JSON.stringify(replyObj);
-    send({
-      method: "item/completed",
-      params: {
-        threadId,
-        turnId,
-        item: { id: "msg-qa-1", type: "agentMessage", phase: "final_answer", text: finalText },
-      },
-    });
-    send({
-      method: "turn/completed",
-      params: { threadId, turnId, turn: { id: turnId, status: "completed", items: [] } },
-    });
-  }
-});
-`;
-writeFileSync(fakeCodexPath, fakeCodexScript, { mode: 0o755 });
-chmodSync(fakeCodexPath, 0o755);
+}
 
 const results = {
   passed: [],
@@ -416,6 +158,7 @@ async function launchPackagedApp(patrickHome, extraEnv = {}) {
   await app.evaluate(({ dialog, session }) => {
     globalThis.__qaGuard = {
       blockedSockets: [],
+      versionChecks: [],
       blockedWebRequests: [],
       dialogQueue: [],
     };
@@ -426,6 +169,11 @@ async function launchPackagedApp(patrickHome, extraEnv = {}) {
         cb({ cancel: true });
       },
     );
+    // Version checks use fetch in the main process, outside webRequest.
+    globalThis.fetch = async (url) => {
+      globalThis.__qaGuard.versionChecks.push(new URL(url).hostname);
+      throw Error("Offline QA blocked fetch");
+    };
     const net = process.getBuiltinModule("node:net");
     const tls = process.getBuiltinModule("node:tls");
     process.getBuiltinModule("node:https").request = () => {
@@ -480,7 +228,7 @@ async function launchPackagedApp(patrickHome, extraEnv = {}) {
     };
   });
 
-  return { app, page, pageErrors };
+  return { app, page, pageErrors, isolatedTmp };
 }
 
 async function closeApp(instance) {
@@ -521,6 +269,100 @@ try {
   // =========================================================================
   // PHASE 1: Packaged Launch, Window Close-to-Background, High-Impact Settings
   // =========================================================================
+  const by = (name) => page.getByRole("button", { name, exact: true });
+  const editor = () => page.getByLabel("工作要求", { exact: true });
+  const byGoal = async (goal) =>
+    (await snap(page)).works.find((w) => w.goal === goal);
+  function wire(w) {
+    assert.ok(w?.native && w.sessionId);
+    const threads = nativeThreads(current.isolatedTmp).filter(
+      (t) => t.id === w.sessionId,
+    );
+    assert.equal(threads.length, 1);
+    const [thread] = threads;
+    assert.equal(thread.cwd, w.copy.cwd);
+    assert.equal(thread.model, w.model);
+    return thread;
+  }
+  async function workAt(goal, phase, count, status = "waiting") {
+    let w;
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      w = await byGoal(goal);
+      if (
+        w?.native &&
+        w.status === status &&
+        w.phase === phase &&
+        (count == null || w.results?.length === count) &&
+        (phase !== "chat" ||
+          status !== "waiting" ||
+          w.dispatch === "settled") &&
+        (phase !== "reply" || !w.question?.researching)
+      )
+        return w;
+      await delay(50);
+    }
+    assert.fail(
+      JSON.stringify({
+        expected: { status, phase, count },
+        actual: {
+          status: w?.status,
+          phase: w?.phase,
+          count: w?.results?.length,
+          dispatch: w?.dispatch,
+          mode: w?.advice?.mode,
+          reason: w?.advice?.reason,
+          issue: w?.question?.matchIssue,
+          request: w?.request?.kind,
+          decisions: w?.decisions?.length,
+        },
+      }),
+    );
+  }
+  async function choosePermission(writable) {
+    await by("权限设置").click();
+    await by(writable ? "按需请求工具权限" : "只读").click();
+  }
+  async function beginSynthetic(goal, writable = false) {
+    await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
+    await editor().fill(goal);
+    await choosePermission(writable);
+    await by("发送").click();
+    assert.equal(await page.locator(".card.preview").count(), 0);
+    await untilVerified(
+      page,
+      async (goal) =>
+        (await globalThis.patrick.snapshot()).works.some(
+          (w) =>
+            w.goal === goal &&
+            w.native &&
+            w.sessionId &&
+            w.messages[0]?.by === "你",
+        ),
+      goal,
+    );
+    const work = await byGoal(goal);
+    assert.equal(work.permission, writable ? "confirm" : "readOnly");
+    assert.equal(work.messages[0].text, goal);
+    if (!writable) assert.deepEqual(work.targets, []);
+  }
+  async function approveCopy(path) {
+    const panel = page.getByLabel("工具权限请求", { exact: true });
+    await panel.getByText("修改工作副本", { exact: true }).waitFor();
+    assert.ok((await panel.innerText()).includes(path));
+    await panel
+      .getByRole("button", { name: "允许这一次", exact: true })
+      .click();
+    await panel.waitFor({ state: "detached" });
+  }
+  async function review(goal, turns) {
+    const w = await workAt(goal, "chat", turns);
+    assert.ok(!w.verdict);
+    await by("提交验收").click();
+    await page.getByText("核对交付证据", { exact: true }).waitFor();
+    return workAt(goal, "accept", turns);
+  }
+
   const profile1 = makeDir("patrick-home-1");
   assert.deepEqual(readdirSync(profile1), []);
   current = await launchPackagedApp(profile1);
@@ -660,17 +502,21 @@ try {
       );
       // Check unsaved settings discard without warning vs Twin's draft warning
       await page.getByRole("button", { name: "设置", exact: true }).click();
-      await page.getByRole("button", { name: "任务分配" }).click();
-      await page.locator(".pane textarea").fill("UNSAVED_ALLOCATION_DRAFT");
+      await page.getByRole("button", { name: "编排", exact: true }).click();
+      await page
+        .getByRole("textbox", { name: "编排", exact: true })
+        .fill("UNSAVED_ALLOCATION_DRAFT");
       await page.getByRole("button", { name: "← 返回对话" }).click();
       await page.getByRole("button", { name: "设置", exact: true }).click();
-      await page.getByRole("button", { name: "任务分配" }).click();
-      const afterReturn = await page.locator(".pane textarea").inputValue();
+      await page.getByRole("button", { name: "编排", exact: true }).click();
+      const afterReturn = await page
+        .getByRole("textbox", { name: "编排", exact: true })
+        .inputValue();
       if (afterReturn !== "UNSAVED_ALLOCATION_DRAFT") {
         recordIssue(
           "ISS-03",
           "Settings silently discards unsaved edits when navigating back without confirmation",
-          "Edited 任务分配 textarea and clicked '← 返回对话'; no confirmation alert was shown and unsaved policy text was lost (inconsistent with Twin editor and product spec §5)",
+          "Edited 编排 textarea and clicked '← 返回对话'; no confirmation alert was shown and unsaved policy text was lost (inconsistent with Twin editor and product spec §5)",
         );
       }
       await page.getByRole("button", { name: "← 返回对话" }).click();
@@ -686,15 +532,8 @@ try {
       await page.getByRole("button", { name: "设置", exact: true }).click();
       // Verify Feishu is NOT a top-level settings tab, per product spec §5/§6
       const tabNames = await page.locator(".pane .tabs button").allInnerTexts();
-      assert.deepEqual(tabNames, [
-        "偏好",
-        "任务分配",
-        "Agent 检查与更新",
-        "移动聊天配置",
-        "历史会话",
-      ]);
-
-      await page.getByRole("button", { name: "移动聊天配置" }).click();
+      assert.deepEqual(tabNames, ["偏好", "编排", "智能体", "聊天", "学习"]);
+      await page.getByRole("button", { name: "聊天", exact: true }).click();
       await page.getByRole("heading", { name: "飞书配置" }).waitFor();
       await page
         .getByText("系统凭据库不可用，请先解锁安全存储。飞书已停用。")
@@ -971,15 +810,14 @@ try {
   );
 
   // =========================================================================
-  // PHASE 4: Agent Probe, Memory Limit Clamping Bug (ISS-04), Full E2E Flow,
-  //          Standard auto-reply and holdout checks, Revisions &
-  //          Unreachable '未达标' (ISS-07), Pause/Restart Deadlock (ISS-08)
+  // PHASE 4: Probe, recall budget, native dialogue, review and delivery,
+  //          judgment, blind evaluation, permissions and interruption.
   // =========================================================================
   await check(
     "authorize synthetic local Codex stub, probe quota, and check the disclosed 2048-byte per-request limit",
     async () => {
       await page.getByRole("button", { name: "设置", exact: true }).click();
-      await page.getByText(/单次发送最多 2048/).waitFor();
+      await page.getByText(/记忆检索上限.*最多 2048/).waitFor();
       // Set memory cap to 8192 bytes and policy text
       const curSettings = (await snap(page)).settings;
       await call(page, "preferences", {
@@ -990,7 +828,23 @@ try {
         policy: "调研优先快速模型，实施与写入用代码模型。",
         agents: ["Codex"],
       });
-      const q = await call(page, "probe", {});
+      // Entering 智能体 must perform both checks without a manual refresh.
+      await page.getByRole("button", { name: "智能体", exact: true }).click();
+      const cards = page.locator(".pane .card");
+      const codex = cards.filter({ has: page.getByLabel("允许 Codex") });
+      await codex.getByText(/可用.*gpt-synthetic-code/).waitFor();
+      await codex.getByText("暂时无法检查", { exact: true }).waitFor();
+      await codex.getByText(/5 小时剩 75%/).waitFor();
+      assert.equal(
+        await page.getByRole("button", { name: /刷新状态|检查版本/ }).count(),
+        0,
+      );
+      assert.ok(
+        await app.evaluate(() =>
+          globalThis.__qaGuard.versionChecks.includes("registry.npmjs.org"),
+        ),
+      );
+      const q = (await snap(page)).quota;
       assert.equal(
         q.Codex.available,
         true,
@@ -1042,7 +896,23 @@ try {
         clampedErr = e.message;
       }
       assert.match(clampedErr, /超出上下文限制/);
-      // Clean up large memory so normal E2E workflows proceed cleanly
+      // Keep the old preview API's budget test. A native message never
+      // includes recalled memory and must still get through at this limit.
+      await call(page, "chat", {
+        action: "send",
+        id: draftForLarge.id,
+        requestId: randomUUID(),
+        manual: "Codex",
+        permission: "readOnly",
+        text: draftForLarge.goal,
+      });
+      const sent = await workAt(draftForLarge.goal, "chat", 1);
+      assert.deepEqual(wire(sent).inputs, [draftForLarge.goal]);
+      assert.equal(
+        sent.results[0].text,
+        "已收到原文<<" + draftForLarge.goal + ">>",
+      );
+      // Clean up the synthetic memory
       const latestLarge = (await snap(page, false)).items.find(
         (i) => i.id === largeShortMem.id,
       );
@@ -1056,7 +926,7 @@ try {
   );
 
   await check(
-    "create active Judgment Standard and run full E2E workflow: preview, exclude chip, plan without file read, isolated copy, decision card, verbatim direct reply, 2x revision, archive & writeback",
+    "native first message, removable attachment, decision, native question, copy approval, two revisions, acceptance and writeback",
     async () => {
       // Create and confirm a Judgment Standard on topic "report.language" choosing "zh"
       const stdText = [
@@ -1095,7 +965,7 @@ try {
       });
       assert.equal(stdActive.status, "active");
 
-      // Also add an extra removable memory to test chip removal in first-message preview
+      // An applicable project memory still must not appear on the wire.
       const extraMem = await call(page, "item", {
         action: "create",
         kind: "memory",
@@ -1111,94 +981,47 @@ try {
         digest: extraMem.diskDigest,
       });
 
-      // Enable 2nd question in stub so we test BOTH option-card click AND verbatim direct reply!
-      writeFileSync(
-        controlFile,
-        JSON.stringify({
-          mode: "normal",
-          usedPrimary: 25,
-          usedSecondary: 10,
-          askSecondQuestion: true,
-        }),
-        "utf8",
-      );
-
-      // Start new conversation inside project "检索工作台" via UI
+      const goalText = samples.reportGoal;
       await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
-      const goalText = "生成离线检索测试报告，附术语表，满足命中率要求";
-      await page.getByLabel("工作要求").fill(goalText);
-      if (await page.locator(".toast").count())
-        throw new Error(await page.locator(".toast").innerText());
-      await page.getByRole("button", { name: "核对首条" }).click();
-      await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
-
-      // Check header title clickability (ISS-09: product spec §2/§5 says clicking work header shows scope/routing details)
-      const preview = page.locator(".card.preview");
+      await editor().fill(goalText);
+      await choosePermission(true);
+      const optional = join(sandboxRoot, "optional.md");
+      writeFileSync(optional, "本次临时材料，移除后不得发送。");
+      await queueDialog(app, [optional]);
+      await by("添加附件").click();
+      await by("optional.md").click();
+      assert.match(
+        await page.locator(".dock-pop pre").textContent(),
+        /临时材料/,
+      );
+      await by("移除 optional.md").click();
+      assert.equal(await page.locator(".dock-files").count(), 0);
+      assert.equal(await editor().inputValue(), goalText);
+      await by("发送").click();
+      const first = await workAt(goalText, "reply", 1);
+      assert.deepEqual(
+        first.messages.map((m) => m.by),
+        ["你", "Codex"],
+      );
+      assert.equal(first.messages[0].text, goalText);
+      assert.equal(first.messages[0].attachments, undefined);
+      assert.equal(first.results[0].text, language.question.question);
+      assert.deepEqual(wire(first).inputs, [goalText]);
+      assert.deepEqual(wire(first).requests, []);
+      assert.equal(await page.locator(".card.preview").count(), 0);
+      const owner = page.locator("article.chat-message.user").first();
       assert.equal(
-        await preview.locator(".message-body").textContent(),
+        await owner.locator(".message-body").textContent(),
         goalText,
       );
-      assert.doesNotMatch(
-        await preview.innerText(),
-        /只做计划|检索工作台项目专用|报告末尾附术语表|ownerText|capabilities/,
-      );
-      await preview.locator(".chat-message").hover();
-      await preview.getByRole("button", { name: "查看原文" }).click();
-      const previewPre = await preview.locator(".raw-message").textContent();
-      await preview.getByRole("button", { name: "返回正文" }).click();
-      const previewJson = JSON.parse(previewPre);
-      assert.equal(previewJson.ownerText, goalText);
+      await owner.hover();
+      await owner.getByRole("button", { name: "查看原文" }).click();
+      const source = page.getByRole("dialog", { name: "原始消息" });
       assert.equal(
-        previewJson.scope.operation,
-        "只做计划，禁止读取文件和执行操作",
+        await source.locator(".raw-message").textContent(),
+        goalText,
       );
-      assert.equal(
-        previewJson.allocation,
-        "调研优先快速模型，实施与写入用代码模型。",
-      );
-      // Project memory overrode global memory on report.style!
-      assert.ok(previewPre.includes("检索工作台项目专用"));
-      assert.ok(!previewPre.includes("全局默认：报告采用简洁列表风格"));
-      assert.ok(previewPre.includes("报告末尾附术语表"));
-
-      await preview.locator(".attachment-list summary").click();
-      // Remove the optional memory chip in UI and verify re-preview excludes it without re-filling
-      await page
-        .locator(".card.preview button")
-        .filter({ hasText: /移除.*可选背景偏好/ })
-        .click();
-      if (await page.locator(".toast").count())
-        throw new Error(await page.locator(".toast").innerText());
-      await page.getByRole("button", { name: "核对首条" }).click();
-      await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
-      await preview.locator(".chat-message").hover();
-      await preview.getByRole("button", { name: "查看原文" }).click();
-      assert.ok(
-        !(await preview.locator(".raw-message").textContent()).includes(
-          "报告末尾附术语表",
-        ),
-      );
-      await preview.getByRole("button", { name: "返回正文" }).click();
-
-      // Send first message -> Planning phase
-      await page.getByRole("button", { name: "发送" }).click();
-      await page.getByRole("heading", { name: /主办计划/ }).waitFor();
-
-      // Verify plan ran in an empty scratch dir (planCwdFiles=0 -> confirm-before-read upheld!)
-      const planMsg = await page
-        .locator("article.incoming .message-body")
-        .first()
-        .innerText();
-      assert.match(planMsg, /planCwdFiles=0/);
-      assert.doesNotMatch(planMsg, /"steps"|"plan"/);
-
-      // Select ONLY projOutDir as writable target, leaving projAlphaDir read-only
-      const targetCheckbox = page
-        .locator(".card label")
-        .filter({ hasText: projOutDir })
-        .locator('input[type="checkbox"]');
-      await targetCheckbox.check();
-      await page.getByRole("button", { name: "确认并开始" }).click();
+      await source.getByRole("button", { name: "返回正文" }).click();
 
       // This rule explicitly requires readOnly. The writable job still needs an owner choice.
       await page
@@ -1246,29 +1069,54 @@ try {
         /问题已关闭|收件人已变/,
       );
 
-      await page
-        .locator("article.incoming .message-body")
-        .filter({ hasText: "请补充验收备注原文" })
-        .waitFor();
+      // Codex asks its second question by RPC, not as a new prompt.
+      const question = page.getByLabel("智能体提问", { exact: true });
+      await question.getByText(/请补充验收备注原文/).waitFor();
+      const pending = await workAt(goalText, "request", 1);
+      assert.equal(pending.request.kind, "question");
+      assert.equal(pending.request.allowText, true);
       const verbatimReply =
         "  第一行保留前导空格\n    if (offline === true) {\n      return '17/20 — 达标!';\n    }\n末尾标点？！  ";
-      const composerInput = page.getByLabel("工作要求");
-      await composerInput.fill(verbatimReply);
-      await page.getByRole("button", { name: "发送" }).click();
-
-      // Wait for Step 2 completion & Acceptance card ("核对交付证据")
-      await page.getByText("核对交付证据").waitFor();
-      const wAccept = (await snap(page)).works.find((w) => w.goal === goalText);
-      // Verify verbatim reply was recorded byte-for-byte in outgoing message AND received byte-for-byte by stub!
-      const userOutgoing = wAccept.messages.findLast((m) => m.by === "你");
-      assert.equal(userOutgoing.text, verbatimReply);
+      await editor().fill(verbatimReply);
+      await by("回答问题").click();
+      await approveCopy("out/result.md");
+      await assert.rejects(
+        call(page, "chat", {
+          action: "answer",
+          id: first.id,
+          requestId: pending.request.id,
+          text: "迟到答复",
+        }),
+        /问题已失效/,
+      );
+      const wAccept = await review(goalText, 2);
+      assert.equal(wAccept.sessionId, first.sessionId);
       assert.equal(
-        await page.locator("article.user .message-body").last().textContent(),
+        wAccept.messages.find((m) => m.by === "你" && m.text === verbatimReply)
+          ?.text,
+        verbatimReply,
+      );
+      assert.equal(
+        await page.locator("article.user .message-body").nth(1).textContent(),
         verbatimReply,
       );
       assert.ok(
-        wAccept.results[0].text.includes(`<<${verbatimReply}>>`),
-        "Agent did not receive exact verbatim multiline/indented string",
+        wAccept.results.at(-1).text.includes("<<" + verbatimReply + ">>"),
+      );
+      assert.deepEqual(wire(wAccept).inputs, [goalText, language.answer]);
+      assert.equal(wire(wAccept).note, verbatimReply);
+      assert.deepEqual(wire(wAccept).requests, [
+        { tool: "read_text", path: "src/spec.txt", success: true },
+        { tool: "write_text", path: "out/result.md", success: true },
+      ]);
+      assert.deepEqual(
+        wAccept.requestReceipts.map((x) => x.kind),
+        ["question", "permission"],
+      );
+      assert.ok(
+        readFileSync(join(wAccept.copy.cwd, "out/result.md"), "utf8").includes(
+          verbatimReply,
+        ),
       );
 
       // Verify original target directory on disk is STILL completely untouched before writeback approval!
@@ -1276,36 +1124,36 @@ try {
 
       // Test 2 rounds of revision ("要求修订") and verify ISS-05 (no "未达标" / failed terminal action after 2 revisions)
       const revBox = page.getByPlaceholder("未通过的条件与修改要求");
-      await revBox.fill("第一轮修订：补充漏查样本说明");
-      await page.getByRole("button", { name: "要求修订" }).click();
-      await untilVerified(
-        page,
-        async (id) => {
-          const w = (await globalThis.patrick.snapshot()).works.find(
-            (x) => x.id === id,
-          );
-          return (
-            w.phase === "accept" && w.status === "waiting" && w.revisions === 1
-          );
-        },
-        wAccept.id,
-      );
-
-      await revBox.fill("第二轮修订：核对断网复测结果");
-      await page.getByRole("button", { name: "要求修订" }).click();
-      await untilVerified(
-        page,
-        async (id) => {
-          const w = (await globalThis.patrick.snapshot()).works.find(
-            (x) => x.id === id,
-          );
-          return (
-            w.phase === "accept" && w.status === "waiting" && w.revisions === 2
-          );
-        },
-        wAccept.id,
-      );
-
+      const feedback = [
+        "第一轮修订：补充漏查样本说明",
+        "第二轮修订：核对断网复测结果",
+      ];
+      let prior = wAccept;
+      for (const [i, text] of feedback.entries()) {
+        await revBox.fill(text);
+        await by("要求修订").click();
+        await approveCopy("out/result.md");
+        const revision = await review(goalText, 3 + i);
+        assert.equal(revision.revisions, i + 1);
+        assert.equal(revision.sessionId, first.sessionId);
+        assert.notEqual(revision.report.digest, prior.report.digest);
+        assert.deepEqual(wire(revision).inputs, [
+          goalText,
+          language.answer,
+          ...feedback.slice(0, i + 1),
+        ]);
+        await assert.rejects(
+          call(page, "accept", {
+            id: prior.id,
+            rev: prior.rev,
+            digest: prior.report.digest,
+            decision: "approve",
+          }),
+          /验收版本已失效/,
+        );
+        assert.equal(existsSync(join(projOutDir, "result.md")), false);
+        prior = revision;
+      }
       await revBox.fill("尝试第三轮修订");
       assert.equal(
         await page.getByRole("button", { name: "要求修订" }).isDisabled(),
@@ -1341,6 +1189,11 @@ try {
         "utf8",
       );
       assert.match(writtenContent, /SPEC_V1_OFFLINE_ONLY/);
+      assert.ok(writtenContent.includes(verbatimReply));
+      assert.equal(
+        readFileSync(join(projAlphaDir, "spec.txt"), "utf8"),
+        "SPEC_V1_OFFLINE_ONLY\n",
+      );
       assert.match(writtenContent, /第二轮修订：核对断网复测结果/);
     },
   );
@@ -1353,172 +1206,121 @@ try {
         ...(await snap(page, false)).settings,
         judgmentMode: "suggest",
       });
-      // The visible suggestion disqualifies this example as an independent label. Answer the
-      // report.language question to test if holdout samples are ever recorded for Standard evaluation!
-      writeFileSync(
-        controlFile,
-        JSON.stringify({
-          mode: "normal",
-          usedPrimary: 25,
-          usedSecondary: 10,
-          askSecondQuestion: false,
-        }),
-        "utf8",
-      );
-      const roDraft = await call(page, "draft", {
-        id: randomUUID(),
-        projectId: projectAlpha.id,
-        text: "独立留出样本只读调研",
-      });
-      const prev = await call(page, "preview", {
-        id: roDraft.id,
-        manual: "Codex",
-        exclude: (await snap(page, false)).items
-          .filter((i) => i.kind === "memory")
-          .map((i) => i.id),
-      });
-      assert.deepEqual(
-        prev.context.map((i) => i.id),
-        [(await snap(page, false)).items.find((x) => x.kind === "standard").id],
-      );
-      await call(page, "submit", {
-        id: roDraft.id,
-        manual: "Codex",
-        exclude: (await snap(page, false)).items
-          .filter((i) => i.kind === "memory")
-          .map((i) => i.id),
-        digest: prev.digest,
-      });
-      await untilVerified(
-        page,
-        async (id) =>
-          (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
-            ?.phase === "confirm",
-        roDraft.id,
-      );
-      const wConfirm = (await snap(page)).works.find(
-        (w) => w.id === roDraft.id,
-      );
-      // Confirm with targets: [] (read-only) so standard-bridge clean() is satisfied!
-      assert.equal(
-        wConfirm.status,
-        "waiting",
-        JSON.stringify(wConfirm).slice(-600),
-      );
-      await call(page, "confirm", {
-        id: roDraft.id,
-        rev: wConfirm.rev,
-        targets: [],
-      });
+      try {
+        // The legacy API still supports explicit exclusions. Never submit its
+        // envelope to the foreground session.
+        const goal = "独立留出样本只读调研，核对报告命中率与术语表";
+        const roDraft = await call(page, "draft", {
+          id: randomUUID(),
+          projectId: projectAlpha.id,
+          text: goal,
+        });
+        const old = await call(page, "preview", {
+          id: roDraft.id,
+          manual: "Codex",
+          exclude: [],
+        });
+        assert.match(old.text, /检索工作台项目专用/);
+        assert.doesNotMatch(old.text, /全局默认：报告采用简洁列表风格/);
+        assert.match(old.text, /报告末尾附术语表/);
+        const items = (await snap(page)).items;
+        const reduced = await call(page, "preview", {
+          id: roDraft.id,
+          manual: "Codex",
+          exclude: items.filter((i) => i.kind === "memory").map((i) => i.id),
+        });
+        assert.deepEqual(
+          reduced.context.map((i) => i.id),
+          [items.find((x) => x.topic === "report.language").id],
+        );
+        await call(page, "chat", {
+          action: "send",
+          id: roDraft.id,
+          requestId: randomUUID(),
+          text: goal,
+          manual: "Codex",
+          permission: "readOnly",
+        });
+        const wWaiting = await workAt(goal, "reply", 1);
+        assert.deepEqual(wWaiting.targets, []);
+        assert.deepEqual(wire(wWaiting).inputs, [goal]);
+        // Observe advice: active standard matches, yet mode is "suggest" and auto is false
+        assert.equal(
+          wWaiting.advice?.mode,
+          "suggest",
+          JSON.stringify(wWaiting.advice),
+        );
+        assert.equal(wWaiting.advice?.auto, false);
 
-      await untilVerified(
-        page,
-        async (id) =>
-          (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
-            ?.phase === "reply",
-        roDraft.id,
-      );
-      const wWaiting = (await snap(page)).works.find(
-        (w) => w.id === roDraft.id,
-      );
-      // Observe advice: active standard matches, yet mode is "suggest" and auto is false
-      assert.equal(
-        wWaiting.advice?.mode,
-        "suggest",
-        JSON.stringify(wWaiting.advice),
-      );
-      assert.equal(wWaiting.advice?.auto, false);
+        const zhOpt = wWaiting.question.options.find((o) => o.title === "中文");
+        await call(page, "reply", {
+          id: roDraft.id,
+          generation: wWaiting.generation,
+          questionId: wWaiting.question.id,
+          revision: wWaiting.question.revision,
+          optionId: zhOpt.id,
+        });
+        const answered = await workAt(goal, "chat", 2);
+        assert.deepEqual(wire(answered).inputs, [goal, language.answer]);
+        await call(page, "chat", { id: roDraft.id, action: "review" });
+        const wToAccept = await workAt(goal, "accept", 2);
+        await call(page, "accept", {
+          id: roDraft.id,
+          rev: wToAccept.rev,
+          digest: wToAccept.report.digest,
+          decision: "approve",
+        });
 
-      const zhOpt = wWaiting.question.options.find((o) => o.title === "中文");
-      await call(page, "reply", {
-        id: roDraft.id,
-        generation: wWaiting.generation,
-        questionId: wWaiting.question.id,
-        revision: wWaiting.question.revision,
-        optionId: zhOpt.id,
-      });
-      await untilVerified(
-        page,
-        async (id) =>
-          (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
-            ?.phase === "accept",
-        roDraft.id,
-      );
-      const wToAccept = (await snap(page)).works.find(
-        (w) => w.id === roDraft.id,
-      );
-      await call(page, "accept", {
-        id: roDraft.id,
-        rev: wToAccept.rev,
-        digest: wToAccept.report.digest,
-        decision: "approve",
-      });
-
-      const wDone = (await snap(page, false)).works.find(
-        (w) => w.id === roDraft.id,
-      );
-      // Evaluate the Judgment Standard now!
-      const stdItem = (await snap(page, false)).items.find(
-        (i) => i.kind === "standard",
-      );
-      const evaluated = await call(page, "item", {
-        action: "evaluate",
-        id: stdItem.id,
-        rev: stdItem.rev,
-        digest: stdItem.diskDigest,
-      });
-      assert.equal(wDone.holdout, undefined);
-      assert.equal(evaluated.report.independent, 0);
-      // Check header title clickability & work scope detail view (product spec §2 & §5)
-      await page
-        .locator("nav button")
-        .filter({ hasText: /已完成工作/ })
-        .click();
-      await page
-        .locator("nav .work")
-        .filter({ hasText: "独立留出样本只读调研" })
-        .click();
-      const headerStrong = await page
-        .locator("main > header strong")
-        .innerText();
-      await page.locator("main > header strong").click();
-      assert.match(headerStrong, /独立留出样本只读调研/);
-      const scope = page.getByRole("dialog", { name: "本次工作范围" });
-      await scope.waitFor();
-      assert.ok((await scope.innerText()).includes(projOutDir));
-      assert.ok((await scope.innerText()).includes(projAlphaDir));
-      await scope.getByRole("button", { name: "关闭" }).click();
-      await scope.waitFor({ state: "detached" });
-      await call(page, "preferences", {
-        ...(await snap(page, false)).settings,
-        judgmentMode: priorMode,
-      });
+        const wDone = (await snap(page, false)).works.find(
+          (w) => w.id === roDraft.id,
+        );
+        // Evaluate the Judgment Standard now!
+        const stdItem = (await snap(page, false)).items.find(
+          (i) => i.kind === "standard",
+        );
+        const evaluated = await call(page, "item", {
+          action: "evaluate",
+          id: stdItem.id,
+          rev: stdItem.rev,
+          digest: stdItem.diskDigest,
+        });
+        assert.equal(wDone.holdout, undefined);
+        assert.equal(evaluated.report.independent, 0);
+        assert.equal(evaluated.report.passed, false);
+        // Check header title clickability & work scope detail view (product spec §2 & §5)
+        await page
+          .locator("nav button")
+          .filter({ hasText: /已完成工作/ })
+          .click();
+        await page
+          .locator("nav .work")
+          .filter({ hasText: "独立留出样本只读调研" })
+          .click();
+        const headerStrong = await page
+          .locator("main > header strong")
+          .innerText();
+        await page.locator("main > header strong").click();
+        assert.match(headerStrong, /独立留出样本只读调研/);
+        const scope = page.getByRole("dialog", { name: "本次工作范围" });
+        await scope.waitFor();
+        assert.ok((await scope.innerText()).includes(projOutDir));
+        assert.ok((await scope.innerText()).includes(projAlphaDir));
+        await scope.getByRole("button", { name: "关闭" }).click();
+        await scope.waitFor({ state: "detached" });
+      } finally {
+        await call(page, "preferences", {
+          ...(await snap(page, false)).settings,
+          judgmentMode: priorMode,
+        });
+      }
     },
   );
-
-  async function beginSynthetic(goal, writable = false) {
-    await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
-    await page.getByLabel("工作要求").fill(goal);
-    await page.getByRole("button", { name: "核对首条" }).click();
-    await page.getByRole("heading", { name: "首条消息预览" }).waitFor();
-    await page.getByRole("button", { name: "发送" }).click();
-    if (writable)
-      await page
-        .locator(".card label")
-        .filter({ hasText: projOutDir })
-        .locator("input")
-        .check();
-    await page.getByRole("button", { name: "确认并开始" }).click();
-  }
 
   await check(
     "completed draft is corrected automatically despite a failed optional evaluation",
     async () => {
       await beginSynthetic(language.goal);
-      await page.getByText("核对交付证据").waitFor();
-      const updated = (await snap(page)).works.find(
-        (w) => w.goal === language.goal,
-      );
+      const updated = await review(language.goal, 2);
       assert.equal(updated.decisions[0].channel, "auto");
       assert.equal(updated.decisions[0].fromResult, true);
       assert.ok(updated.decisions[0].standards.length);
@@ -1526,22 +1328,140 @@ try {
         .locator("article.incoming .message-body")
         .filter({ hasText: "Weekly report." });
       assert.doesNotMatch(await draft.innerText(), /"status"|"result"/);
-      assert.ok(updated.results[0].text.includes(language.answer));
+      assert.equal(updated.results[0].text, language.draft.result);
+      assert.equal(updated.results[1].text, language.final.result);
+      assert.equal(updated.messages[2].by, "PAtrick");
+      assert.deepEqual(wire(updated).inputs, [
+        language.goal,
+        updated.messages[2].text,
+      ]);
     },
   );
 
   const bg = (loc) =>
     loc.evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
   const userBlue = "rgb(27, 65, 109)";
+
+  async function checkMarkdown(work) {
+    const last = page.locator("article.incoming").last();
+    await page.mouse.move(3, 3);
+    const rail = last.locator(".message-tools");
+    await rail.waitFor({ state: "hidden" });
+    assert.equal(await last.locator(".message-code button").isVisible(), false);
+    const height = () =>
+      page.locator(".chat-scroll").evaluate((el) => el.scrollHeight);
+    const beforeHeight = await height();
+    await last.hover();
+    await rail.waitFor();
+    assert.ok((await rail.innerText()).includes("Codex"));
+    assert.ok((await rail.innerText()).includes("PAtrick"));
+    assert.match(await rail.locator("time").innerText(), /\d+:\d+/);
+    assert.equal(beforeHeight, await height());
+    await page.mouse.move(3, 3);
+    await rail.waitFor({ state: "hidden" });
+    await page.keyboard.press("Tab");
+    await last.focus();
+    await rail.waitFor();
+    await last.blur();
+    await last.hover();
+
+    assert.equal(
+      await last.locator(".message-body strong").innerText(),
+      "25 行",
+    );
+    assert.equal(
+      await last.locator("pre code").textContent(),
+      "const size = 25;",
+    );
+    assert.equal(await last.locator("td").last().innerText(), "25");
+    assert.equal(await last.locator("a,img,script").count(), 0);
+    assert.ok(
+      (await last.locator(".message-url").innerText()).includes(
+        "https://example.invalid/no.png",
+      ),
+    );
+    // Keep QA entirely off the user's actual clipboard.
+    await page.evaluate(() =>
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (value) => {
+            globalThis.copied = value;
+          },
+        },
+      }),
+    );
+    try {
+      const copy = async (name, expected) => {
+        await last.getByRole("button", { name, exact: true }).click();
+        assert.equal(await page.evaluate(() => globalThis.copied), expected);
+      };
+      await copy("复制代码", "const size = 25;");
+      await copy("复制正文", work.results.at(-1).text);
+      await last.getByRole("button", { name: "查看原文" }).click();
+      assert.equal(
+        await last.locator(".raw-message").textContent(),
+        work.messages.at(-1).text,
+      );
+      await copy("复制原文", work.messages.at(-1).text);
+      await last.getByRole("button", { name: "返回正文" }).click();
+    } finally {
+      await page.evaluate(() => {
+        delete navigator.clipboard;
+        delete globalThis.copied;
+      });
+      if (await last.locator("dialog[open]").count())
+        await page.keyboard.press("Escape");
+    }
+    await last.locator(".message-prose").waitFor();
+    await page.mouse.move(3, 3);
+    await rail.waitFor({ state: "hidden" });
+  }
+  // Exercise rich messages independently as well, so an unrelated failure in
+  // judgment or tool approval cannot hide a renderer regression.
+  await check(
+    "native Markdown, inert external image, original message and clipboard",
+    async () => {
+      await beginSynthetic(samples.markdownGoal);
+      const work = await review(samples.markdownGoal, 1);
+      assert.deepEqual(wire(work).inputs, [samples.markdownGoal]);
+      await checkMarkdown(work);
+    },
+  );
   await check(
     "three researched approaches, two actionable choices and only the selected instruction in continuation",
     async () => {
       await beginSynthetic(retrieval.goal);
-      const card = page.locator("article.card");
+      const card = page.locator("article.decision-card");
       await page
         .locator("article.incoming .message-body")
-        .filter({ hasText: retrieval.issue.question })
+        .filter({ hasText: samples.reviewQuestion })
         .waitFor();
+      const waiting = await workAt(retrieval.goal, "reply", 1);
+      const asked = page
+        .locator("article.incoming")
+        .filter({ hasText: samples.reviewQuestion });
+      await asked.hover();
+      await asked.getByRole("button", { name: "查看原文" }).click();
+      const original = page.getByRole("dialog", { name: "原始消息" });
+      assert.equal(
+        await original.locator(".raw-message").textContent(),
+        samples.reviewQuestion,
+      );
+      assert.equal(waiting.advice.mode, "ask");
+      await original.getByText("为什么未自动代答", { exact: true }).click();
+      assert.match(waiting.advice.reason, /标准|适用项/);
+      assert.ok((await original.innerText()).includes(waiting.advice.reason));
+      await original.getByRole("button", { name: "返回正文" }).click();
+      assert.equal(
+        waiting.question.research?.candidates?.length,
+        3,
+        JSON.stringify({
+          issue: waiting.question.matchIssue,
+          mode: waiting.advice?.mode,
+          reason: waiting.advice?.reason,
+        }),
+      );
       await card.getByRole("button", { name: "选择双索引" }).waitFor();
       assert.equal(await card.locator(".choices button").count(), 2);
       assert.equal(await bg(card), "rgb(32, 45, 36)");
@@ -1559,15 +1479,6 @@ try {
         await card.locator(".research-details").getAttribute("open"),
         null,
       );
-      const asked = page
-        .locator("article.incoming")
-        .filter({ hasText: retrieval.issue.question });
-      await asked.hover();
-      await asked.getByRole("button", { name: "查看原文" }).click();
-      const original = page.getByRole("dialog", { name: "原始消息" });
-      await original.getByText("为什么未自动代答").click({ timeout: 3500 });
-      assert.match(await original.innerText(), /标准|适用项/);
-      await original.getByRole("button", { name: "返回正文" }).click();
       await card.locator(".research-details summary").click();
       const text = await card.innerText();
       assert.match(text, /纯向量.*未满足约束/);
@@ -1582,410 +1493,341 @@ try {
         assert.ok(item.includes("缺点") && item.includes(r.cons[0]));
       }
       await card.getByRole("button", { name: "选择双索引" }).click();
-      await page.getByText("核对交付证据").waitFor();
-      const w = (await snap(page)).works.find((x) => x.goal === retrieval.goal);
+      const w = await review(retrieval.goal, 2);
+      assert.deepEqual(wire(w).inputs, [
+        retrieval.goal,
+        retrieval.review.candidates[1].instruction,
+      ]);
       assert.equal(w.decisions.length, 1);
       assert.equal(w.decisions[0].research.candidates.length, 3);
       assert.ok(
-        w.results[0].text.includes(retrieval.review.candidates[1].instruction),
+        w.results
+          .at(-1)
+          .text.includes(retrieval.review.candidates[1].instruction),
       );
       assert.equal(
-        w.results[0].text.includes(retrieval.review.candidates[2].instruction),
+        w.results
+          .at(-1)
+          .text.includes(retrieval.review.candidates[2].instruction),
         false,
       );
     },
   );
 
+  {
+    const original = (await snap(page, false)).settings;
+    const settings = async (mode) =>
+      call(page, "preferences", {
+        ...(await snap(page, false)).settings,
+        judgmentMode: mode,
+      });
+    const item = (x, action, data = {}) =>
+      call(page, "item", {
+        id: x.id,
+        action,
+        rev: x.rev,
+        digest: x.diskDigest,
+        ...data,
+      });
+    let x;
+    await check(
+      "unevaluated paging standard, automatic reply, copy-only write and Markdown display",
+      async () => {
+        x = await item(
+          await call(page, "item", {
+            action: "create",
+            kind: "standard",
+            topic: "paging.size",
+            text: "分页列表每页使用 25 行。",
+            agents: ["Codex"],
+            global: true,
+          }),
+          "confirm",
+        );
+        assert.ok(!x.report && !x.adopted);
+        const directGoal = "合成分页 · 未评测";
+        await beginSynthetic(directGoal, true);
+        await workAt(directGoal, "request", 1);
+        await approveCopy("out/page-size.md");
+        const direct = await review(directGoal, 2);
+        assert.equal(direct.decisions[0].channel, "auto");
+        assert.equal(direct.decisions[0].answer, "25 行");
+        assert.equal(direct.decisions[0].standards[0].id, x.id);
+        assert.ok(direct.targets.includes(projOutDir));
+        assert.deepEqual(wire(direct).inputs, [directGoal, "25 行"]);
+        assert.deepEqual(wire(direct).requests, [
+          { tool: "write_text", path: "out/page-size.md", success: true },
+        ]);
+        assert.equal(direct.requestReceipts[0].kind, "permission");
+        assert.equal(direct.requestReceipts[0].optionId, "accept");
+        assert.equal(
+          readFileSync(join(direct.copy.cwd, "out", "page-size.md"), "utf8"),
+          "25 行",
+        );
+        assert.equal(existsSync(join(projOutDir, "page-size.md")), false);
+        assert.equal(direct.writeback, undefined);
+        const last = page.locator("article.incoming").last();
+        const first = page.locator(".chat-scroll article.chat-message").first();
+        const auto = page.locator(".chat-scroll article.automatic");
+        const clear = "rgba(0, 0, 0, 0)";
+        assert.equal(
+          await first.locator(".message-body").textContent(),
+          directGoal,
+        );
+        assert.equal(
+          await auto.locator(".message-body").textContent(),
+          "25 行",
+        );
+        assert.equal(
+          await page.locator(".chat-scroll .outgoing.card").count(),
+          0,
+        );
+        assert.deepEqual(
+          direct.messages.map((m) => m.by),
+          ["你", "Codex", "PAtrick", "你", "Codex"],
+        );
+        assert.equal(
+          await page.locator(".chat-scroll .chat-message").count(),
+          direct.messages.length,
+        );
+        assert.equal(await bg(first.locator(".message-body")), userBlue);
+        assert.equal(await bg(last.locator(".message-body")), clear);
+        assert.equal(
+          await bg(auto.locator(".message-body")),
+          "rgb(36, 51, 38)",
+        );
+        assert.notEqual(await bg(page.locator(".chat-scroll")), clear);
+        if (process.env.PATRICK_SCREEN)
+          await page.screenshot({
+            path: join(process.env.PATRICK_SCREEN, "dialogue.png"),
+          });
+        await checkMarkdown(direct);
+      },
+    );
+    await check(
+      "blind choices → adopted Markdown standard → real automatic continuation in the packaged app",
+      async () => {
+        assert.ok(x, "Missing paging standard");
+        await settings("blind");
+        try {
+          for (const subject of ["商品", "账本", "发票", "客户", "库存"]) {
+            const goal = "合成分页 · " + subject;
+            await beginSynthetic(goal);
+            const pending = await workAt(goal, "reply", 1);
+            const box = page.getByLabel("未参考建议，由我独立作答");
+            await box.waitFor();
+            assert.equal(pending.advice.mode, "ask");
+            assert.equal(pending.forecast, undefined);
+            assert.equal(pending.question.review, undefined);
+            await page.getByPlaceholder(/直接回复 Codex/).fill("25 行");
+            await box.check();
+            await page
+              .getByRole("button", { name: "发送", exact: true })
+              .click();
+            const manual = page
+              .locator(".chat-scroll article.user .message-body")
+              .last();
+            const blind = await review(goal, 2);
+            assert.deepEqual(wire(blind).inputs, [goal, "25 行"]);
+            assert.equal(await manual.innerText(), "25 行");
+            assert.equal(await bg(manual), userBlue);
+            await page.getByRole("button", { name: "确认验收" }).click();
+            await untilVerified(
+              page,
+              async (id) =>
+                (await globalThis.patrick.snapshot()).works.find(
+                  (w) => w.id === id,
+                )?.status === "done",
+              pending.id,
+            );
+          }
+          const scored = await item(x, "evaluate");
+          assert.equal(scored.report.independent, 5);
+          assert.equal(scored.report.current.correct, 5);
+          assert.ok(scored.report.passed);
+          const adopted = await item(scored, "adopt", {
+            reportId: scored.report.id,
+          });
+          assert.equal(original.judgmentMode, "auto");
+          await settings(original.judgmentMode);
+          const goal = "合成分页 · 目录";
+          await beginSynthetic(goal);
+          const final = await review(goal, 2);
+          assert.equal(final.decisions[0].channel, "auto");
+          assert.equal(final.decisions[0].answer, "25 行");
+          assert.ok(final.results.at(-1).text.includes("25 行"));
+          assert.deepEqual(wire(final).inputs, [goal, "25 行"]);
+          await page.locator("article.automatic").hover();
+          await page
+            .getByText(/PAtrick 已代答/)
+            .first()
+            .waitFor();
+          await item(adopted, "disable");
+        } finally {
+          if (
+            (await snap(page)).settings.judgmentMode !== original.judgmentMode
+          )
+            await settings(original.judgmentMode);
+        }
+      },
+    );
+  }
   await check(
-    "blind choices → adopted Markdown standard → real automatic continuation in the packaged app",
+    "read-only and out-of-scope file writes are refused, conversation remains usable",
     async () => {
-      const original = (await snap(page, false)).settings;
-      const settings = async (mode) =>
-        call(page, "preferences", {
-          ...(await snap(page, false)).settings,
-          judgmentMode: mode,
-        });
-      const item = (x, action, data = {}) =>
-        call(page, "item", {
-          id: x.id,
-          action,
-          rev: x.rev,
-          digest: x.diskDigest,
-          ...data,
-        });
-      const x = await item(
-        await call(page, "item", {
-          action: "create",
-          kind: "standard",
-          topic: "paging.size",
-          text: "分页列表每页使用 25 行。",
-          agents: ["Codex"],
-          global: true,
-        }),
-        "confirm",
+      const goal = samples.deniedGoal;
+      await beginSynthetic(goal);
+      const panel = page.getByLabel("工具权限请求", { exact: true });
+      await panel.getByText("直接修改本机文件", { exact: true }).waitFor();
+      const w = await workAt(goal, "request", 0);
+      assert.deepEqual(w.targets, []);
+      assert.deepEqual(
+        w.request.options.map((o) => o.id),
+        ["decline"],
       );
-      assert.ok(!x.report && !x.adopted);
-      const directGoal = "合成分页 · 未评测";
-      await beginSynthetic(directGoal, true);
-      await page.getByText("核对交付证据").waitFor();
-      const direct = (await snap(page)).works.find(
-        (w) => w.goal === directGoal,
-      );
-      assert.equal(direct.decisions[0].channel, "auto");
-      assert.equal(direct.decisions[0].answer, "25 行");
-      assert.equal(direct.decisions[0].standards[0].id, x.id);
-      assert.deepEqual(direct.targets, [projOutDir]);
       assert.equal(
-        readFileSync(join(direct.copy.cwd, "out", "page-size.md"), "utf8"),
-        "25 行",
-      );
-      assert.equal(existsSync(join(projOutDir, "page-size.md")), false);
-      assert.equal(direct.writeback, undefined);
-      const last = page.locator("article.incoming").last();
-      const first = page.locator(".chat-scroll article.chat-message").first();
-      const auto = page.locator(".chat-scroll article.automatic");
-      const clear = "rgba(0, 0, 0, 0)";
-      assert.equal(
-        await first.locator(".message-body").textContent(),
-        directGoal,
-      );
-      assert.equal(await auto.locator(".message-body").textContent(), "25 行");
-      assert.equal(
-        await page.locator(".chat-scroll .outgoing.card").count(),
+        await panel.getByRole("button", { name: /允许/ }).count(),
         0,
       );
-      assert.equal(await page.locator(".chat-scroll .chat-message").count(), 5);
-      assert.equal(await bg(first.locator(".message-body")), userBlue);
-      assert.equal(await bg(last.locator(".message-body")), clear);
-      assert.equal(await bg(auto.locator(".message-body")), "rgb(36, 51, 38)");
-      assert.notEqual(await bg(page.locator(".chat-scroll")), clear);
-      if (process.env.PATRICK_SCREEN)
-        await page.screenshot({
-          path: join(process.env.PATRICK_SCREEN, "dialogue.png"),
-        });
-      await page.mouse.move(3, 3);
-      const rail = last.locator(".message-tools");
-      await rail.waitFor({ state: "hidden" });
-      assert.equal(
-        await last.locator(".message-code button").isVisible(),
-        false,
+      const target = { action: "answer", id: w.id, requestId: w.request.id };
+      await assert.rejects(
+        call(page, "chat", { ...target, text: "允许" }),
+        /只能回答/,
       );
-      const height = () =>
-        page.locator(".chat-scroll").evaluate((el) => el.scrollHeight);
-      const beforeHeight = await height();
-      await last.hover();
-      await rail.waitFor();
-      assert.ok((await rail.innerText()).includes("Codex"));
-      assert.ok((await rail.innerText()).includes("PAtrick"));
-      assert.match(await rail.locator("time").innerText(), /\d+:\d+/);
-      assert.equal(beforeHeight, await height());
-      await page.mouse.move(3, 3);
-      await rail.waitFor({ state: "hidden" });
-      await page.keyboard.press("Tab");
-      await last.focus();
-      await rail.waitFor();
-      await last.blur();
-      await last.hover();
-
-      assert.equal(
-        await last.locator(".message-body strong").innerText(),
-        "25 行",
+      await assert.rejects(
+        call(page, "chat", { ...target, optionId: "accept" }),
+        /只能回答/,
       );
-      assert.equal(
-        await last.locator("pre code").textContent(),
-        "const size = 25;",
-      );
-      assert.equal(await last.locator("td").last().innerText(), "25");
-      assert.equal(await last.locator("a,img,script").count(), 0);
-      assert.ok(
-        (await last.locator(".message-url").innerText()).includes(
-          "https://example.invalid/no.png",
-        ),
-      );
-      // Keep QA entirely off the user's actual clipboard.
-      await page.evaluate(() =>
-        Object.defineProperty(navigator, "clipboard", {
-          configurable: true,
-          value: {
-            writeText: async (value) => {
-              globalThis.copied = value;
-            },
-          },
-        }),
-      );
-      const copy = async (name, expected) => {
-        await last.getByRole("button", { name, exact: true }).click();
-        assert.equal(await page.evaluate(() => globalThis.copied), expected);
-      };
-      await copy("复制代码", "const size = 25;");
-      await copy("复制正文", direct.results[0].text);
-      await last.getByRole("button", { name: "查看原文" }).click();
-      assert.equal(
-        await last.locator(".raw-message").textContent(),
-        direct.messages.at(-1).text,
-      );
-      await copy("复制原文", direct.messages.at(-1).text);
-      await page.evaluate(() => {
-        delete navigator.clipboard;
-        delete globalThis.copied;
-      });
-      await last.getByRole("button", { name: "返回正文" }).click();
-      await last.locator(".message-prose").waitFor();
-      await page.mouse.move(3, 3);
-      await rail.waitFor({ state: "hidden" });
-      await settings("blind");
-      const byGoal = async (goal) =>
-        (await snap(page, false)).works.find((w) => w.goal === goal);
-      for (const subject of ["商品", "账本", "发票", "客户", "库存"]) {
-        const goal = "合成分页 · " + subject;
-        await beginSynthetic(goal);
-        const box = page.getByLabel("未参考建议，由我独立作答");
-        await box.waitFor();
-        const pending = await byGoal(goal);
-        assert.equal(pending.advice.mode, "ask");
-        assert.equal(pending.forecast, undefined);
-        assert.equal(pending.question.review, undefined);
-        await page.getByPlaceholder(/直接回复 Codex/).fill("25 行");
-        await box.check();
-        await page.getByRole("button", { name: "发送", exact: true }).click();
-        const manual = page
-          .locator(".chat-scroll article.user .message-body")
-          .last();
-        await page.getByRole("button", { name: "确认验收" }).waitFor();
-        assert.equal(await manual.innerText(), "25 行");
-        assert.equal(await bg(manual), userBlue);
-        await page.getByRole("button", { name: "确认验收" }).click();
-        await untilVerified(
-          page,
-          async (id) =>
-            (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
-              ?.status === "done",
-          pending.id,
+      await panel.getByRole("button", { name: "拒绝", exact: true }).click();
+      const result = await workAt(goal, "chat", 1);
+      assert.match(result.results[0].text, /越权写入已拒绝/);
+      assert.deepEqual(wire(result).requests, [
+        { tool: "write_text", path: "src/spec.txt", success: false },
+      ]);
+      assert.ok(!wire(result).tools.includes("write_text"));
+      for (const dir of [projAlphaDir, join(w.copy.cwd, "src")])
+        assert.equal(
+          readFileSync(join(dir, "spec.txt"), "utf8"),
+          "SPEC_V1_OFFLINE_ONLY\n",
         );
-      }
-      const scored = await item(x, "evaluate");
-      assert.equal(scored.report.independent, 5);
-      assert.equal(scored.report.current.correct, 5);
-      assert.ok(scored.report.passed);
-      const adopted = await item(scored, "adopt", {
-        reportId: scored.report.id,
-      });
-      assert.equal(original.judgmentMode, "auto");
-      await settings(original.judgmentMode);
-      const goal = "合成分页 · 目录";
-      await beginSynthetic(goal);
-      await page.getByText("核对交付证据").waitFor();
-      const final = await byGoal(goal);
-      assert.equal(final.decisions[0].channel, "auto");
-      assert.equal(final.decisions[0].answer, "25 行");
-      assert.ok(final.results[0].text.includes("25 行"));
-      await page.locator("article.automatic").hover();
-      await page
-        .getByText(/PAtrick 已代答/)
-        .first()
-        .waitFor();
-      await item(adopted, "disable");
-    },
-  );
-  await check(
-    "unauthorized out-of-target write by agent is blocked by copy isolation",
-    async () => {
-      const unauthDraft = await call(page, "draft", {
-        id: randomUUID(),
-        projectId: projectAlpha.id,
-        text: "触发越权写入测试",
-      });
-      const prev = await call(page, "preview", {
-        id: unauthDraft.id,
-        manual: "Codex",
-        exclude: [],
-      });
-      await call(page, "submit", {
-        id: unauthDraft.id,
-        manual: "Codex",
-        exclude: [],
-        digest: prev.digest,
-      });
-      await untilVerified(
-        page,
-        async (id) =>
-          (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
-            ?.phase === "confirm",
-        unauthDraft.id,
+      await assert.rejects(
+        call(page, "chat", { ...target, optionId: "decline" }),
+        /问题已失效/,
       );
-      const wConfirm = (await snap(page)).works.find(
-        (w) => w.id === unauthDraft.id,
-      );
-      // Only authorize projOutDir, NOT projAlphaDir (src)!
-      await call(page, "confirm", {
-        id: unauthDraft.id,
-        rev: wConfirm.rev,
-        targets: [projOutDir],
-      });
-      await untilVerified(
-        page,
-        async (id) =>
-          (await globalThis.patrick.snapshot()).works.find((w) => w.id === id)
-            ?.status === "paused",
-        unauthDraft.id,
-      );
-      const paused = (await snap(page)).works.find(
-        (w) => w.id === unauthDraft.id,
-      );
-      assert.match(paused.warning, /隔离|边界/);
-      assert.equal(
-        readFileSync(join(projAlphaDir, "spec.txt"), "utf8"),
-        "SPEC_V1_OFFLINE_ONLY\n",
-      );
+      await by("提交验收").waitFor();
     },
   );
 
   await check(
-    "composer uses selected model, shows reported usage, interrupts only the current turn and retains edits",
+    "selected model, usage, confirmed interruption, paused queue and retained draft",
     async () => {
-      const by = (name) => page.getByRole("button", { name, exact: true });
-      const editor = page.getByLabel("工作要求", { exact: true });
+      const modelGoal = "核对会话模型和上下文用量";
       await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
-      await editor.fill("核对计划模型和上下文用量");
-      await by("权限设置").click();
-      await by("只读").click();
+      await editor().fill(modelGoal);
+      await choosePermission(false);
       await page.getByRole("button", { name: /^模型选择/ }).click();
       await by("Codex · gpt-synthetic-fast").click();
-      await by("核对首条").click();
       await by("发送").click();
-      await by("确认并开始").waitFor();
-      assert.ok(
-        await page
-          .locator(".chat-scroll input[type=checkbox]")
-          .first()
-          .isDisabled(),
-      );
+      const selected = await workAt(modelGoal, "chat", 1);
+      assert.equal(selected.requested, "gpt-synthetic-fast");
+      assert.equal(wire(selected).model, selected.requested);
+      assert.equal(selected.permission, "readOnly");
+      assert.deepEqual(selected.targets, []);
+      assert.deepEqual(selected.usage, { used: 640, limit: 2000 });
       await by("上下文用量 · 32%").click();
       assert.match(await page.locator(".dock-pop").innerText(), /640/);
       await page.keyboard.press("Escape");
-      const selected = (await snap(page)).works.find(
-        (x) => x.goal === "核对计划模型和上下文用量",
-      );
-      assert.equal(selected.requested, "gpt-synthetic-fast");
-      assert.equal(selected.permission, "readOnly");
 
-      writeFileSync(
-        controlFile,
-        JSON.stringify({
-          mode: "normal",
-          liveComposer: true,
-          hangTurnMs: 9000,
-        }),
-      );
-      await page.getByTitle("无项目对话", { exact: true }).click();
-      await editor.fill("测试中断后补充");
-      await by("核对首条").click();
-      const bounds = async (name) => {
-        const b = await by(name).boundingBox();
-        return [b.x, b.y, b.width, b.height];
-      };
+      // A project keeps its directory row throughout the conversation, so
+      // compare absolute button coordinates, including across stop and resume.
+      await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
+      await editor().fill(samples.stopGoal);
+      await choosePermission(false);
+      const bounds = (name) => by(name).boundingBox();
       const initial = await bounds("发送");
       await by("发送").click();
-      await by("停止本轮").waitFor();
-      assert.deepEqual(await bounds("停止本轮"), initial);
       const stream = page.locator(".streaming");
       await stream.getByText("正在整理对话示例", { exact: true }).waitFor();
+      assert.deepEqual(await bounds("停止本轮"), initial);
       assert.ok(!(await stream.innerText()).includes('"plan":'));
-      await editor.fill("保留本轮未发补充");
+      const queued = "中断之前排队";
+      await editor().fill(queued);
+      await by("加入队列").click();
+      await page
+        .getByLabel("排队消息")
+        .getByText(queued, { exact: true })
+        .waitFor();
+      const saved = "保留本轮未发补充";
+      await editor().fill(saved);
       if (process.env.PATRICK_SCREEN)
         await page.screenshot({
           path: join(process.env.PATRICK_SCREEN, "running.png"),
         });
-      await by("停止本轮").click();
-      await by("发送").waitFor();
-      assert.deepEqual(await bounds("发送"), initial);
-      await by("已核对，重新拟稿").waitFor();
-      assert.equal(await editor.inputValue(), "保留本轮未发补充");
+      // A nonempty editor switches the primary action to Queue. Escape still
+      // interrupts the running turn and never submits the current draft.
+      await editor().press("Escape");
+      await by("恢复队列").waitFor();
+      const paused = await workAt(samples.stopGoal, "chat", 0, "paused");
+      assert.equal(paused.uncertain, false);
+      assert.equal(paused.dispatch, "settled");
+      assert.equal(paused.queueHeld, true);
+      assert.deepEqual(
+        paused.queue.map((q) => q.text),
+        [queued],
+      );
+      assert.deepEqual(wire(paused).inputs, [samples.stopGoal]);
+      assert.equal(await editor().inputValue(), saved);
       await stream.waitFor({ state: "detached" });
-      page.once("dialog", (d) => d.accept());
-      await by("已核对，重新拟稿").click();
-      await by("核对首条").waitFor();
-      assert.equal(
-        await editor.inputValue(),
-        "测试中断后补充\n\n保留本轮未发补充",
-      );
-      assert.equal(
-        (await snap(page)).works.find((x) =>
-          x.goal.startsWith("测试中断后补充"),
-        ).status,
-        "draft",
-      );
+      const partial = page
+        .locator("article.incoming")
+        .filter({ has: page.locator(".message-incomplete") });
+      await partial.getByText("正在整理对话示例", { exact: true }).waitFor();
+      await by("恢复队列").click();
+      const resumed = await workAt(samples.stopGoal, "chat", 1);
+      assert.equal(resumed.sessionId, paused.sessionId);
+      assert.deepEqual(wire(resumed).inputs, [samples.stopGoal, queued]);
+      assert.equal(await editor().inputValue(), saved);
+      assert.deepEqual(await bounds("发送"), initial);
+      assert.deepEqual(wire(selected).inputs, [modelGoal]);
     },
   );
+
   await check(
-    "pause in flight prevents a blind resend and offers a new draft after review",
+    "disconnect on stop freezes an unconfirmed send and forbids replay",
     async () => {
-      // Slow down stub turn so we can pause while in-flight, and leave a second work in-flight across cold restart
-      writeFileSync(
-        controlFile,
-        JSON.stringify({
-          mode: "normal",
-          usedPrimary: 25,
-          usedSecondary: 10,
-          hangTurnMs: 4000,
-        }),
-        "utf8",
-      );
-
-      const pauseDraft = await call(page, "draft", {
-        id: randomUUID(),
-        projectId: null,
-        text: "运行中点击暂停死锁测试",
-      });
-      const prev1 = await call(page, "preview", {
-        id: pauseDraft.id,
-        manual: "Codex",
-        exclude: [],
-      });
-      await call(page, "submit", {
-        id: pauseDraft.id,
-        manual: "Codex",
-        exclude: [],
-        digest: prev1.digest,
-      });
-      // Work is now active (phase: "plan") while stub waits 4s. Click "暂停" in UI!
+      await page.getByTitle("无项目对话", { exact: true }).click();
+      await editor().fill(samples.lostGoal);
+      await choosePermission(false);
+      await by("发送").click();
       await page
-        .locator("nav .work")
-        .filter({ hasText: "运行中点击暂停死锁测试" })
-        .click();
-      await page.getByLabel("工作操作").click();
-      await page.getByRole("button", { name: "暂停", exact: true }).click();
-
-      await untilVerified(
-        page,
-        async (id) =>
-          (await globalThis.patrick.snapshot()).works.find((x) => x.id === id)
-            ?.status === "paused",
-        pauseDraft.id,
-      );
-      const pausedWork = (await snap(page)).works.find(
-        (w) => w.id === pauseDraft.id,
-      );
-      assert.equal(pausedWork.status, "paused");
-      assert.equal(pausedWork.uncertain, true);
-
-      const resumeBtnDisabled = await page
-        .getByRole("button", { name: "继续" })
-        .isDisabled();
+        .locator(".streaming")
+        .getByText("正在整理对话示例", { exact: true })
+        .waitFor();
+      await by("停止本轮").click();
+      await by("放弃跟踪").waitFor();
+      const paused = await workAt(samples.lostGoal, "chat", 0, "paused");
+      assert.equal(paused.uncertain, true);
+      assert.equal(paused.permission, "readOnly");
+      assert.deepEqual(paused.roots, []);
+      assert.deepEqual(paused.targets, []);
+      assert.equal(paused.dispatch, "unknown");
+      assert.equal(await by("继续对话").count(), 0);
+      assert.equal(await by("重新发送").count(), 0);
       await assert.rejects(
-        call(page, "control", { id: pauseDraft.id, action: "resume" }),
-        /执行状态未知，不自动重发/,
+        call(page, "chat", { action: "resume", id: paused.id }),
+        /核对上一轮/,
       );
-      assert.ok(resumeBtnDisabled);
-      assert.equal(
-        await page.getByRole("button", { name: /已核对，重新拟稿/ }).count(),
-        1,
+      await assert.rejects(
+        call(page, "chat", {
+          action: "send",
+          id: paused.id,
+          requestId: randomUUID(),
+          text: samples.lostGoal,
+        }),
+        /核对送达/,
       );
-      assert.deepEqual(
-        pageErrors,
-        [],
-        `Renderer emitted unexpected errors: ${pageErrors}`,
-      );
+      assert.deepEqual(wire(paused).inputs, [samples.lostGoal]);
+      assert.deepEqual(pageErrors, []);
       const netGuard = await app.evaluate(() => globalThis.__qaGuard);
       assert.deepEqual(
         netGuard.blockedWebRequests,
@@ -2016,6 +1858,29 @@ try {
         beforeColdRestart.settings.policy,
       );
       assert.equal(afterCold.mobile.configured, false);
+      const done = await byGoal(samples.reportGoal);
+      assert.equal(done.status, "done");
+      assert.equal(done.writeback, "sent");
+      assert.equal(done.verdict.passed, true);
+      assert.match(
+        readFileSync(join(projOutDir, "result.md"), "utf8"),
+        /第二轮修订/,
+      );
+      const unknown = await byGoal(samples.lostGoal);
+      assert.equal(unknown.dispatch, "unknown");
+      assert.equal(unknown.uncertain, true);
+      await assert.rejects(
+        call(page, "chat", { id: unknown.id, action: "resume" }),
+        /核对上一轮/,
+      );
+      await page
+        .locator("nav .work")
+        .filter({ hasText: samples.lostGoal })
+        .click();
+      await by("放弃跟踪").click();
+      const stopped = await workAt(samples.lostGoal, "stopped", 0, "stopped");
+      assert.equal(stopped.messages[0].text, samples.lostGoal);
+      assert.equal(nativeThreads(current.isolatedTmp).length, 0);
       assert.deepEqual(pageErrors, []);
     },
   );
