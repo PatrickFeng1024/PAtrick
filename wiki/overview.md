@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-27
 sources:
+  - docs/requirements/PAtrick-V3.0/对话工作台/README.md
+  - docs/plans/PAtrick-V3.0/对话工作台.md
   - docs/requirements/PAtrick-V3.0/分身学习/README.md
   - docs/requirements/PAtrick-V3.0/自动学习/README.md
   - docs/requirements/PAtrick-V3.0/自动学习/产品复核.md
@@ -58,7 +60,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 **自主学习设计目标**　[分身学习](../docs/requirements/PAtrick-V3.0/分身学习/README.md)以完整选择和经历为单位。分身自行决定查阅哪些经历及反例，程序限制身份、范围、预算和提交。见[技术规格第 3.6 节](../docs/plans/PAtrick技术设计-V3.0.md)。
 
-**V3.0 设计目标（待实现）**　PAtrick 用 Electron 和 React 提供独立桌面工作台。macOS、Windows、Linux 共用一套架构，首轮只打包测试 Mac App。首期直连 Codex 与 Antigravity。原型新增首条偏好移除与在线归纳的独立选择。方案 A 复用已有 Agent 做规划、协作、评审和学习。PAtrick 按规则组装首条消息，可比余量最高者优先，并列或不可比时轮换。主办选择后续模型与协作者。长期只学习个人记忆与判断标准，案例随标准管理，工作中按需查证事实。左栏按项目分组，项目目录平级可编辑，对话指定本次目标。项目内与无项目工作都从对话开始。决策卡逐项显示优缺点。分身中可查看、编辑和预览两类 Markdown。 首启可分来源授权后台整理现有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [会话学习评审](../docs/plans/PAtrick-V3.0/会话学习调研与评审.md)将原句定位、范围内比对和结果回放串联。按来源能力缩小重读量，合成实验不代表首启性能。 [产品设计](../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../docs/plans/PAtrick-V3.0/项目版技术评审.md)。[方案 A 技术评审](../docs/plans/PAtrick-V3.0/方案A-技术评审.md)记录主办委托、额度可比性和本机实验。控制事件集中在一个 SQLite 表，左栏从已提交事件按项目整理。下文说明当前实现。
+**V3.0 设计目标（待实现）**　PAtrick 用 Electron 和 React 提供独立桌面工作台。macOS、Windows、Linux 共用一套架构，首轮只打包测试 Mac App。首期直连 Codex 与 Antigravity。[工作台](../docs/requirements/PAtrick-V3.0/对话工作台/README.md)首发、追问和本人回答均一次直发原文。全程保留实际作者，模型、权限和材料独立传递。分身在工作会话之外核对标准、学习和安排协作。可比余量最高者优先，并列或不可比时轮换。实际协议见[对话专项](../docs/plans/PAtrick-V3.0/对话工作台.md)。长期只学习个人记忆与判断标准，案例随标准管理，工作中按需查证事实。左栏按项目分组，项目目录平级可编辑，对话指定本次目标。项目内与无项目工作都从对话开始。决策卡逐项显示优缺点。分身中可查看、编辑和预览两类 Markdown。 首启可分来源授权后台整理现有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [会话学习评审](../docs/plans/PAtrick-V3.0/会话学习调研与评审.md)将原句定位、范围内比对和结果回放串联。按来源能力缩小重读量，合成实验不代表首启性能。 [产品设计](../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../docs/plans/PAtrick-V3.0/项目版技术评审.md)。[方案 A 技术评审](../docs/plans/PAtrick-V3.0/方案A-技术评审.md)记录主办委托、额度可比性和本机实验。控制事件集中在一个 SQLite 表，左栏从已提交事件按项目整理。下文说明当前实现。
 
 [采集建议与批量决策](../docs/requirements/PAtrick采集建议与批量决策-产品设计.md)把来源登记与任务授权分开。GitHub 和目录先在本机提取建议，所有者勾选并确认后才启动工作。飞书私聊复用咨询队列，任务与决策分页展示。
 
