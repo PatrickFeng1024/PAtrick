@@ -17,6 +17,7 @@ const methods = [
   "confirm",
   "control",
   "probe",
+  "releaseNotes",
   "history",
   "item",
   "mobile",

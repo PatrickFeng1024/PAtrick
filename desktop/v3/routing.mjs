@@ -65,6 +65,7 @@ export const msg = (by, text, to, attachments) => ({
   at: Date.now(),
   ...(attachments?.length ? { attachments } : {}),
 });
+import { versionLookup } from "./agent-updates.mjs";
 export function installRouting(ctx) {
   const { db, api, settings, dir, save } = ctx;
   const quota = (ctx.quota = {}),
@@ -72,12 +73,9 @@ export function installRouting(ctx) {
     providers = ctx.providers || {};
   ctx.busy = () => active.size > 0;
   const update = new Map();
+  const lookup = versionLookup(providers);
   api.probe = async ({ check } = {}) => {
-    if (check && Object.hasOwn(providers, check)) {
-      if (!providers[check].checkUpdate)
-        throw Error("请使用官方 CLI 检查此端版本");
-      return providers[check].checkUpdate();
-    }
+    if (check !== undefined) return lookup(check);
     await Promise.all(
       Object.entries(providers).map(async ([k, provider]) => {
         if (!update.has(k))

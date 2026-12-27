@@ -6,7 +6,9 @@ import {
   dialog,
   session,
   Notification,
+  shell,
 } from "electron";
+import { notes } from "./agent-updates.mjs";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, delimiter } from "node:path";
@@ -269,6 +271,11 @@ if (!app.requestSingleInstanceLock()) {
           } finally {
             moving = false;
           }
+        };
+        instance.api.releaseNotes = ({ agent }) => {
+          if (typeof agent !== "string" || !Object.hasOwn(notes, agent))
+            throw Error("未知渠道");
+          return shell.openExternal(notes[agent]);
         };
         return instance;
       };

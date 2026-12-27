@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 // Verified headless protocol and macOS profile. New versions require a fresh
 // isolation test. Never run an executable from a project or use a shared server.
+export { agyRelease as checkUpdate } from "./agent-updates.mjs";
 const version = "1.6.4";
 const startModel = "gemini-4-carbon-low";
 const agent = "patrick";

@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/agent-updates.mjs
+  - desktop/v3/test/agent-updates.test.mjs
   - desktop/v3/native-chat.mjs
   - desktop/v3/chat-observe.mjs
   - desktop/v3/test/native-chat.test.mjs
@@ -133,6 +135,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T09a**　版本查询合并同一渠道进行中的请求，五分钟内复用成功结果。失败保留时间戳并允许下次重试，更新说明只打开两个固定官方地址。
 
 **P10-T07**　原生问答只结束一轮。无写目标的验收绑定正文版本，返工沿原线程发送，已替换的验收单不可批准。原件写回仍须明确确认。
 
