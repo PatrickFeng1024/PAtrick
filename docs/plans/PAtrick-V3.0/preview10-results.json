@@ -1,0 +1,29 @@
+{
+  "node": "v26.13.1",
+  "platform": "darwin",
+  "arch": "arm64",
+  "rounds": 11,
+  "results": [
+    {
+      "title": "R1 · 还原本人正文",
+      "iterations": 250,
+      "beforeUs": 27.15,
+      "afterUs": 0.132,
+      "ratio": 204.91
+    },
+    {
+      "title": "R2 · 同水位重复工作查询",
+      "iterations": 120,
+      "beforeUs": 104.137,
+      "afterUs": 0.053,
+      "ratio": 1960.24
+    },
+    {
+      "title": "R3 · 流式更新时已提交文本",
+      "iterations": 35,
+      "beforeUs": 16.496,
+      "afterUs": 0.069,
+      "ratio": 238.88
+    }
+  ]
+}
