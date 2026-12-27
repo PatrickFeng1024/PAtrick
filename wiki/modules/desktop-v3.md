@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/learning-bench-v31.mjs
   - desktop/v3/test/desktop-decisions.mjs
   - desktop/v3/test/meaning-v31.test.mjs
   - desktop/v3/study-queue.mjs
@@ -187,6 +188,10 @@ tags: [desktop, electron, v3]
 **V3.1 T4 · 学习授权与回查**
 
 桌面包版本 3.1.0。启动和设置的学习入口将本机原题读取、在线归纳和额外批次预算分开，切换来源清空选择。任务展示读取、配对、排队、发送、返回和生效情况，区分故障恢复与扩大授权。点击后按原始位置回读问答，关卡片或撤权后清除临时内容。新增实包脚本随 `test:acceptance:app` 执行。
+
+**V3.1 T5 性能复核 · 首次写入共用来源回执**
+
+首次创建条目先落日志，来源任务成功后才可引用。利用该回执省去每条额外的完成事件。只接受同一来源、第一版、同一内容与主题的未确认重放。用独立日志对比 Preview 11 和 3.1，同页 24 条的读取数为 49 和 9，两版均 36 个日志事件、4 批、24 条生效。单次故障恢复、手动修改及删除有回归测试。
 
 **Preview 11 · 从现有和归档会话中学习**
 

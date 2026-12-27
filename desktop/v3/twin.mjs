@@ -827,7 +827,6 @@ export async function installTwin(ctx) {
       problem = "来源已撤销或依据发生变化，已暂停引用";
     if (r.conflicts?.some((id) => ctx.learningSourceActive?.(id)))
       problem = "同一范围存在相反依据，已暂停引用";
-    if (r.projecting) problem = "新条目尚未完成来源复核";
     if (r.pending) {
       problem = "上次保存中断，需核对";
       try {
@@ -964,7 +963,10 @@ export async function installTwin(ctx) {
   // A crash after recording the first automatic version must not strand
   // unowned Markdown. Replay can install missing bytes or confirm the original
   // digest, never overwrite an independently edited file.
-  async function finishProjection(r, verify) {
+  // The learning job already has a durable pending evidence ID. The source
+  // stays inactive until settle records acceptance, so no second item event
+  // is required to mark the file itself ready.
+  function finishProjection(r, verify) {
     verify();
     const target = fs.current(r),
       version = last(r);
@@ -972,7 +974,7 @@ export async function installTwin(ctx) {
       fs.write(target, fs.snapshot(version).text);
     check(fs.disk(r).digest === version.digest, conflict);
     verify();
-    return save({ ...r, projecting: false }, "project");
+    return r;
   }
   async function publish(
     r,
@@ -1025,7 +1027,7 @@ export async function installTwin(ctx) {
     };
     if (!r.versions.length) {
       if (verify && next.learned) {
-        const registered = await save({ ...next, projecting: true }, "create");
+        const registered = await save(next, "create");
         return finishProjection(registered, verify);
       }
       fs.write(original, content.text);
@@ -1251,14 +1253,16 @@ export async function installTwin(ctx) {
       (r) =>
         r.id === id || r.evidenceIds?.includes(id) || r.conflicts?.includes(id),
     );
-    if (same?.projecting) {
+    // verify() admits only an unreviewed original source. Do not recreate
+    // a deleted file after acceptance, a manual edit or a later revision.
+    if (same?.id === id && same.rev === 1 && same.learned && !supported(same)) {
       check(
-        same.id === id &&
-          same.learned?.signature === signature &&
+        same.learned.subject === subject &&
+          same.learned.signature === signature &&
           last(same).digest === hash(d.text),
         "原始依据已变化",
       );
-      await finishProjection(same, verify);
+      finishProjection(same, verify);
       return { id: same.id, version: last(same).version, operation: "created" };
     }
     if (same)

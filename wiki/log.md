@@ -502,3 +502,8 @@
 
 - **Commit Scope**　desktop/v3/Learning.jsx、learning.css、test/desktop-decisions.mjs、版本与 CLI 客户端标识
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.1 T5 性能复核 · 首次写入共用来源回执
+
+- **Commit Scope**　desktop/v3/twin.mjs、test/experience.test.mjs、test/learning-bench-v31.mjs
+- **Wiki Updates**　更新桌面模块的实现边界和验收依据。

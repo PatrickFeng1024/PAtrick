@@ -1086,7 +1086,10 @@ test("V3.1 automatic materialization registers before creation and never clobber
   await f.ctx.applyLearning(data, () => {});
   assert.equal(f.items.length, 1);
   assert.equal(await readFile(path, "utf8"), preference);
-  assert.equal(f.ctx.db.get("item:evidence31").projecting, false);
+  // Success is recorded in the source job. Replaying the initial projection
+  // does not duplicate the item or burn a second database commit.
+  assert.equal(f.ctx.db.get("item:evidence31").rev, 1);
+  assert.ok(f.items[0].problem, "unacknowledged source must stay unusable");
 });
 
 test("V3.1 a versioned project default resolves the selected content; changed or suggested answers never lend authority", async (t) => {
@@ -1128,4 +1131,22 @@ test("V3.1 a versioned project default resolves the selected content; changed or
     ],
   });
   assert.ok(f.items[0].problem);
+});
+
+test("V3.1 completed history does not recreate a Markdown file removed by its owner", async (t) => {
+  const { f, install, start } = await studyFixture(t, 1, true);
+  await start();
+  await f.wait();
+  const [item] = f.items;
+  assert.equal(item.problem, "");
+  assert.equal(item.rev, 1);
+  const path = join(f.dir, item.path);
+  await rm(path);
+  await f.boot();
+  install();
+  await start();
+  await f.wait();
+  assert.equal(f.items.length, 1);
+  assert.ok(f.items[0].problem);
+  await assert.rejects(readFile(path), { code: "ENOENT" });
 });
