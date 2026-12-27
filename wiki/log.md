@@ -517,3 +517,8 @@
 
 - **Commit Scope**　desktop/v3 的品牌与导航样式、两项桌面测试及图标说明
 - **Wiki Updates**　更新桌面模块的实现边界和验收依据。
+
+## [2026-12-27] commit-sync | V3.2 技术设计初稿：对齐 Orca 原生对话机制与多轮上下文认知学习架构
+
+- **Commit Scope**: `docs/plans/PAtrick技术设计-V3.2.md`
+- **Wiki Updates**: 更新 `wiki/overview.md` 与 `wiki/modules/desktop-v3.md`，登记 V3.2 零弹窗零拼接对话架构、多 Agent 结构化协议对齐规格及分层上下文记忆/判断自主学习设计。

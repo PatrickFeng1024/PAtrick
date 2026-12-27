@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-27
 sources:
+  - docs/plans/PAtrick技术设计-V3.2.md
   - docs/plans/PAtrick-V3.1/自动学习技术设计.md
   - docs/plans/PAtrick-V3.0/Preview10-架构复核与实施.md
   - docs/plans/PAtrick-V3.0/preview10-bench.mjs
@@ -62,6 +63,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+V3.2 的[技术设计与实施计划](../docs/plans/PAtrick技术设计-V3.2.md)严格对照 `stablyai/orca` 对齐对话框排版、滚动、工具栏与 `Codex App Server` / `agy ACP` 多 Agent 会话协议（清除除代为回答与等待用户决策卡外的一切弹窗与一切输入拼接，无建议时仅在底部输入框下方显示 11px 小字提示），并将记忆与判断能力升级为“双层领域化 Markdown（`MEMORY.md` / `JUDGMENTS.md` + 主题文档 + `archive.md`）+ FTS5 加权检索 + 零唤醒多轮对话拐点片段（`EpisodeWindow`）增量归纳 + `emerging → active` 双阶晋升”架构。
 
 V3.1 的[自动学习技术设计](../docs/plans/PAtrick-V3.1/自动学习技术设计.md)将本机决策取证、增量归纳与受限回查接入同一条学习流程。进度见[桌面模块](modules/desktop-v3.md)。
 

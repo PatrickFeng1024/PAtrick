@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - docs/plans/PAtrick技术设计-V3.2.md
   - docs/plans/PAtrick技术设计-V3.0.md
   - docs/requirements/PAtrick产品设计-V3.0.md
   - docs/requirements/PAtrick-V3.0/流光P/README.md
@@ -168,6 +169,10 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**V3.2 · 原生对话与多轮认知学习技术设计（待实施）**
+
+[V3.2 技术设计与实施计划](../../docs/plans/PAtrick技术设计-V3.2.md)制定两大核心演进：（1）严格对齐 `stablyai/orca` 的对话框交互细节与统一 `StructuredAgentSessionAdapter` 多 Agent 会话引擎（真实工作区直连、早到回显预登记、每会话独立 `--app-data-dir` 槽位、原地并发 Steer 与后台任务跨轮存活），彻底剔除 8 类弹窗/阻断卡片与全部输入拼接，收敛为三态无弹窗问题路由（`代为回答` 内联回执、`等待用户决策卡片` Dock 内嵌卡、或底部输入框下方 `11px` 小字无建议提示）；（2）将记忆与判断能力升级为自带背景用途/五要素触发上下文的双层领域化 Markdown 体系（`MEMORY.md` / `JUDGMENTS.md` + `<domain>.md` + `archive.md`）与 `node:sqlite` FTS5 加权检索，通过零唤醒多轮对话轨迹扫描、结构化 `ownerTypedSegments` 归因及六类决策拐点 `EpisodeWindow` 归纳（支持 `emerging → active` 双阶成熟度）解决碎片化与历史判断能力提取稀缺问题。
 
 **V3.1 · 自动学习设计**
 
