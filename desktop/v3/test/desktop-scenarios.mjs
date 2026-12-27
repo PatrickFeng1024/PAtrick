@@ -717,7 +717,7 @@ try {
         ["---\nunknownKey: 123\n---\n正文", /INVALID_MARKDOWN · 第 2 行/],
       ]) {
         await twin.getByLabel("Markdown 原文").fill(badMd);
-        await twin.getByRole("button", { name: "保存为候选" }).click();
+        await twin.getByRole("button", { name: "保存并核对" }).click();
         const alertText = await twin
           .locator('[role="alert"]')
           .first()

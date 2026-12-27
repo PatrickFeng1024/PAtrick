@@ -211,7 +211,7 @@ YYYY-MM-DD · 长期|YYYY-MM-DD · No expiry
 到期后恢复默认记忆|Restore default memory on expiry
 也允许以下项目复用|Also allow reuse in these projects
 允许向收件人提供相关片段|Allow relevant excerpts to be shared with recipients
-保存后仍需核对。文件头仅作说明，分享与期限以上方设置为准。精确时间请写明时区偏移，截止瞬间起失效。|Review is required after saving. The settings above govern sharing and expiry. File headers are descriptive only. Include a time zone offset for exact times. Access ends at the specified instant.
+保存时自动核对。主题、范围和有效期符合要求才生效。已停用的条目保持停用，分享权限以上方设置为准。|Validated on save. Topic, scope and dates must be valid. Disabled items stay disabled. Sharing follows the settings above.
 原文|Original
 编辑|Edit
 预览|Preview
@@ -231,12 +231,20 @@ Markdown 原文|Markdown source
 按下列格式写入一组条件、例外和稳定选项 ID。支持 EQ、IN、GTE、LTE。普通 Markdown 标准也可评测并采纳。|Use the format below for conditions, exceptions and stable option IDs. Supported operators include EQ, IN, GTE and LTE. Plain Markdown rules can also be evaluated and adopted.
 放弃修改|Discard changes
 保存合并版本|Save merged version
-保存为候选|Save as candidate
+保存并核对|Save and validate
+仅本工作|This work only
+学习依据 ·|Supporting evidence ·
+问题版本|Question revision
+有效|Valid
+已失效|Inactive
+反例|Counterexamples
+未核实选项|Unverified choice
+验收回执|Acceptance receipts
 版本对照 ·|Compare versions ·
 版|versions
 当前|Current
 所选|Selected
-恢复为新候选并重审分享许可|Restore as a new candidate and review sharing
+恢复为新版本并清除分享许可|Restore as a new version and reset sharing
 案例与反例 ·|Examples and counterexamples ·
 来源不可读|Source unavailable
 验收结果|Acceptance result
@@ -295,7 +303,7 @@ Markdown 原文|Markdown source
 同主题条目 ·|Same topic ·
 选择条目以查看原文、有效期与历史版本。|Select an item to see its original text, validity and history.
 核对并启用|Review and enable
-确认用于建议|Approve for suggestions
+核对并启用标准|Validate and enable rule
 停用|Disable
 忘记|Forget
 将移除该条目和所有旧版，并阻止同源重放。原工作、已发消息、外部副本及旧备份仍保留。|This removes all versions and prevents reimport from the same source. Original tasks, sent messages, external copies and old backups remain.

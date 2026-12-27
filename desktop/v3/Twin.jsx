@@ -39,7 +39,9 @@ const place = (x, projects) =>
     ? "全局"
     : x.projectId
       ? projects.find((p) => p.id === x.projectId)?.name || x.projectId
-      : "待认领";
+      : x.scope === "work"
+        ? "仅本工作"
+        : "待认领";
 const term = (x) => (x.until != null ? `至 ${x.validUntil}` : "长期");
 function status(x, mode) {
   if (x.problem) return x.problem;
@@ -112,6 +114,7 @@ function draftFor(item, scope, kind) {
       item?.projectId ??
       (item || ["*", "global"].includes(scope) ? null : scope),
     global: item?.global ?? scope === "global",
+    singleWork: item?.scope === "work",
     agents: item?.agents ?? [],
     shared: item?.shared ?? [],
     aliases: item?.aliases?.join("，") ?? "",
@@ -156,7 +159,9 @@ function Details({ draft: d, change, projects }) {
             })
           }
         >
-          <option value="">待认领 · 仅本人可见</option>
+          <option value="">
+            {d.singleWork ? "仅本工作" : "待认领 · 仅本人可见"}
+          </option>
           {projects.map((p) => (
             <option value={p.id} key={p.id}>
               {p.name}
@@ -245,7 +250,7 @@ function Details({ draft: d, change, projects }) {
         ))}
       </div>
       <small className="tw-wide">
-        保存后仍需核对。文件头仅作说明，分享与期限以上方设置为准。精确时间请写明时区偏移，截止瞬间起失效。
+        保存时自动核对。主题、范围和有效期符合要求才生效。已停用的条目保持停用，分享权限以上方设置为准。
       </small>
     </div>
   );
@@ -376,7 +381,7 @@ function TextPanel({
             }
             onClick={save}
           >
-            {conflict ? "保存合并版本" : "保存为候选"}
+            {conflict ? "保存合并版本" : "保存并核对"}
           </button>
         </div>
       )}
@@ -427,9 +432,11 @@ function Versions({ item, run, busy, projects }) {
           {old.version !== item.version && (
             <button
               disabled={busy || !!item.problem}
-              onClick={() => run("restore", { version: old.version })}
+              onClick={() =>
+                run("restore", { version: old.version, autoApply: true })
+              }
             >
-              恢复为新候选并重审分享许可
+              恢复为新版本并清除分享许可
             </button>
           )}
         </>
@@ -686,9 +693,10 @@ export default function Twin({ state, call, projectId, close }) {
     }
   }
   function save() {
-    const { base, ...data } = draft;
+    const { base, singleWork, ...data } = draft;
     return run(creating ? "create" : "save", {
       ...data,
+      autoApply: true,
       aliases: data.aliases
         .split(/[,，]/)
         .map((v) => v.trim())
@@ -891,6 +899,32 @@ export default function Twin({ state, call, projectId, close }) {
                 　·　{item.agents.join("、") || "不向 Agent 分享"}
               </small>
               <small className="tw-path">{item.path}</small>
+              {!!item.evidence?.length && (
+                <details>
+                  <summary>学习依据 · {item.evidence.length}</summary>
+                  {item.evidence.map((e, i) => (
+                    <div key={e.id ?? i}>
+                      <small>
+                        {e.source || "来源不可读"} ·{" "}
+                        {e.active ? "有效" : "已失效"}
+                        {e.at ? " · " + stamp(e.at) : ""}
+                      </small>
+                      {e.questionRev != null && (
+                        <small>
+                          问题版本 {e.questionRev} ·{" "}
+                          {e.selectedRef || "未核实选项"}
+                        </small>
+                      )}
+                      {!!e.receiptIds?.length && (
+                        <small>验收回执 {e.receiptIds.length}</small>
+                      )}
+                      {!!e.counterRefs?.length && (
+                        <small>反例 {e.counterRefs.length}</small>
+                      )}
+                    </div>
+                  ))}
+                </details>
+              )}
               {!!conflicts.length && (
                 <details>
                   <summary>同主题条目 · {conflicts.length}</summary>
@@ -931,7 +965,7 @@ export default function Twin({ state, call, projectId, close }) {
                     onClick={() => run("confirm")}
                   >
                     <Check size={16} />
-                    {kind === "memory" ? "核对并启用" : "确认用于建议"}
+                    {kind === "memory" ? "核对并启用" : "核对并启用标准"}
                   </button>
                 ) : (
                   <button disabled={busy} onClick={() => run("disable")}>

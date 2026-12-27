@@ -740,15 +740,17 @@ async function run() {
   await button(twin, "编辑").click();
   assert.equal(await source.inputValue(), edited);
 
-  step("save candidate and reject stale item revision");
-  await button(twin, "保存为候选").click();
+  step("validate owner edit on save and reject stale item revision");
+  await button(twin, "保存并核对").click();
   await paper.waitFor();
   const saved = await item();
   assert.equal(saved.version, 2);
   assert.equal(saved.text, edited);
   assert.equal(saved.global, true);
   assert.equal(saved.topic, "demo.report");
-  assert.equal(saved.status, "candidate");
+  assert.equal(saved.status, "active");
+  assert.deepEqual(saved.agents, []);
+  assert.equal(await button(twin, "核对并启用").count(), 0);
   assert.equal(await disk(), edited);
   await assert.rejects(
     page.evaluate(
@@ -771,7 +773,7 @@ async function run() {
   await button(twin, "编辑").click();
   await source.fill(draft);
   await writeFile(path, external);
-  await button(twin, "保存为候选").click();
+  await button(twin, "保存并核对").click();
   const conflict = twin.locator(".tw-alert").filter({ hasText: "草稿仍保留" });
   await conflict.waitFor();
   await twin
@@ -802,7 +804,7 @@ async function run() {
     restated,
     merged,
   ]);
-  await button(twin, "核对并启用").click();
+  assert.equal(await button(twin, "核对并启用").count(), 0);
   await button(twin, "停用").waitFor();
   assert.equal((await item()).status, "active");
 
