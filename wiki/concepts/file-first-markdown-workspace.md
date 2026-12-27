@@ -1,8 +1,9 @@
 ---
 title: "文件真源 Markdown 工作区与三路 Diff"
 category: concepts
-updated: 2026-12-26
+updated: 2026-12-27
 sources:
+  - docs/requirements/PAtrick-V3.0/自动学习/README.md
   - docs/plans/PAtrick-V3.0/会话学习调研与评审.md
   - docs/plans/PAtrick-V3.0/learning-bench.mjs
   - docs/plans/PAtrick-V3.0/learning-runs.json
@@ -41,7 +42,9 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 
 # 文件真源 Markdown 工作区与三路 Diff
 
-**V3.0 设计目标（待实现）**　个人记忆与判断标准以本地 Markdown 保存，案例作为判断依据。保留既有资料与人工笔记，不新增通用知识提取。分身只设记忆和判断标准两个内容标签。预览草稿不写盘，修改标准后重新评测。项目目录平级可编辑，对话指定本次目标，工作确认时冻结本次范围。无项目可不选目录，各次对话独立。 首启可按来源授权后台整理已有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [会话学习评审](../../docs/plans/PAtrick-V3.0/会话学习调研与评审.md)将原句定位、范围内比对和结果回放串联。按来源能力缩小重读量，合成实验不代表首启性能。 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../../docs/plans/PAtrick-V3.0/项目版技术评审.md)。正文以 Markdown 为准。控制事件记录引用、许可和撤回。并发保存时保留双方版本。下文说明当前实现。
+**12 月 27 日产品增补**　[自动生效目标](../../docs/requirements/PAtrick-V3.0/自动学习/README.md)要求在有效授权内自动确定主题、范围与版本。本人更正优先，冲突只暂停重叠条件。旧授权不扩大。
+
+**V3.0 设计目标（待实现）**　个人记忆与判断标准以本地 Markdown 保存，案例作为判断依据。保留既有资料与人工笔记，不新增通用知识提取。分身只设记忆和判断标准两个内容标签。预览草稿不写盘，保存后自动核对是否适用，评测仅供参考。项目目录平级可编辑，对话指定本次目标，工作确认时冻结本次范围。无项目可不选目录，各次对话独立。 首启可分来源授权后台整理现有和归档会话。记忆按范围和期限管理，标准按有效版本回看。 [会话学习评审](../../docs/plans/PAtrick-V3.0/会话学习调研与评审.md)将原句定位、范围内比对和结果回放串联。按来源能力缩小重读量，合成实验不代表首启性能。 [产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md) · [学习范围评审](../../docs/requirements/PAtrick-V3.0/学习范围评审.md) · [技术设计](../../docs/plans/PAtrick技术设计-V3.0.md) · [调研与评审](../../docs/plans/PAtrick-V3.0/技术调研与评审.md) · [项目版技术评审](../../docs/plans/PAtrick-V3.0/项目版技术评审.md)。正文以 Markdown 为准。控制事件记录引用、许可和撤回。并发保存时保留双方版本。下文说明当前实现。
 
 活动目录中的 `.md` 原稿是权威真源。SQLite 中的 `workspace_docs` 与 `docs_fts` 保存派生的全文索引和元数据。外部编辑器可以直接编辑同一批文件。
 

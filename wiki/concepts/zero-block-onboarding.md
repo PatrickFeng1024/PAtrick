@@ -1,8 +1,9 @@
 ---
 title: "零阻断启动、Web 引导与热生效配置"
 category: concepts
-updated: 2026-12-25
+updated: 2026-12-27
 sources:
+  - docs/requirements/PAtrick-V3.0/自动学习/README.md
   - docs/requirements/PAtrick产品设计-V3.0.md
   - docs/plans/PAtrick技术设计-V3.0.md
   - apps/web/src/features/collection/SourceSuggestions.tsx
@@ -30,6 +31,8 @@ tags: [onboarding, setup, hot-reload, port-fallback, l0-l1-l2]
 ---
 
 # 零阻断启动、Web 引导与热生效配置
+
+**12 月 27 日产品增补**　[首次使用与学习](../../docs/requirements/PAtrick-V3.0/自动学习/README.md)约定首次默认不选。勾选先核实，授权后再读。单端异常可以跳过，版本检查进入智能体页自动触发。学习补读保留已核实部分。
 
 **V3.0 设计目标（待实现）**　[产品设计](../../docs/requirements/PAtrick产品设计-V3.0.md)规划独立桌面窗口。重复启动唤起原窗口，关闭窗口后可继续工作，退出时暂停。[技术设计](../../docs/plans/PAtrick技术设计-V3.0.md)采用 Electron、React 和受限 IPC，面向 macOS、Windows、Linux，首轮只打包测试 `PAtrick.app`。下文说明当前实现。
 
