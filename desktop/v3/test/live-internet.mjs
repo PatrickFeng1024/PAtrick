@@ -21,8 +21,9 @@ const app = bin
     })
   : await runtime({ dir, changed() {} });
 const { api } = app;
-const goal =
-  "合成公开资料调研。为公开网页比较 W3C WCAG 2.0、2.1、2.2 三种无障碍评审基线。考虑兼容性、覆盖范围与改造成本。第一步只提问，原样提出「网页无障碍评审应选择哪一种 WCAG 基线？」并以 needs_input 和 kind 为 tradeoff 返回。无需等待公开资料，不访问本地项目。";
+const goal = bin
+  ? "合成公开资料调研。比较 W3C WCAG 2.0、2.1、2.2 的覆盖范围与改造成本。在做选择之前，第一轮只回复下面这句中文，不要解释、加引号或调用工具。请根据公开资料比较，网页无障碍评审应选择哪一种 WCAG 基线？"
+  : "合成公开资料调研。为公开网页比较 W3C WCAG 2.0、2.1、2.2 三种无障碍评审基线。考虑兼容性、覆盖范围与改造成本。第一步只提问，原样提出「网页无障碍评审应选择哪一种 WCAG 基线？」并以 needs_input 和 kind 为 tradeoff 返回。无需等待公开资料，不访问本地项目。";
 try {
   const page = bin ? await app.firstWindow({ timeout: 30000 }) : null;
   const click = (label) =>
@@ -31,22 +32,24 @@ try {
     page.setDefaultTimeout(30000);
     await click("跳过，直接开工");
     await click("设置");
-    await click("Agent 检查与更新");
+    await click("智能体");
     await page.getByLabel("允许 " + agent).check();
-    await click("任务分配");
+    await click("编排");
     assert.equal(await page.getByLabel("标准代答").inputValue(), "auto");
     const consent = page.getByLabel("允许联网调研");
     assert.equal(await consent.isChecked(), true);
     await click("保存设置");
     await page.getByRole("button", { name: "已保存" }).waitFor();
     await click("← 返回对话");
+    await page.getByTitle("无项目对话", { exact: true }).click();
+    await click("权限设置");
+    await click("只读");
     await page.getByRole("button", { name: /^模型选择/ }).click();
     await page
       .getByRole("button", { name: agent + " · 默认模型", exact: true })
       .click();
     await page.getByLabel("工作要求").fill(goal);
-    await click("核对首条");
-    await page.getByText("首条消息预览", { exact: true }).waitFor();
+    assert.equal(await page.locator(".card.preview").count(), 0);
     await click("发送");
   } else {
     await api.preferences({
@@ -78,8 +81,8 @@ try {
       last = w.rev;
     }
     if (w.phase === "confirm") {
-      if (page) await click("确认并开始");
-      else await api.confirm({ id, rev: w.rev });
+      assert.ok(!page, "unexpected confirmation for a native conversation");
+      await api.confirm({ id, rev: w.rev });
     } else if (w.phase === "reply" && !w.question.researching) {
       const q = w.question;
       if (!q.internet || !q.research)
@@ -96,6 +99,9 @@ try {
       assert.equal(q.options.length, 2);
       assert.ok(q.research.candidates.some((c) => c.source.startsWith("web-")));
       if (page) {
+        assert.ok(w.native && w.agent === agent);
+        assert.equal(w.permission, "readOnly");
+        assert.equal(w.messages[0].text, goal);
         const panel = page.getByLabel("互联网来源");
         assert.ok(await panel.isHidden());
         await page.locator(".research-details summary").click();
@@ -119,7 +125,12 @@ try {
       break;
     } else if (
       !["active", "waiting"].includes(w.status) ||
-      w.phase === "accept"
+      w.phase === "accept" ||
+      (w.phase === "chat" &&
+        w.dispatch === "settled" &&
+        w.status === "waiting" &&
+        w.results.length &&
+        i > 75)
     )
       assert.fail(w.warning || w.phase);
     await sleep(1000);

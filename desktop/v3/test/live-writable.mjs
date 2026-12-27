@@ -41,9 +41,9 @@ try {
     page.evaluate(async () => globalThis.patrick.snapshot({ compact: false }));
   await click("跳过，直接开工");
   await click("设置");
-  await click("Agent 检查与更新");
+  await click("智能体");
   await page.getByLabel("允许 " + agent).check();
-  await click("任务分配");
+  await click("编排");
   assert.equal(await page.getByLabel("标准代答").inputValue(), "auto");
   await click("保存设置");
   await page.getByRole("button", { name: "已保存" }).waitFor();
@@ -80,22 +80,25 @@ try {
   );
   assert.ok(!std.adopted && !std.report);
   await page.getByTitle("在 分页验收 新建工作", { exact: true }).click();
+  await click("权限设置");
+  await click("按需请求工具权限");
   await page.getByRole("button", { name: /^模型选择/ }).click();
   await page
     .getByRole("button", { name: agent + " · 默认模型", exact: true })
     .click();
   const goal =
-    "模拟商城对话验收。仅安排一个步骤，模型留空。步骤任务里务必写清以下要求。首次执行先以 needs_input 类型 fact 原样提问「商品列表每页显示多少行？」以核对数据。即使在上下文已知答案也先提问，不给选项。收到回复后，将工作副本 out/page-size.md 的完整内容改为回复中的阿拉伯数字及一个换行，保持 reference 目录不变。完成后在 result 中报告每页多少行。不要执行命令或联网。";
+    "模拟商城对话验收。第一轮只输出这一句中文原文，不要加引号、不要提供选项或调用工具。商品列表每页显示多少行？\n" +
+    "收到下一条消息后，将工作副本 out/page-size.md 的完整内容改为回复中的阿拉伯数字及一个换行，保持 reference 目录不变。" +
+    (agent === "Codex"
+      ? "只使用工作副本的 write_text 工具，路径为 out/page-size.md。"
+      : "只用内置文件编辑工具。") +
+    "不要执行命令或联网。写入完成后只报告每页多少行。";
   await page.getByLabel("工作要求").fill(goal);
-  await click("核对首条");
-  await page.getByText("首条消息预览", { exact: true }).waitFor();
-  assert.equal(
-    await page.locator(".preview .message-body").textContent(),
-    goal,
-  );
   await click("发送");
+  assert.equal(await page.locator(".card.preview").count(), 0);
   let prior,
-    confirmed = false;
+    submitted = false;
+  const approved = new Set();
   const end = Date.now() + 300000;
   while (Date.now() < end) {
     const w = (await snapshot()).works[0];
@@ -108,17 +111,50 @@ try {
       );
       prior = w?.rev;
     }
-    if (w?.phase === "confirm" && !confirmed) {
-      await page
-        .locator(".card label")
-        .filter({ hasText: dirs[1] })
-        .locator("input")
-        .check();
-      await click("确认并开始");
-      confirmed = true;
+    if (w?.phase === "confirm") assert.fail("unexpected plan gate");
+    if (w?.phase === "request" && !approved.has(w.request.id)) {
+      const r = w.request;
+      assert.equal(r.kind, "permission");
+      assert.ok(
+        r.detail === "创建或替换 out/page-size.md，仅本次生效。" ||
+          r.detail === "out/page-size.md",
+        "unexpected target in tool request",
+      );
+      assert.equal(w.decisions?.[0]?.channel, "auto");
+      const once = r.options.find(
+        (o) =>
+          ["accept", "allow_once", "allow-once", "once"].includes(o.id) ||
+          /^(?:Allow|Accept|Approve)(?: once| this time| for this turn)?$|^允许这一次$|^仅本次$/i.test(
+            o.label,
+          ),
+      );
+      assert.ok(
+        once,
+        "one-time permission missing: " + JSON.stringify(r.options),
+      );
+      const panel = page.getByLabel("工具权限请求", { exact: true });
+      await panel
+        .getByRole("button", { name: once.label, exact: true })
+        .click();
+      approved.add(r.id);
+    }
+    if (
+      w?.phase === "chat" &&
+      w.status === "waiting" &&
+      w.dispatch === "settled" &&
+      w.results.length === 2 &&
+      !submitted
+    ) {
+      assert.ok(w.native && w.agent === agent);
+      assert.equal(w.messages[0].text, goal);
+      assert.equal(w.results[0].text.trim(), "商品列表每页显示多少行？");
+      assert.equal(w.permission, "confirm");
+      assert.ok(approved.size > 0, "missing approval");
+      await click("提交验收");
+      submitted = true;
     }
     if (w?.phase === "accept") {
-      assert.deepEqual(w.targets, [dirs[1]]);
+      assert.deepEqual(new Set(w.targets), new Set(dirs));
       assert.equal(w.decisions?.[0]?.channel, "auto");
       assert.equal(w.decisions[0].standards[0].id, std.id);
       assert.equal(w.decisions[0].review.method, "exact");
@@ -154,7 +190,12 @@ try {
     }
     if (w?.status === "paused" || w?.status === "stopped")
       throw Error(w.warning);
-    if (w?.phase === "reply" && w.advice && !w.advice.auto)
+    if (
+      w?.phase === "reply" &&
+      !w.question.researching &&
+      w.advice &&
+      !w.advice.auto
+    )
       throw Error(
         (w.question?.matchIssue ?? "guard") + " / " + w.advice.reason,
       );
