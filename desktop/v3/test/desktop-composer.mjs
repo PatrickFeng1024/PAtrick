@@ -534,6 +534,11 @@ try {
     console.log(
       "PASS native echo, source, colors, queue edit/remove, interrupt and explicit resume",
     );
+    if (process.env.PATRICK_CHAT_PERF === "1") {
+      const { measureConversation } =
+        await import("./fixtures/conversation-timing.mjs");
+      await measureConversation({ app, page, editor, hold, profile, snapshot });
+    }
   } else {
     console.log(
       "Native Codex echo requires macOS isolation. Only editor and picker checks ran.",

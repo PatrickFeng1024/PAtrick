@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-27
 sources:
+  - desktop/v3/test/fixtures/conversation-timing.mjs
   - desktop/v3/test/desktop-upgrade.mjs
   - desktop/v3/test/journal-bench.mjs
   - desktop/v3/test/fixtures/scenario-agent.mjs
@@ -152,6 +153,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**P10-T11h**　在两份独立的实包配置中各采样 30 个新会话，按帧量出已发送、首个答复、排队和中断。使用隔离的本机协议回显，不把时间归为云端模型速度。
 
 **P10-T11g**　两端实包均在合成项目命中 25 行，代答后只授予指定副本一次工具权限，原目录字节不变。公开调研断言真实来源、三种候选和两个选项。
 
