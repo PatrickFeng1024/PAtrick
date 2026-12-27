@@ -38,8 +38,20 @@ const updateTurn = (w, line) => ({
 export async function installChat(ctx) {
   const { api, db, settings, active } = ctx;
   const work = (id) => db.get("work:" + id);
-  const store = (w, fields, op) =>
-    ctx.save("work:" + w.id, { ...w, ...fields }, w.rev, op);
+  const store = async (w, fields, op) => {
+    const row = await ctx.save("work:" + w.id, { ...w, ...fields }, w.rev, op);
+    // Sending a mobile notification must never hold the commit queue.
+    if (
+      row.status !== w.status ||
+      row.phase !== w.phase ||
+      row.generation !== w.generation
+    ) {
+      void Promise.resolve()
+        .then(() => ctx.onWork?.(row))
+        .catch(() => {});
+    }
+    return row;
+  };
   const pool = sessionPool((agent, options) =>
     ctx.providers[agent].openSession(options),
   );
@@ -263,6 +275,11 @@ export async function installChat(ctx) {
       requireThat(!closing && valid(d?.id));
       const w = work(d.id);
       requireThat(w, "请等待草稿保存");
+      if (d.expectedRev !== undefined)
+        requireThat(
+          d.expectedRev === w.rev && d.generation === w.generation,
+          "工作已变化，请使用最新的操作",
+        );
       if (d.action === "send") return enqueue(d, w);
       requireThat(w.native, "不是原生会话");
       switch (d.action) {

@@ -1928,3 +1928,75 @@ test("late acceptance receipts disclose only the channel and an authenticated op
     }
   }
 });
+
+test("native Feishu controls bind one generation, retire on tool approval and cannot confirm uncertain sends", async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+  await h.bind();
+  const row = work({
+    native: true,
+    phase: "chat",
+    status: "active",
+    question: null,
+  });
+  await h.update(row);
+  const initial = h.sent.at(-1);
+  assert.equal(buttons(initial.card).length, 1);
+  await h.click(initial);
+  assert.deepEqual(h.controls, [
+    { action: "pause", id: row.id, generation: 3, rev: 1 },
+  ]);
+  await h.update({ ...row, rev: 2, status: "paused" });
+  const paused = h.sent.at(-1);
+  await h.click(paused);
+  assert.deepEqual(h.controls[1], {
+    action: "resume",
+    id: row.id,
+    generation: 3,
+    rev: 2,
+  });
+  await h.update({ ...row, rev: 3, generation: 4 });
+  const active = h.sent.at(-1);
+  const sent = h.sent.length;
+  await h.update({
+    ...row,
+    generation: 4,
+    rev: 4,
+    status: "waiting",
+    phase: "request",
+    request: { kind: "permission", title: "private tool" },
+  });
+  await h.click(active);
+  await h.update({
+    ...row,
+    generation: 4,
+    rev: 5,
+    status: "paused",
+    uncertain: true,
+  });
+  await h.update({ ...row, generation: 4, rev: 6, status: "waiting" });
+  assert.equal(h.sent.length, sent);
+  assert.equal(h.controls.length, 2);
+  assert.equal(h.replies.length, 0);
+  assert.equal(JSON.stringify(h.sent).includes("private tool"), false);
+  await h.update({
+    ...row,
+    generation: 4,
+    rev: 7,
+    status: "waiting",
+    phase: "reply",
+    question: question(),
+  });
+  const current = h.sent.at(-1);
+  await h.click(current, token(current, 1));
+  assert.deepEqual(h.replies, [
+    {
+      id: row.id,
+      generation: 4,
+      questionId: "question-1",
+      revision: 2,
+      optionId: "internal-two",
+      channel: "feishu",
+    },
+  ]);
+});

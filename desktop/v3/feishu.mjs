@@ -200,6 +200,13 @@ function eligible(w) {
     Number.isSafeInteger(w.generation) &&
     Object.hasOwn(statuses, w.status) &&
     !w.archived &&
+    // A completed native turn, a tool grant and an unknown dispatch are
+    // local states. Retire any old buttons without sending a new question.
+    (!w.native ||
+      (!w.request &&
+        !w.uncertain &&
+        (w.status !== "waiting" ||
+          (w.phase === "reply" && !w.question?.researching)))) &&
     !outboundDenied(w)
   );
 }
@@ -1014,6 +1021,7 @@ export async function installFeishu(ctx) {
         ctx.api.control({
           id,
           action: w.status === "active" ? "pause" : "resume",
+          ...(w.native ? { generation, rev: w.rev } : {}),
         });
     } else return stale();
 

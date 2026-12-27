@@ -772,6 +772,18 @@ export async function installWorkflow(ctx) {
     if (w?.native) {
       if (action === "interrupt")
         return api.chat({ action: "stop", id, generation });
+      if (
+        ["pause", "resume"].includes(action) &&
+        generation === w.generation &&
+        rev === w.rev &&
+        w.status === (action === "pause" ? "active" : "paused")
+      )
+        return api.chat({
+          action: action === "pause" ? "stop" : "resume",
+          id,
+          generation,
+          expectedRev: rev,
+        });
       throw Error("请使用当前会话的操作");
     }
     if (!w || !["waiting", "active", "paused"].includes(w.status))
