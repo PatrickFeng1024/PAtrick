@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - docs/requirements/PAtrick产品设计-V3.2.md
+  - docs/requirements/PAtrick-V3.2/README.md
   - docs/plans/PAtrick技术设计-V3.2.md
   - docs/plans/PAtrick技术设计-V3.0.md
   - docs/requirements/PAtrick产品设计-V3.0.md
@@ -171,6 +173,8 @@ tags: [desktop, electron, v3]
 # V3 桌面客户端
 
 **V3.2 · 原生对话与个人判断（设计待实施）**
+
+[V3.2 产品设计](../../docs/requirements/PAtrick产品设计-V3.2.md)与[原型路径](../../docs/requirements/PAtrick-V3.2/README.md)展示首次学习、对话内决定和本地分身。首次可选最近 50、100 或全部会话，分开约定来源、在线处理方与后续引用。图标和名称一起标明实际执行者。
 
 [V3.2 技术设计与实施计划](../../docs/plans/PAtrick技术设计-V3.2.md)分成两条实施路径，以下均为目标行为。
 

@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-29
 sources:
+  - docs/requirements/PAtrick产品设计-V3.2.md
+  - docs/requirements/PAtrick-V3.2/README.md
   - docs/plans/PAtrick技术设计-V3.2.md
   - docs/plans/PAtrick-V3.1/自动学习技术设计.md
   - docs/plans/PAtrick-V3.0/Preview10-架构复核与实施.md
@@ -63,6 +65,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[V3.2 产品设计](../docs/requirements/PAtrick产品设计-V3.2.md)与[原型路径](../docs/requirements/PAtrick-V3.2/README.md)展示首次学习、对话内决定和本地分身。首次可选最近 50、100 或全部会话，分开约定来源、在线处理方与后续引用。图标和名称一起标明实际执行者。
 
 [V3.2 技术设计与实施计划](../docs/plans/PAtrick技术设计-V3.2.md)（待实施）把原生对话与个人判断连起来。桌面端参考 Orca 的输入控件，直接连接 Codex 和 Antigravity。后台从授权的历史与新工作恢复一次选择的前因后果，核实本人意图、例外和交付证据，再更新本地 Markdown。三张时序图、八项任务和整体验收均在技术稿中。
 

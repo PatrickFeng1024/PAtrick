@@ -532,3 +532,7 @@
 
 - **Commit Scope** 涵盖 `docs/plans/PAtrick技术设计-V3.2.md`、`wiki/overview.md`、`wiki/modules/desktop-v3.md` 与本日志。
 - **Wiki Updates** 同步对话与首答、案例归纳、授权撤回、任务依赖和验收口径。技术稿记录三轮独立评审及 Antigravity Orchestrator（Carbon）的采纳结果。未改动桌面实现与工程约束。
+
+## [2026-12-29] commit-sync | V3.2 产品设计与原型评审
+- **Commit Scope**  新增产品设计、Figma 跳转索引和关键画面，区分历史选择、跨端授权和工作中引用。
+- **Wiki Updates**  overview、modules/desktop-v3 增加待实施的产品路径与设计依据。
