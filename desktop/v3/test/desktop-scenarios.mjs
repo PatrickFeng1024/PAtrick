@@ -280,7 +280,8 @@ try {
     );
     assert.equal(threads.length, 1);
     const [thread] = threads;
-    assert.equal(thread.cwd, w.copy.cwd);
+    assert.equal(thread.cwd, w.copy?.cwd ?? w.cwd);
+    if (!w.copy) assert.deepEqual(thread.roots.toSorted(), w.roots.toSorted());
     assert.equal(thread.model, w.model);
     return thread;
   }
@@ -310,6 +311,7 @@ try {
           phase: w?.phase,
           count: w?.results?.length,
           dispatch: w?.dispatch,
+          warning: w?.warning,
           mode: w?.advice?.mode,
           reason: w?.advice?.reason,
           issue: w?.question?.matchIssue,
@@ -319,12 +321,56 @@ try {
       }),
     );
   }
+  // No analysis, search or reference material leaves the work until the
+  // owner authorizes the preview for this exact question and purpose.
+  async function allowQuestion(goal, purpose) {
+    const deadline = Date.now() + 6000;
+    let q;
+    while (Date.now() < deadline) {
+      const current = await byGoal(goal);
+      q = current?.request ?? current?.question;
+      if (q?.grants?.length) break;
+      if (current?.dispatch === "settled" && current.results?.length > 1) break;
+      await delay(55);
+    }
+    if (purpose === "reference" && q?.grants?.[0]?.purpose === "analysis") {
+      await allowQuestion(goal, "analysis");
+      return allowQuestion(goal, "reference");
+    }
+    assert.equal(
+      q?.grants?.[0]?.purpose,
+      purpose,
+      "Expected consent for " +
+        purpose +
+        " " +
+        JSON.stringify([q?.title, q?.matchIssue, q?.route, q?.note]),
+    );
+    const box = page.locator(".question-grant");
+    if (!(await box.evaluate((el) => el.open)))
+      await box.locator("summary").click();
+    await box.getByRole("checkbox").first().check();
+    await box.getByRole("button", { name: "允许所选项" }).click();
+    await untilVerified(
+      page,
+      async ([id, purpose]) =>
+        !(await globalThis.patrick.snapshot()).works.some(
+          (w) =>
+            w.question?.id === id &&
+            w.question?.grants?.some((g) => g.purpose === purpose),
+        ),
+      [q.id, purpose],
+    );
+  }
   async function choosePermission(writable) {
     await by("权限设置").click();
-    await by(writable ? "按需请求工具权限" : "只读").click();
+    await by(writable ? "按需授权" : "只读").click();
   }
-  async function beginSynthetic(goal, writable = false) {
-    await page.getByTitle("在 检索工作台 新建工作", { exact: true }).click();
+  async function beginSynthetic(goal, writable = false, project = true) {
+    await page
+      .getByTitle(project ? "在 检索工作台 新建工作" : "无项目对话", {
+        exact: true,
+      })
+      .click();
     await editor().fill(goal);
     await choosePermission(writable);
     await by("发送").click();
@@ -348,17 +394,34 @@ try {
   }
   async function approveCopy(path) {
     const panel = page.getByLabel("工具权限请求", { exact: true });
-    await panel.getByText("修改工作副本", { exact: true }).waitFor();
+    await panel.getByText("修改已授权目录", { exact: true }).waitFor();
+    const target = join(projOutDir, path.split("/").at(-1));
+    const before = existsSync(target) ? readFileSync(target, "utf8") : null;
     assert.ok((await panel.innerText()).includes(path));
     await panel
       .getByRole("button", { name: "允许这一次", exact: true })
       .click();
     await panel.waitFor({ state: "detached" });
+    await untilVerified(
+      page,
+      async () =>
+        !(await globalThis.patrick.snapshot()).works.some(
+          (w) => w.request?.kind === "permission",
+        ),
+    );
+    const end = Date.now() + 6000;
+    while (
+      (!existsSync(target) || readFileSync(target, "utf8") === before) &&
+      Date.now() < end
+    )
+      await delay(30);
+    assert.notEqual(readFileSync(target, "utf8"), before);
   }
   async function review(goal, turns) {
     const w = await workAt(goal, "chat", turns);
     assert.ok(!w.verdict);
-    await by("提交验收").click();
+    // Exercise the existing evidence/revision path separately from one-click marking.
+    await call(page, "chat", { id: w.id, action: "review" });
     await page.getByText("核对交付证据", { exact: true }).waitFor();
     return workAt(goal, "accept", turns);
   }
@@ -926,7 +989,7 @@ try {
   );
 
   await check(
-    "native first message, removable attachment, decision, native question, copy approval, two revisions, acceptance and writeback",
+    "native first message, removable attachment, decision, native question, per-root approval, two revisions, acceptance and persistence",
     async () => {
       // Create and confirm a Judgment Standard on topic "report.language" choosing "zh"
       const stdText = [
@@ -1114,13 +1177,13 @@ try {
         ["question", "permission"],
       );
       assert.ok(
-        readFileSync(join(wAccept.copy.cwd, "out/result.md"), "utf8").includes(
+        readFileSync(join(projOutDir, "result.md"), "utf8").includes(
           verbatimReply,
         ),
       );
 
-      // Verify original target directory on disk is STILL completely untouched before writeback approval!
-      assert.equal(existsSync(join(projOutDir, "result.md")), false);
+      assert.equal(wAccept.copy, undefined);
+      assert.equal(wAccept.targets.length, 0);
 
       // Test 2 rounds of revision ("要求修订") and verify ISS-05 (no "未达标" / failed terminal action after 2 revisions)
       const revBox = page.getByPlaceholder("未通过的条件与修改要求");
@@ -1151,7 +1214,9 @@ try {
           }),
           /验收版本已失效/,
         );
-        assert.equal(existsSync(join(projOutDir, "result.md")), false);
+        assert.ok(
+          readFileSync(join(projOutDir, "result.md"), "utf8").includes(text),
+        );
         prior = revision;
       }
       await revBox.fill("尝试第三轮修订");
@@ -1173,16 +1238,7 @@ try {
       // Approve acceptance ("确认验收") -> moves into "已完成工作" while keeping conversation open
       await page.getByRole("button", { name: "确认验收" }).click();
       await page.getByText("已验收 · 已归档").waitFor();
-      assert.equal(
-        existsSync(join(projOutDir, "result.md")),
-        false,
-        "Must not write back before deliver consent",
-      );
-
-      // Auto-accept window.confirm and click "授权写回" (deliver)
-      page.once("dialog", (d) => d.accept());
-      await page.getByRole("button", { name: "授权写回" }).click();
-      await page.getByText("已写回原件").waitFor();
+      assert.equal(await by("授权写回").count(), 0);
 
       const writtenContent = readFileSync(
         join(projOutDir, "result.md"),
@@ -1320,6 +1376,7 @@ try {
     "completed draft is corrected automatically despite a failed optional evaluation",
     async () => {
       await beginSynthetic(language.goal);
+      await allowQuestion(language.goal, "reference");
       const updated = await review(language.goal, 2);
       assert.equal(updated.decisions[0].channel, "auto");
       assert.equal(updated.decisions[0].fromResult, true);
@@ -1340,7 +1397,10 @@ try {
 
   const bg = (loc) =>
     loc.evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
-  const userBlue = "rgb(27, 65, 109)";
+  const light = await page.evaluate(
+    () => globalThis.matchMedia("(prefers-color-scheme: light)").matches,
+  );
+  const userBlue = light ? "rgb(225, 239, 255)" : "rgb(27, 65, 109)";
 
   async function checkMarkdown(work) {
     const last = page.locator("article.incoming").last();
@@ -1441,6 +1501,8 @@ try {
         .locator("article.incoming .message-body")
         .filter({ hasText: samples.reviewQuestion })
         .waitFor();
+      await allowQuestion(retrieval.goal, "analysis");
+      await page.locator("article.decision-card .research-details").waitFor();
       const waiting = await workAt(retrieval.goal, "reply", 1);
       const asked = page
         .locator("article.incoming")
@@ -1468,7 +1530,10 @@ try {
       );
       await card.getByRole("button", { name: "选择双索引" }).waitFor();
       assert.equal(await card.locator(".choices button").count(), 2);
-      assert.equal(await bg(card), "rgb(32, 45, 36)");
+      assert.equal(
+        await bg(card),
+        light ? "rgb(255, 248, 236)" : "rgb(40, 36, 31)",
+      );
       assert.equal(
         await bg(
           page.locator(".chat-scroll article.user .message-body").first(),
@@ -1485,12 +1550,12 @@ try {
       );
       await card.locator(".research-details summary").click();
       const text = await card.innerText();
-      assert.match(text, /纯向量.*未满足约束/);
+      assert.match(text, /纯向量.*低于 17 条门槛/);
       for (const r of retrieval.review.candidates) {
         assert.ok(text.includes(r.quote));
         if (!r.feasible) continue;
         const item = await card
-          .locator(".choices > div")
+          .locator(".choices > button")
           .filter({ hasText: r.title })
           .innerText();
         assert.ok(item.includes("优点") && item.includes(r.pros[0]));
@@ -1535,7 +1600,7 @@ try {
       });
     let x;
     await check(
-      "unevaluated paging standard, automatic reply, copy-only write and Markdown display",
+      "unevaluated paging standard, automatic reply, approved root write and Markdown display",
       async () => {
         x = await item(
           await call(page, "item", {
@@ -1551,13 +1616,15 @@ try {
         assert.ok(!x.report && !x.adopted);
         const directGoal = "合成分页 · 未评测";
         await beginSynthetic(directGoal, true);
+        await allowQuestion(directGoal, "reference");
         await workAt(directGoal, "request", 1);
         await approveCopy("out/page-size.md");
         const direct = await review(directGoal, 2);
         assert.equal(direct.decisions[0].channel, "auto");
         assert.equal(direct.decisions[0].answer, "25 行");
         assert.equal(direct.decisions[0].standards[0].id, x.id);
-        assert.ok(direct.targets.includes(projOutDir));
+        assert.deepEqual(direct.targets, []);
+        assert.ok(direct.roots.includes(projOutDir));
         assert.deepEqual(wire(direct).inputs, [directGoal, "25 行"]);
         assert.deepEqual(wire(direct).requests, [
           { tool: "write_text", path: "out/page-size.md", success: true },
@@ -1565,10 +1632,10 @@ try {
         assert.equal(direct.requestReceipts[0].kind, "permission");
         assert.equal(direct.requestReceipts[0].optionId, "accept");
         assert.equal(
-          readFileSync(join(direct.copy.cwd, "out", "page-size.md"), "utf8"),
+          readFileSync(join(projOutDir, "page-size.md"), "utf8"),
           "25 行",
         );
-        assert.equal(existsSync(join(projOutDir, "page-size.md")), false);
+        assert.equal(direct.copy, undefined);
         assert.equal(direct.writeback, undefined);
         const last = page.locator("article.incoming").last();
         const first = page.locator(".chat-scroll article.chat-message").first();
@@ -1598,7 +1665,7 @@ try {
         assert.equal(await bg(last.locator(".message-body")), clear);
         assert.equal(
           await bg(auto.locator(".message-body")),
-          "rgb(36, 51, 38)",
+          light ? "rgb(238, 246, 233)" : "rgb(36, 51, 38)",
         );
         assert.notEqual(await bg(page.locator(".chat-scroll")), clear);
         if (process.env.PATRICK_SCREEN)
@@ -1615,18 +1682,20 @@ try {
         await settings("blind");
         try {
           for (const subject of ["商品", "账本", "发票", "客户", "库存"]) {
-            const goal = "合成分页 · " + subject;
-            await beginSynthetic(goal);
+            // A blind forecast is strictly local. Use the unambiguous
+            // global standard, without an unrelated project's overrides.
+            const goal = "合成分页列表 · " + subject;
+            await beginSynthetic(goal, false, false);
             const pending = await workAt(goal, "reply", 1);
             const box = page.getByLabel("未参考建议，由我独立作答");
             await box.waitFor();
             assert.equal(pending.advice.mode, "ask");
             assert.equal(pending.forecast, undefined);
             assert.equal(pending.question.review, undefined);
-            await page.getByPlaceholder(/直接回复 Codex/).fill("25 行");
+            await editor().fill("25 行");
             await box.check();
             await page
-              .getByRole("button", { name: "发送", exact: true })
+              .getByRole("button", { name: "回答问题", exact: true })
               .click();
             const manual = page
               .locator(".chat-scroll article.user .message-body")
@@ -1656,6 +1725,7 @@ try {
           await settings(original.judgmentMode);
           const goal = "合成分页 · 目录";
           await beginSynthetic(goal);
+          await allowQuestion(goal, "reference");
           const final = await review(goal, 2);
           assert.equal(final.decisions[0].channel, "auto");
           assert.equal(final.decisions[0].answer, "25 行");
@@ -1696,11 +1766,11 @@ try {
       const target = { action: "answer", id: w.id, requestId: w.request.id };
       await assert.rejects(
         call(page, "chat", { ...target, text: "允许" }),
-        /只能回答/,
+        /只能回答|原生表单约束/,
       );
       await assert.rejects(
         call(page, "chat", { ...target, optionId: "accept" }),
-        /只能回答/,
+        /只能回答|原生表单约束/,
       );
       await panel.getByRole("button", { name: "拒绝", exact: true }).click();
       const result = await workAt(goal, "chat", 1);
@@ -1709,7 +1779,7 @@ try {
         { tool: "write_text", path: "src/spec.txt", success: false },
       ]);
       assert.ok(!wire(result).tools.includes("write_text"));
-      for (const dir of [projAlphaDir, join(w.copy.cwd, "src")])
+      for (const dir of [projAlphaDir, w.roots.find((r) => r.endsWith("/src"))])
         assert.equal(
           readFileSync(join(dir, "spec.txt"), "utf8"),
           "SPEC_V1_OFFLINE_ONLY\n",
@@ -1718,7 +1788,7 @@ try {
         call(page, "chat", { ...target, optionId: "decline" }),
         /问题已失效/,
       );
-      await by("提交验收").waitFor();
+      await by("标记完成").waitFor();
     },
   );
 
@@ -1730,7 +1800,8 @@ try {
       await editor().fill(modelGoal);
       await choosePermission(false);
       await page.getByRole("button", { name: /^模型选择/ }).click();
-      await by("Codex · gpt-synthetic-fast").click();
+      await page.getByRole("searchbox").fill("gpt-synthetic-fast");
+      await page.getByRole("searchbox").press("Enter");
       await by("发送").click();
       const selected = await workAt(modelGoal, "chat", 1);
       assert.equal(selected.requested, "gpt-synthetic-fast");
@@ -1864,7 +1935,7 @@ try {
       assert.equal(afterCold.mobile.configured, false);
       const done = await byGoal(samples.reportGoal);
       assert.equal(done.status, "done");
-      assert.equal(done.writeback, "sent");
+      assert.equal(done.writeback, undefined);
       assert.equal(done.verdict.passed, true);
       assert.match(
         readFileSync(join(projOutDir, "result.md"), "utf8"),

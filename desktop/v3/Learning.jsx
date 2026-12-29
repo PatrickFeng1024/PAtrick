@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import "./learning.css";
+import { LearningRange } from "./LearningRange.jsx";
 import { StartupIcon } from "./Brand.jsx";
 
 const names = {
@@ -892,6 +893,7 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
   const [filter, filterBy] = useState(false);
   const [error, report] = useState("");
   const welcome = mode === "welcome";
+  const [advanced, toggle] = useState(false);
   const list = (state.jobs ?? []).filter((j) => !filter || j.candidates.length);
   async function run(data) {
     if (pending) return;
@@ -925,43 +927,53 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
       )}
       <div className="lr-scroll">
         <div className="lr-wrap">
-          {mode !== "jobs" && (
+          {!advanced && (
+            <LearningRange
+              {...{ state, call, welcome, close }}
+              legacy={mode !== "jobs" && (() => toggle(true))}
+            />
+          )}
+          {advanced && (
+            <button onClick={() => toggle(false)}>返回会话范围</button>
+          )}
+          {advanced && mode !== "jobs" && (
             <Consent
               {...{ run, pending, welcome, close, call }}
               projects={state.projects}
               en={state.settings?.language === "en"}
             />
           )}
-          {!welcome && (
-            <section className="lr-list">
-              <div className="lr-line">
-                {mode !== "jobs" && (
-                  <h2>{state.learning ? "PAtrick学习中" : "学习任务"}</h2>
-                )}
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={filter}
-                    onChange={(e) => filterBy(e.target.checked)}
-                  />{" "}
-                  只看待核对
-                </label>
-              </div>
-              {!list.length && (
-                <div className="lr-empty">
-                  <Archive size={26} />
-                  <p>{filter ? "没有待核对的内容" : "还没有学习任务"}</p>
-                  <small>在设置的学习页中选择来源，或从当前工作开始。</small>
+          {!welcome &&
+            (advanced || list.length > 0 || !state.historyBatches?.length) && (
+              <section className="lr-list">
+                <div className="lr-line">
+                  {mode !== "jobs" && (
+                    <h2>{state.learning ? "PAtrick学习中" : "学习任务"}</h2>
+                  )}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={filter}
+                      onChange={(e) => filterBy(e.target.checked)}
+                    />{" "}
+                    只看待核对
+                  </label>
                 </div>
-              )}
-              {list.slice(0, limit).map((j) => (
-                <Job key={j.id} {...{ j, state, call, run, pending }} />
-              ))}
-              {list.length > limit && (
-                <button onClick={() => show(limit + 20)}>更多任务</button>
-              )}
-            </section>
-          )}
+                {!list.length && (
+                  <div className="lr-empty">
+                    <Archive size={26} />
+                    <p>{filter ? "没有待核对的内容" : "还没有学习任务"}</p>
+                    <small>在设置的学习页中选择来源，或从当前工作开始。</small>
+                  </div>
+                )}
+                {list.slice(0, limit).map((j) => (
+                  <Job key={j.id} {...{ j, state, call, run, pending }} />
+                ))}
+                {list.length > limit && (
+                  <button onClick={() => show(limit + 20)}>更多任务</button>
+                )}
+              </section>
+            )}
         </div>
       </div>
     </section>

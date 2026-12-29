@@ -225,3 +225,53 @@ test("mid-copy addition in destination is never merged, deleted or overwritten",
     syncBuiltinESMExports();
   }
 });
+
+test("V3.2 verifies adjacent topic sections and snapshots independently during workspace move", async (t) => {
+  const { base, to } = await fixture(t);
+  const from = await fs.mkdtemp(join(base, "v32-"));
+  const migrate = (opts = {}) => migrateWorkspace({ from, to, ...opts });
+  const { openJournal } = await import("../journal.mjs");
+  const { installCognitiveStore } = await import("../cognitive-store.mjs");
+  const db = await openJournal(from);
+  await fs.mkdir(join(from, "twin-private"), { recursive: true, mode: 0o700 });
+  await fs.writeFile(
+    join(from, "twin-private/fingerprint"),
+    Buffer.alloc(32, 1),
+  );
+  let path;
+  try {
+    const store = await installCognitiveStore({
+      dir: from,
+      db,
+      save: db.save,
+      dispose: [],
+      views: [],
+    });
+    await store.ready;
+    for (const id of ["one", "two"]) {
+      const result = await store.commit({
+        item: {
+          itemId: id,
+          kind: "memory",
+          topic: "城市",
+          body: "住在上海" + id,
+          scope: "global",
+          maturity: "active",
+          category: "fact",
+        },
+        baseVersion: 0,
+      });
+      path = result.path;
+    }
+    await store.close();
+  } finally {
+    await db.close();
+  }
+  const before = await get(join(from, path));
+  await fs.writeFile(join(from, path), before.replace("上海one", "苏州one"));
+  await assert.rejects(migrate(), /ITEM_CONFLICT/);
+  await fs.writeFile(join(from, path), before);
+  const target = await fs.mkdtemp(join(to, "candidate-"));
+  await migrate({ to: target });
+  assert.equal(await get(join(target, path)), before);
+});

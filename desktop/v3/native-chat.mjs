@@ -9,6 +9,7 @@ import { checkedAttachments, saveWithAttachments } from "./attachments.mjs";
 import { msg, route, verify } from "./routing.mjs";
 import { sessionPool, versionAtLeast } from "./chat-pool.mjs";
 import { nativeObservation } from "./chat-observe.mjs";
+import { settledDecisions } from "./question-router.mjs";
 
 const requireThat = (v, reason = "工作已变化，请在当前对话中重试") => {
   if (!v) throw Error(reason);
@@ -1300,16 +1301,20 @@ export async function installChat(ctx) {
         requireThat(live() && authorized(target(work(id))));
         const cur = work(id),
           message = reply(w.agent, result.text, "PAtrick", null, randomUUID());
+        // Commit the response and its answer receipts in one revision.
+        const messages = [...cur.messages, message];
+        const requestReceipts = (cur.requestReceipts ?? []).map((r) =>
+          r.generation === generation && r.dispatch === "writing"
+            ? { ...r, dispatch: "settled" }
+            : r,
+        );
         const row = await store(cur, {
           dispatch: "settled",
           dispatchConfig: null,
           queuedLine: null,
           stopping: false,
-          requestReceipts: (cur.requestReceipts ?? []).map((r) =>
-            r.generation === generation && r.dispatch === "writing"
-              ? { ...r, dispatch: "settled" }
-              : r,
-          ),
+          requestReceipts,
+          decisions: settledDecisions({ ...cur, messages, requestReceipts }),
           turnId: result.turnId ?? cur.turnId,
           sessionId: session.sessionId,
           phase: "chat",
@@ -1320,7 +1325,7 @@ export async function installChat(ctx) {
             ...cur.results,
             { step: cur.results.length, agent: w.agent, text: result.text },
           ],
-          messages: [...cur.messages, message],
+          messages,
           request: null,
           pendingId: null,
         });

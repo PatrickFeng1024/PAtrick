@@ -196,6 +196,7 @@ try {
   const checks = () => app.evaluate(() => globalThis.decisions);
   const button = (root, name) =>
     root.getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   const consent = page.locator(".lr-consent");
   const box = (name) => consent.getByRole("checkbox", { name });
   const codex = box(/Codex/);
@@ -275,6 +276,7 @@ try {
   assert.deepEqual((await checks()).groups, []);
   await button(page, "设置").click();
   await button(page.locator(".tabs"), "学习").click();
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   await card.locator("summary").click();
   await card.getByText("有歧义 1", { exact: true }).waitFor();
   await revoke();

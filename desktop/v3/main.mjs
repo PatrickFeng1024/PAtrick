@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  powerMonitor,
   safeStorage,
   dialog,
   session,
@@ -300,6 +301,8 @@ if (!app.requestSingleInstanceLock()) {
       });
       // Overlap loading the local shell with opening the exclusive journal.
       // Only snapshot can wait here. Commands are rejected, never queued.
+      powerMonitor.on("suspend", () => host?.suspendLearning?.("sleep"));
+      powerMonitor.on("resume", () => host?.suspendLearning?.(""));
       const loading = win.loadFile(entry);
       host = await startHost(binding);
       firstSnapshot.resolve();

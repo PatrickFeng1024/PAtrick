@@ -403,7 +403,7 @@ test("React automatic JSX renders each pane without invoking host actions", asyn
   for (const [mode, expect] of [
     ["welcome", "跳过，直接开工"],
     ["jobs", "学习任务"],
-    ["history", "选择本人导出的文件"],
+    ["history", "导入文件与旧版来源"],
   ]) {
     const html = renderToStaticMarkup(
       createElement(mod.exports.default, {

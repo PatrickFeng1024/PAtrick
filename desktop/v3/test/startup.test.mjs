@@ -238,3 +238,38 @@ test("first draft waits for capacity and a cleaned journal discards the earlier 
     await cleaned.db.close();
   }
 });
+
+test("V3.2 never lists history or probes either agent on clean start, skip or restart", async (t) => {
+  const dir = await fixture(t);
+  let calls = 0;
+  const disallow = async () => {
+    calls++;
+    throw Error("unexpected enrollment");
+  };
+  const stub = {
+    list: disallow,
+    readRange: disallow,
+    run: disallow,
+    probe: disallow,
+  };
+  const adapters = { Codex: stub, Antigravity: stub };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const app = await runtime({
+      dir,
+      providers: adapters,
+      historyAdapters: adapters,
+      changed() {},
+    });
+    try {
+      const s = app.api.snapshot();
+      assert.deepEqual(s.historyBatches, []);
+      assert.deepEqual(s.learningBatches, []);
+      assert.equal(s.historyFollow.state, "off");
+      assert.equal(!!s.settings.onboarded, !!attempt);
+      if (!attempt) await app.api.preferences(s.settings);
+    } finally {
+      await app.close();
+    }
+  }
+  assert.equal(calls, 0);
+});

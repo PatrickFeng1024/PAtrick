@@ -83,10 +83,42 @@ export async function createCognitiveStore(ctx, options = {}) {
   const alerts = new Map(),
     catalog = new Map(),
     scopeErrors = new Set();
-  const knownScopes = new Set([
-    "global",
-    ...Array.from(heads.values(), (op) => op.scope),
-  ]);
+  const knownScopes = new Set(["global"]);
+  const scopeIds = new Map(),
+    scans = new Map();
+  function register(op, previous) {
+    if (previous && previous.scope !== op.scope)
+      scopeIds.get(previous.scope)?.delete(op.itemId);
+    knownScopes.add(op.scope);
+    if (!scopeIds.has(op.scope)) scopeIds.set(op.scope, new Set());
+    scopeIds.get(op.scope).add(op.itemId);
+  }
+  for (const op of heads.values()) register(op);
+
+  // Keep FTS statistics and parsed documents local to the current query.
+  // Cold scopes still undergo reconciliation and projection during rebuild.
+  let active = new Set(["global"]);
+  function releaseCold(scope) {
+    const scan = scans.get(scope);
+    if (!scan || active.has(scope)) return;
+    for (const path of scan.paths) files.delete(path);
+    const drafts = new Set();
+    for (const id of scan.ids) {
+      // Newly discovered owner drafts have no journal head to locate them.
+      if (catalog.get(id)?.scope !== scope) continue;
+      if (heads.has(id)) catalog.delete(id);
+      else drafts.add(id);
+    }
+    if (drafts.size) scans.set(scope, { paths: new Set(), ids: drafts });
+    else scans.delete(scope);
+  }
+  function activate(q) {
+    const next = q?.scope ? new Set([q.scope]) : scopeSet(q ?? {});
+    // Switching projects must not re-tokenize every global standard.
+    for (const scope of active) if (!next.has(scope)) index.dropScope(scope);
+    active = next;
+    for (const scope of scans.keys()) releaseCold(scope);
+  }
   function serial(fn) {
     const result = tail.then(fn);
     tail = result.catch(() => {});
@@ -98,7 +130,7 @@ export async function createCognitiveStore(ctx, options = {}) {
       .finally(() => tasks.delete(job));
     tasks.add(job);
   }
-  function snapshot(op) {
+  function readSnapshot(op) {
     const copy = fs.read(op.snapshot);
     check(copy.digest === op.snapshotDigest, "快照损坏");
     const value = parseOne(copy.text, op.kind);
@@ -108,24 +140,44 @@ export async function createCognitiveStore(ctx, options = {}) {
         op.itemId === value.itemId,
       conflict,
     );
-    return value;
+    return { value, text: copy.text };
+  }
+  function snapshot(op) {
+    return readSnapshot(op).value;
   }
   function scanFile(path, kind) {
     const disk = fs.read(path);
     const cached = files.get(path);
     if (cached?.digest === disk.digest) return cached;
-    const file = { ...disk, path, ...parseMarkdown(disk.text, kind) };
+    const parsed = parseMarkdown(disk.text, kind);
+    // Retain offsets, not the parser's field maps and intermediate strings.
+    const sections = parsed.sections.map(
+      ({ fields, start, end, invalid, item }) => ({
+        id: fields.get("条目 ID")?.value,
+        start,
+        end,
+        invalid,
+        item,
+        digest: item && !invalid ? semantic(item) : null,
+        rawDigest:
+          start === 0 && end === disk.text.length
+            ? disk.digest
+            : hash(disk.text.slice(start, end)),
+      }),
+    );
+    const file = { ...disk, path, sections, errors: parsed.errors };
     files.set(path, file);
     return file;
   }
   function noteExternal(op, location, removed) {
     const id = op.itemId;
-    if (busy.has(id) || pending.has(id) || log.invalid(op)) return;
+    if (busy.has(id) || pending.has(id)) return;
     const current = location?.section.item;
-    const newDigest = location
-      ? hash(sectionText(location.file, location.section))
-      : null;
-    const prior = edits.get(id) ?? ctx.db.get(externalKey(id));
+    const newDigest = location?.section.rawDigest ?? null;
+    const key = location
+      ? (location.section.externalKey ??= externalKey(id))
+      : externalKey(id);
+    const prior = edits.get(id) ?? ctx.db.get(key);
     if (removed) dirty.add(id);
     if (
       (prior?.opId === op.opId && prior.newDigest === newDigest) ||
@@ -153,31 +205,33 @@ export async function createCognitiveStore(ctx, options = {}) {
     };
     edits.set(id, event);
     track(
-      log.save(externalKey(id), event, "external_edit"),
+      log.save(key, event, "external_edit"),
       "外部修改无法记录，请检查磁盘",
     );
   }
-  function usable(op) {
+  function usable(op, invalid = log.invalid(op)) {
     return (
       op &&
       !ctx.db.error &&
       !busy.has(op.itemId) &&
       !pending.has(op.itemId) &&
       !dirty.has(op.itemId) &&
-      !log.invalid(op) &&
+      !invalid &&
       (!op.automatic || verified.has(op.opId)) &&
       (!ctx.cognitiveSourceActive ||
         !op.automatic ||
         ctx.cognitiveSourceActive(structuredClone(op)) === true)
     );
   }
-  function refreshScope(scope) {
+  function* scanScope(scope, incremental = false) {
     check(validScope(scope), "条目范围无效");
     const base = scopeDirectory(scope);
     const found = new Map(),
       seen = new Set(),
       errors = [];
     let reliable = true;
+    const previous = scans.get(scope);
+    let count = 0;
     for (const kind of ["memory", "standard"]) {
       const dir = base + (kind === "memory" ? "/memory" : "/judgments");
       let paths;
@@ -189,15 +243,20 @@ export async function createCognitiveStore(ctx, options = {}) {
         continue;
       }
       for (const path of paths) {
+        if (incremental && ++count % 24 === 0) yield;
         seen.add(path);
         try {
           const file = scanFile(path, kind);
           for (const problem of file.errors) errors.push({ ...problem, path });
           for (const section of file.sections) {
-            const id = section.fields.get("条目 ID")?.value;
+            const id = section.id;
             if (!isRef(id)) continue;
-            if (!found.has(id)) found.set(id, []);
-            found.get(id).push({ file, section });
+            found.set(
+              id,
+              found.has(id)
+                ? null
+                : (section.location ??= { scope, file, section }),
+            );
           }
         } catch {
           reliable = false;
@@ -206,64 +265,85 @@ export async function createCognitiveStore(ctx, options = {}) {
         }
       }
     }
-    for (const name of files.keys())
-      if (name.startsWith(base + "/") && !seen.has(name)) files.delete(name);
-    for (const [id, old] of catalog)
-      if (old.scope === scope) catalog.delete(id);
-    for (const [id, locations] of found) {
-      const loc = locations[0];
-      if (locations.length > 1)
-        errors.push({ itemId: id, reason: "条目 ID 重复" });
-      if (
+    // A synchronous query may have observed newer bytes while rebuild yielded.
+    if (incremental && scans.get(scope) !== previous)
+      return refreshScope(scope);
+    if (previous) {
+      for (const name of previous.paths)
+        if (!seen.has(name)) files.delete(name);
+      for (const id of previous.ids)
+        if (
+          catalog.get(id)?.scope === scope &&
+          catalog.get(id) !== found.get(id)
+        )
+          catalog.delete(id);
+    }
+    scans.set(scope, { paths: seen, ids: new Set(found.keys()) });
+    for (const [id, loc] of found) {
+      if (!loc) errors.push({ itemId: id, reason: "条目 ID 重复" });
+      else if (
         !heads.has(id) &&
         !pending.has(id) &&
-        locations.length === 1 &&
         !loc.section.invalid &&
         loc.section.item.scope === scope
       )
-        catalog.set(id, { scope, ...loc });
+        catalog.set(id, loc);
     }
-    for (const [id, op] of heads) {
-      if (op.scope !== scope) continue;
-      const locations = found.get(id) ?? [];
-      const loc = locations.length === 1 ? locations[0] : null;
+    for (const id of scopeIds.get(scope) ?? []) {
+      const op = heads.get(id);
+      const loc = found.get(id);
       const x = loc?.section.item;
+      const invalid = log.invalid(op);
       let problem = "";
       const removed =
         reliable &&
-        !locations.length &&
+        !found.has(id) &&
         (!seen.has(op.path) || !files.get(op.path)?.errors.length);
       if (!reliable) problem = "目录或文件无法核对";
       else if (pending.has(id) || busy.has(id)) problem = interrupted;
-      else if (log.invalid(op)) problem = "来源已失效";
+      else if (invalid) problem = "来源已失效";
       else if (dirty.has(id) || removed) problem = "原稿已删除";
       else if (
         !loc ||
         loc.section.invalid ||
         x?.scope !== scope ||
-        semantic(x) !== op.digest
+        loc.section.digest !== op.digest
       )
         problem = "外部编辑待核对";
-      else if (!usable(op)) problem = "来源待复核";
-      if (reliable && (loc || removed) && !log.invalid(op))
+      else if (!usable(op, invalid)) problem = "来源待复核";
+      if (reliable && (loc || removed) && !invalid)
         noteExternal(op, loc, removed);
-      if (loc) catalog.set(id, { scope, ...loc });
+      if (loc && catalog.get(id) !== loc) catalog.set(id, loc);
       if (problem) {
         if (!alerts.has(id) && !busy.has(id)) log.pause([id], "unavailable");
         alerts.set(id, problem);
         index.drop(id);
       } else {
         alerts.delete(id);
-        index.upsert(makeRow(x, op));
+        if (
+          active.has(scope) &&
+          (loc.section.indexed !== op.opId || !index.has(scope, id))
+        ) {
+          index.upsert(makeRow(x, op));
+          loc.section.indexed = op.opId;
+        }
       }
     }
     if (errors.length) scopeErrors.add(scope);
     else scopeErrors.delete(scope);
     return errors;
   }
+  function refreshScope(scope) {
+    return scanScope(scope).next().value;
+  }
   function refresh(q) {
     const scopes = q?.scope ? [q.scope] : q ? scopeSet(q) : knownScopes;
-    return [...scopes].flatMap(refreshScope);
+    const errors = [];
+    for (const scope of scopes) {
+      for (const error of refreshScope(scope)) errors.push(error);
+      releaseCold(scope);
+    }
+    return errors;
   }
   function released(op) {
     return (
@@ -272,6 +352,7 @@ export async function createCognitiveStore(ctx, options = {}) {
     );
   }
   function current(q = {}) {
+    activate(q);
     refresh(q);
     const t = now();
     return index
@@ -315,9 +396,9 @@ export async function createCognitiveStore(ctx, options = {}) {
           if (!q.includeHistory) break;
           continue;
         }
-        let x;
+        let x, text;
         try {
-          x = snapshot(op);
+          ({ value: x, text } = readSnapshot(op));
         } catch {
           excluded.push({
             itemId: id,
@@ -329,33 +410,35 @@ export async function createCognitiveStore(ctx, options = {}) {
         if (!q.includeHistory && !q.version && Date.parse(x.validFrom) > at)
           continue;
         if (q.includeHistory || q.version || (x.enabled && relevantTime(x, at)))
-          rows.push({ ...makeRow(x, op), text: fs.read(op.snapshot).text });
+          rows.push({ ...makeRow(x, op), text });
         if (!q.includeHistory) break;
       }
     }
     return structuredClone({ items: rows, excluded });
   }
   function lookup(q = {}) {
-    const items =
+    const historical =
       q.includeHistory ||
       q.version != null ||
       q.asOf != null ||
       q.recordedAt != null ||
-      q.at != null
-        ? history(q).items
-        : q.scope
-          ? (refresh(q),
-            [...heads.values()]
-              .filter(
-                (o) =>
-                  o.scope === q.scope &&
-                  released(o) &&
-                  usable(o) &&
-                  !alerts.has(o.itemId),
-              )
-              .map((op) => makeRow(snapshot(op), op))
-              .filter((x) => x.enabled && relevantTime(x, now())))
-          : current(q);
+      q.at != null;
+    if (q.scope || historical) activate(q);
+    const items = historical
+      ? history(q).items
+      : q.scope
+        ? (refresh(q),
+          Array.from(scopeIds.get(q.scope) ?? [], (id) => heads.get(id))
+            .filter(
+              (o) =>
+                o.scope === q.scope &&
+                released(o) &&
+                usable(o) &&
+                !alerts.has(o.itemId),
+            )
+            .map((op) => makeRow(snapshot(op), op))
+            .filter((x) => x.enabled && relevantTime(x, now())))
+        : current(q);
     const rows = items.filter(
       (x) =>
         (!q.kind || x.kind === q.kind) && (!q.itemId || x.itemId === q.itemId),
@@ -366,16 +449,19 @@ export async function createCognitiveStore(ctx, options = {}) {
   }
   function detail(id, recheck = true) {
     const op = heads.get(id);
-    if (op && recheck) refreshScope(op.scope);
+    const scope = op?.scope ?? catalog.get(id)?.scope;
+    if (scope && recheck) refreshScope(scope);
     const loc = catalog.get(id);
+    if (scope && recheck) releaseCold(scope);
     if (!op && !loc) return;
     if (op && log.invalid(op)) return;
-    const x = op ? snapshot(op) : loc.section.item;
+    const copy = op && readSnapshot(op);
+    const x = copy ? copy.value : loc.section.item;
     const actual = loc && !loc.section.invalid ? loc.section.item : null;
     const problem = op ? (alerts.get(id) ?? "") : "新增原稿待确认";
     const diskDigest = loc?.file.digest;
     const raw = loc && sectionText(loc.file, loc.section);
-    const text = op ? fs.read(op.snapshot).text : raw;
+    const text = copy ? copy.text : raw;
     const external =
       raw && op && op.snapshotDigest !== hash(raw) ? raw : undefined;
     return structuredClone({
@@ -421,17 +507,22 @@ export async function createCognitiveStore(ctx, options = {}) {
     });
   }
   function list() {
-    refresh();
     const items = [];
-    for (const id of new Set([...heads.keys(), ...catalog.keys()])) {
+    function append(id) {
       try {
-        if (heads.has(id) && !released(heads.get(id))) continue;
+        if (heads.has(id) && !released(heads.get(id))) return;
         const x = detail(id, false);
         if (x) items.push(x);
       } catch {
         log.warn("原稿或快照无法读取");
       }
     }
+    for (const scope of knownScopes) {
+      refreshScope(scope);
+      for (const id of scopeIds.get(scope) ?? []) append(id);
+      releaseCold(scope);
+    }
+    for (const id of catalog.keys()) if (!heads.has(id)) append(id);
     return items;
   }
   function normalizedItem(input, prior, version) {
@@ -535,6 +626,7 @@ export async function createCognitiveStore(ctx, options = {}) {
       { ...op, recordedAt: op.legacy ? op.recordedAt : utc(now()) },
       "confirmed",
     );
+    register(saved, current);
     verified.add(op.opId);
     dirty.delete(op.itemId);
     if (log.invalid(op)) throw Error("来源已失效");
@@ -786,6 +878,8 @@ export async function createCognitiveStore(ctx, options = {}) {
     } finally {
       busy.delete(id);
       knownScopes.add(x.scope);
+      releaseCold(x.scope);
+      if (old && old.scope !== x.scope) releaseCold(old.scope);
     }
   }
   // Projections contain links only. A projection failure never turns a
@@ -797,8 +891,9 @@ export async function createCognitiveStore(ctx, options = {}) {
       ["JUDGMENTS.md", []],
       ["archive.md", []],
     ]);
-    for (const [id, op] of heads) {
-      if (op.scope !== scope || !usable(op) || alerts.has(id)) continue;
+    for (const id of scopeIds.get(scope) ?? []) {
+      const op = heads.get(id);
+      if (!usable(op) || alerts.has(id)) continue;
       const loc = catalog.get(id);
       if (!loc) continue;
       const x = loc.section.item;
@@ -879,13 +974,12 @@ export async function createCognitiveStore(ctx, options = {}) {
   function policy(q) {
     const rows = current(q);
     const scopes = scopeSet(q);
-    const blocked = Array.from(heads.values()).some(
-      (op) =>
-        op.kind === "standard" &&
-        scopes.has(op.scope) &&
-        alerts.has(op.itemId) &&
-        !log.invalid(op),
-    );
+    const blocked = [...alerts.keys()].some((id) => {
+      const op = heads.get(id);
+      return (
+        op?.kind === "standard" && scopes.has(op.scope) && !log.invalid(op)
+      );
+    });
     const complete =
       finished &&
       !blocked &&
@@ -1002,32 +1096,32 @@ export async function createCognitiveStore(ctx, options = {}) {
       }
     }
   }
-  async function rebuild() {
+  async function rebuild(opening = false) {
     finished = false;
     index.close();
     index = createIndex(options);
     files.clear();
+    scans.clear();
     catalog.clear();
-    for (const scope of knownScopes) {
+    // Owner-only scopes can stay cold until a lookup, edit or full Twin
+    // listing checks their live files. Never delay recovery, migration or
+    // source checks. An explicit rebuild still regenerates every directory.
+    const eager = new Set(["global"]);
+    if (opening) {
+      for (const op of pending.values()) eager.add(op.scope);
+      for (const op of heads.values())
+        if (op.automatic || op.legacy || dirty.has(op.itemId))
+          eager.add(op.scope);
+    }
+    for (const scope of opening ? eager : knownScopes) {
       if (closing) return;
-      const dir = scopeDirectory(scope);
-      let n = 0;
-      for (const kind of ["memory", "standard"]) {
-        try {
-          for (const path of fs.list(
-            dir + (kind === "memory" ? "/memory" : "/judgments"),
-          )) {
-            if (++n % 24 === 0) await yieldTurn();
-            if (closing) return;
-            scanFile(path, kind);
-          }
-        } catch {
-          log.warn("部分原稿不可读，请核对目录");
-        }
+      const scan = scanScope(scope, true);
+      while (!scan.next().done) {
+        await yieldTurn();
+        if (closing) return;
       }
-      refreshScope(scope);
-      if ([...heads.values()].some((x) => x.scope === scope))
-        await projectScope(scope);
+      if (scopeIds.get(scope)?.size) await projectScope(scope);
+      releaseCold(scope);
       await yieldTurn();
     }
     finished = true;
@@ -1035,11 +1129,11 @@ export async function createCognitiveStore(ctx, options = {}) {
   for (const op of [...pending.values()])
     if (op.state === "intent") await recover(op);
   await revalidate();
-  const invalid = [...ops.values()].filter(
-    (op) => op.state === "confirmed" && log.invalid(op),
-  );
+  const invalid = [];
+  for (const op of ops.values())
+    if (op.state === "confirmed" && log.invalid(op)) invalid.push(op);
   if (invalid.length) await cleanup(invalid);
-  const ready = serial(rebuild);
+  const ready = serial(() => rebuild(true));
   const store = {
     ready,
     commit: (input, verify) => {
@@ -1059,17 +1153,18 @@ export async function createCognitiveStore(ctx, options = {}) {
       return invalidate("item", id, null, "forget");
     },
     get status() {
+      const requeue = [];
+      for (const op of ops.values())
+        if (op.state === "requeue") requeue.push(log.summary(op));
       return {
         ready: finished,
         degraded: index.degraded,
         warnings: [...log.warnings],
         pending: [...pending.values()].map(log.summary),
-        requeue: [...ops.values()]
-          .filter((x) => x.state === "requeue")
-          .map(log.summary),
+        requeue,
       };
     },
-    rebuild: () => serial(rebuild),
+    rebuild: () => serial(() => rebuild()),
     revalidate: (verify) =>
       serial(async () => {
         await revalidate(verify);

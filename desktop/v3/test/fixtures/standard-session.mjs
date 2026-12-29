@@ -57,6 +57,9 @@ async function setup(t, agent = "Codex") {
       api: {},
       dispose: [],
       views: [],
+      // New V3.2 compatibility cards follow runtime.mjs. Unscoped V3.1
+      // recipients are independently exercised by cognitive-upgrade.test.
+      legacyCompatibility: true,
       now: () => at,
       save: (...a) => db.save(...a),
       settings: () => db.get("settings"),

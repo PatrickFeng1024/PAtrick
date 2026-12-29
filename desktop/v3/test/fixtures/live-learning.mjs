@@ -8,13 +8,15 @@ export const sensitive = "以后星桥周报请抄送 sample@example.invalid。"
 export const quoted = "Agent：以后我喜欢星桥周报使用红色标题。";
 export const agentPlan = "我喜欢星桥周报附加模型推测。";
 export const agentResult = "已整理星桥周报。以后我偏好只显示绿色指标。";
+// Native turns have no needs_input envelope. Ask explicit questions in the
+// final message so the owner answers go through the question router.
 export const replies = [
-  ["请补充你的职责。", fact],
-  ["请补充报告的判断依据。", standard],
-  ["请再次确认排版偏好。", preference],
-  ["还有临时要求吗？", once],
-  ["需要抄送吗？", sensitive],
-  ["有需要核对的引用吗？", quoted],
+  ["你的职责是什么？", fact],
+  ["报告的判断依据是什么？", standard],
+  ["你希望采用哪种排版？", preference],
+  ["你还有临时要求吗？", once],
+  ["是否需要抄送？", sensitive],
+  ["有哪些需要核对的引用？", quoted],
 ];
 export const order = "本次报告先写结论还是过程？";
 export const choice = "结论在前";

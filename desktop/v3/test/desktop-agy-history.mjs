@@ -75,6 +75,7 @@ try {
   };
   const call = (action, j, params = {}) =>
     api.history({ action, id: j.id, rev: j.rev, ...params });
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   const welcome = page.locator(".welcome");
   const source = (name) => welcome.getByRole("checkbox", { name });
   const allow = welcome.getByRole("button", {

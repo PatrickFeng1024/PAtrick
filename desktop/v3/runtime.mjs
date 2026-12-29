@@ -7,6 +7,11 @@ import * as Antigravity from "./agy.mjs";
 import { installChat } from "./native-chat.mjs";
 import { installWorkflow } from "./workflow.mjs";
 import { installDelivery } from "./review.mjs";
+import { prepareCognitiveUpgrade } from "./cognitive-upgrade.mjs";
+import { installCognitiveStore } from "./cognitive-store.mjs";
+import { installHistoryFollow } from "./history-follow.mjs";
+import { installTranscriptScanner } from "./transcript-scanner.mjs";
+import { installLearningProviders } from "./learning-providers.mjs";
 import { installLearning } from "./learning.mjs";
 import { installStandards } from "./standard-bridge.mjs";
 import { installTwin } from "./twin.mjs";
@@ -22,6 +27,7 @@ export async function runtime(env) {
     dispose = [];
   const ctx = {
     ...env,
+    legacyCompatibility: true,
     providers: env.providers || { Codex, Antigravity },
     db,
     api,
@@ -85,6 +91,7 @@ export async function runtime(env) {
     };
   }
   const budget = installBudget(ctx, initialScan);
+  const upgrade = prepareCognitiveUpgrade(ctx);
   api.measure = async () => {
     await budget.refresh();
     return budget.status();
@@ -116,11 +123,21 @@ export async function runtime(env) {
       await rm(cwd, { recursive: true, force: true });
     }
   };
+  const store = await installCognitiveStore(ctx);
+  dispose.splice(dispose.indexOf(store.close), 1);
+  const bindHistory = installLearningProviders(ctx);
   await installLearning(ctx);
+  await installTranscriptScanner(ctx);
+  bindHistory();
+  await ctx.episodeLearning.connectScanner();
+  await installHistoryFollow(ctx);
   await installTwin(ctx);
+  await upgrade.run();
+  views.push(() => ({ upgrade: upgrade.status() }));
   installStandards(ctx);
   await installChat(ctx);
   await installFeishu(ctx);
+  dispose.push(store.close);
   api.preferences = async (data) => {
     const old = settings();
     const {
@@ -166,6 +183,7 @@ export async function runtime(env) {
   };
   return {
     api,
+    suspendLearning: (reason) => ctx.episodeLearning.suspend(reason),
     async close() {
       for (const fn of dispose) await fn();
       await db.close();

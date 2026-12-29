@@ -1479,6 +1479,78 @@ export async function installEpisodeLearning(
       return saved;
     };
   ctx.invalidateSource = invalidateSource;
+  // The renderer supplies an item version, never an arbitrary source handle.
+  // Follow its confirmed case IDs and revalidate every locator on demand.
+  ctx.readItemCases = async (item) => {
+    const timeout = AbortSignal.timeout(15000);
+    const allowed = new Set(item.evidenceRefs);
+    const wanted = new Set(item.caseIds ?? []);
+    const cache = new Map();
+    async function load(j) {
+      requireThat(usable(j) && allowed.has(j.jobId), "source");
+      const batch = batches.get(j.batchId);
+      if (!cache.has(j.jobId))
+        cache.set(j.jobId, {
+          batch,
+          events: await read(j, batch, null, timeout),
+        });
+      return cache.get(j.jobId).events;
+    }
+    const details = [];
+    for (const id of allowed) {
+      const job = rows.get(id);
+      requireThat(usable(job), "source");
+      for (const candidate of job.candidates) {
+        if (
+          !wanted.has(candidate.caseId) &&
+          !job.results.some(
+            (r) => r.opId === item.opId && r.caseId === candidate.caseId,
+          )
+        )
+          continue;
+        const link = job.cases.find((x) => x.caseId === candidate.caseId);
+        if (!link || details.some((d) => d.id === candidate.caseId)) continue;
+        const events = await load(job);
+        const q = link.question;
+        const question = q && (await load(rows.get(q.jobId)))[q.index];
+        const x = materialize(job, candidate, events, question);
+        const receipts = [];
+        if (link.artifactDigest)
+          for (const ref of allowed) {
+            const source = rows.get(ref);
+            for (const a of source?.anchors ?? []) {
+              if (a.proof?.artifactDigest !== link.artifactDigest) continue;
+              await load(source);
+              receipts.push({ result: a.proof.result, at: a.at });
+            }
+          }
+        details.push({
+          id: x.caseId,
+          at: x.at,
+          source: job.source,
+          question: x.question,
+          options: x.options?.map((o) => o.title),
+          quote: x.quote,
+          action: x.action,
+          correction: x.correction,
+          influenced: x.recommendation,
+          receipts,
+        });
+      }
+    }
+    for (const [id, { batch }] of cache)
+      checkAccess(rows.get(id), batch, null, timeout);
+    const latest = store().detail(item.id);
+    requireThat(
+      latest &&
+        !latest.problem &&
+        latest.opId === item.opId &&
+        latest.diskDigest === item.diskDigest &&
+        details.length,
+      "source",
+    );
+    return details;
+  };
   ctx.api.learningTask = async (d) => {
     const { action, batchId, confirm } = d ?? {};
     requireThat(typeof batchId === "string", "missing");

@@ -72,7 +72,7 @@ try {
   // rejection must leave the exact text and persisted draft intact.
   await send.click();
   await page
-    .locator(".toast")
+    .locator(".chat-error")
     .filter({ hasText: /允许处理|未授权|不可用/ })
     .waitFor();
   assert.equal(

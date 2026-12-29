@@ -118,7 +118,9 @@ function App() {
   const learning =
     state.learning ||
     state.learningActive ||
-    state.historyBatches?.some((b) => ["queued", "running"].includes(b.state));
+    state.historyBatches?.some(
+      (b) => !b.processorPlan && b.state === "running",
+    );
   const { projects, works } = state,
     w = works.find((o) => o.id === selected.id) || selected,
     project = projects.find((p) => p.id === w.projectId);
@@ -829,9 +831,7 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
                 text={m.text}
                 view={m}
                 matchReason={
-                  m === rows.at(-1) &&
-                  w.question?.matchIssue &&
-                  w.advice?.mode === "ask"
+                  m === rows.at(-1) && w.question && w.advice?.mode === "ask"
                     ? w.advice.reason
                     : undefined
                 }

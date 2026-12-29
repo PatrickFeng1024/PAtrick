@@ -4,6 +4,9 @@ export const hash = (s) => createHash("sha256").update(s).digest("hex");
 export async function openJournal(dir, onPreview) {
   const w = new Worker(new URL("./writer.mjs", import.meta.url), {
     workerData: dir,
+    // Verification is a streaming pass. Keep its short-lived batches out of
+    // a large retained nursery without capping the size of the journal.
+    resourceLimits: { maxYoungGenerationSizeMb: 8 },
   });
   const pending = new Map();
   function call(type, data) {

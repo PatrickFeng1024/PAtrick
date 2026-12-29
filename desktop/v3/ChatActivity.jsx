@@ -196,7 +196,7 @@ function QueuedItem({ item, index, act, busy, en, editor, queueEdit, w }) {
       {edit == null ? (
         <>
           <div className="queued-text" tabIndex={0}>
-            {item.text}
+            <span>{item.text}</span>
             {item.requestedConfig && (
               <small>
                 <AgentIcon agent={item.requestedConfig.agent} size={14} />{" "}
@@ -500,6 +500,7 @@ function QuestionGrant({ w, q, call, notice, t, busy }) {
 
 function Request({ w, question, act, busy, en, call, notice }) {
   const { q, rpc, permission, form } = question;
+  const [deferred, defer] = useState(false);
   const t = (zh, english) => (en ? english : zh);
   const answer = (data) => act(rpc ? "answer" : "reply", data);
   const card = !permission && !form && (q.options?.length > 0 || q.research);
@@ -508,6 +509,12 @@ function Request({ w, question, act, busy, en, call, notice }) {
     : card
       ? t("需要你决定", "Your decision")
       : t("智能体提问", "Agent question");
+  if (card && deferred)
+    return (
+      <button onClick={() => defer(false)}>
+        {t("继续决定", "Continue decision")}
+      </button>
+    );
   if (
     !rpc &&
     !card &&
@@ -531,7 +538,14 @@ function Request({ w, question, act, busy, en, call, notice }) {
     >
       <div className="tray-title">
         {permission ? <ShieldQuestion /> : <MessageCircleQuestion />}
-        {title}
+        <span role="heading" aria-level={3}>
+          {title}
+        </span>
+        {card && (
+          <button disabled={busy} onClick={() => defer(true)}>
+            {t("稍后决定", "Decide later")}
+          </button>
+        )}
         {q.recommendation && <span>{q.recommendation}</span>}
         <i />
         <button disabled={busy} onClick={() => answer({ cancelled: true })}>
@@ -563,7 +577,10 @@ function Request({ w, question, act, busy, en, call, notice }) {
               </small>
             )}
             {q.note && <small>{q.note}</small>}
-            <QuestionGrant {...{ w, q, call, notice, t, busy }} />
+            <QuestionGrant
+              key={q.grants?.[0]?.token ?? q.id}
+              {...{ w, q, call, notice, t, busy }}
+            />
             {q.research && (
               <details className="research-details">
                 <summary>
@@ -597,7 +614,10 @@ function Request({ w, question, act, busy, en, call, notice }) {
               <button
                 key={o.id}
                 disabled={busy}
-                aria-label={t("选择", "Choose ") + (o.label ?? o.title)}
+                aria-label={
+                  (permission ? "" : t("选择", "Choose ")) +
+                  (o.label ?? o.title)
+                }
                 onClick={() => answer({ optionId: o.id })}
               >
                 <span>
@@ -613,7 +633,7 @@ function Request({ w, question, act, busy, en, call, notice }) {
                 )}
                 {!permission && o.cons?.length > 0 && (
                   <small className="cost">
-                    {t("代价　", "Cost ")}
+                    {t("缺点　", "Cons ")}
                     {o.cons.join(" · ")}
                   </small>
                 )}

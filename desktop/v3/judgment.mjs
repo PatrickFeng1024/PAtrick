@@ -136,7 +136,13 @@ function reviewSchema(standards, kind) {
 // A review Agent selects an exact answer from trusted text. It cannot invent
 // a command or transplant a proposed instruction from a conversation card.
 async function review(ctx, w, event, rules, facts, options) {
-  const exact = exactQuantity(w, event, rules);
+  // Blind samples may freeze a deterministic local prediction only. Never
+  // expose it, inject it into a session or call a provider for it.
+  const exact = exactQuantity(
+    options?.localOnly && options.blind ? { ...w, independent: false } : w,
+    event,
+    rules,
+  );
   if (exact) return exact;
   if (options?.localOnly) return { issue: "analysis" };
   const groups = [];

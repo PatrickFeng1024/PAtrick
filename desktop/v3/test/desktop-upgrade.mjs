@@ -1,4 +1,4 @@
-// PREVIOUS_APP_BIN=<Preview 9 .../MacOS/PAtrick> APP_BIN=<current .../MacOS/PAtrick>
+// PREVIOUS_APP_BIN=<V3.1 .../MacOS/PAtrick> APP_BIN=<current .../MacOS/PAtrick>
 // Replace only a test installation. Never open or migrate the installed user profile.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -96,7 +96,7 @@ try {
   await app.close();
   app = null;
   await rename(installed, join(root, "previous.app"));
-  const { page, state } = await boot(APP_BIN);
+  const { page, state, call } = await boot(APP_BIN);
   await page.locator("nav .work").filter({ hasText: "继续改合成月报" }).click();
   assert.equal(
     await page.getByLabel("工作要求", { exact: true }).inputValue(),
@@ -110,12 +110,21 @@ try {
   assert.equal(state.jobs.length, 0);
   const current = state.items.find((x) => x.id === item.id);
   assert.equal(current.status, "active");
-  assert.equal(current.text, text);
-  assert.equal(current.diskDigest, active.diskDigest);
-  assert.deepEqual(await readFile(join(home, current.path)), bytes);
+  assert.equal(current.cognitive, true);
+  assert.equal(current.body, text);
+  assert.equal(current.version, active.version);
+  assert.deepEqual(current.agents, []);
+  assert.match(current.path, /^workspace\/cognitive\//);
+  assert.equal(
+    (await readFile(join(home, current.path), "utf8")).includes(text),
+    true,
+  );
+  assert.deepEqual(await readFile(join(home, active.path)), bytes);
+  const again = await call("item", { action: "read", id: item.id });
+  assert.equal(again.diskDigest, current.diskDigest);
   assert.equal(await page.locator("aside .patrick-icon").count(), 1);
   console.log(
-    "PASS isolated signed Preview 9 replacement, policy, draft, Markdown, permissions and brand",
+    "PASS isolated signed app replacement, policy, draft, Markdown, permissions and brand",
   );
 } finally {
   await app?.close();

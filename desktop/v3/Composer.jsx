@@ -371,7 +371,9 @@ function usePopover(root, popup, open, restore) {
     function place() {
       const parent = el.getBoundingClientRect();
       const box = anchor.getBoundingClientRect();
-      const above = box.top - 15,
+      // Keep typed text visible while comparing providers and permissions.
+      const edge = parent.top > 144 ? parent.top : box.top;
+      const above = edge - 15,
         below = innerHeight - box.bottom - 15;
       const flip = above < Math.min(panel.scrollHeight, 260) && below > above;
       const x = ["models", "usage", "actions"].includes(popup)
@@ -384,7 +386,7 @@ function usePopover(root, popup, open, restore) {
         "px";
       panel.style.maxHeight =
         Math.max(64, Math.min(440, flip ? below : above)) + "px";
-      panel.style.bottom = flip ? "auto" : parent.bottom - box.top + 6 + "px";
+      panel.style.bottom = flip ? "auto" : parent.bottom - edge + 6 + "px";
       panel.style.top = flip ? box.bottom - parent.top + 6 + "px" : "auto";
     }
     function outside(e) {
@@ -650,6 +652,7 @@ export default function Composer({
       }
       return;
     }
+    capture();
     const ticket = {
       scope: {
         workId: w.id,

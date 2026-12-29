@@ -58,14 +58,17 @@ export function topicPath({ scope, kind, topic }) {
   );
 }
 export function cognitiveFiles(ctx) {
-  const base = realpathSync(ctx.dir);
+  const canonical =
+    process.platform === "win32" ? realpathSync : realpathSync.native;
+  const base = canonical(ctx.dir);
   check(stat(ctx.dir)?.isDirectory());
   const ids = new Map([["", identity(stat(base))]]);
   function directory(rel, create = false) {
+    const root = stat(ctx.dir);
     check(
-      realpathSync(ctx.dir) === base &&
-        stat(ctx.dir)?.isDirectory() &&
-        identity(stat(base)) === ids.get(""),
+      root?.isDirectory() &&
+        identity(root) === ids.get("") &&
+        canonical(ctx.dir) === base,
     );
     let path = base,
       prefix = "";
@@ -82,7 +85,7 @@ export function cognitiveFiles(ctx) {
       check(
         s?.isDirectory() &&
           (!ids.has(prefix) || identity(s) === ids.get(prefix)) &&
-          realpathSync(path) === path,
+          canonical(path) === path,
       );
       ids.set(prefix, identity(s));
     }

@@ -592,6 +592,7 @@ async function run() {
   await welcome
     .getByRole("heading", { name: "让 PAtrick 从你做过的工作开始" })
     .waitFor();
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   assert.equal(await welcome.getByRole("checkbox").count(), 3);
   assert.equal(await welcome.locator("input:checked").count(), 0);
   assert.ok(await button(welcome, "允许并在后台学习").isDisabled());
@@ -624,6 +625,7 @@ async function run() {
   await tab("编排").click();
   await page.locator('textarea[aria-label="编排"]').waitFor();
   await tab("学习").click();
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   const manual = page.getByRole("checkbox", { name: /选择本人导出的文件/ });
   await manual.check();
   const start = button(page, "允许并在后台学习");
@@ -842,6 +844,7 @@ async function run() {
   step("reimport previously withdrawn exports without reviving candidates");
   await button(page, "设置").click();
   await tab("学习").click();
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   const again = page.getByRole("checkbox", { name: /选择本人导出的文件/ });
   await again.check();
   const submit = button(page, "允许并在后台学习");

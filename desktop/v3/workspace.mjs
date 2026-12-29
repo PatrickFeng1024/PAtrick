@@ -8,6 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { isUtf8 } from "node:buffer";
 import { isAbsolute, join, parse, resolve, relative, sep } from "node:path";
 import { homedir } from "node:os";
+import { parseMarkdown } from "./cognitive-markdown.mjs";
+import { ledger, fingerprint } from "./cognitive-ledger.mjs";
+import { scopeDirectory } from "./cognitive-files.mjs";
 
 const managed = new Set(["events.db", "objects", "workspace", "twin-private"]);
 // userData may also be a live Chromium profile. Never traverse its caches,
@@ -353,6 +356,58 @@ async function scan(base, baseId, ctx, source) {
 
 // Inspect the closed, copied database only. Validate the complete reference
 // chain and the current per-stream states without replaying cleanup or jobs.
+// Resolve the live head per section. Two items can share a topic file, so
+// comparing each historic whole-file digest would reject valid sibling edits.
+async function verifyContributions(base, files, rows) {
+  if (!rows.length) return;
+  rows.sort((a, b) => b.seq - a.seq);
+  const db = {
+    all: (prefix) =>
+      rows.filter((r) => r.key.startsWith(prefix)).map((r) => r.value),
+  };
+  const log = ledger({ db }, Date.now);
+  check(!log.pending.size, "ITEM_CONFLICT");
+  const checked = new Map();
+  for (const op of log.ops.values()) {
+    if (op.state !== "confirmed") continue;
+    check(
+      op.parentOps.every((id) => log.ops.has(id)),
+      "INVALID_REFERENCE",
+    );
+    if (log.invalid(op)) continue; // withdrawal deliberately removes its snapshot
+    check(
+      /^twin-private\/[a-f0-9-]{36}\.md$/.test(op.snapshot) &&
+        hashPattern.test(op.snapshotDigest) &&
+        files.get(op.snapshot) === op.snapshotDigest,
+      "ITEM_CONFLICT",
+    );
+    if (log.heads.get(op.itemId) !== op) continue;
+    const prefix =
+      scopeDirectory(op.scope) +
+      "/" +
+      (op.kind === "memory" ? "memory" : "judgments") +
+      "/";
+    check(
+      op.path.startsWith(prefix) &&
+        files.has(op.path) &&
+        op.path.endsWith(".md"),
+      "INVALID_ITEM",
+    );
+    if (!checked.has(op.path)) {
+      const path = join(base, op.path);
+      const { data, hash } = await transfer(path, await stat(path), null, true);
+      check(hash === files.get(op.path), "ITEM_CONFLICT");
+      const parsed = parseMarkdown(data.toString("utf8"), op.kind);
+      check(!parsed.errors.length, "ITEM_CONFLICT");
+      checked.set(
+        op.path,
+        new Map(parsed.items.map((x) => [x.itemId, fingerprint(x)])),
+      );
+    }
+    check(checked.get(op.path).get(op.itemId) === op.digest, "ITEM_CONFLICT");
+  }
+}
+
 async function journal(base, tree, expectedSettingsRev) {
   const files = new Map(
     tree.manifest
@@ -391,7 +446,7 @@ async function journal(base, tree, expectedSettingsRev) {
           files.get("objects/" + ref) === ref,
         "INVALID_REFERENCE",
       );
-      current.set(row.stream, { ref, rev: row.rev });
+      current.set(row.stream, { ref, rev: row.rev, seq: row.seq });
       refs.add(ref);
       seq = row.seq;
     }
@@ -401,12 +456,26 @@ async function journal(base, tree, expectedSettingsRev) {
   for (const path of files.keys())
     if (path.startsWith("objects/"))
       check(refs.has(path.slice(8)), "ORPHAN_OBJECT");
-  for (const [key, { ref }] of current) {
-    if (!/^(?:work|learning|item):/.test(key)) continue;
+  const rows = [];
+  for (const [key, { ref, seq }] of current) {
+    if (
+      !/^(?:work|learning|item|cognitive|cognitiveUpgrade|rangeBatch|episodeBatch):/.test(
+        key,
+      )
+    )
+      continue;
     const path = join(base, "objects", ref);
     const { data, hash } = await transfer(path, await stat(path), null, true);
     check(hash === ref, "OBJECT_MISMATCH");
     const value = json(data);
+    if (key.startsWith("cognitiveUpgrade:"))
+      check(value.state !== "preparing", "ITEM_CONFLICT");
+    if (key.startsWith("cognitive:")) rows.push({ key, value, seq });
+    if (/^(?:episodeBatch|rangeBatch):/.test(key))
+      check(
+        !["queued", "running", "revoking", "pausing"].includes(value.state),
+        "LEARNING_BUSY",
+      );
     if (key.startsWith("work:"))
       check(
         value.status !== "active" &&
@@ -443,6 +512,7 @@ async function journal(base, tree, expectedSettingsRev) {
         );
     }
   }
+  await verifyContributions(base, files, rows);
   const settingsRev = current.get("settings")?.rev ?? 0;
   check(
     expectedSettingsRev === undefined || settingsRev === expectedSettingsRev,

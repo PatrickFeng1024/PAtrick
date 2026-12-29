@@ -90,6 +90,7 @@ async function fixture(t) {
   t.mock.method(childProcess, "execFile", (file, args, opts, cb) => {
     assert.equal(file, "/usr/bin/sandbox-exec");
     assert.deepEqual(args.slice(-2), ["login", "--status"]);
+    state.loginHome = opts.env.HOME;
     cb(null, state.login);
   });
   t.mock.method(childProcess, "spawn", (file, args, opts) => {
@@ -517,6 +518,78 @@ test("one-shot confined permissions and interaction choices never promote a comm
       denied,
       denied,
     ],
+  );
+});
+
+test("new work keeps the OAuth login HOME and confines state to its own absolute Gemini directory", async (t) => {
+  const f = await fixture(t);
+  f.init = { agentInfo: { version: "1.6.5" } };
+  const slots = [];
+  for (const workId of ["one", "two"]) {
+    const s = await f.open({ workId });
+    const { args, opts } = f.procs.at(-1);
+    const slot = opts.env.TMPDIR;
+    slots.push(slot);
+    assert.equal(opts.env.HOME, f.loginHome);
+    assert.equal(f.loginHome, os.homedir());
+    assert.notEqual(slot, f.loginHome);
+    assert.ok(args.includes("PRIVATE=" + slot));
+    assert.equal(args[args.indexOf("--gemini-dir") + 1], join(slot, "gemini"));
+    assert.ok(args.includes("--sandbox"));
+    assert.ok(args.includes("--include-default-customizations=false"));
+    assert.match(args[1], /deny file-read-data file-write\* process-exec/);
+    assert.ok(!args[1].includes(f.loginHome));
+    assert.ok(!args.includes("--login"));
+    const settings = JSON.parse(
+      await fs.readFile(
+        join(slot, "gemini", "antigravity-cli", "settings.json"),
+        "utf8",
+      ),
+    );
+    assert.equal(settings.allowNonWorkspaceAccess, false);
+    assert.equal(settings.toolPermission, "strict");
+    assert.ok(settings.permissions.deny.includes("write_file(*)"));
+    await s.close();
+  }
+  assert.notEqual(slots[0], slots[1]);
+  assert.deepEqual(await fs.readdir(f.cwd), []);
+});
+
+test("new work resumes only a locally bound session in the original work slot", async (t) => {
+  const f = await fixture(t);
+  const workId = "one";
+  const s = await f.open({ workId });
+  const { sessionId } = s;
+  const slot = f.procs.at(-1).opts.env.TMPDIR;
+  assert.equal(s.canResume, true);
+  await s.close();
+  const resumed = await f.open({ workId, sessionId });
+  assert.equal(resumed.sessionId, sessionId);
+  assert.equal(f.procs.at(-1).opts.env.TMPDIR, slot);
+  await resumed.close();
+  await assert.rejects(f.open({ workId: "two", sessionId }), {
+    code: "RESUME",
+  });
+  await assert.rejects(f.open({ workId, sessionId: "unbound" }), {
+    code: "RESUME",
+  });
+  await assert.rejects(f.open({ workId, sessionId, readOnly: false }), {
+    code: "RESUME",
+  });
+  await fs.rm(slot, { recursive: true });
+  await assert.rejects(f.open({ workId, sessionId }), { code: "RESUME" });
+  assert.deepEqual(
+    f.sent
+      .map(({ method }) => method)
+      .filter((m) =>
+        [
+          "session/new",
+          "session/resume",
+          "session/load",
+          "session/prompt",
+        ].includes(m),
+      ),
+    ["session/new", "session/resume"],
   );
 });
 

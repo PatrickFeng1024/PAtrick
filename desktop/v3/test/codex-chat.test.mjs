@@ -173,9 +173,10 @@ async function fixture(t) {
           f.turns.push(turn);
           return f.start?.(turn) ?? undefined;
         }
-        case "turn/interrupt":
-          reply({});
-          return f.interrupt?.(p);
+        case "turn/interrupt": {
+          const error = f.interrupt?.(p);
+          return error ? emit({ id, error }) : reply({});
+        }
         case "turn/steer":
           if (f.steer) return f.steer({ p, emit, reply, id });
           return reply({ turnId: p.expectedTurnId });
@@ -556,6 +557,122 @@ test("abort before receipt cannot release the turn or claim a lost interrupt suc
   );
   s.close();
   await unknown;
+});
+
+const noActiveTurn = { code: -32600, message: "no active turn to interrupt" };
+
+async function stopOnReceipt(t, rejection, { echoFirst, acceptance } = {}) {
+  const f = await fixture(t);
+  const session = await f.open();
+  const ctrl = new AbortController();
+  const attempts = [];
+  const sent = Promise.withResolvers();
+  const echo = (overrides = {}, clientId = f.turns[0].p.clientUserMessageId) =>
+    f.turns[0].event("item/started", {
+      item: { type: "userMessage", clientId },
+      ...overrides,
+    });
+  f.start = (x) => x.response();
+  f.interrupt = (params) => {
+    attempts.push(params);
+    if (attempts.length === 1) {
+      if (echoFirst) echo();
+      sent.resolve();
+      return rejection;
+    }
+    // Exercise both an acknowledged retry and a second explicit rejection.
+    if (echoFirst) return rejection;
+  };
+  const result = session.send({
+    text: "once",
+    signal: ctrl.signal,
+    onAccepted() {
+      ctrl.abort();
+      return acceptance;
+    },
+  });
+  await sent.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  return { f, session, attempts, echo, result, turn: f.turns[0] };
+}
+
+for (const echoFirst of [false, true]) {
+  test(
+    "early stop retries once on the matching echo " +
+      (echoFirst ? "before" : "after") +
+      " a no-active-turn rejection",
+    async (t) => {
+      const { f, session, attempts, echo, result, turn } = await stopOnReceipt(
+        t,
+        noActiveTurn,
+        { echoFirst },
+      );
+      if (!echoFirst) {
+        echo({ threadId: "other" });
+        echo({ turnId: "stale" });
+        echo({}, "other-message");
+        turn.event("turn/started", { turn: { id: turn.turnId } });
+        assert.equal(attempts.length, 1);
+        echo();
+      }
+      // A repeated rejection or duplicate echo must not start a retry loop.
+      await new Promise((resolve) => setImmediate(resolve));
+      echo();
+      assert.deepEqual(attempts, [
+        { threadId: "session", turnId: turn.turnId },
+        { threadId: "session", turnId: turn.turnId },
+      ]);
+      await assert.rejects(session.send({ text: "too soon" }), {
+        code: "BUSY",
+      });
+      assert.equal(f.turns.length, 1);
+      turn.complete([], "interrupted");
+      await assert.rejects(
+        result,
+        (e) => e.cancelled && e.turnId === turn.turnId,
+      );
+    },
+  );
+}
+
+test("a buffered terminal event prevents a retry while acceptance is pending", async (t) => {
+  const gate = Promise.withResolvers();
+  const { attempts, echo, result, turn } = await stopOnReceipt(
+    t,
+    noActiveTurn,
+    {
+      acceptance: gate.promise,
+    },
+  );
+  turn.complete([], "interrupted");
+  echo();
+  gate.resolve();
+  await assert.rejects(result, (e) => e.cancelled);
+  assert.equal(attempts.length, 1);
+});
+
+test("interrupt success, unrelated rejection or a late echo after completion never retries", async (t) => {
+  for (const rejection of [
+    undefined,
+    { ...noActiveTurn, code: -32602 },
+    { ...noActiveTurn, message: "invalid turn" },
+    noActiveTurn,
+  ]) {
+    await t.test(
+      rejection ? rejection.code + " " + rejection.message : "ack",
+      async (t) => {
+        const { attempts, echo, result, turn } = await stopOnReceipt(
+          t,
+          rejection,
+        );
+        if (rejection !== noActiveTurn) echo();
+        turn.complete([], "interrupted");
+        await assert.rejects(result, (e) => e.cancelled);
+        echo();
+        assert.equal(attempts.length, 1);
+      },
+    );
+  }
 });
 
 test("steer uses expectedTurnId, checks again after the asynchronous write fence and never launches a substitute turn", async (t) => {

@@ -1098,6 +1098,7 @@ export async function installTwin(ctx) {
       id,
       kind,
       file: randomUUID(),
+      ...(ctx.legacyCompatibility ? { formatOwner: "compat32" } : {}),
       rev: 0,
       versions: [],
       reviewed: false,
@@ -1507,6 +1508,14 @@ export async function installTwin(ctx) {
       return items[0];
     }
     check(x.rev === d.rev && d.digest === x.diskDigest, conflict);
+    if (d.action === "evidence") {
+      check(x.automatic && !x.problem && ctx.readItemCases, "已无可核对的来源");
+      try {
+        return await ctx.readItemCases(x);
+      } catch {
+        throw Error("无法核对原话，请检查来源、版本和读取授权。");
+      }
+    }
     if (d.action === "forget") {
       const result = await cognitive.forget(x.id, x.rev);
       return { id: x.id, forgotten: result.complete };

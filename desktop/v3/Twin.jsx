@@ -22,6 +22,7 @@ const filters = {
   short: "短期",
   long: "长期",
   soon: "七天内到期",
+  revised: "已有修订",
   history: "历史与停用",
   problem: "冲突与覆盖",
 };
@@ -41,7 +42,7 @@ const place = (x, projects) =>
       ? projects.find((p) => p.id === x.projectId)?.name || x.projectId
       : x.scope === "directory"
         ? "来源目录 · 待关联项目"
-        : x.scope === "work"
+        : x.scope === "work" || x.scope?.startsWith("work/")
           ? "仅本工作"
           : "待认领";
 const term = (x) => (x.until != null ? `至 ${x.validUntil}` : "长期");
@@ -54,6 +55,7 @@ function status(x, mode) {
   if (x.blocked) return x.blocked;
   if (x.kind === "standard") {
     if (mode === "blind") return "独立作答";
+    if (x.cognitive) return "生效中 · 使用前核对授权";
     if (!x.agents?.length) return "不向 Agent 分享";
     return mode === "auto" ? "生效中 · 可代答" : "仅建议";
   }
@@ -69,6 +71,8 @@ function filterItem(x, f) {
         !x.blocked &&
         !x.problem
       );
+    case "revised":
+      return x.version > 1;
     case "history":
       return x.expired || x.status === "disabled";
     case "short":
@@ -116,7 +120,7 @@ function draftFor(item, scope, kind) {
       item?.projectId ??
       (item || ["*", "global"].includes(scope) ? null : scope),
     global: item?.global ?? scope === "global",
-    singleWork: item?.scope === "work",
+    singleWork: item?.scope === "work" || item?.scope?.startsWith("work/"),
     agents: item?.agents ?? [],
     shared: item?.shared ?? [],
     aliases: item?.aliases?.join("，") ?? "",
@@ -355,7 +359,7 @@ function TextPanel({
               change({ text });
             }}
           />
-          {draft.kind === "standard" && (
+          {!item?.cognitive && draft.kind === "standard" && (
             <details>
               <summary>如何写可核验的条件</summary>
               <p>
@@ -365,7 +369,13 @@ function TextPanel({
               <pre>{example}</pre>
             </details>
           )}
-          <Details draft={draft} change={change} projects={projects} />
+          {item?.cognitive ? (
+            <small>
+              直接编辑上方 Markdown，保留条目 ID、版本和范围。保存不会扩大授权。
+            </small>
+          ) : (
+            <Details draft={draft} change={change} projects={projects} />
+          )}
         </>
       )}
       {!initial && (
@@ -444,6 +454,42 @@ function Versions({ item, run, busy, projects }) {
         </>
       )}
     </details>
+  );
+}
+
+function ItemEvidence({ run, busy }) {
+  const [details, reveal] = useState(null);
+  return (
+    <section className="tw-evidence">
+      <button
+        disabled={busy}
+        aria-expanded={!!details}
+        onClick={async () => reveal(details ? null : await run("evidence"))}
+      >
+        {details ? "收起原话" : "查看原话与案例"}
+      </button>
+      {details?.map((row) => (
+        <div key={row.id} className="tw-paper">
+          <small>
+            {row.source} · {stamp(row.at)} ·{" "}
+            {row.influenced ? "受过建议影响" : "未记录建议影响"}
+          </small>
+          {row.question && <p>问题　{row.question}</p>}
+          {!!row.options?.length && (
+            <p>当时的选项　{row.options.join(" · ")}</p>
+          )}
+          <p>
+            {row.correction ? "本人更正" : "本人原话"}　{row.quote}
+          </p>
+          {row.action && row.action !== row.quote && <p>选择　{row.action}</p>}
+          <small>
+            {row.receipts.length
+              ? "对应交付证据 " + row.receipts.length + " 条"
+              : "未关联交付证据"}
+          </small>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -897,18 +943,46 @@ export default function Twin({ state, call, projectId, close }) {
                 {item.zone} {item.resume ? "· 到期恢复默认" : ""}
               </p>
               <small>
-                来源　{item.source || "不可读"}　·　{stamp(item.recordedAt)}
+                来源　
+                {item.source ||
+                  (item.cognitive
+                    ? item.automatic
+                      ? "学习任务"
+                      : "本机原稿"
+                    : "不可读")}
+                　·　{stamp(item.recordedAt)}
                 　·　{item.agents.join("、") || "不向 Agent 分享"}
               </small>
               <small className="tw-path">{item.path}</small>
+              {item.cognitive && (
+                <p>
+                  {item.maturity === "active" ? "已核对" : "待补依据"} ·{" "}
+                  {item.kind === "memory"
+                    ? item.duration === "short"
+                      ? "短期记忆"
+                      : "长期记忆"
+                    : "判断标准"}{" "}
+                  · {item.scope}
+                </p>
+              )}
+              {item.cognitive && item.automatic && !item.problem && (
+                <ItemEvidence
+                  key={item.opId + ":" + item.diskDigest}
+                  run={run}
+                  busy={busy}
+                />
+              )}
               {!!item.evidence?.length && (
                 <details>
                   <summary>学习依据 · {item.evidence.length}</summary>
                   {item.evidence.map((e, i) => (
                     <div key={e.id ?? i}>
                       <small>
-                        {e.source || "来源不可读"} ·{" "}
-                        {e.active ? "有效" : "已失效"}
+                        {e.source ||
+                          (item.cognitive
+                            ? "证据 " + e.id.slice(0, 12)
+                            : "来源不可读")}{" "}
+                        · {e.active ? "有效" : "已失效"}
                         {e.at ? " · " + stamp(e.at) : ""}
                       </small>
                       {e.questionRev != null && (
@@ -960,7 +1034,14 @@ export default function Twin({ state, call, projectId, close }) {
           {item && (
             <>
               <div className="tw-line tw-actions">
-                {item.status !== "active" ? (
+                {item.cognitive && (item.external != null || !item.rev) ? (
+                  <button
+                    disabled={busy || dirty || !item.diskDigest}
+                    onClick={() => run("confirmExternal")}
+                  >
+                    确认为我的修改
+                  </button>
+                ) : item.status !== "active" ? (
                   <button
                     className="tw-primary"
                     disabled={busy || dirty || !!item.problem || item.expired}
@@ -999,7 +1080,7 @@ export default function Twin({ state, call, projectId, close }) {
                   </div>
                 </div>
               )}
-              {item.kind === "standard" && !item.broken && (
+              {item.kind === "standard" && !item.broken && !item.cognitive && (
                 <Standard
                   item={item}
                   works={works}

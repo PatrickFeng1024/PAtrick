@@ -118,12 +118,17 @@ test("offline build, sidebar interactions and first authorization", async (t) =>
           [25, 12],
         ].map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data));
       }, logo.toString("base64"));
+      const surface = await page
+        .locator("aside")
+        .evaluate((el) =>
+          getComputedStyle(el).backgroundColor.match(/\d+/g).map(Number),
+        );
       const ink = pixels.pop();
       assert.ok(ink[1] > 200 && ink[2] < 140, "retain the lime ribbon");
       for (const pixel of pixels)
         assert.deepEqual(
           pixel,
-          [10, 12, 14, 255],
+          [...surface.slice(0, 3), 255],
           "sidebar visible on all four sides and through P",
         );
       assert.equal(await page.locator("main img").count(), 1);

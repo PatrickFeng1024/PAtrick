@@ -58,7 +58,7 @@ function dispatch(p, reply) {
   if (!inputs) {
     if (text === preference) {
       inputs = [preference, ...replies.map(([, x]) => x)];
-      outputs = [...replies.map(([q]) => q.replace(/。$/u, "？")), agentResult];
+      outputs = [...replies.map(([q]) => q), agentResult];
     } else {
       inputs = [followup, instruction];
       outputs = [order, agentResult];

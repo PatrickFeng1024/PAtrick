@@ -47,6 +47,7 @@ export function scenarioAgent({
         id: randomUUID(),
         ephemeral: p.ephemeral,
         cwd: p.cwd,
+        roots: p.runtimeWorkspaceRoots ?? [],
         tools: p.dynamicTools.map((t) => t.name),
         turns: [],
         inputs: [],
@@ -58,7 +59,15 @@ export function scenarioAgent({
       assert.equal(p.approvalPolicy, "on-request");
       assert.equal(p.approvalsReviewer, "user");
       assert.equal(p.sandbox, "read-only");
-      assert.deepEqual(p.runtimeWorkspaceRoots, []);
+      assert.deepEqual(p.runtimeWorkspaceRoots, thread.roots);
+      if (thread.roots.length) {
+        assert.equal(thread.roots.length, 2);
+        assert.equal(thread.roots[0], p.cwd);
+        assert.deepEqual(thread.roots.map((r) => r.split("/").at(-1)).sort(), [
+          "out",
+          "src",
+        ]);
+      }
       for (const key of [
         "baseInstructions",
         "developerInstructions",
@@ -76,7 +85,7 @@ export function scenarioAgent({
       approvalPolicy: p.approvalPolicy,
       approvalsReviewer: p.approvalsReviewer,
       sandbox: { type: "readOnly", networkAccess: false },
-      runtimeWorkspaceRoots: [],
+      runtimeWorkspaceRoots: thread.roots,
       instructionSources: [],
       thread: {
         id: thread.id,
@@ -141,6 +150,13 @@ export function scenarioAgent({
     active = undefined;
   }
   async function tool(name, args) {
+    const requestedPath = args.path;
+    if (thread.roots.length) {
+      const [folder, ...names] = args.path.split("/");
+      const root = thread.roots.find((r) => r.endsWith("/" + folder));
+      assert.ok(root);
+      args = { ...args, root, path: names.join("/") };
+    }
     const callId = randomUUID();
     const item = {
       id: callId,
@@ -166,7 +182,11 @@ export function scenarioAgent({
         status: r.success ? "completed" : "failed",
       },
     });
-    thread.requests.push({ tool: name, path: args.path, success: r.success });
+    thread.requests.push({
+      tool: name,
+      path: requestedPath,
+      success: r.success,
+    });
     return r;
   }
   async function write(path, text) {
@@ -254,7 +274,10 @@ export function scenarioAgent({
       return first ? reviewQuestion : "已收到选定要求<<" + text + ">>";
     if (goal === markdownGoal) return pageExample("25 行");
     if (goal.startsWith("合成分页")) {
-      if (first) return "每页展示多少行？";
+      if (first)
+        return goal.startsWith("合成分页列表")
+          ? "分页列表每页使用多少行？"
+          : "每页展示多少行？";
       if (thread.tools.includes("write_text"))
         await write("out/page-size.md", text);
       return pageExample(text);

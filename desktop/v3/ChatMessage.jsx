@@ -200,6 +200,7 @@ function Source({ text, en, related, decision, matchReason, onClose }) {
   const dialog = useRef(null);
   useEffect(() => {
     const el = dialog.current;
+    const opener = document.activeElement;
     el.focus({ preventScroll: true });
     const close = (e) => {
       if (e.key === "Escape" && !e.isComposing) {
@@ -207,8 +208,13 @@ function Source({ text, en, related, decision, matchReason, onClose }) {
         onClose();
       }
     };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
+    // Consume Escape before the composer sees it, even after re-renders.
+    document.addEventListener("keydown", close, true);
+    return () => {
+      document.removeEventListener("keydown", close, true);
+      if (opener?.isConnected && document.activeElement === document.body)
+        opener.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <section
@@ -316,6 +322,27 @@ export const ChatMessage = memo(function ChatMessage({
         streaming ? "streaming" : "",
       ].join(" ")}
       tabIndex={streaming ? undefined : 0}
+      onKeyDown={(e) => {
+        // Chromium may hide the hover rail between leaving the article and
+        // focusing its first action. Move focus before the rail disappears.
+        if (
+          e.key !== "Tab" ||
+          e.shiftKey ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.target !== e.currentTarget ||
+          streaming
+        )
+          return;
+        const next = e.currentTarget.querySelector(
+          "a[href],button:enabled,summary",
+        );
+        if (next) {
+          next.focus();
+          if (next === document.activeElement) e.preventDefault();
+        }
+      }}
       aria-live="off"
     >
       {!outgoing && (

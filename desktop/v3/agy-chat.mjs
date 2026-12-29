@@ -235,9 +235,8 @@ async function start({
   await verify();
   signal?.throwIfAborted();
   const { args, env } = launch(bin, cwd, dir, readOnly, extra);
-  // agy resolves --gemini-dir relative to HOME. New work gets a private
-  // HOME and a relative slot. Retain the legacy store for old session IDs.
-  if (workId) env.HOME = dir;
+  // agy 1.6.5 needs the same HOME as login --status for existing OAuth.
+  // Keep HOME sandboxed and put ACP state in the absolute per-work store.
   const child = childProcess.spawn(
     sandbox,
     [
@@ -245,7 +244,7 @@ async function start({
       "acp",
       ...extra.flatMap((path) => ["--add-dir", path]),
       "--gemini-dir",
-      workId ? "gemini" : gemini,
+      gemini,
       "--sandbox",
       "--disable-telemetry",
       "--include-default-customizations=false",

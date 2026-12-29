@@ -107,7 +107,7 @@ test(
         data.seq++;
         await Promise.all([...handlers].map((h) => h({})));
       };
-      globalThis.fixture = { calls: [], update, work };
+      globalThis.fixture = { calls: [], update, work, data };
       globalThis.patrick = {
         snapshot: async () => structuredClone(data),
         subscribe: (h) => {
@@ -145,6 +145,11 @@ test(
       page.evaluate((d) => globalThis.fixture.update(d), d);
     const models = page.locator(".models-trigger");
     await page.locator("nav .work").first().click();
+    assert.equal(await page.locator("header .learn").count(), 0);
+    await page.evaluate(() => {
+      globalThis.fixture.data.historyBatches[0].state = "running";
+      return globalThis.fixture.update({});
+    });
     assert.equal(
       await page.locator("header .learn").innerText(),
       "PAtrick学习中",
@@ -245,10 +250,10 @@ test(
         options: [{ id: "one", label: "仅此次" }],
       },
     });
-    await btn("选择仅此次").waitFor();
+    await btn("仅此次").waitFor();
     await field.press("Enter");
     assert.equal(await page.evaluate(() => globalThis.fixture.calls.length), 1);
-    await btn("选择仅此次").click();
+    await btn("仅此次").click();
     await patch({
       request: {
         ...q,

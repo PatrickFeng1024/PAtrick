@@ -456,21 +456,14 @@ pre {
   opacity: 0;
   pointer-events: none;
 }
-.chat-message:is(:hover, :focus-visible, :has(:focus-visible))
+.chat-message:is(:hover, :focus-within)
   :is(.message-tools, .message-code > div) {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
 }
-@media (hover: none) {
-  .chat-message:focus-within :is(.message-tools, .message-code > div) {
-    visibility: visible;
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .chat-message:is(:hover, :focus-visible, :has(:focus-visible))
+  .chat-message:is(:hover, :focus-within)
     :is(.message-tools, .message-code > div) {
     transition: opacity 0.12s ease-out;
   }

@@ -7,6 +7,7 @@ import {
   existsSync,
   unlinkSync,
   readdirSync,
+  opendirSync,
   lstatSync,
   constants,
   openSync,
@@ -100,6 +101,7 @@ function checkShard(refs) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
       workerData: { dir, refs },
+      resourceLimits: { maxYoungGenerationSizeMb: 8 },
     });
     let count;
     worker.once("message", (n) => {
@@ -142,7 +144,7 @@ async function load(showPreview, replay = true) {
   let seq = 0,
     error = "",
     cleaned = false;
-  const refs = new Set(),
+  const refs = new Map(),
     current = new Map();
   try {
     if (!db) throw Error("资料目录或数据库链接无效");
@@ -154,10 +156,10 @@ async function load(showPreview, replay = true) {
       .prepare("SELECT stream, seq, rev, payload FROM events ORDER BY seq")
       .iterate()) {
       seq = row.seq;
-      refs.add(reference(row.payload));
+      refs.set(reference(row.payload), false);
       current.set(row.stream, row);
     }
-    const historic = new Set(refs);
+    const historic = new Set(refs.keys());
     for (const row of current.values()) historic.delete(reference(row.payload));
     // A bad historical object blocks every command, but does not prevent
     // inspecting independently verified current records.
@@ -166,6 +168,7 @@ async function load(showPreview, replay = true) {
     } catch (e) {
       error = "只读 · " + e.message;
     }
+    historic.clear();
     // Reopen even the previewed objects. The preview is never used for replay.
     let batch = [];
     for (const row of current.values()) {
@@ -177,20 +180,32 @@ async function load(showPreview, replay = true) {
         batch = [];
       }
     }
+    current.clear();
     if (batch.length) parentPort.postMessage({ batch });
     if (error) return { seq, error };
     checkDirectory();
-    const files = new Set(readdirSync(blobs));
-    for (const ref of refs)
-      if (!files.has(ref)) throw Error("记录缺失或版本不兼容");
+    // Reuse the verified references as a checklist. Loading a second directory
+    // listing in memory cost a full copy of every historical object name.
     const orphans = [];
-    for (const name of files) {
-      if (!objectName.test(name) || refs.has(name)) continue;
-      const path = join(blobs, name);
-      const st = lstatSync(path);
-      if (!st.isFile() || st.nlink !== 1) throw Error("内容校验失败");
-      orphans.push(path);
+    const listing = opendirSync(blobs, { bufferSize: 256 });
+    try {
+      for (let entry; (entry = listing.readSync()); ) {
+        const { name } = entry;
+        if (!objectName.test(name)) continue;
+        if (refs.has(name)) {
+          refs.set(name, true);
+          continue;
+        }
+        const path = join(blobs, name);
+        const st = lstatSync(path);
+        if (!st.isFile() || st.nlink !== 1) throw Error("内容校验失败");
+        orphans.push(path);
+      }
+    } finally {
+      listing.closeSync();
     }
+    for (const found of refs.values())
+      if (!found) throw Error("记录缺失或版本不兼容");
     checkDirectory();
     for (const path of orphans) unlinkSync(path);
     cleaned = orphans.length > 0;

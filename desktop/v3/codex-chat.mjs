@@ -711,7 +711,7 @@ function startTurn(session, input, hooks) {
     delivering = false,
     pending = 0,
     timer,
-    interrupted = false,
+    interruptSent = false,
     earlyBytes = 0;
 
   function finish(err) {
@@ -759,12 +759,26 @@ function startTurn(session, input, hooks) {
     for (const r of requests.values()) r.resolve();
   }
   function interrupt() {
-    if (!turnId || terminal || interrupted || finished) return;
-    interrupted = true;
+    if (!turnId || terminal || interruptSent || finished) return;
+    // A terminal event may still be buffered behind the acceptance callback.
+    if (early.some(([m, p]) => m === "turn/completed" && p.turn?.id === turnId))
+      return;
+    const beforeEcho = !dispatch.echoed;
+    interruptSent = true;
     rpc
       .request("turn/interrupt", { threadId, turnId }, { timeout: 5000 })
-      .catch(() => {
-        // Neither the RPC acknowledgement nor its rejection proves the turn stopped.
+      .catch((e) => {
+        // 0.180.0 can ACK turn/start before the turn is interruptible. Only
+        // this explicit rejection permits one retry, after our own echo. The
+        // echo can race the rejection. Neither reply proves the turn stopped.
+        if (
+          beforeEcho &&
+          e.code === -32600 &&
+          /\bno active turn to interrupt\b/i.test(e.message)
+        ) {
+          interruptSent = false;
+          if (dispatch.echoed) interrupt();
+        }
       });
   }
   function cancel() {
@@ -833,10 +847,11 @@ function startTurn(session, input, hooks) {
     if (!id(tid) || seen.has(tid) || (turnId && tid !== turnId)) return;
     if (
       ["item/started", "item/completed"].includes(method) &&
-      session.dispatches.echo(p.item, tid) === dispatch &&
-      !turnId
-    )
-      bind(tid);
+      session.dispatches.echo(p.item, tid) === dispatch
+    ) {
+      if (!turnId) bind(tid);
+      else if (stopping) interrupt();
+    }
     if (!turnId || delivering) {
       // Limit buffering to events relevant to this pending dispatch.
       if (

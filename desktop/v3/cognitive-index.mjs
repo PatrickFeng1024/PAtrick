@@ -59,6 +59,7 @@ function tags(x) {
 }
 export function createIndex({ fts = true } = {}) {
   let db, insert, erase, query;
+  const rowIds = new Map();
   const byTag = new Map(),
     entries = new Map();
   function degrade() {
@@ -72,7 +73,7 @@ export function createIndex({ fts = true } = {}) {
         "PRAGMA temp_store=MEMORY;CREATE VIRTUAL TABLE terms USING fts5(id UNINDEXED, text)",
       );
       insert = db.prepare("INSERT INTO terms(id,text) VALUES (?,?)");
-      erase = db.prepare("DELETE FROM terms WHERE id=?");
+      erase = db.prepare("DELETE FROM terms WHERE rowid=?");
       query = db.prepare(
         "SELECT id,bm25(terms) AS score FROM terms WHERE terms MATCH ?",
       );
@@ -83,10 +84,16 @@ export function createIndex({ fts = true } = {}) {
     const old = entries.get(id);
     if (!old) return;
     entries.delete(id);
-    for (const t of tags(old)) byTag.get(t).delete(id);
+    for (const t of tags(old)) {
+      const members = byTag.get(t);
+      members.delete(id);
+      if (!members.size) byTag.delete(t);
+    }
+    const rowId = rowIds.get(id);
+    rowIds.delete(id);
     if (db)
       try {
-        erase.run(id);
+        if (rowId != null) erase.run(rowId);
       } catch {
         degrade();
       }
@@ -102,7 +109,8 @@ export function createIndex({ fts = true } = {}) {
     }
     if (db)
       try {
-        insert.run(x.itemId, words(searchable(x)).join(" "));
+        const result = insert.run(x.itemId, words(searchable(x)).join(" "));
+        rowIds.set(x.itemId, result.lastInsertRowid);
       } catch {
         degrade();
       }
@@ -155,6 +163,9 @@ export function createIndex({ fts = true } = {}) {
   }
   return {
     rank,
+    dropScope(scope) {
+      for (const id of byTag.get(scope) ?? []) drop(id);
+    },
     get,
     drop,
     upsert,

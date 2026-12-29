@@ -3,6 +3,21 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - desktop/v3/LearningRange.jsx
+  - desktop/v3/cognitive-upgrade.mjs
+  - desktop/v3/history-follow.mjs
+  - desktop/v3/learning-range.css
+  - desktop/v3/test/cognitive-store-perf.test.mjs
+  - desktop/v3/test/cognitive-upgrade.test.mjs
+  - desktop/v3/test/desktop-v32-composer.mjs
+  - desktop/v3/test/desktop-v32.mjs
+  - desktop/v3/test/history-follow.test.mjs
+  - desktop/v3/test/v32-bench.mjs
+  - desktop/v3/test/v32-e2e-integration.test.mjs
+  - desktop/v3/test/v32-policy-fixture.mjs
+  - desktop/v3/test/v32-policy-live.mjs
+  - desktop/v3/test/v32-policy.test.mjs
+  - desktop/v3/test/v32-sessions-live.mjs
   - desktop/v3/episode-consolidator.mjs
   - desktop/v3/learning-access.mjs
   - desktop/v3/learning-live.mjs
@@ -226,6 +241,8 @@ tags: [desktop, electron, v3]
 - **T4 输入框交互、原文消息与跨端首答**　编辑器跟随能力展示附件、模型、听写和发送状态，保留原题与草稿。桌面和飞书按同一版本抢答，工具审批和复合表单留在桌面。
 
 - **T7 两阶段提取、核对与可撤回学习**　提取与核对按不同模型和授权分开执行。后台在线调用串行，前台判断优先。按会话、事件和候选记录进度，支持断点恢复、撤回依赖重算和逐工作授权。
+
+- **T8 分身与学习界面、旧资料升级和整包验收**　首次启动按来源和范围分步授权，分身可查看 Markdown、版本与案例原话。迁移按范围核对并保留原件，撤回不会复活旧授权。交付和答复回执在同一版本结清。增加双端合成问答回归、会话、输入框和容量验收脚本。
 
 **V3.1 · 自动学习设计**
 

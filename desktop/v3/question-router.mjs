@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { activeQuestion, terminalQuestion } from "./chat-flow.mjs";
 import { validateAnswer } from "./decisions.mjs";
+import { sealForecast } from "./judgment.mjs";
 import { deliveryEvidence } from "./experience.mjs";
 import {
   cognitivePolicy,
@@ -243,6 +244,17 @@ export async function answerActiveQuestion(
     phase: "chat",
     status: !rpc && result.cancelled ? "waiting" : "active",
     [field(w)]: null,
+    ...(w.independent &&
+    w.forecast?.question === q.id &&
+    input.independent === true &&
+    !rpc &&
+    !picked &&
+    !w.decisions?.length &&
+    !files.length &&
+    channel === "desktop" &&
+    !result.cancelled
+      ? { independentAnswer: { id: q.id, at: now(ctx) } }
+      : {}),
     messages: [...w.messages, message],
     ...(!permission && !result.cancelled
       ? {
@@ -321,22 +333,42 @@ export async function answerActiveQuestion(
     ctx.continueNative(row);
   }
   notify(ctx, row);
-  if (!permission && !result.cancelled && !w.independent && !w.blindGroup)
+  if (
+    !permission &&
+    !result.cancelled &&
+    !w.independent &&
+    !w.blindGroup &&
+    !auto &&
+    !q.private &&
+    !q.complex &&
+    !q.isSecret &&
+    !q.requiresApproval
+  )
     void Promise.resolve()
       .then(() =>
-        ctx.recordLiveConversationEpisode?.({
-          workId: w.id,
-          generation: w.generation,
-          questionId: q.id,
-          messageId,
-          revision: q.revision,
-        }),
+        ctx.recordLiveConversationEpisode
+          ? ctx.recordLiveConversationEpisode({
+              workId: w.id,
+              generation: w.generation,
+              questionId: q.id,
+              messageId,
+              revision: q.revision,
+            })
+          : !rpc &&
+            ctx.learn?.({
+              id: q.id,
+              workId: w.id,
+              projectId: w.projectId,
+              text: decision.answer,
+              kind: picked ? "decision" : "owner",
+              source: w.id,
+            }),
       )
       .catch(() => {});
   return row.id;
 }
 
-function settledDecisions(w) {
+export function settledDecisions(w) {
   // Settle follow-ups only after the corresponding turn has really ended.
   // For reverse RPCs the transport records the final status on its receipt.
   const settled = (d) =>
@@ -409,39 +441,46 @@ async function completed(ctx, w, text, makeQuestion) {
     (r) => r.generation === w.generation && r.title === title,
   );
   if (title && duplicate) return;
-  let delivery, correction;
+  let delivery, correction, mismatch;
   if (!title) {
     delivery = deliveryEvidence(w, now(ctx), ctx.deliveryReceipts?.(w) ?? []);
     if (!delivery?.criteria.length) {
-      if (w.delivery && delivery) await save(ctx, w, { delivery });
-      return;
+      mismatch = !w.independent && ctx.formatMismatch?.(w, text);
+      // A plain reply is already durable at settlement. Do not race the
+      // owner's next send or review with a redundant empty delivery write.
+      if (!mismatch) return;
     }
-    const failed = delivery.outcomes.filter((o) => o.result === "failed");
-    if (
-      !failed.length ||
-      ctx.settings().judgmentMode !== "auto" ||
-      interventions(w) >= 2
-    ) {
-      const row = await save(ctx, w, {
-        delivery,
-        ...(delivery.passed
-          ? { status: "done", phase: "done", completedAt: now(ctx) }
-          : {}),
-      });
-      notify(ctx, row);
-      return row;
+    if (!mismatch) {
+      const failed = delivery.outcomes.filter((o) => o.result === "failed");
+      if (
+        !failed.length ||
+        ctx.settings().judgmentMode !== "auto" ||
+        interventions(w) >= 2
+      ) {
+        const row = await save(ctx, w, {
+          delivery,
+          ...(delivery.passed
+            ? { status: "done", phase: "done", completedAt: now(ctx) }
+            : {}),
+        });
+        notify(ctx, row);
+        return row;
+      }
+      correction = {
+        artifactDigest: delivery.artifactDigest,
+        messageId: delivery.messageId,
+        differences: failed.map((o) => o.criterion),
+        text:
+          "请按以下未满足的验收条件修订当前交付，保留其他内容。\n" +
+          failed.map((o) => o.criterion).join("\n"),
+      };
     }
-    correction = {
-      artifactDigest: delivery.artifactDigest,
-      messageId: delivery.messageId,
-      differences: failed.map((o) => o.criterion),
-      text:
-        "请按以下未满足的验收条件修订当前交付，保留其他内容。\n" +
-        failed.map((o) => o.criterion).join("\n"),
-    };
   }
   const q = {
-    ...makeQuestion({ question: title ?? "是否按验收标准修订当前交付？" }),
+    ...makeQuestion({
+      question: title ?? mismatch?.title ?? "是否按验收标准修订当前交付？",
+    }),
+    ...(mismatch ? { fromResult: true, draft: text } : {}),
     step: 0,
     kind: "question",
     returnMode: "followUp",
@@ -450,12 +489,22 @@ async function completed(ctx, w, text, makeQuestion) {
     receivedAt: now(ctx),
     ...(correction ? { fromResult: true, correction } : {}),
   };
-  if (w.independent) q.options = [];
+  let forecast;
+  if (w.independent) {
+    q.options = [];
+    const sealed = await ctx.assess?.(
+      w,
+      { kind: "question", text: q.title, choices: [] },
+      { localOnly: true, blind: true },
+    );
+    if (sealed?.ref) forecast = sealForecast(w, q, sealed);
+  }
   q.route = q.options.length ? "decision_card" : "manual_hint";
   const row = await save(ctx, w, {
     generation: w.generation + 1,
     phase: "reply",
     question: q,
+    ...(forecast ? { forecast } : {}),
     ...(delivery ? { delivery } : {}),
   });
   notify(ctx, row);
@@ -744,6 +793,7 @@ async function routeQuestion(ctx, w, tasks) {
     const analysis = {
       goal: w.goal,
       question: q.title,
+      ...(q.draft ? { draft: q.draft } : {}),
       options: q.options.map((o) => o.label ?? o.title),
       standards: rules,
       task: w.steps?.[w.step]?.task,

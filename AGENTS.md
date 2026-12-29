@@ -109,3 +109,7 @@ node scripts/doctor.mjs --json    # 只读环境健康自检
 历史学习的离线回归使用合成会话和隔离索引。`desktop/v3/test/live-history.mjs` 会读取真实历史并调用在线智能体，须另获本人明确授权。
 
 V3.1 的问答回查和在线归纳独立授权。`desktop/v3/test/local-pairs.mjs` 读取本人 Codex 归档，仅在获准时指定截止时间运行，只输出审计计数。日常回归用 `test/desktop-decisions.mjs` 与 `test/learning-bench-v31.mjs` 的合成数据。复现方法见 [V3.1 验收记录](docs/plans/PAtrick-V3.1/验收.md)。
+
+V3.2 的原生会话按账号、工作、会话及请求版本绑定。收到权限请求只允许本人在受信桌面明确作答。发送结果未知时不重投。个人资料的范围、有效期与来源必须在引用前重新核对，升级和回退都要保留撤回记录。
+
+桌面端离线验证运行 `npm run test:acceptance`，打包后指定隔离的 `APP_BIN` 再运行 `npm run test:acceptance:app`。输入框专项见 `test/desktop-v32-composer.mjs`，大样本对照见 `test/v32-bench.mjs`。真实模型合成题验证 `test/v32-policy-live.mjs` 会消耗在线额度，须经本人授权单独启用，严禁混入真实会话。

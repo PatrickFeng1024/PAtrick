@@ -117,6 +117,7 @@ try {
     assert.deepEqual((await api.snapshot()).jobs, jobs);
     await allow.click();
   }
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   await authorize(true);
   await page.locator(".welcome").waitFor({ state: "hidden" });
   // These original ten suggestions have neither a bound project nor
@@ -199,6 +200,7 @@ try {
   await button("编排").click();
   await page.getByRole("textbox", { name: "编排", exact: true }).waitFor();
   await button("学习").click();
+  await page.getByRole("button", { name: "导入文件与旧版来源" }).click();
   await allow.waitFor();
   assert.deepEqual(f.calls(), beforeSettings);
   assert.deepEqual((await api.snapshot()).jobs, latest.jobs);
