@@ -322,7 +322,12 @@ export const ChatMessage = memo(function ChatMessage({
         streaming ? "streaming" : "",
       ].join(" ")}
       tabIndex={streaming ? undefined : 0}
+      onPointerDownCapture={(e) => {
+        delete e.currentTarget.dataset.keyboard;
+      }}
       onKeyDown={(e) => {
+        if (e.key === "Tab" || e.key === "Enter")
+          e.currentTarget.dataset.keyboard = "true";
         // Chromium may hide the hover rail between leaving the article and
         // focusing its first action. Move focus before the rail disappears.
         if (

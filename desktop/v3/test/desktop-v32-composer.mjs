@@ -1335,6 +1335,8 @@ async function main() {
     );
     await btn("返回正文").click();
     await page.locator(".message-source").waitFor({ state: "detached" });
+    await page.mouse.move(1, 1);
+    await message.locator(".message-tools").waitFor({ state: "hidden" });
     await original();
   });
   await check(
