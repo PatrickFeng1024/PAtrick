@@ -584,3 +584,7 @@
 ## [2026-12-29] commit-sync | V3.2 T8.3 保留原生路径诊断入口
 - **Commit Scope**　desktop/v3 的保留原生路径诊断入口与相关回归。
 - **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。容量测试的额外诊断同时记录 realpathSync 与其 native 方法，计时轮次不插入探针。
+
+## [2026-12-29] commit-sync | V3.2 T8.4 实施与验收记录
+- **Commit Scope**　desktop/v3 的实施与验收记录与相关回归。
+- **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。[验收结果](../docs/plans/PAtrick-V3.2/实施与验收.md)按任务标明代码、合成回放、真实模型与本机容量对照，保留未验清单。

@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - docs/plans/PAtrick-V3.2/实施与验收.md
   - desktop/v3/LearningRange.jsx
   - desktop/v3/cognitive-upgrade.mjs
   - desktop/v3/history-follow.mjs
@@ -249,6 +250,8 @@ tags: [desktop, electron, v3]
 - **T8.2 减少跨项目检索的目录解析开销**　保留各级目录的身份检查，创建目录前核对父路径，访问前统一解析完整路径。替换祖先目录或改成链接后拒绝读写。
 
 - **T8.3 保留原生路径诊断入口**　容量测试的额外诊断同时记录 realpathSync 与其 native 方法，计时轮次不插入探针。
+
+- **T8.4 实施与验收记录**　[验收结果](../../docs/plans/PAtrick-V3.2/实施与验收.md)按任务标明代码、合成回放、真实模型与本机容量对照，保留未验清单。
 
 **V3.1 · 自动学习设计**
 

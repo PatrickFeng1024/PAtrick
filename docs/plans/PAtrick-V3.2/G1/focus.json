@@ -1,0 +1,1577 @@
+[
+  {
+    "width": 1280,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 1280,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 1280,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 1280,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 1280,
+    "tag": "SUMMARY",
+    "label": "查看全部做法与依据",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 1280,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "语音输入",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "语音输入",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 390,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "上下文用量 · 45%  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "上下文用量 · 45%  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "语音输入  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "上下文用量 · 45%  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "上下文用量 · 45%  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "语音输入  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "上下文用量 · 45%  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "关闭",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "更多操作",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "上下文用量 · 45%  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "语音输入  ",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 320,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "权限设置",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "按需授权",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "只读",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "取消切换",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "取消切换",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "原稿.md",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "关闭",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "重试 超限.txt",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "示例.png",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "关闭",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 原稿.md",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 粘贴.png",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 拖入.png",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除 示例.png",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "工作模式",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "plan",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "goal",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "取消切换",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "模型选择 · Codex · GPT-6.3 Astra · medium",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "搜索所有智能体与模型",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "Antigravity",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "Carbon",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "推理强度",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "编辑排队消息 1",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "编辑排队消息",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "编辑排队消息 1",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "编辑排队消息",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "保存",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "移除排队消息 1",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "中断并发送",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 2,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 6,
+    "end": 8
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 6,
+    "end": 8
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "取消听写",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "语音输入",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "插入识别结果",
+    "start": 5,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 5,
+    "end": 5
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "结束听写",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "合成麦克风拒绝",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "合成发送失败",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "拒绝",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "份数",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "份数",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "提交全部回答",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "SUMMARY",
+    "label": "查看并允许",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "INPUT",
+    "label": "",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "拒绝，直接回答",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "选择单独链接升级指南",
+    "start": 0,
+    "end": 0
+  },
+  {
+    "width": 720,
+    "tag": "TEXTAREA",
+    "label": "工作要求",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "添加附件",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "ARTICLE",
+    "label": " Codex我核对了本周的改动。对外只需介绍两项变化，内部还需要补齐升级步骤。内部文档和官",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "查看原文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "SECTION",
+    "label": "原始消息",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "返回正文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "查看原文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "查看原文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "SECTION",
+    "label": "原始消息",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "查看原文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "SECTION",
+    "label": "原始消息",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "查看原文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "SECTION",
+    "label": "原始消息",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "查看原文",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "↓ 回到底部",
+    "start": 18,
+    "end": 18
+  },
+  {
+    "width": 720,
+    "tag": "BUTTON",
+    "label": "标记完成",
+    "start": 18,
+    "end": 18
+  }
+]

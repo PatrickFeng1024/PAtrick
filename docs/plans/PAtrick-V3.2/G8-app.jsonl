@@ -1,0 +1,6 @@
+{"pass":1,"tag":"v31","firstMs":8549,"verifiedMs":8598,"peakMiB":573.0625,"samples":39,"version":"3.1.0","works":1001}
+{"pass":1,"tag":"v32","firstMs":5971,"verifiedMs":6030,"peakMiB":560.21875,"samples":36,"version":"3.2.0","works":1001}
+{"pass":2,"tag":"v32","firstMs":3860,"verifiedMs":3920,"peakMiB":523.203125,"samples":22,"version":"3.2.0","works":1001}
+{"pass":2,"tag":"v31","firstMs":6300,"verifiedMs":6360,"peakMiB":548.109375,"samples":39,"version":"3.1.0","works":1001}
+{"pass":3,"tag":"v31","firstMs":4316,"verifiedMs":4358,"peakMiB":552.65625,"samples":25,"version":"3.1.0","works":1001}
+{"pass":3,"tag":"v32","firstMs":5868,"verifiedMs":5911,"peakMiB":540.28125,"samples":35,"version":"3.2.0","works":1001}

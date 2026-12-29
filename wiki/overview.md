@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-29
 sources:
+  - docs/plans/PAtrick-V3.2/实施与验收.md
   - docs/requirements/PAtrick产品设计-V3.2.md
   - docs/requirements/PAtrick-V3.2/README.md
   - docs/plans/PAtrick技术设计-V3.2.md
@@ -68,7 +69,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 [V3.2 产品设计](../docs/requirements/PAtrick产品设计-V3.2.md)与[原型路径](../docs/requirements/PAtrick-V3.2/README.md)展示首次学习、对话内决定和本地分身。首次可选最近 50、100 或全部会话，分开约定来源、在线处理方与后续引用。图标和名称一起标明实际执行者。
 
-[V3.2 技术设计与实施计划](../docs/plans/PAtrick技术设计-V3.2.md)（待实施）把原生对话与个人判断连起来。桌面端参考 Orca 的输入控件，直接连接 Codex 和 Antigravity。后台从授权的历史与新工作恢复一次选择的前因后果，核实本人意图、例外和交付证据，再更新本地 Markdown。[学习架构与分工](../docs/plans/PAtrick技术设计-V3.2.md#learning-flow)将统计、授权、复原、提取、核对、写入和应用分为七步，另列三张时序图、八项任务和整体验收。
+[V3.2 技术设计与实施计划](../docs/plans/PAtrick技术设计-V3.2.md)把原生对话与个人判断连起来。T1–T8 代码、Mac 打包测试和未验范围见[实施与验收记录](../docs/plans/PAtrick-V3.2/实施与验收.md)。桌面端参考 Orca 的输入控件，直接连接 Codex 和 Antigravity。后台从授权的历史与新工作恢复一次选择的前因后果，核实本人意图、例外和交付证据，再更新本地 Markdown。[学习架构与分工](../docs/plans/PAtrick技术设计-V3.2.md#learning-flow)将统计、授权、复原、提取、核对、写入和应用分为七步，另列三张时序图、八项任务和整体验收。
 
 V3.1 的[自动学习技术设计](../docs/plans/PAtrick-V3.1/自动学习技术设计.md)将本机决策取证、增量归纳与受限回查接入同一条学习流程。进度见[桌面模块](modules/desktop-v3.md)。
 

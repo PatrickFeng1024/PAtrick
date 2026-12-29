@@ -1,8 +1,11 @@
 ---
 title: "文件真源 Markdown 工作区与三路 Diff"
 category: concepts
-updated: 2026-12-27
+updated: 2026-12-29
 sources:
+  - desktop/v3/cognitive-store.mjs
+  - desktop/v3/cognitive-files.mjs
+  - docs/plans/PAtrick-V3.2/实施与验收.md
   - docs/requirements/PAtrick-V3.0/分身学习/README.md
   - docs/requirements/PAtrick-V3.0/自动学习/README.md
   - docs/plans/PAtrick-V3.0/会话学习调研与评审.md
@@ -56,6 +59,10 @@ tags: [markdown, workspace, fts5, 3-way-diff, file-first]
 默认目录为 `<dataDir>/workspace/`。本机「设置 → 工作资料区 → Markdown 保存目录」接受已存在的绝对路径。配置与新根路径的索引在一次 SQLite 事务中更新。提交后切换监听，原稿留在原处。启动参数或 `PATRICK_WORKSPACE_DIR` 可指定受启动配置管理的目录。自定义目录暂时失联时，工作区返回不可用，用户仍可在设置页恢复默认目录或重新选择。
 
 恢复默认目录时重新检查默认路径的解析结果与数据目录的边界，使用恢复动作当时的目录身份。
+
+## V3.2 桌面端
+
+[本机分身](../modules/desktop-v3.md)按全局、项目与工作范围存储 Markdown，以稳定条目 ID 和版本关联证据。主题文件写入由日志记录意图和确认。使用前检查文件摘要、目录身份、授权和来源。检索索引可重建，来源撤回时先隔离受影响条目。升级和外部编辑的验证范围见[实施与验收](../../docs/plans/PAtrick-V3.2/实施与验收.md)。下文记录旧版工作区实现。
 
 ## 1. 统一目录拓扑（`WORKSPACE_STANDARD_DIRS`）
 
