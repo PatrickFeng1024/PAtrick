@@ -527,3 +527,8 @@
 
 - **Commit Scope**: `docs/plans/PAtrick技术设计-V3.2.md`, `wiki/overview.md`, `wiki/modules/desktop-v3.md`, `wiki/log.md`
 - **Wiki Updates**: 按三轮独立首席架构师评审（协议真实性闭环、8 模块极简收敛与单一持久化源、多 Agent 对称扩展与长周期预算/撤回实机核验）更新 `wiki/overview.md` 与 `wiki/modules/desktop-v3.md` 中的 V3.2 终稿架构摘要。
+
+## [2026-12-29] commit-sync | V3.2 原生对话与个人判断技术设计复核
+
+- **Commit Scope** 涵盖 `docs/plans/PAtrick技术设计-V3.2.md`、`wiki/overview.md`、`wiki/modules/desktop-v3.md` 与本日志。
+- **Wiki Updates** 同步对话与首答、案例归纳、授权撤回、任务依赖和验收口径。技术稿记录三轮独立评审及 Antigravity Orchestrator（Carbon）的采纳结果。未改动桌面实现与工程约束。

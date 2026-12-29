@@ -1,7 +1,7 @@
 ---
 title: "PAtrick 架构全景与阅读指南"
 category: overview
-updated: 2026-12-28
+updated: 2026-12-29
 sources:
   - docs/plans/PAtrick技术设计-V3.2.md
   - docs/plans/PAtrick-V3.1/自动学习技术设计.md
@@ -64,7 +64,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-V3.2 的[技术设计与实施计划](../docs/plans/PAtrick技术设计-V3.2.md)（已完成三轮独立首席架构师评审定稿）严格对照 `stablyai/orca` 对齐对话框排版、常驻 Composer 五层插槽与 `Codex App Server` / `agy ACP` 及 `Claude` / `Gemini` 多 Agent 结构化会话协议（清除除代为回答与等待用户决策卡外的一切弹窗与一切输入拼接，阻塞式提问 RPC 直通 `"answer"` 模式防入队死锁，无建议时仅在底部输入框下方显示 `11px` 小字提示），并将记忆与判断能力收敛为“纯净双层领域化 Markdown（`MEMORY.md` / `JUDGMENTS.md` + 主题文档 + `archive.md`，接入 `budget.files` 容量准入）+ 进程内 `:memory:` FTS5 BM25 实时同步检索 + `events.db` 按作用域分片演化账本与跨批桥接撤回 + 对称多 Agent 原始 `Buffer` 零唤醒拐点片段（`EpisodeWindow`）归纳 + 跨独立会话 `emerging → active` 双阶晋升”架构。
+[V3.2 技术设计与实施计划](../docs/plans/PAtrick技术设计-V3.2.md)（待实施）把原生对话与个人判断连起来。桌面端参考 Orca 的输入控件，直接连接 Codex 和 Antigravity。后台从授权的历史与新工作恢复一次选择的前因后果，核实本人意图、例外和交付证据，再更新本地 Markdown。三张时序图、八项任务和整体验收均在技术稿中。
 
 V3.1 的[自动学习技术设计](../docs/plans/PAtrick-V3.1/自动学习技术设计.md)将本机决策取证、增量归纳与受限回查接入同一条学习流程。进度见[桌面模块](modules/desktop-v3.md)。
 
