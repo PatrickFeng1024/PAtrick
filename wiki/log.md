@@ -536,3 +536,7 @@
 ## [2026-12-29] commit-sync | V3.2 产品设计与原型评审
 - **Commit Scope**  新增产品设计、Figma 跳转索引和关键画面，区分历史选择、跨端授权和工作中引用。
 - **Wiki Updates**  overview、modules/desktop-v3 增加待实施的产品路径与设计依据。
+
+## [2026-12-29] commit-sync | V3.2 学习流程与联合审阅
+- **Commit Scope**　产品稿与技术稿同步更新授权、选取范围、模型、七步学习、并发、估时及发布验证。加入两端图标及三轮内部和 Carbon 第三方审阅的处理记录。
+- **Wiki Updates**　overview、modules/desktop-v3 补充学习架构及调度索引，保留设计待实施标记。未变更现行工程约束。
