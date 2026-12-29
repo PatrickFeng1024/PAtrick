@@ -1,3 +1,4 @@
+import { activeQuestion as openQuestion } from "./chat-flow.mjs";
 // Keep the first write in flight and only the newest replacement. An edit
 // arriving during a write is durable before flush() resolves.
 export function draftQueue(save) {
@@ -31,32 +32,138 @@ export function unconfirmed(w) {
   return !!w.uncertain || w.dispatch === "unknown";
 }
 
-export function composerMode(w, draft, sending, stopping) {
-  if (stopping || (w.native === true && unconfirmed(w))) return "disabled";
-  if (sending) return "stop";
-  // Legacy clients omit the second argument until their preview is ready.
-  // The desktop editor supplies the current draft on every render.
-  if (w.status === "draft") return draft ? "send" : "preview";
-  const hasDraft = !!(draft?.text?.trim() || draft?.attachments?.length);
-  if (w.status === "active")
-    return w.native === true && hasDraft ? "queue" : "stop";
-  if (w.status === "waiting" && w.phase === "reply" && w.question)
-    return w.question.researching && !hasDraft ? "stop" : "send";
-  if (w.native !== true) return "disabled";
-  if (w.status === "paused") {
-    if (w.dispatch === "prepared") return "disabled";
-    return w.queueHeld || w.queue?.length ? "queue" : "send";
-  }
-  if (w.status !== "waiting") return "disabled";
-  if (w.phase === "chat") return w.queue?.length ? "queue" : "send";
+// RPCs can arrive while the turn is still running. A tool request always
+// outranks any business suggestion, even if the host supplies both snapshots.
+export function activeQuestion(w) {
+  if (!["waiting", "active"].includes(w.status)) return;
+  const request = w.request;
+  const q =
+    openQuestion(w) ??
+    (w.revoked || w.uncertain || w.stopping ? null : w.activeQuestion);
+  if (!q || q.answer != null || q.closed || q.cancelled) return;
+  const rpc = q.returnMode === "rpc" || !!request;
+  const permission = [
+    "permission",
+    "approval",
+    "tool",
+    "tool_approval",
+  ].includes(q.kind);
+  const id = q.questionId ?? q.id;
+  const form =
+    q.complex ??
+    !!(q.fields?.length || q.schema?.properties || q.questions?.length);
+  return {
+    q,
+    id,
+    rpc,
+    permission,
+    form,
+    allowText:
+      !permission &&
+      !form &&
+      (rpc ? q.allowText === true : q.allowText !== false),
+    key: JSON.stringify([w.id, w.generation, id, q.revision, q.step]),
+    locked: ["prepared", "writing", "accepted", "unknown", "settled"].includes(
+      q.dispatch,
+    ),
+  };
+}
+
+export function currentConfig(w) {
+  const config = w.activeSession?.effectiveConfig ?? w.effectiveConfig ?? {};
+  return {
+    manual: config.agent ?? w.activeSession?.agent ?? w.agent ?? "auto",
+    model: config.model ?? w.model ?? "",
+    permission: config.permission ?? w.permission ?? "confirm",
+    effort: config.effort ?? w.effort,
+    speed: config.speed ?? w.speed,
+    mode: config.mode,
+  };
+}
+
+// Used by pointer and keyboard dispatch, and safe to import in the host.
+// A disabled action retains its identity for feedback, never for dispatch.
+export function composerAction(w, draft = {}, flags = {}) {
+  const question = activeQuestion(w);
+  const running = w.status === "active" || !!question?.q.researching;
+  const canStop = running || !!question?.rpc;
+  const files = draft.attachments ?? [];
+  const text = !!draft.text?.trim();
+  const content = text || !!files.length;
+  const result = (mode, disabled = false, reason, alternate) => ({
+    mode,
+    disabled,
+    reason,
+    canStop,
+    alternate,
+  });
   if (
-    w.phase === "request" &&
-    w.request?.kind === "question" &&
-    w.request.allowText === true &&
-    !draft?.attachments?.length
+    flags.stopping ||
+    w.stopping ||
+    w.revoked ||
+    unconfirmed(w) ||
+    question?.locked ||
+    w.request?.dispatch ||
+    w.question?.dispatch ||
+    flags.busy
   )
-    return "answer";
-  return "disabled";
+    return {
+      ...result("disabled", true, unconfirmed(w) ? "unknown" : "waiting"),
+      canStop: false,
+    };
+  if (question && !question.allowText)
+    return result(
+      "disabled",
+      true,
+      question.permission ? "permission" : "options",
+    );
+  if (
+    flags.transcribing ||
+    flags.picking ||
+    files.some((f) => f.status === "pending")
+  )
+    return result("disabled", true, "processing");
+  if (
+    files.some((f) => f.error || f.status === "failed") ||
+    (files.length && (question?.rpc || flags.unsupported))
+  )
+    return result("disabled", true, "attachments");
+  if (question)
+    return !text && !files.length && canStop
+      ? result("stop")
+      : result("answer", !text);
+  if (flags.invalidConfig) return result("disabled", true, "config");
+  if (w.status === "draft") return result("send", !content);
+  if (running) {
+    if (!content || !w.native) return result("stop");
+    const steer =
+      !flags.switching &&
+      (w.capabilities?.steer === true ||
+        w.activeSession?.capabilities?.steer === true);
+    const prefer = steer && flags.preferSteer;
+    return result(
+      prefer ? "steer" : "queue",
+      false,
+      undefined,
+      steer ? (prefer ? "queue" : "steer") : undefined,
+    );
+  }
+  if (
+    w.native &&
+    ((w.status === "waiting" && w.phase === "chat") ||
+      (w.status === "paused" && w.dispatch !== "prepared"))
+  )
+    return result(w.queueHeld || w.queue?.length ? "queue" : "send", !content);
+  return result("disabled", true);
+}
+
+// Compatibility for V3.0/3.1 including pre-preview clients.
+export function composerMode(w, draft, sending, stopping) {
+  if (stopping || (w.native && unconfirmed(w))) return "disabled";
+  if (sending) return "stop";
+  if (w.status === "draft" && !draft) return "preview";
+  const { mode } = composerAction(w, draft ?? {});
+  return mode === "answer" && w.phase === "reply" ? "send" : mode;
 }
 
 export function shortcut(e, preference = "enter") {
@@ -77,36 +184,60 @@ export function canResume(w) {
   return w.native === true && !unconfirmed(w) && w.status === "paused";
 }
 
-function replyTarget(w) {
-  return {
+function answerCommand(w, data) {
+  const target = activeQuestion(w);
+  if (!target || target.locked || target.id == null) return;
+  const { q, id, rpc, allowText, form, permission } = target;
+  const binding = {
     id: w.id,
     generation: w.generation,
-    questionId: w.question.id,
-    revision: w.question.revision,
+    questionId: id,
+    revision: q.revision,
+    ...(q.step != null && { step: q.step }),
   };
+  const command = rpc
+    ? {
+        action: "answer",
+        id: w.id,
+        requestId: q.requestId ?? q.id ?? id,
+        ...(q.revision != null && {
+          ...binding,
+          rev: w.rev,
+          expectedRev: w.rev,
+        }),
+      }
+    : binding;
+  if (data.cancelled) return { ...command, cancelled: true };
+  if (
+    data.optionId != null &&
+    ((!rpc && !q.options) ||
+      q.options?.filter((o) => o.id === data.optionId).length === 1)
+  )
+    return { ...command, optionId: data.optionId };
+  if (permission) return;
+  if (form && data.values) return { ...command, values: data.values };
+  if (!rpc && data.useAdvice) return { ...command, useAdvice: true };
+  if (allowText && data.text?.trim())
+    return {
+      ...command,
+      text: data.text,
+      ...(!rpc && {
+        independent: data.independent,
+        attachments: data.attachments ?? [],
+      }),
+    };
 }
 
-function requestAnswer(w, answer) {
-  const request = w.request;
-  if (w.phase !== "request" || w.status !== "waiting" || request?.id == null)
-    return;
-  const target = { action: "answer", id: w.id, requestId: request.id };
-  if (answer.cancelled === true) return { ...target, cancelled: true };
-  if (
-    answer.optionId != null &&
-    request.options?.some((option) => option.id === answer.optionId)
-  )
-    return { ...target, optionId: answer.optionId };
-  if (
-    request.kind === "question" &&
-    request.allowText === true &&
-    answer.text?.trim()
-  )
-    return { ...target, text: answer.text };
-}
+const newDraft = (text = "") => ({
+  draftId: crypto.randomUUID(),
+  draftRev: 0,
+  text,
+  attachments: [],
+  selection: { start: text.length, end: text.length, top: 0 },
+});
 
-// One editor per work, retained while the user visits other tabs. The same
-// operation latch protects the keyboard, pointer and re-mounted components.
+// Persist the ordinary draft independently of blocking questions. The editor
+// instance also outlives navigation away from this work.
 export function createChatEditor(
   work,
   call,
@@ -114,42 +245,62 @@ export function createChatEditor(
 ) {
   const { id, projectId } = work;
   const listeners = new Set();
-  let value = {
-    text: work.status === "draft" ? (work.goal ?? "") : "",
-    paths: work.roots ?? [],
-    choice: { manual: "auto", permission: "confirm", attachments: [] },
-    busy: false,
-    stopping: false,
-  };
-  let revision = 0,
-    pending,
+  const ordinary = newDraft(work.status === "draft" ? (work.goal ?? "") : "");
+  const slots = new Map([["", ordinary]]);
+  let slot = ordinary;
+  let config = work.pendingChoice;
+  let pending,
     stopGeneration,
     saveFailed = false;
-  function update(patch) {
-    value = { ...value, ...patch };
+  let value = {
+    paths: work.roots ?? [],
+    busy: false,
+    stopping: false,
+    queueEdit: null,
+  };
+  function update(patch = {}) {
+    value = {
+      ...value,
+      ...patch,
+      text: slot.text,
+      draftId: slot.draftId,
+      draftRev: slot.draftRev,
+      choice: {
+        ...currentConfig(work),
+        ...config,
+        attachments: slot.attachments,
+      },
+      pendingChoice: config,
+    };
     for (const listener of listeners) listener();
   }
   function saveDraft() {
     saves.put({
       id,
       projectId,
-      text: value.text,
+      text: ordinary.text,
       roots: value.paths,
-      ...(!value.text && value.choice.attachments.length
-        ? { keepEmpty: true }
-        : {}),
+      ...(!ordinary.text && ordinary.attachments.length && { keepEmpty: true }),
     });
   }
   function draft(w, text, paths = value.paths) {
-    revision++;
-    update({ text, paths });
-    // A later keystroke belongs to the follow-up once the initial send starts.
-    if (w.status === "draft" && !pending) saveDraft();
+    slot.draftRev++;
+    slot.text = text;
+    update({ paths });
+    if (w.status === "draft" && !pending && slot === ordinary) saveDraft();
   }
-  function choose(patch) {
-    update({ choice: { ...value.choice, ...patch } });
+  function choose({ attachments, ...patch }) {
+    if (attachments) {
+      slot.attachments = attachments;
+      slot.draftRev++;
+    }
+    if (Object.keys(patch).length) config = { ...config, ...patch };
+    update();
   }
-
+  function cancelChoice() {
+    config = undefined;
+    update();
+  }
   async function stop(native, generation) {
     stopGeneration = generation;
     update({ stopping: true });
@@ -159,48 +310,91 @@ export function createChatEditor(
         id,
         generation,
       });
-      // A successful interrupt request is not a terminal event.
     } catch (error) {
       update({ stopping: false });
       throw error;
     }
   }
   async function interrupt(w) {
-    if (value.stopping) return;
+    if (value.stopping || unconfirmed(w)) return;
     if (pending) {
       pending.cancelled = true;
       update({ stopping: true });
     } else if (
-      w.status === "active" ||
-      (w.status === "waiting" && w.phase === "reply" && w.question?.researching)
+      !value.busy &&
+      w.native &&
+      w.question?.returnMode &&
+      w.question.researching
     ) {
+      await act(w, "reply", { cancelled: true });
+    } else if (
+      !value.busy &&
+      (w.status === "active" ||
+        w.question?.researching ||
+        (w.nativeVersion >= 2 && w.request))
+    )
       await stop(w.native === true, w.generation);
-    }
   }
   function observe(w) {
-    if (
+    const question = activeQuestion(w);
+    const key = question?.allowText ? question.key : "";
+    const changed = work !== w || !value.choice;
+    work = w;
+    if (!slots.has(key)) slots.set(key, newDraft());
+    slot = slots.get(key);
+    // Keep only drafts belonging to the currently open question.
+    for (const [k, discarded] of slots)
+      if (k && k !== key) {
+        const refs = discarded.attachments.map((f) => f.ref).filter(Boolean);
+        if (refs.length)
+          void call("attachments", {
+            action: "release",
+            workId: id,
+            draftId: discarded.draftId,
+            refs,
+          }).catch(() => {});
+        slots.delete(k);
+      }
+    const finished =
       value.stopping &&
       !pending &&
       (w.generation > stopGeneration ||
         (w.generation === stopGeneration &&
           w.status !== "active" &&
-          !w.question?.researching))
-    )
-      update({ stopping: false });
+          !w.question?.researching));
+    const editGone =
+      value.queueEdit && !w.queue?.some((m) => m.id === value.queueEdit.id);
+    if (changed || finished || editGone || value.draftId !== slot.draftId)
+      update({
+        ...(finished && { stopping: false }),
+        ...(editGone && { queueEdit: null }),
+      });
   }
+  observe(work);
 
-  async function send(w, independent) {
-    if (value.busy || value.stopping) return;
-    const { text, choice } = value;
-    const { attachments } = choice;
-    const mode = composerMode(w, { text, attachments });
-    if (!["send", "queue", "answer"].includes(mode)) return;
-    const first = w.status === "draft";
-    const decision =
-      w.status === "waiting" && w.phase === "reply" && w.question;
-    if (!text.trim() && (!attachments.length || decision || mode === "answer"))
+  async function send(w, independent, options = {}) {
+    const { text, choice, busy, stopping } = value;
+    const { attachments, ...requested } = choice;
+    const action = composerAction(
+      w,
+      { text, attachments },
+      {
+        ...options,
+        busy,
+        stopping,
+        switching: !!config && w.status !== "draft",
+      },
+    );
+    if (
+      action.disabled ||
+      !["send", "queue", "answer", "steer"].includes(action.mode)
+    )
       return;
-    const ticket = { revision, cancelled: false };
+    const mode = options.alternate ? action.alternate : action.mode;
+    if (!mode) return;
+    const first = w.status === "draft";
+    const question = activeQuestion(w);
+    const ticket = { slot, revision: slot.draftRev, config, cancelled: false };
     pending = ticket;
     update({ busy: true });
     let result;
@@ -211,33 +405,62 @@ export function createChatEditor(
         await saves.flush();
         saveFailed = false;
       }
-      if (decision) {
-        result = await call("reply", {
-          ...replyTarget(w),
-          text,
-          independent,
-          attachments,
-        });
-      } else if (mode === "answer") {
-        const answer = requestAnswer(w, { text });
+      const detail = {
+        draftId: ticket.slot.draftId,
+        draftRev: ticket.revision,
+      };
+      if (question) {
+        const answer = answerCommand(w, { text, independent, attachments });
         if (!answer) return;
-        result = await call("chat", answer);
+        result = await call(question.rpc ? "chat" : "reply", {
+          ...answer,
+          ...(options.versioned && !question.rpc && detail),
+        });
       } else {
+        const requestId = crypto.randomUUID();
+        const { manual, model, permission, ...settings } = requested;
         result = await call("chat", {
-          action: "send",
+          action: mode === "steer" ? "steer" : "send",
           id,
           text,
-          manual: first ? choice.manual : w.agent,
-          permission: first ? choice.permission : w.permission,
-          model: (first ? choice.model : w.model) || undefined,
+          manual,
+          permission,
+          model: model || undefined,
           attachments,
-          requestId: crypto.randomUUID(),
+          requestId,
+          ...(options.versioned && {
+            ...detail,
+            clientMessageId: requestId,
+            generation: w.generation,
+            grantRev: options.grantRev,
+            requestedConfig: {
+              agent: manual,
+              model: model || undefined,
+              permission,
+              ...settings,
+            },
+            ...settings,
+          }),
         });
       }
-      if (ticket.revision === revision) update({ text: "" });
-      if (value.choice.attachments === attachments) choose({ attachments: [] });
+      if (result?.dispatch === "unknown" || result?.accepted === false)
+        return false;
+      if (ticket.slot.draftRev === ticket.revision) {
+        ticket.slot.text = "";
+        ticket.slot.attachments = [];
+        ticket.slot.draftRev++;
+        ticket.slot.selection = { start: 0, end: 0, top: 0 };
+      } else if (
+        ticket.slot.attachments === attachments &&
+        attachments.length
+      ) {
+        // A keystroke during IPC is a new draft. Do not reuse consumed grants.
+        ticket.slot.attachments = [];
+      }
+      if (!question && ticket.config === config) config = undefined;
     } catch (error) {
-      if (first && revision !== ticket.revision) saveDraft();
+      if (first && ticket.revision !== ordinary.draftRev) saveDraft();
+      if (!first && !question && ticket.config === config) config = undefined;
       update({ stopping: false });
       throw error;
     } finally {
@@ -245,60 +468,96 @@ export function createChatEditor(
       update({ busy: false });
     }
     if (ticket.cancelled) {
-      const native = first || w.native === true;
       const generation =
-        result?.generation ?? (decision ? w.generation + 1 : w.generation);
-      if (generation != null) await stop(native, generation);
+        result?.generation ??
+        (question && !question.rpc ? w.generation + 1 : w.generation);
+      if (generation != null)
+        await stop(first || w.native === true, generation);
       else update({ stopping: false });
     }
+    return true;
   }
 
   async function act(w, action, data = {}) {
     if (value.busy || value.stopping) return false;
-    let command;
+    let command,
+      method = "chat";
+    const question = activeQuestion(w);
     if (unconfirmed(w)) {
       if (
-        w.native !== true ||
+        !w.native ||
         w.status !== "paused" ||
         !w.uncertain ||
         action !== "abandon"
       )
         return false;
       command = { action, id };
-    } else if (action === "reply") {
-      if (w.status !== "waiting" || w.phase !== "reply" || !w.question)
-        return false;
-      command = { ...replyTarget(w), ...data };
-    } else if (
-      w.native !== true ||
-      !["waiting", "active", "paused"].includes(w.status)
-    )
+    } else if (action === "reply" || action === "answer") {
+      if (!question || (action === "reply") === question.rpc) return false;
+      command = answerCommand(w, data);
+      if (!question.rpc) method = "reply";
+    } else if (!w.native || !["waiting", "active", "paused"].includes(w.status))
       return false;
-    else if (action === "answer") command = requestAnswer(w, data);
     else if (action === "resume" && canResume(w)) command = { action, id };
     else if (
-      action === "review" &&
+      ["review", "complete"].includes(action) &&
       w.status === "waiting" &&
       w.phase === "chat" &&
       w.dispatch === "settled" &&
       !w.queue?.length
-    )
-      command = { action, id };
-    else if (action === "edit" || action === "remove") {
+    ) {
+      if (action === "complete") {
+        method = "markComplete";
+        command = {
+          id,
+          rev: w.rev,
+          generation: w.generation,
+          messageId: w.delivery?.messageId ?? w.messages?.at(-1)?.id,
+        };
+      } else command = { action, id };
+    } else if (
+      action === "newSession" &&
+      w.status === "paused" &&
+      w.dispatch === "prepared"
+    ) {
+      const { manual, model, permission, effort } = value.choice;
+      command = {
+        action,
+        id,
+        manual,
+        model,
+        permission,
+        effort,
+        rev: w.rev,
+        generation: w.generation,
+      };
+    } else if (["edit", "remove", "retry", "sendNow"].includes(action)) {
       const item = w.queue?.find((q) => q.id === data.queueId);
-      if (!item || (action === "edit" && !data.text?.trim())) return false;
+      if (
+        !item ||
+        (action === "edit" && !data.text?.trim()) ||
+        (["retry", "sendNow"].includes(action) &&
+          (question || item.dispatch === "unknown"))
+      )
+        return false;
       command = {
         action,
         id,
         queueId: item.id,
         text: action === "edit" ? data.text : item.text,
+        ...(item.rev != null && { queueRev: item.rev }),
+        ...(action === "sendNow" && {
+          generation: w.generation,
+          interrupt: w.status === "active",
+        }),
       };
     }
     if (!command) return false;
     update({ busy: true });
     try {
-      await call(action === "reply" ? "reply" : "chat", command);
-      return true;
+      const result = await call(method, command);
+      if (action === "newSession") cancelChoice();
+      return result?.accepted !== false;
     } finally {
       update({ busy: false });
     }
@@ -310,8 +569,16 @@ export function createChatEditor(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    selection: () => slot.selection,
+    select(selection) {
+      slot.selection = selection;
+    },
+    editQueue(queueEdit) {
+      update({ queueEdit });
+    },
     draft,
     choose,
+    cancelChoice,
     send,
     act,
     interrupt,

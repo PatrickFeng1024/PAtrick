@@ -313,3 +313,112 @@
   white-space: pre-wrap;
   margin: 4px 0;
 }
+
+.chat-column .chat-message:is(.incoming, .outgoing) .message-body {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.chat-column .message-code pre code,
+.chat-column .message-diff {
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+}
+.chat-column .chat-message.outgoing {
+  max-width: 80%;
+  min-width: min(80%, 386px);
+}
+.chat-column .chat-message.outgoing .message-body {
+  max-width: 100%;
+}
+.message-author {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 4px 0 9px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.outgoing .message-author {
+  justify-content: flex-end;
+  color: #cbe993;
+}
+.message-author button {
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.diff-add {
+  background: #4bba6630;
+  color: #a5efb5;
+}
+.diff-remove {
+  background: #c4414730;
+  color: #ffaba8;
+}
+.diff-hunk {
+  color: #9ecaff;
+}
+.message-diff {
+  overflow: auto;
+  white-space: pre;
+}
+@media (prefers-color-scheme: light) {
+  .chat-column .chat-message.incoming {
+    --ink: #19667c;
+  }
+  .chat-column .chat-message.outgoing.user .message-body {
+    background: #e1efff;
+    color: #113d6c;
+    border-color: #c4dcf4;
+  }
+  .chat-column .chat-message.outgoing:not(.user) .message-body,
+  .answered-decision {
+    background: #eef6e9;
+    color: #24452e;
+    border-color: #d5e5cd;
+  }
+  .outgoing .message-author,
+  .answered-decision strong {
+    color: #385b1c;
+  }
+  .chat-column
+    :is(
+      .message-prose strong,
+      .message-prose blockquote,
+      .message-prose .md-table th,
+      .message-prose :not(pre) > code,
+      .message-meta strong,
+      .chat-message button,
+      .source-bar strong,
+      .message-tools,
+      .message-meta,
+      .message-delivery,
+      .chat-tools,
+      .chat-tools span:last-child,
+      .code-language,
+      .message-url > span
+    ) {
+    color: #41536a;
+  }
+  .chat-column
+    :is(
+      .message-code,
+      .message-code pre,
+      .message-source,
+      .source-bar,
+      .chat-tools pre
+    ) {
+    background: #f3f5f8;
+    color: #1b2836;
+    border-color: #dce2e8;
+  }
+  .diff-add {
+    color: #12522d;
+  }
+  .diff-remove {
+    color: #83242b;
+  }
+  .diff-hunk {
+    color: #124a85;
+  }
+}

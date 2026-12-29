@@ -64,6 +64,54 @@ function displayable(text) {
     )
   );
 }
+// Project a single business question into a card. Approval requests and
+// compound schemas never share this path. Native callbacks keep the original IDs.
+function mobileWork(w) {
+  const q = w?.request;
+  if (
+    !w?.native ||
+    !q ||
+    !["waiting", "active"].includes(w.status) ||
+    q.kind !== "question" ||
+    q.schema ||
+    q.fields ||
+    q.form ||
+    q.questions ||
+    q.secret ||
+    q.requiresApproval ||
+    q.permission ||
+    q.researching ||
+    q.answer ||
+    q.closed ||
+    q.dispatch ||
+    !Array.isArray(q.options) ||
+    !displayable(q.title) ||
+    (q.detail && !displayable(q.detail))
+  )
+    return w;
+  const question = {
+    id: q.id,
+    revision: q.revision ?? 1,
+    nativeChoice: true,
+    title: q.title,
+    detail: q.detail,
+    allowText: q.allowText === true,
+    options: q.options.map((o) => ({
+      id: o?.id,
+      title: o?.label,
+      description: o?.description,
+    })),
+  };
+  if (!canDecide(question)) return w;
+  return {
+    ...w,
+    phase: "reply",
+    status: "waiting",
+    request: null,
+    question,
+    fromRequest: true,
+  };
+}
 function canDecide(q) {
   const list = (xs) =>
     Array.isArray(xs) &&
@@ -79,18 +127,22 @@ function canDecide(q) {
     !!q.id &&
     Number.isSafeInteger(q.revision) &&
     Array.isArray(q.options) &&
-    q.options.length === 2 &&
+    q.options.length >= 2 &&
+    q.options.length <= 4 &&
     q.options.every(
       (o) =>
         typeof o?.id === "string" &&
         !!o.id &&
         displayable(o.title) &&
-        list(o.pros) &&
-        list(o.cons) &&
-        typeof o.instruction === "string" &&
-        !!o.instruction.trim(),
+        (q.nativeChoice
+          ? !o.description || displayable(o.description)
+          : list(o.pros) &&
+            list(o.cons) &&
+            typeof o.instruction === "string" &&
+            !!o.instruction.trim()),
     ) &&
-    q.options[0].id !== q.options[1].id
+    new Set(q.options.map((o) => o.id)).size === q.options.length &&
+    new Set(q.options.map((o) => o.title)).size === q.options.length
   );
 }
 
@@ -115,32 +167,40 @@ function render(work, mode, keys = {}) {
   if (work.status === "waiting") {
     if (!canDecide(q)) return;
     const elements = [line(q.title)];
+    if (q.nativeChoice && q.detail) elements.push(line(q.detail));
     q.options.forEach((o, i) => {
-      const label = i ? "B" : "A";
+      const label = "ABCD"[i];
       elements.push(
         line(label + " · " + o.title),
-        line("优点　" + o.pros.join("；")),
-        line("缺点　" + o.cons.join("；")),
+        ...(q.nativeChoice
+          ? o.description
+            ? [line(o.description)]
+            : []
+          : [
+              line("优点　" + o.pros.join("；")),
+              line("缺点　" + o.cons.join("；")),
+            ]),
         button("选择 " + label, (keys[i] = opaque())),
       );
     });
-    elements.push({
-      tag: "form",
-      name: "proposal",
-      elements: [
-        {
-          tag: "input",
-          name: "answer",
-          required: true,
-          placeholder: plain("写我的方案"),
-        },
-        {
-          ...button("按原文发送", (keys.text = opaque())),
-          name: "send",
-          form_action_type: "submit",
-        },
-      ],
-    });
+    if (q.allowText !== false)
+      elements.push({
+        tag: "form",
+        name: "proposal",
+        elements: [
+          {
+            tag: "input",
+            name: "answer",
+            required: true,
+            placeholder: plain("写我的方案"),
+          },
+          {
+            ...button("按原文发送", (keys.text = opaque())),
+            name: "send",
+            form_action_type: "submit",
+          },
+        ],
+      });
     return card(title, ...elements);
   }
   if (work.status === "done")
@@ -161,6 +221,7 @@ function version(w) {
     w.generation,
     w.status,
     w.status === "waiting" ? w.question : null,
+    !!w.fromRequest,
     localOnly(w),
   ]);
 }
@@ -168,7 +229,17 @@ function version(w) {
 // the raw question in a mobile receipt. A claim alone is not a decision.
 const decisionKey = (q) => hash([q.id, q.revision]);
 function answerSource(row, w) {
-  if (!row.decision || !Array.isArray(w?.decisions)) return;
+  if (!row.decision) return;
+  const native = w?.requestReceipts?.find(
+    (r) =>
+      r.kind === "question" &&
+      !r.cancelled &&
+      r.generation != null &&
+      hash([r.id, r.revision ?? 1, r.generation]) === row.decision,
+  );
+  if (native && ["desktop", "feishu"].includes(native.channel))
+    return native.channel === "desktop" ? "已在桌面答复" : "已在飞书答复";
+  if (!Array.isArray(w?.decisions)) return;
   const decision = w.decisions.find(
     (d) => d && decisionKey(d) === row.decision,
   );
@@ -179,14 +250,16 @@ function answerSource(row, w) {
   // replies (including one equal to a title) are never echoed or inferred.
   const i = decision.choiceIndex;
   if (
-    (i === 0 || i === 1) &&
+    Number.isInteger(i) &&
+    i >= 0 &&
+    i < 4 &&
     row.optionsHash &&
     Array.isArray(decision.options) &&
     row.optionsHash === hash(decision.options) &&
     decision.options[i]?.title === decision.answer &&
     displayable(decision.answer)
   )
-    return source + "，已选 " + (i === 0 ? "A" : "B");
+    return source + "，已选 " + "ABCD"[i];
   return source;
 }
 function outboundDenied(w) {
@@ -453,7 +526,9 @@ export async function installFeishu(ctx) {
 
   const keyFor = (id) => CARD + hash(id);
   const latest = (id) =>
-    db.get("work:" + id) ?? db.all("work:").find((w) => w.id === id);
+    mobileWork(
+      db.get("work:" + id) ?? db.all("work:").find((w) => w.id === id),
+    );
   const readCard = (s, key) => {
     const row = db.get(key);
     return row?.scope === s.scope ? row : undefined;
@@ -647,7 +722,9 @@ export async function installFeishu(ctx) {
       shared,
       ...(shared && w.status === "waiting"
         ? {
-            decision: decisionKey(w.question),
+            decision: w.fromRequest
+              ? hash([w.question.id, w.question.revision, w.generation])
+              : decisionKey(w.question),
             optionsHash: hash(w.question.options),
           }
         : {}),
@@ -1008,11 +1085,25 @@ export async function installFeishu(ctx) {
           return toast("请输入 1 到 8000 个字符。", "warning");
         args.text = text;
       } else {
-        const index = [row.keys[0], row.keys[1]].indexOf(token);
+        const index = q.options.findIndex((_, i) => row.keys[i] === token);
         if (index === -1) return stale();
         args.optionId = q.options[index].id;
       }
-      submit = () => ctx.api.reply(args);
+      submit = () =>
+        w.fromRequest
+          ? ctx.api.chat({
+              action: "answer",
+              id,
+              generation,
+              expectedRev: w.rev,
+              requestId: q.id,
+              revision: q.revision,
+              channel: "feishu",
+              ...("text" in args
+                ? { text: args.text }
+                : { optionId: args.optionId }),
+            })
+          : ctx.api.reply(args);
     } else if (
       token === row.keys.control &&
       ["active", "paused"].includes(w.status)

@@ -5,7 +5,7 @@ body {
   background: #121417;
   color: #f2f4f6;
   font:
-    15px/1.55 -apple-system,
+    14px/1.5 -apple-system,
     BlinkMacSystemFont,
     system-ui;
   margin: 0;
@@ -81,7 +81,7 @@ b,
 }
 .shell {
   display: grid;
-  grid-template-columns: clamp(264px, 23vw, 332px) minmax(0, 1fr);
+  grid-template-columns: 244px minmax(0, 1fr);
   height: 100vh;
 }
 aside,
@@ -93,22 +93,22 @@ main,
   min-width: 0;
 }
 aside {
-  background: #0a0c0e;
-  padding: 0 18px;
+  background: #101215;
+  padding: 0 12px;
 }
 header {
   -webkit-app-region: drag;
 }
 header {
-  min-height: 86px;
-  padding: 12px 32px;
+  min-height: 65px;
+  padding: 9px 24px;
   border-bottom: 1px solid #2c3037;
   display: flex;
   align-items: center;
   gap: 12px;
 }
 header strong {
-  font-size: 19px;
+  font-size: 15px;
 }
 header button {
   -webkit-app-region: no-drag;
@@ -147,15 +147,17 @@ section {
 }
 .dot {
   border: 1px solid #8795ac;
-  width: 19px;
-  height: 19px;
+  width: 7px;
+  height: 7px;
+  background: #8191a6;
   flex-shrink: 0;
   border-radius: 50%;
 }
-.waiting {
-  border: 3px double #d6fc80;
+.dot.waiting {
+  background: #d6fc80;
+  border-color: #d6fc80;
 }
-.active,
+.dot.active,
 .learn svg {
   animation: pulse 1.8s infinite alternate;
   color: #90c3ff;
@@ -216,7 +218,7 @@ section {
   overflow-wrap: anywhere;
 }
 .toast {
-  position: fixed;
+  position: absolute;
   top: 70px;
   right: 20px;
   z-index: 30;
@@ -228,7 +230,6 @@ section {
 @keyframes pulse {
   to {
     opacity: 0.4;
-    transform: rotate(16deg);
   }
 }
 @media (max-width: 860px) {
@@ -498,14 +499,14 @@ pre {
   color: #e9eff5;
   border: 1px solid #3a424a;
   border-radius: 16px;
-  width: min(760px, 90vw);
-  max-height: 76vh;
+  width: 100%;
+  max-height: min(45vh, 420px);
+  overflow: auto;
+  margin-block: 6px;
   padding: 0 20px 18px;
   text-align: left;
 }
-.message-source::backdrop {
-  background: #05070a99;
-}
+
 .source-bar {
   background: #191d22;
   position: sticky;
@@ -729,8 +730,8 @@ pre {
 }
 .chat-scroll .outgoing.card {
   width: 86%;
-  background: #202d24;
-  border-color: #abc99840;
+  background: #28251f;
+  border-color: #58472e;
 }
 .welcome {
   height: 100vh;
@@ -756,4 +757,160 @@ pre {
   color: #d7fa76;
   background: none;
   padding: 5px 0;
+}
+
+.agent-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex: none;
+  object-fit: contain;
+  color: inherit;
+}
+header > div {
+  min-width: 0;
+}
+header strong,
+header small,
+.work small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+header .header-session {
+  font-size: 11px;
+  margin-top: 2px;
+}
+header [role="button"] {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+header .learn {
+  background: #263020;
+  white-space: nowrap;
+}
+aside .line {
+  padding-inline: 8px;
+  color: #adb8c6;
+  font-size: 13px;
+}
+aside .line button {
+  padding: 7px 5px;
+}
+aside .line svg {
+  width: 16px;
+  height: 16px;
+}
+aside .bottom {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+aside .bottom i {
+  display: none;
+}
+.work {
+  font-size: 13px;
+  padding: 7px 14px;
+  gap: 13px;
+}
+.work > span:last-child {
+  min-width: 0;
+}
+.work small {
+  font-size: 11px;
+}
+.work.here {
+  background: #272c32;
+}
+.dot.active {
+  background: #8cbfff;
+}
+.dot.paused {
+  background: #ffc67f;
+}
+nav {
+  border-top: 0;
+}
+nav section {
+  margin-bottom: 14px;
+}
+.archive-toggle {
+  border-top: 1px solid #303641;
+  border-radius: 0;
+  width: 100%;
+  padding-block: 14px;
+}
+button:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid #86bcf7;
+  outline-offset: 1px;
+}
+@media (max-width: 860px) {
+  header {
+    padding-right: 10px;
+    padding-left: 76px;
+    gap: 5px;
+  }
+  header button {
+    padding: 7px;
+  }
+  .opened header {
+    padding-left: 276px;
+  }
+  .opened header > div,
+  .opened header > button:last-child {
+    display: none;
+  }
+  .menu {
+    flex: none;
+  }
+}
+@media (max-width: 510px) {
+  header .learn {
+    font-size: 0;
+    gap: 0;
+  }
+  .header-session {
+    max-width: 46vw;
+  }
+  .chat .center h1 {
+    font-size: 20px;
+  }
+}
+@media (prefers-color-scheme: light) {
+  .shell:has(.chat) {
+    color-scheme: light;
+    background: #fff;
+    color: #1a2029;
+  }
+  .shell:has(.chat) aside {
+    background: #f5f6f8;
+  }
+  .shell:has(.chat) :is(header, nav, .archive-toggle) {
+    border-color: #dce1e8;
+  }
+  .shell:has(.chat) :is(.line, summary, small, .dot) {
+    color: #536276;
+  }
+  .shell:has(.chat) :is(.work.here, button:hover) {
+    background: #e6ebf1;
+    color: #1c2c3b;
+  }
+  .shell:has(.chat) :is(.selected, .learn, .turn-state button, b) {
+    color: #45601a;
+  }
+  .shell:has(.chat) .learn {
+    background: #eef6df;
+  }
+  .shell:has(.chat) :is(input, select, textarea) {
+    background: #fff;
+    color: #131c27;
+    border-color: #ced4de;
+  }
+  .shell:has(.chat) :is(.card, .choices > div) {
+    background: #fff;
+    border-color: #d2dae3;
+  }
 }

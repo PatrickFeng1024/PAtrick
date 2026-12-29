@@ -21,7 +21,8 @@ import {
 import "./ui.css";
 import Brand from "./Brand.jsx";
 import Composer from "./Composer.jsx";
-import { draftQueue, composerMode } from "./composer-state.mjs";
+import AgentIcon from "./AgentIcon.jsx";
+import { draftQueue } from "./composer-state.mjs";
 import { ChatMessage } from "./ChatMessage.jsx";
 import { compareVersion } from "./agent-updates.mjs";
 const api = window.patrick;
@@ -114,10 +115,15 @@ function App() {
         />
       </div>
     );
+  const learning =
+    state.learning ||
+    state.learningActive ||
+    state.historyBatches?.some((b) => ["queued", "running"].includes(b.state));
   const { projects, works } = state,
     w = works.find((o) => o.id === selected.id) || selected,
     project = projects.find((p) => p.id === w.projectId);
   function open(item) {
+    notice("");
     choose(item);
     go("chat");
     show(false);
@@ -140,12 +146,17 @@ function App() {
           <span>
             {item.goal?.trim().split("\n")[0].slice(0, 28) || "新对话"}
             <small>
+              {item.agent && (
+                <AgentIcon agent={item.agent} size={14} decorative />
+              )}{" "}
               {item.agent}　
               {item.native && item.phase === "chat" && item.status === "waiting"
                 ? "本轮已结束"
                 : item.request?.kind === "permission"
                   ? "等待授权"
-                  : stages[item.status]}
+                  : item.status === "paused" && item.warning
+                    ? item.warning
+                    : stages[item.status]}
             </small>
           </span>
         </button>
@@ -239,7 +250,11 @@ function App() {
       </aside>
       <main>
         <header>
-          <button className="menu" onClick={() => show(!side)}>
+          <button
+            className="menu"
+            aria-label="项目侧栏"
+            onClick={() => show(!side)}
+          >
             <PanelLeft />
           </button>
           <div>
@@ -254,19 +269,17 @@ function App() {
             >
               {page === "chat"
                 ? w.agent
-                  ? w.goal.slice(0, 30) + " · " + (project?.name || "无项目")
+                  ? (project?.name || "无项目") + "　/　" + w.goal.slice(0, 30)
                   : project?.name || "无项目"
                 : { settings: "设置", twin: "分身", jobs: "学习任务" }[page]}
             </strong>
-            <small>
+            <small className="header-session">
+              {page === "chat" && w.agent && (
+                <AgentIcon agent={w.agent} size={14} decorative />
+              )}
               {page === "chat"
                 ? w.agent
-                  ? "主办 " +
-                    w.lead +
-                    " · 当前 " +
-                    w.agent +
-                    " · " +
-                    (w.model || "模型未确认")
+                  ? "当前 " + w.agent + " · " + (w.model || "模型未确认")
                   : "新对话 · 发送前不读取工作文件"
                 : "PAtrick　/　你的本地 AI 分身"}
             </small>
@@ -274,18 +287,18 @@ function App() {
           <i />
           <button
             title="学习任务"
-            className={state.learning ? "learn" : ""}
+            className={learning ? "learn" : ""}
             onClick={() => go(page === "jobs" ? "chat" : "jobs")}
           >
             <BrainCircuit />
-            {state.learning && "PAtrick学习中"}
+            {learning && "PAtrick学习中"}
           </button>
         </header>
         {state.error && <div role="alert">{state.error}</div>}
         {page === "chat" ? (
           <Chat
             key={w.id + (w.reconciledRevision || "")}
-            {...{ state, w, project, call, go, notice, replyDrafts }}
+            {...{ state, w, project, call, go, notice, replyDrafts, err }}
           />
         ) : (
           <Utilities {...{ state, call, page, go, project, preferenceDraft }} />
@@ -364,7 +377,7 @@ function App() {
           </form>
         </div>
       )}
-      {err && (
+      {err && (page !== "chat" || ended(w) || editing) && (
         <button className="toast" onClick={() => notice("")}>
           {err}
           <X />
@@ -646,7 +659,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
                           })
                         }
                       />
-                      允许 {a}
+                      <AgentIcon agent={a} decorative /> 允许 {a}
                     </label>
                     <small>
                       {q
@@ -693,7 +706,7 @@ function Utilities({ state, call, page, go, project, preferenceDraft }) {
     </div>
   );
 }
-function Chat({ w, project, call, go, state, notice, replyDrafts }) {
+function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
   const draftMode = w.status === "draft";
   const native = w.native === true;
   const en = state.settings.language === "en";
@@ -718,18 +731,22 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
     replyDrafts.current.set(w.id, next);
     return next;
   });
-  const { text, paths, choice, busy, stopping } = useEditor(editor, w);
+  const {
+    text,
+    paths,
+    choice,
+    busy,
+    stopping,
+    draftId,
+    draftRev,
+    pendingChoice,
+    queueEdit,
+  } = useEditor(editor, w);
   const [targets, pick] = useState([]);
   const [independentId, attest] = useState("");
   const { scroll, follow, away, latest, remember } = useReadingPosition(
     editor,
     draftMode,
-  );
-  const mode = composerMode(
-    w,
-    { text, attachments: choice.attachments },
-    false,
-    stopping,
   );
   const draft = (value, roots) => editor.draft(w, value, roots);
   const update = editor.choose;
@@ -739,9 +756,9 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
   }
   const act = (action, data) => editor.act(w, action, data).catch(failed);
   const interrupt = () => editor.interrupt(w).catch(failed);
-  const send = () =>
+  const send = (options) =>
     editor
-      .send(w, !!w.independent && independentId === w.question?.id)
+      .send(w, !!w.independent && independentId === w.question?.id, options)
       .catch(failed);
   const delivery = useMemo(
     () =>
@@ -753,44 +770,6 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
           )),
     [native, rows, w.pendingId],
   );
-  // The local reading aid never changes a native turn or persists a second
-  // copy of the quote in the transcript. Discard responses from older views.
-  const [related, setRelated] = useState(null);
-  useEffect(() => {
-    if (
-      !native ||
-      w.independent ||
-      !w.agent ||
-      state.settings.judgmentMode === "blind"
-    )
-      return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      void api
-        .item({ action: "related", workId: w.id })
-        .then((items) => {
-          if (alive) setRelated({ id: w.id, seq: state.seq, items });
-        })
-        .catch(() => {
-          if (alive) setRelated(null);
-        });
-    }, 240);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [
-    native,
-    w.id,
-    w.agent,
-    w.independent,
-    state.seq,
-    state.settings.judgmentMode,
-  ]);
-  const matches =
-    native && related?.id === w.id && related?.seq === state.seq
-      ? related.items
-      : [];
   const history = earlier.length > 0 && (
     <details className="turn-history">
       <summary>已中断的对话</summary>
@@ -829,36 +808,16 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
           {history}
         </div>
       ) : (
-        <div className="scroll chat-scroll" ref={scroll} onScroll={remember}>
+        <div
+          className="scroll chat-scroll"
+          ref={scroll}
+          onScroll={remember}
+          onToggleCapture={(e) => {
+            if (e.target.open) follow.current = false;
+          }}
+        >
           <div className="chat-column">
             {history}
-            {!!matches?.length && (
-              <details className="local-matches">
-                <summary>
-                  {en ? "Local references" : "本地匹配"} · {matches.length}
-                </summary>
-                <small>
-                  {en
-                    ? "Local only. Your original message was sent unchanged."
-                    : "仅供本地查看，未拼接到发送的原文中。"}
-                </small>
-                {matches.map((x) => (
-                  <section key={x.id}>
-                    <strong>
-                      {x.kind === "memory"
-                        ? en
-                          ? "Memory"
-                          : "记忆"
-                        : en
-                          ? "Standard"
-                          : "判断标准"}{" "}
-                      · {x.topic}
-                    </strong>
-                    <p>{x.text}</p>
-                  </section>
-                ))}
-              </details>
-            )}
             {w.fallback && w.reason && <p role="status">{w.reason}</p>}
             {rows.map((m) => (
               <ChatMessage
@@ -996,10 +955,20 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
         <div className="chat-dock">
           {native && (
             <ChatTray
-              {...{ w, act, en }}
+              {...{ w, act, en, editor, queueEdit, call, notice }}
               busy={busy || stopping}
               attached={!!choice.attachments.length}
             />
+          )}
+          {err && (
+            <button
+              className="chat-error"
+              onClick={() => notice("")}
+              role="alert"
+            >
+              {err}
+              <X />
+            </button>
           )}
           <Composer
             {...{
@@ -1009,7 +978,11 @@ function Chat({ w, project, call, go, state, notice, replyDrafts }) {
               notice,
               text,
               draft,
-              mode,
+              editor,
+              act,
+              draftId,
+              draftRev,
+              pendingChoice,
               busy,
               send,
               interrupt,
@@ -1064,7 +1037,12 @@ import {
 } from "./ChatActivity.jsx";
 
 function WorkActions({ w, call, state, supplement, act, busy }) {
-  const q = w.phase === "reply" || !w.native ? w.question : null,
+  const q =
+      w.native && w.question?.returnMode
+        ? null
+        : w.phase === "reply" || !w.native
+          ? w.question
+          : null,
     [show, set] = useState(false);
   function renderQuestion(q, done) {
     return (
@@ -1200,6 +1178,7 @@ function WorkActions({ w, call, state, supplement, act, busy }) {
         />
       )}
       {q &&
+        (q.options?.length > 0 || w.advice?.text || q.researching || q.note) &&
         (show ? (
           <button onClick={() => set(false)}>继续决定</button>
         ) : (
@@ -1208,23 +1187,24 @@ function WorkActions({ w, call, state, supplement, act, busy }) {
       {!ended(w) && w.native !== true && (
         <div className="line">
           {w.uncertain && w.status === "paused" && (
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "请先核对原始记录及工作副本。确认未发生外部动作后，可重新拟稿。不会自动重发。",
-                  )
-                )
+            <details>
+              <summary>重新拟稿</summary>
+              <p>
+                请先核对原始记录及工作副本，确认没有外部动作。不会自动重发。
+              </p>
+              <button
+                onClick={() =>
                   call("control", {
                     id: w.id,
                     rev: w.rev,
                     action: "redraft",
                     supplement,
-                  });
-              }}
-            >
-              已核对，重新拟稿
-            </button>
+                  })
+                }
+              >
+                已核对，重新拟稿
+              </button>
+            </details>
           )}
           {w.status === "paused" && (
             <button
@@ -1245,14 +1225,15 @@ function WorkActions({ w, call, state, supplement, act, busy }) {
                 暂停
               </button>
             )}
-            <button
-              onClick={() => {
-                if (window.confirm("确认停止？已经执行的动作不会撤销。"))
-                  call("control", { id: w.id, action: "stop" });
-              }}
-            >
-              停止工作
-            </button>
+            <details>
+              <summary>停止工作</summary>
+              <p>已经执行的动作不会撤销。</p>
+              <button
+                onClick={() => call("control", { id: w.id, action: "stop" })}
+              >
+                确认停止
+              </button>
+            </details>
           </details>
         </div>
       )}

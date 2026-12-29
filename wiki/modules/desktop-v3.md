@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - desktop/v3/AgentIcon.jsx
+  - desktop/v3/test/composer-renderer.test.mjs
+  - desktop/v3/codex.png
+  - desktop/v3/antigravity.png
   - desktop/v3/question-router.mjs
   - desktop/v3/test/question-router.test.mjs
   - desktop/v3/codex-session.mjs
@@ -209,6 +213,8 @@ tags: [desktop, electron, v3]
 - **T2 双端原生会话、派发和故障恢复**　启动前核对账号、目录、图片和模型能力，锁定队列配置。发送状态未知时不自动重发，隔离分析在确认会话身份后才允许读取输入。
 
 - **T3 原题路由、调研与交付证据**　识别业务问题与真实权限审批，按题目版本和接收账号核对授权。前台判断限时，线上调研按授权取证，人工完成与可验证验收分别记录。
+
+- **T4 输入框交互、原文消息与跨端首答**　编辑器跟随能力展示附件、模型、听写和发送状态，保留原题与草稿。桌面和飞书按同一版本抢答，工具审批和复合表单留在桌面。
 
 **V3.1 · 自动学习设计**
 

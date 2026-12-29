@@ -1,3 +1,4 @@
+import AgentIcon from "./AgentIcon.jsx";
 import { memo, useEffect, useRef, useState } from "react";
 import { Check, Copy, Braces, X } from "lucide-react";
 import { marked } from "marked";
@@ -69,6 +70,44 @@ function language(info, en) {
   return tag ? (languages.get(tag.toLowerCase()) ?? tag) : en ? "Code" : "代码";
 }
 
+function Diff({ text }) {
+  return text.split("\n").map((line, i, lines) => (
+    <span
+      key={i}
+      className={
+        line.startsWith("+")
+          ? "diff-add"
+          : line.startsWith("-")
+            ? "diff-remove"
+            : line.startsWith("@@")
+              ? "diff-hunk"
+              : ""
+      }
+    >
+      {line}
+      {i < lines.length - 1 ? "\n" : ""}
+    </span>
+  ));
+}
+
+function NativeImage({ file }) {
+  if (
+    !/^image\/(?:png|jpeg)$/.test(file?.mimeType) ||
+    typeof file.data !== "string" ||
+    file.data.length > 8 * 1024 * 1024 ||
+    !/^[A-Za-z0-9+/]+=*$/.test(file.data)
+  )
+    return null;
+  return (
+    <img
+      loading="lazy"
+      className="file-preview"
+      src={"data:" + file.mimeType + ";base64," + file.data}
+      alt={file.name ?? ""}
+    />
+  );
+}
+
 const Prose = memo(function Prose({ body, en, streaming }) {
   try {
     return (
@@ -109,7 +148,13 @@ const Prose = memo(function Prose({ body, en, streaming }) {
                 )}
               </div>
               <pre>
-                <code>{t.text}</code>
+                <code>
+                  {/^(?:diff|patch)\b/i.test(t.lang ?? "") ? (
+                    <Diff text={t.text} />
+                  ) : (
+                    t.text
+                  )}
+                </code>
               </pre>
             </div>
           ),
@@ -154,14 +199,24 @@ function GrowingProse({ body, en }) {
 function Source({ text, en, related, decision, matchReason, onClose }) {
   const dialog = useRef(null);
   useEffect(() => {
-    dialog.current.showModal();
+    const el = dialog.current;
+    el.focus({ preventScroll: true });
+    const close = (e) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
   }, []);
   return (
-    <dialog
+    <section
+      role="dialog"
+      tabIndex={-1}
       className="message-source"
       ref={dialog}
       aria-label={en ? "Original message" : "原始消息"}
-      onClose={onClose}
     >
       <div className="source-bar">
         <strong>{en ? "Original message" : "原始消息"}</strong>
@@ -171,7 +226,7 @@ function Source({ text, en, related, decision, matchReason, onClose }) {
           label={en ? "Copy original" : "复制原文"}
           value={text}
         />
-        <button type="button" onClick={() => dialog.current.close()}>
+        <button type="button" onClick={onClose}>
           {en ? "Back to message" : "返回正文"}
           <X />
         </button>
@@ -188,6 +243,15 @@ function Source({ text, en, related, decision, matchReason, onClose }) {
           <summary>{en ? "Decision record" : "决定记录"}</summary>
           <p>{decision.title}</p>
           {decision.reason && <p>{decision.reason}</p>}
+          {decision.review?.evidence && (
+            <blockquote>{decision.review.evidence}</blockquote>
+          )}
+          {decision.recommendation && <p>{decision.recommendation}</p>}
+          {decision.research?.candidates?.map((c) => (
+            <p key={c.title}>
+              {c.title} · {c.source} · {c.quote}
+            </p>
+          ))}
           {decision.standards?.map((s) => (
             <div key={s.id}>
               {s.id} · v{s.version}
@@ -205,16 +269,20 @@ function Source({ text, en, related, decision, matchReason, onClose }) {
           ))}
         </details>
       )}
-      {related?.map((m, i) => (
-        <details key={i}>
-          <summary>
-            {en ? "Related message" : "附带消息"} · {m.by} → {m.to} ·{" "}
-            {new Date(m.at).toLocaleTimeString()}
-          </summary>
-          <pre>{m.text}</pre>
-        </details>
-      ))}
-    </dialog>
+      {related
+        ?.filter(
+          (m) => !m.internal && !m.private && m.native && m.by !== "PAtrick",
+        )
+        .map((m, i) => (
+          <details key={i}>
+            <summary>
+              {en ? "Related message" : "附带消息"} · {m.by} → {m.to} ·{" "}
+              {new Date(m.at).toLocaleTimeString()}
+            </summary>
+            <pre>{m.text}</pre>
+          </details>
+        ))}
+    </section>
   );
 }
 
@@ -235,7 +303,7 @@ export const ChatMessage = memo(function ChatMessage({
   const { body, markdown, owner, decision, related } =
     view ?? transcript(text, by, { streaming, native });
   const self = by === "你" || owner;
-  const automatic = decision?.channel === "auto";
+  const automatic = decision?.channel === "auto" || view?.automatic;
   const outgoing = self || by === "PAtrick";
   const author = self ? (en ? "You" : "你") : by;
   return (
@@ -250,10 +318,38 @@ export const ChatMessage = memo(function ChatMessage({
       tabIndex={streaming ? undefined : 0}
       aria-live="off"
     >
+      {!outgoing && (
+        <div className="message-author">
+          <AgentIcon agent={by} /> {author}
+        </div>
+      )}
+      {by === "PAtrick" && !self && (
+        <div className="message-author">
+          {automatic
+            ? en
+              ? "PAtrick auto-replied"
+              : "PAtrick 代答"
+            : "PAtrick"}
+          {decision && (
+            <button onClick={() => showRaw(true)}>
+              {en ? "Evidence" : "依据"} ↗
+            </button>
+          )}
+        </div>
+      )}
       {decision?.options?.length > 0 && (
         <details className="answered-decision">
           <summary>
-            {decision.title} · {en ? "Answered" : "已答复"}
+            {decision.title} · {en ? "Answered" : "已答复"} ·{" "}
+            {decision.channel === "feishu"
+              ? en
+                ? "Feishu"
+                : "飞书"
+              : automatic
+                ? "PAtrick"
+                : en
+                  ? "Desktop"
+                  : "桌面"}
           </summary>
           {decision.options.map((option, index) => (
             <div key={option.id}>
@@ -273,11 +369,17 @@ export const ChatMessage = memo(function ChatMessage({
       {view?.attachments?.map((file, index) => (
         <details key={index} className="sent-file">
           <summary>{file.name}</summary>
-          <pre>{file.text}</pre>
+          {file.mimeType ? <NativeImage file={file} /> : <pre>{file.text}</pre>}
         </details>
       ))}
       <div className="message-body">
-        {markdown ? (
+        {view?.type === "image" ? (
+          <NativeImage file={view} />
+        ) : view?.type === "diff" ? (
+          <pre className="message-diff">
+            <Diff text={body} />
+          </pre>
+        ) : markdown ? (
           streaming ? (
             <GrowingProse body={body} en={en} />
           ) : (
@@ -322,8 +424,8 @@ export const ChatMessage = memo(function ChatMessage({
           )}
           <button
             type="button"
-            aria-haspopup="dialog"
-            onClick={() => showRaw(true)}
+            aria-expanded={raw}
+            onClick={() => showRaw(!raw)}
           >
             <Braces />
             {en ? "View original" : "查看原文"}
@@ -331,13 +433,13 @@ export const ChatMessage = memo(function ChatMessage({
           <CopyText
             en={en}
             label={en ? "Copy text" : "复制正文"}
-            value={body}
+            value={view?.native ? text : body}
           />
         </div>
       )}
       {raw && (
         <Source
-          text={text}
+          text={view && !view.native && view.owner ? body : text}
           en={en}
           related={related}
           decision={decision}

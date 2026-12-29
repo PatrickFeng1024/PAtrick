@@ -163,6 +163,7 @@ try {
   await button("跳过，直接开工").last().click();
   const editor = page.getByLabel("工作要求", { exact: true });
   await editor.waitFor();
+  await page.emulateMedia({ colorScheme: "dark" });
   assert.equal((await snapshot()).dir, profile.data);
   assert.deepEqual((await snapshot()).works, []);
   async function geometry() {
@@ -248,7 +249,7 @@ try {
   });
   await page.locator("nav .work").filter({ hasText: "短句" }).waitFor();
   await assertDirect();
-  assert.equal(await page.locator(".toast").count(), 0);
+  assert.equal(await page.locator(".chat-error").count(), 0);
   assert.equal(await editor.inputValue(), "短句");
   assert.equal((await snapshot()).works[0].status, "draft");
   await button("权限设置").click();
@@ -256,9 +257,24 @@ try {
   assert.ok((await button("权限设置").textContent()).includes("只读"));
   await page.getByRole("button", { name: /^模型选择/ }).click();
   await button("自动选择").click();
-  await page.getByRole("button", { name: /^上下文用量/ }).click();
-  assert.match(await page.locator(".dock-pop").innerText(), /未报告/);
-  await page.keyboard.press("Escape");
+  assert.equal(
+    await page.getByRole("button", { name: /^上下文用量/ }).count(),
+    0,
+  );
+  assert.equal(
+    await editor.evaluate((el) => el === globalThis.document.activeElement),
+    true,
+  );
+  await page.getByRole("button", { name: /^模型选择/ }).press("ArrowUp");
+  const search = page.getByRole("searchbox");
+  await search.fill("no-such-model");
+  await search.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  await search.press("Escape");
+  assert.equal(
+    await editor.evaluate((el) => el === globalThis.document.activeElement),
+    true,
+  );
   assert.equal(await button("语音输入").count(), 1);
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setSize(640, 550),
@@ -288,10 +304,12 @@ try {
   assert.match(await page.locator(".dock-pop pre").textContent(), /临时材料/);
   await page.keyboard.press("Escape");
   await button("添加附件").click();
-  const rejection = page.locator(".toast").filter({ hasText: "32 KiB" });
+  const rejection = page.locator(".chat-error").filter({ hasText: "32 KiB" });
   await rejection.waitFor();
   assert.equal(await editor.inputValue(), "恢复短句");
-  assert.equal(await page.locator(".dock-chip").count(), 1);
+  assert.equal(await page.locator(".dock-chip").count(), 2);
+  assert.equal(await button("发送").isDisabled(), true);
+  await button("移除 超限.txt").click();
   await rejection.click();
   await button("移除 资料.md").click();
   assert.equal(await page.locator(".dock-files").count(), 0);
@@ -369,14 +387,14 @@ try {
     '  {\n\t"status":"completed",\n  "result":"原文 **星号** e\u0301 🌍"\n}  ';
   await editor.fill(first);
   await button("发送").click();
-  await page.locator(".toast").waitFor();
+  await page.locator(".chat-error").waitFor();
   assert.equal(await editor.inputValue(), first);
   const [saved] = (await snapshot()).works;
   assert.equal(saved.status, "draft");
   assert.equal(saved.goal, first);
   assert.deepEqual(saved.messages, []);
   await assertDirect();
-  await page.locator(".toast").click();
+  await page.locator(".chat-error").click();
 
   await button("设置").click();
   const tabs = page.locator(".pane .tabs button");
@@ -440,7 +458,7 @@ try {
     // The echo is produced from the decoded turn/start input. An added prompt,
     // a stripped character or projection as a legacy packet fails this check.
     await editor.press("Enter");
-    await button("提交验收").waitFor();
+    await button("标记完成").waitFor();
     await assertDirect();
     const sent = await work();
     assert.equal(sent.native, true);
@@ -515,7 +533,7 @@ try {
     assert.equal(paused.queue[0].text, revised);
     assert.equal(await editor.inputValue(), unsent);
     await button("恢复队列").click();
-    await button("提交验收").waitFor();
+    await button("标记完成").waitFor();
     const resumed = await work();
     assert.equal(resumed.sessionId, sent.sessionId);
     assert.deepEqual(resumed.queue, []);
@@ -530,7 +548,7 @@ try {
     // still preserve whitespace, including a trailing tab or space.
     await original(incoming.last(), revised, false);
     await assertDirect();
-    assert.equal(await page.locator(".toast").count(), 0);
+    assert.equal(await page.locator(".chat-error").count(), 0);
     console.log(
       "PASS native echo, source, colors, queue edit/remove, interrupt and explicit resume",
     );

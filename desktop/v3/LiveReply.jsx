@@ -23,6 +23,13 @@ export default function LiveReply({
         : undefined,
   );
   const current = useRef(row);
+  const selected = () => {
+    const selection = window.getSelection();
+    return (
+      !selection?.isCollapsed &&
+      selection?.anchorNode?.parentElement?.closest(".streaming")
+    );
+  };
   useLayoutEffect(() => {
     if (initial?.rev !== rev) return;
     const prior = current.current;
@@ -33,7 +40,8 @@ export default function LiveReply({
           initial.text.length <= prior.text.length))
     )
       return;
-    set((current.current = initial));
+    current.current = initial;
+    if (!selected()) set(initial);
   }, [initial, rev]);
   useLayoutEffect(() => {
     let mounted = true,
@@ -42,11 +50,15 @@ export default function LiveReply({
     function commit(next) {
       current.current = next;
       if (native && editor) editor.partial = { generation, row: next };
-      frame ??= requestAnimationFrame(() => {
+      frame ??= setTimeout(() => {
         frame = undefined;
-        set(current.current);
-      });
+        if (!selected()) set(current.current);
+      }, 60);
     }
+    function resume() {
+      if (!selected()) set(current.current);
+    }
+    document.addEventListener("selectionchange", resume);
     const unsubscribe = window.patrick.subscribe(({ flow }) => {
       if (!flow || flow.id !== id || flow.rev !== rev) return;
       const next = appendFlow(current.current, flow, rev);
@@ -79,13 +91,14 @@ export default function LiveReply({
     });
     return () => {
       mounted = false;
-      if (frame != null) cancelAnimationFrame(frame);
+      clearTimeout(frame);
+      document.removeEventListener("selectionchange", resume);
       unsubscribe();
     };
   }, [id, rev, native, editor, generation]);
   useLayoutEffect(() => {
     if (native && editor && row) editor.partial = { generation, row };
-    if (follow.current && scroll.current)
+    if (follow.current && scroll.current && !selected())
       scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [row, scroll, follow, native, editor, generation]);
   return row && (native || row.rev === rev) ? (

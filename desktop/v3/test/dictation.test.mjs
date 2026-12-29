@@ -178,3 +178,28 @@ test("permission, finish and cancel timeouts kill stuck helpers and allow restar
   t.mock.timers.tick(90000);
   assert.deepEqual(last.signals, []);
 });
+
+test("late finish and cancel commands cannot touch another recording or draft revision", async () => {
+  const { run, children } = fixture();
+  const scope = {
+    workId: "one",
+    draftId: "d",
+    draftRev: 3,
+    recordingId: "new",
+  };
+  const pending = run({ ...zh, ...scope });
+  for (const wrong of [
+    { workId: "two" },
+    { draftId: "stale" },
+    { draftRev: 2 },
+    { recordingId: "prior" },
+  ]) {
+    await run({ ...finish, ...scope, ...wrong });
+    await run({ ...cancel, ...scope, ...wrong });
+  }
+  assert.equal(children[0].commands, "");
+  await run({ ...finish, ...scope });
+  children[0].reply({ text: "only this draft" });
+  assert.equal(await pending, "only this draft");
+  await assert.rejects(run({ ...zh, recordingId: "partial" }), /无效/);
+});

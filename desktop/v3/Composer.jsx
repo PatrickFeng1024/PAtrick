@@ -6,7 +6,11 @@ import {
   FileText,
   Ellipsis,
   Hand,
-  Info,
+  Search,
+  FilePenLine,
+  ShieldAlert,
+  GitBranch,
+  RotateCcw,
   LoaderCircle,
   ShieldCheck,
   Mic,
@@ -15,11 +19,17 @@ import {
   X,
   AudioLines,
 } from "lucide-react";
-import { shortcut, unconfirmed, continueList } from "./composer-state.mjs";
+import AgentIcon from "./AgentIcon.jsx";
+import {
+  activeQuestion,
+  composerAction,
+  currentConfig,
+  shortcut,
+  unconfirmed,
+  continueList,
+} from "./composer-state.mjs";
 import "./composer.css";
 
-const bytes = (s) => new TextEncoder().encode(s).length;
-const total = (files) => files.reduce((n, f) => n + bytes(f.text), 0);
 function Meter({ usage }) {
   const ratio = usage ? Math.min(1, usage.used / usage.limit) : 0;
   return (
@@ -39,6 +49,399 @@ function Meter({ usage }) {
     </svg>
   );
 }
+
+const modelId = (m) =>
+  typeof m === "string" ? m : (m.id ?? m.model ?? m.reasoningEffort);
+const nameOf = (item) =>
+  typeof item === "string" ? item : (item.label ?? item.name ?? modelId(item));
+function modelOptions(quota, model) {
+  return (
+    quota?.modelDetails?.[model] ??
+    quota?.models?.find((m) => modelId(m) === model)
+  );
+}
+const formatConfig = ({ manual, model, effort, speed }, t) =>
+  manual === "auto"
+    ? t("自动选择", "Auto")
+    : [manual, model, effort, speed].filter(Boolean).join(" · ");
+
+function Models({ state, choice, update, t, busy, close, locked }) {
+  const { agents } = state.settings;
+  const { manual, model } = choice;
+  const [browse, select] = useState(
+    agents.includes(manual) ? manual : agents[0],
+  );
+  const [query, search] = useState("");
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? agents : browse ? [browse] : [];
+  const rows = shown.flatMap((agent) => {
+    const quota = state.quota[agent];
+    return (
+      quota?.models?.length
+        ? quota.models
+        : [{ id: "", label: t("默认模型", "Default model") }]
+    )
+      .map((m) => ({
+        agent,
+        model: modelId(m),
+        label: nameOf(m),
+        disabled: quota?.available === false || quota?.blocked || m.disabled,
+        reason: m.reason ?? quota?.reason,
+      }))
+      .filter((r) =>
+        (agent + " " + r.model + " " + r.label).toLowerCase().includes(needle),
+      );
+  });
+  const info = modelOptions(state.quota[manual], model);
+  function pick(agent, model, finish) {
+    const details = modelOptions(state.quota[agent], model);
+    update({
+      manual: agent,
+      model,
+      effort: details?.defaultEffort,
+      speed: details?.defaultSpeed,
+      mode: undefined,
+    });
+    if (finish || agent === "auto") close();
+    else {
+      select(agent);
+      search("");
+    }
+  }
+  function parameter(key, label, values) {
+    if (!Array.isArray(values) || !values.length) return null;
+    const index = values.findIndex((v) => modelId(v) === choice[key]);
+    return (
+      <label className="model-param">
+        {label}
+        {key === "effort" && index >= 0 && values.length > 1 ? (
+          <>
+            <output>{nameOf(values[index])}</output>
+            <input
+              aria-label={label}
+              type="range"
+              min={0}
+              max={values.length - 1}
+              step={1}
+              value={index}
+              aria-valuetext={nameOf(values[index])}
+              disabled={busy || locked}
+              onChange={(e) =>
+                update({ [key]: modelId(values[e.target.value]) })
+              }
+            />
+          </>
+        ) : (
+          <select
+            value={choice[key] ?? ""}
+            disabled={busy || locked}
+            onChange={(e) => update({ [key]: e.target.value || undefined })}
+          >
+            <option value="">{t("默认", "Default")}</option>
+            {values.map((v) => (
+              <option key={modelId(v)} value={modelId(v)}>
+                {nameOf(v)}
+              </option>
+            ))}
+          </select>
+        )}
+      </label>
+    );
+  }
+  return (
+    <>
+      <div className="model-search">
+        <Search />
+        <input
+          type="search"
+          aria-label={t("搜索所有智能体与模型", "Search agents and models")}
+          placeholder={t("搜索所有智能体与模型", "Search agents and models")}
+          value={query}
+          onChange={(e) => search(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
+              return;
+            if (e.key === "Escape" && query) {
+              e.preventDefault();
+              e.stopPropagation();
+              search("");
+            }
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!busy && !locked && !e.repeat) {
+                const selected = rows.find((r) => !r.disabled);
+                if (selected) pick(selected.agent, selected.model, true);
+              }
+            }
+          }}
+        />
+        <button aria-label={t("关闭", "Close")} onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="model-panes">
+        <div className="agent-list">
+          <button
+            disabled={busy || locked}
+            aria-label={t("自动选择", "Auto")}
+            aria-pressed={manual === "auto"}
+            onClick={() => pick("auto", "", true)}
+          >
+            <AgentIcon agent="auto" decorative />
+            <span>{t("自动", "Auto")}</span>
+          </button>
+          {agents.map((agent) => (
+            <button
+              key={agent}
+              title={agent}
+              aria-label={agent}
+              aria-pressed={agent === browse}
+              onClick={() => {
+                select(agent);
+                search("");
+              }}
+            >
+              <AgentIcon agent={agent} />
+              <span>{agent}</span>
+            </button>
+          ))}
+        </div>
+        <div className="model-list">
+          {!needle && browse && (
+            <strong>
+              <AgentIcon agent={browse} /> {browse}
+            </strong>
+          )}
+          {rows.map((r) => (
+            <button
+              key={r.agent + ":" + r.model}
+              data-model={r.model}
+              disabled={busy || locked || r.disabled}
+              aria-pressed={manual === r.agent && (model ?? "") === r.model}
+              onClick={(e) => pick(r.agent, r.model, e.detail === 0)}
+            >
+              <span>
+                {needle && (
+                  <>
+                    <AgentIcon agent={r.agent} /> {r.agent} ·{" "}
+                  </>
+                )}
+                {r.label}
+                {r.disabled && (
+                  <small>{r.reason || t("当前不可用", "Unavailable")}</small>
+                )}
+              </span>
+              {manual === r.agent && (model ?? "") === r.model && <Check />}
+            </button>
+          ))}
+          {!rows.length && (
+            <p>
+              {needle
+                ? t("没有匹配的模型", "No matching model")
+                : t("请在设置中允许智能体", "Allow an agent in Settings")}
+            </p>
+          )}
+          {needle && (
+            <button onClick={() => search("")}>
+              {t("清空搜索", "Clear search")}
+            </button>
+          )}
+          {!needle && browse === manual && (
+            <>
+              {parameter(
+                "effort",
+                t("推理强度", "Reasoning effort"),
+                info?.efforts ?? info?.supportedReasoningEfforts,
+              )}
+              {parameter("speed", t("速度", "Speed"), info?.speeds)}
+            </>
+          )}
+          {locked && (
+            <small>
+              {t("此工作沿用原会话配置", "This work uses its original session")}
+            </small>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+const permissionInfo = {
+  confirm: [
+    Hand,
+    "按需授权",
+    "Ask when needed",
+    "工具操作前按需询问，目录范围不变。",
+    "Ask before restricted actions within authorized directories.",
+  ],
+  readOnly: [
+    ShieldCheck,
+    "只读",
+    "Read only",
+    "仅允许读取授权目录。",
+    "Read authorized directories only.",
+  ],
+  auto: [
+    ShieldCheck,
+    "自动",
+    "Automatic",
+    "仅在授权范围内自动处理。",
+    "Automatic within the permitted scope.",
+  ],
+  fullAccess: [
+    ShieldAlert,
+    "完全访问",
+    "Full access",
+    "仅限已授权目录。",
+    "Authorized directories only.",
+  ],
+  acceptEdits: [
+    FilePenLine,
+    "接受编辑",
+    "Accept edits",
+    "允许修改指定目录内的文件。",
+    "Allow edits in the specified directories.",
+  ],
+};
+
+// Measure the actual controls, including translated labels and font changes.
+// Folded buttons stay measurable but leave both layout and keyboard order.
+function useToolbar(toolbar, popup, recording, label) {
+  const [folded, set] = useState([]);
+  useLayoutEffect(() => {
+    const bar = toolbar.current;
+    const buttons = [...bar.querySelectorAll("[data-key]")];
+    const observer = new ResizeObserver(measure);
+    function measure() {
+      const gap = (el) => parseFloat(getComputedStyle(el).columnGap) || 0;
+      const width = (b) =>
+        b.offsetWidth + (parseFloat(getComputedStyle(b).marginLeft) || 0);
+      const hidden = [];
+      const pinned = (b) =>
+        b.dataset.key === popup ||
+        b === document.activeElement ||
+        (b.dataset.key === "mic" && recording);
+      const more = buttons.find((b) => b.dataset.key === "more");
+      function total() {
+        return [...bar.children].reduce((sum, side) => {
+          const shown = buttons.filter(
+            (b) =>
+              b.parentElement === side &&
+              !hidden.includes(b.dataset.key) &&
+              (b !== more || hidden.length || pinned(b)),
+          );
+          return (
+            sum +
+            shown.reduce((n, b) => n + width(b), 0) +
+            Math.max(0, shown.length - 1) * gap(side)
+          );
+        }, gap(bar));
+      }
+      for (const key of ["usage", "mic", "mode", "access", "attach"]) {
+        if (total() <= bar.clientWidth) break;
+        const b = buttons.find((b) => b.dataset.key === key);
+        if (b && !pinned(b)) hidden.push(key);
+      }
+      set((old) => (old.join() === hidden.join() ? old : hidden));
+    }
+    [bar, ...buttons].forEach((b) => observer.observe(b));
+    bar.addEventListener("focusin", measure);
+    bar.addEventListener("focusout", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      bar.removeEventListener("focusin", measure);
+      bar.removeEventListener("focusout", measure);
+    };
+  }, [popup, recording, label]);
+  return folded;
+}
+
+function usePopover(root, popup, open, restore) {
+  useLayoutEffect(() => {
+    if (!popup) return;
+    const el = root.current;
+    const panel = el.querySelector(".dock-pop");
+    const anchor =
+      el.querySelector('[data-key="' + popup + '"]:not([data-folded])') ??
+      el.querySelector('[data-key="more"]');
+    if (!panel || !anchor) return;
+    function place() {
+      const parent = el.getBoundingClientRect();
+      const box = anchor.getBoundingClientRect();
+      const above = box.top - 15,
+        below = innerHeight - box.bottom - 15;
+      const flip = above < Math.min(panel.scrollHeight, 260) && below > above;
+      const x = ["models", "usage", "actions"].includes(popup)
+        ? box.right - panel.offsetWidth
+        : box.left;
+      panel.style.left =
+        Math.max(8, Math.min(x, innerWidth - 8 - panel.offsetWidth)) -
+        parent.left -
+        1 +
+        "px";
+      panel.style.maxHeight =
+        Math.max(64, Math.min(440, flip ? below : above)) + "px";
+      panel.style.bottom = flip ? "auto" : parent.bottom - box.top + 6 + "px";
+      panel.style.top = flip ? box.bottom - parent.top + 6 + "px" : "auto";
+    }
+    function outside(e) {
+      if (!panel.contains(e.target) && !anchor.contains(e.target)) open("");
+    }
+    function keys(e) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && e.target.type === "search" && e.target.value)
+        return;
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        open("");
+        if (popup !== "usage") restore();
+        return;
+      }
+      if (
+        !["ArrowUp", "ArrowDown"].includes(e.key) ||
+        e.target.matches("select,input[type=range]")
+      )
+        return;
+      const options = [...panel.querySelectorAll("button:enabled")];
+      if (!options.length) return;
+      const index = options.indexOf(document.activeElement);
+      const next =
+        index < 0
+          ? e.key === "ArrowUp"
+            ? options.length - 1
+            : 0
+          : (index + (e.key === "ArrowUp" ? -1 : 1) + options.length) %
+            options.length;
+      e.preventDefault();
+      options[next].focus();
+    }
+    const observer = new ResizeObserver(place);
+    [el, panel, anchor].forEach((b) => observer.observe(b));
+    place();
+    if (popup !== "usage")
+      (
+        panel.querySelector('input[type="search"]') ??
+        panel.querySelector('[aria-pressed="true"]:enabled') ??
+        panel.querySelector("button:enabled") ??
+        panel
+      ).focus({ preventScroll: true });
+    window.addEventListener("resize", place);
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    panel.addEventListener("keydown", keys);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      panel.removeEventListener("keydown", keys);
+    };
+  }, [popup]);
+}
+
 export default function Composer({
   w,
   state,
@@ -46,7 +449,6 @@ export default function Composer({
   notice,
   text,
   draft,
-  mode,
   busy,
   send,
   interrupt,
@@ -55,90 +457,144 @@ export default function Composer({
   directories,
   independent,
   stopping,
-  roots,
+  roots = [],
+  editor,
+  act,
+  draftId,
+  draftRev,
+  pendingChoice,
 }) {
   const en = state.settings.language === "en",
-    t = (zh, enText) => (en ? enText : zh);
+    t = (zh, english) => (en ? english : zh);
   const { manual, model, attachments, permission } = choice;
   const [popup, open] = useState(""),
-    [recording, record] = useState(false),
-    [picking, choose] = useState(false),
-    [width, measure] = useState(Infinity),
-    [focused, focus] = useState("");
+    [recording, record] = useState(""),
+    [picking, choose] = useState(false);
+  const [suggestion, suggest] = useState(""),
+    [cursor, move] = useState(0);
   const root = useRef(),
     field = useRef(),
-    session = useRef(0),
-    recordingNow = useRef(false),
+    toolbar = useRef(),
     composing = useRef(false),
-    previous = useRef(""),
-    toolbar = useRef();
-  const draftMode = w.status === "draft",
-    usage =
-      !draftMode &&
-      Number.isFinite(w.usage?.used) &&
-      w.usage.used >= 0 &&
-      Number.isFinite(w.usage.limit) &&
-      w.usage.limit > 0
-        ? w.usage
-        : null;
-  const running = mode === "stop";
-  const locked = busy || stopping || recording || picking;
-  const blocked =
-    locked ||
-    mode === "disabled" ||
-    (!running && !text.trim() && (!attachments.length || w.phase === "reply"));
+    session = useRef(),
+    gesture = useRef(),
+    hover = useRef(),
+    picker = useRef(),
+    previous = useRef("");
+  const first = w.status === "draft";
+  const question = activeQuestion(w);
+  const switching = !first && !!pendingChoice;
+  const config = currentConfig(w);
+  const recipient = question?.allowText ? config.manual : manual;
+  const quota = state.quota[recipient];
+  const caps =
+    ((!switching || question?.allowText) && !first
+      ? (w.activeSession?.capabilities ?? w.capabilities)
+      : null) ??
+    (recipient === "Codex" ? quota?.modelDetails?.[model] : null) ??
+    quota?.capabilities ??
+    {};
+  const usage =
+    Number.isFinite(w.usage?.used) &&
+    w.usage.used >= 0 &&
+    Number.isFinite(w.usage.limit) &&
+    w.usage.limit > 0
+      ? w.usage
+      : null;
+  const percentage = usage
+    ? Math.round((100 * usage.used) / usage.limit) + "%"
+    : "";
+  const supported = (file) =>
+    file.mimeType
+      ? (caps.attachments === true && caps.images !== false) ||
+        caps.images === true ||
+        caps.image === true ||
+        caps.attachments?.image === true
+      : (recipient !== "Codex" &&
+          caps.attachments === true &&
+          caps.embeddedContext !== false) ||
+        caps.attachments?.text === true ||
+        caps.embeddedContext === true;
+  const invalidConfig =
+    (first || switching) &&
+    manual !== "auto" &&
+    (!state.settings.agents.includes(manual) ||
+      quota?.available === false ||
+      (model &&
+        quota?.models &&
+        !quota.models.some((m) => modelId(m) === model)));
+  const flags = {
+    busy,
+    stopping,
+    transcribing: !!recording,
+    picking,
+    switching,
+    invalidConfig,
+    preferSteer: state.settings.runningAction === "steer",
+    unsupported: attachments.some((f) => !supported(f)),
+    versioned: true,
+    grantRev: state.settings.rev,
+  };
+  const action = composerAction(w, { text, attachments }, flags);
+  const locked = busy || stopping || picking;
+  const settingsLocked = !first && !w.native;
   const status = stopping
     ? t("正在停止", "Stopping")
     : busy
       ? t("正在提交", "Submitting")
-      : running
-        ? t("停止本轮", "Stop response")
-        : mode === "queue"
-          ? t("加入队列", "Queue message")
-          : mode === "answer"
-            ? t("回答问题", "Answer question")
-            : t("发送", "Send");
-  const modelName = draftMode
-    ? manual === "auto"
-      ? t("自动选择", "Auto")
-      : manual + (model ? " · " + model : "")
-    : w.agent + (w.model ? " · " + w.model : "");
-  const readOnly = (draftMode ? permission : w.permission) === "readOnly";
-  const scope = readOnly
-    ? t("只读", "Read only")
-    : draftMode || w.native
-      ? t("按需授权", "Ask when needed")
-      : w.phase === "confirm"
-        ? t("按目录确认", "Ask before edits")
-        : w.targets?.length
-          ? t("可改副本", "Edit copies")
-          : t("只读", "Read only");
-  useLayoutEffect(() => {
-    const bar = toolbar.current;
-    const observer = new ResizeObserver(([entry]) =>
-      measure(entry.contentRect.width),
-    );
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, []);
-  function show(key) {
-    open(popup === key ? "" : key);
+      : ({
+          stop: t("停止本轮", "Stop response"),
+          queue: t("加入队列", "Queue message"),
+          steer: t("补充本轮", "Add to turn"),
+          answer: t("回答问题", "Answer question"),
+        }[action.mode] ?? t("发送", "Send"));
+  const modelName = formatConfig(choice, t);
+  const [Icon, zh, english] =
+    permissionInfo[permission] ?? permissionInfo.confirm;
+  const scope = t(zh, english);
+  const modes = caps.modes ?? [];
+  const overflow = useToolbar(
+    toolbar,
+    popup,
+    !!recording,
+    [modelName, scope, percentage, modes.length].join(),
+  );
+  const folded = (key) => overflow.includes(key);
+  const capture = (el = field.current) => {
+    if (!el || editor.snapshot().draftId !== draftId) return;
+    editor.select({
+      start: el.selectionStart,
+      end: el.selectionEnd,
+      top: el.scrollTop,
+      direction: el.selectionDirection,
+    });
+    move(el.selectionStart);
+  };
+  function restore() {
+    const el = field.current;
+    if (!el) return;
+    const { start, end, direction, top } = editor.selection();
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(start, end, direction);
+    el.scrollTop = top;
   }
-  useEffect(() => {
-    if (!popup) return;
-    function close(e) {
-      if (!root.current?.contains(e.target)) open("");
-    }
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("focusin", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("focusin", close);
-    };
-  }, [popup]);
-  useEffect(() => {
+  function close() {
     open("");
-  }, [w.phase]);
+    restore();
+  }
+  usePopover(root, popup, open, restore);
+  useLayoutEffect(() => {
+    open("");
+    suggest("");
+    choose(false);
+    picker.current = null;
+    restore();
+    return () => {
+      cancelDictation();
+      picker.current = null;
+      clearTimeout(hover.current);
+    };
+  }, [draftId]);
   useLayoutEffect(() => {
     const el = field.current;
     if (
@@ -150,208 +606,438 @@ export default function Composer({
     previous.current = text;
   }, [text]);
   function cancelDictation() {
-    session.current++;
-    if (recordingNow.current)
-      void window.patrick.dictate({ action: "cancel" }).catch(() => {});
-    recordingNow.current = false;
-    record(false);
+    const active = session.current;
+    session.current = null;
+    gesture.current = null;
+    if (active)
+      void window.patrick
+        .dictate({ ...active.scope, action: "cancel" })
+        .catch(() => {});
+    record("");
+  }
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) cancelDictation();
+    };
+    window.addEventListener("blur", cancelDictation);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("blur", cancelDictation);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, []);
+  function insert(result, start, end) {
+    const el = field.current;
+    if (el.value.length - end + start + result.length > 65536)
+      return notice(t("正文过长，请分段输入", "Input too long"));
+    el.focus();
+    el.setSelectionRange(start, end);
+    if (!document.execCommand("insertText", false, result))
+      draft(el.value.slice(0, start) + result + el.value.slice(end));
+    suggest("");
+  }
+  async function dictate() {
+    const active = session.current;
+    if (active) {
+      record("finishing");
+      try {
+        await window.patrick.dictate({ ...active.scope, action: "finish" });
+      } catch (e) {
+        if (session.current === active) {
+          notice(e.message);
+          cancelDictation();
+        }
+      }
+      return;
+    }
+    const ticket = {
+      scope: {
+        workId: w.id,
+        draftId,
+        draftRev,
+        recordingId: crypto.randomUUID(),
+        language: en ? "en" : "zh",
+      },
+      ...editor.selection(),
+    };
+    open("");
+    session.current = ticket;
+    record("listening");
+    try {
+      const result = await window.patrick.dictate({
+        ...ticket.scope,
+        action: "start",
+      });
+      if (
+        session.current !== ticket ||
+        editor.snapshot().draftId !== draftId ||
+        !result
+      )
+        return;
+      if (editor.snapshot().draftRev !== draftRev) suggest(result);
+      else insert(result, ticket.start, ticket.end);
+    } catch (e) {
+      if (session.current === ticket) notice(e.message);
+    } finally {
+      if (session.current === ticket) {
+        session.current = null;
+        record("");
+      }
+    }
+  }
+  function release(files) {
+    const refs = files.map((f) => f.ref).filter(Boolean);
+    if (refs.length)
+      void window.patrick
+        .attachments({ action: "release", workId: w.id, draftId, refs })
+        .catch(() => {});
+  }
+  const cannotAttach =
+    locked ||
+    !!(question?.allowText && (question.rpc || !question.q.returnMode)) ||
+    attachments.length >= 4;
+  async function attach(files, retry) {
+    if (
+      locked ||
+      picker.current ||
+      (question?.allowText && (question.rpc || !question.q.returnMode))
+    )
+      return;
+    if (retry == null && attachments.length >= 4)
+      return notice(t("最多 4 个附件", "Up to four attachments"));
+    const ticket = { workId: w.id, draftId, draftRev };
+    open("");
+    choose(true);
+    picker.current = ticket;
+    try {
+      const pending = files ? Array.from(files) : null;
+      if (pending && pending.length > 4 - attachments.length)
+        throw Error(t("最多 4 个附件", "Up to four attachments"));
+      const imported =
+        pending &&
+        (await Promise.all(
+          pending.map(async (file) => {
+            const { name, type, size } = file;
+            if (size > 4 * 1024 * 1024)
+              return { name, error: "图片合计不超过 4 MiB" };
+            try {
+              return {
+                name,
+                type,
+                bytes: new Uint8Array(await file.arrayBuffer()),
+              };
+            } catch {
+              return {
+                name,
+                error: t("无法读取文件或目录", "Cannot read file or folder"),
+              };
+            }
+          }),
+        ));
+      if (picker.current !== ticket) return;
+      const picked = await window.patrick.attachments({
+        ...ticket,
+        action: files ? "import" : "pick",
+        ...(files && { files: imported }),
+      });
+      if (!picked.length) return;
+      const now = editor.snapshot();
+      if (
+        picker.current !== ticket ||
+        now.draftId !== draftId ||
+        now.draftRev !== draftRev
+      ) {
+        release(picked);
+        if (picker.current === ticket)
+          notice(
+            t(
+              "草稿已改变，请重新选择附件",
+              "Draft changed. Select the files again.",
+            ),
+          );
+        return;
+      }
+      const next = attachments.filter((_, i) => i !== retry);
+      let error;
+      for (const f of picked) {
+        if (
+          next.length >= 4 ||
+          (f.digest && next.some((a) => a.digest === f.digest))
+        ) {
+          release([f]);
+          error = t("最多 4 个不同的附件", "Choose up to four distinct files");
+          continue;
+        }
+        if (f.error) error = f.error;
+        next.push(f);
+      }
+      update({ attachments: next });
+      notice(error || "");
+    } catch (e) {
+      if (picker.current === ticket) notice(e.message);
+    } finally {
+      if (picker.current === ticket) {
+        picker.current = null;
+        choose(false);
+        restore();
+      }
+    }
+  }
+
+  const candidates = () => {
+    const match = /(?:^|\s)([@/])([^\s]*)$/.exec(text.slice(0, cursor));
+    if (!match || question || composing.current) return [];
+    const items = match[1] === "/" ? caps.commands : caps.references;
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter(
+        (i) =>
+          nameOf(i)?.toLowerCase().includes(match[2].toLowerCase()) &&
+          (match[1] === "/" || i.ref),
+      )
+      .slice(0, 16)
+      .map((item) => ({
+        item,
+        kind: match[1],
+        start: cursor - match[2].length - 1,
+      }));
+  };
+  const suggestions = candidates();
+  const [dismissed, dismiss] = useState(null);
+  const [index, highlight] = useState(0);
+  const completing = !popup && dismissed !== text && suggestions.length > 0;
+  function complete(entry) {
+    if (!entry) return;
+    if (entry.kind === "/")
+      insert(
+        "/" + nameOf(entry.item).replace(/^\//, "") + " ",
+        entry.start,
+        cursor,
+      );
+    else {
+      if (cannotAttach) return;
+      update({ attachments: [...attachments, entry.item] });
+      field.current.setSelectionRange(entry.start, cursor);
+      document.execCommand("delete");
+    }
+    highlight(0);
   }
   useEffect(() => {
     function escape(e) {
       if (
         e.key !== "Escape" ||
-        e.repeat ||
         e.defaultPrevented ||
+        e.repeat ||
         e.isComposing ||
-        composing.current ||
         e.keyCode === 229 ||
-        document.querySelector("dialog[open], .shade, .shell.opened")
+        composing.current ||
+        document.querySelector("dialog[open],.shade,.shell.opened")
       )
         return;
       if (popup) {
         open("");
-        field.current.focus();
-      } else if (recordingNow.current) cancelDictation();
+        if (popup !== "usage") restore();
+      } else if (completing) dismiss(text);
+      else if (session.current) cancelDictation();
+      else if (editor.snapshot().queueEdit) {
+        editor.editQueue(null);
+        restore();
+      } else if (question)
+        void act(question.rpc ? "answer" : "reply", { cancelled: true });
       else if (
-        w.phase !== "request" &&
         !picking &&
-        (e.target === document.body || e.target.closest?.(".chat")) &&
-        (e.target === field.current ||
-          !e.target.matches?.("textarea, input, select"))
+        (e.target === document.body || e.target.closest?.(".chat"))
       )
         void interrupt();
     }
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [popup, picking, interrupt, w.phase]);
-  useEffect(() => {
-    function hide() {
-      if (document.hidden) cancelDictation();
-    }
-    window.addEventListener("blur", cancelDictation);
-    document.addEventListener("visibilitychange", hide);
-    return () => {
-      document.removeEventListener("visibilitychange", hide);
-      window.removeEventListener("blur", cancelDictation);
-      cancelDictation();
-    };
-  }, []);
-  async function dictate() {
-    const invoke = (action) =>
-      window.patrick.dictate({ action, language: en ? "en" : "zh" });
-    if (recordingNow.current) {
-      try {
-        await invoke("finish");
-      } catch (e) {
-        notice(e.message);
-      }
-      return;
-    }
-    const el = field.current,
-      from = el.selectionStart,
-      to = el.selectionEnd,
-      token = ++session.current;
+  });
+  function submit(alternate = false) {
+    if (composing.current || action.disabled) return;
     open("");
-    recordingNow.current = true;
-    record(true);
-    try {
-      const result = await invoke("start");
-      if (
-        session.current !== token ||
-        !result ||
-        el.value !== text ||
-        el.selectionStart !== from ||
-        el.selectionEnd !== to
-      )
-        return;
-      if (text.length - to + from + result.length > 65536)
-        throw Error(
-          t("听写后正文过长，请分段输入", "Dictation exceeds the input limit"),
-        );
-      record(false);
-      el.readOnly = false;
-      el.focus();
-      el.setSelectionRange(from, to);
-      // Use the Chromium editing command to retain the native undo history.
-      if (!document.execCommand("insertText", false, result))
-        draft(text.slice(0, from) + result + text.slice(to));
-    } catch (e) {
-      if (session.current === token) notice(e.message);
-    } finally {
-      if (session.current === token) {
-        recordingNow.current = false;
-        record(false);
-      }
-    }
+    restore();
+    if (action.mode === "stop") void interrupt();
+    else void send({ ...flags, alternate });
   }
-  async function attach() {
-    open("");
-    choose(true);
-    try {
-      const picked = await window.patrick.attachments();
-      const next = attachments.concat(picked);
-      if (next.length > 4 || total(next) > 32768)
-        throw Error(
-          t("最多 4 个文本文件，共 32 KiB", "Up to 4 text files, 32 KiB total"),
-        );
-      if (picked.length) update({ attachments: next });
-    } catch (e) {
-      notice(e.message);
-    } finally {
-      choose(false);
-    }
-  }
-  function pickAgent(manual, model = "") {
-    update({ manual, model });
-    open("");
-    field.current.focus();
-  }
-  const placeholder = draftMode
-    ? t("输入工作内容和要求…", "Describe your task…")
-    : unconfirmed(w)
-      ? t(
-          "请先核对送达情况，草稿将保留…",
-          "Check delivery first. Your draft is kept…",
+  const labels = {
+    attach: t("添加附件", "Attach files"),
+    access: t("权限设置", "Permissions"),
+    mic: recording
+      ? t("结束听写", "Finish dictation")
+      : t("语音输入", "Dictate"),
+    models: t("模型选择", "Choose model") + " · " + modelName,
+    usage: t("上下文用量", "Context usage") + " · " + percentage,
+    more: t("更多操作", "More actions"),
+    mode: t("工作模式", "Work mode"),
+    actions: t("本轮操作", "Turn actions"),
+  };
+  const controls = {
+    usage: () => {
+      clearTimeout(hover.current);
+      open("usage");
+    },
+    mic: () => dictate(),
+    attach: () => attach(),
+  };
+  function trigger(key, content, props = {}) {
+    const expanded = popup === key;
+    const hidden = key === "more" ? !overflow.length && !expanded : folded(key);
+    const toggle =
+      controls[key] ??
+      (() => {
+        open(expanded ? "" : key);
+        if (
+          key === "models" &&
+          !expanded &&
+          state.settings.agents.some(
+            (a) =>
+              !state.quota[a]?.at || Date.now() - state.quota[a].at > 60000,
+          )
         )
-      : w.phase === "request"
-        ? mode === "answer"
-          ? t("输入你的回答…", "Type your answer…")
-          : t(
-              "请在上方处理请求，草稿将保留…",
-              "Use the request above. Your draft is kept…",
-            )
-        : w.phase === "accept"
-          ? t("请先核对交付结果", "Review the delivery first")
-          : w.phase === "confirm"
-            ? t(
-                "请先核对计划和目录权限",
-                "Review the plan and directory permissions first",
-              )
-            : w.status === "paused"
-              ? t(
-                  "本轮已暂停，未发内容将保留…",
-                  "Paused. Unsent messages are kept…",
-                )
-              : w.status === "active"
-                ? w.native
-                  ? t("补充要求，发送后排队…", "Queue a follow-up…")
-                  : t("写下下一条要求，不会自动发送…", "Draft a follow-up…")
-                : t(
-                    "直接回复 " + w.agent + "，按原文发送",
-                    "Reply directly to " + w.agent,
-                  );
-  const panel = (name, body) =>
-    popup === name ? (
-      <section className={"dock-pop " + name} role="group">
-        {body}
-      </section>
-    ) : null;
-  function toggle(name, label, content, extra = {}) {
+          void call("probe").catch(() => {});
+      });
     return (
       <button
         type="button"
-        aria-label={label}
-        aria-expanded={popup === name}
-        title={label}
-        onClick={() => show(name)}
-        {...extra}
+        data-key={key}
+        data-folded={hidden || undefined}
+        inert={hidden}
+        title={
+          key === "access"
+            ? labels[key] +
+              " · " +
+              scope +
+              " · " +
+              (first
+                ? t("本次选择", "Selected")
+                : t("当前会话", "Current session"))
+            : labels[key]
+        }
+        aria-label={labels[key]}
+        aria-expanded={["mic", "attach"].includes(key) ? undefined : expanded}
+        onKeyDown={(e) => {
+          if (e.repeat && ["Enter", " "].includes(e.key)) e.preventDefault();
+          if (
+            ["ArrowDown", "ArrowUp"].includes(e.key) &&
+            !["attach", "mic"].includes(key)
+          ) {
+            e.preventDefault();
+            open(key);
+          }
+        }}
+        onClick={toggle}
+        {...props}
       >
         {content}
       </button>
     );
   }
-  const mic = recording
-    ? t("结束听写", "Finish dictation")
-    : t("语音输入", "Dictate");
-  const attachLabel = t("添加附件", "Attach text files");
-  const percentage = usage
-    ? Math.round((100 * usage.used) / usage.limit) + "%"
-    : t("未报告", "Not reported");
-  const selected = attachments[Number(popup.slice(5))];
-  // Use the actual toolbar width. Keep focused and expanded controls in place.
-  const overflow = [
-    ["usage", 352, t("上下文用量", "Context usage") + " · " + percentage],
-    ["mic", 302, mic],
-    ["access", 252, t("权限设置", "Permissions") + " · " + scope],
-    ["attach", 215, attachLabel],
-  ].filter(
-    ([key, minimum]) =>
-      width < minimum &&
-      key !== focused &&
-      key !== popup &&
-      !(key === "mic" && recording),
-  );
-  const hidden = (key) => overflow.some(([name]) => key === name);
-  const cannotAttach =
-    locked || attachments.length >= 4 || w.phase === "request";
-  const controls = {
-    usage: () => show("usage"),
-    mic: dictate,
-    access: () => show("access"),
-    attach,
-  };
+  function hoverUsage(enter) {
+    clearTimeout(hover.current);
+    hover.current = setTimeout(
+      () =>
+        open((current) =>
+          enter ? current || "usage" : current === "usage" ? "" : current,
+        ),
+      enter ? 150 : 100,
+    );
+  }
+  const selected = popup.startsWith("file-")
+    ? attachments[Number(popup.slice(5))]
+    : null;
+  const permissions = caps.permissions ?? caps.permissionModes;
+  const available = Array.isArray(permissions)
+    ? permissions
+    : ["confirm", "readOnly"];
+  const hint =
+    question?.allowText &&
+    !question.q.options?.length &&
+    !question.q.researching &&
+    !w.advice?.text;
+  const placeholder = unconfirmed(w)
+    ? t(
+        "请先核对送达情况，草稿将保留…",
+        "Check delivery first. Your draft is kept…",
+      )
+    : question?.allowText
+      ? question.q.options?.length
+        ? t("也可以直接输入你的方案…", "Or enter your own approach…")
+        : t("输入你的回答…", "Type your answer…")
+      : question
+        ? t(
+            "请在上方处理请求，草稿将保留…",
+            "Handle the request above. Your draft is kept…",
+          )
+        : first
+          ? t("输入工作内容和要求…", "Describe your task…")
+          : w.status === "active"
+            ? t("补充要求，发送后排队…", "Queue a follow-up…")
+            : t("输入消息…", "Message…");
+  const problem =
+    action.reason === "attachments"
+      ? t(
+          "附件未就绪或当前端不支持独立发送，请重试、移除或更换智能体。",
+          "Retry or remove the file, or choose an agent with attachment support.",
+        )
+      : action.reason === "config"
+        ? t(
+            "所选模型已不可用，请重新选择。",
+            "The model is no longer available. Choose again.",
+          )
+        : picking
+          ? t("正在检查附件…", "Checking attachments…")
+          : "";
   return (
     <>
+      {switching && (
+        <div className="next-choice" role="status">
+          <AgentIcon agent={config.manual} />
+          {t("当前", "Current")} {config.manual} →
+          <AgentIcon agent={manual} />
+          <span>
+            {t("下一条", "Next")} {modelName} · {scope}
+          </span>
+          <button
+            disabled={busy}
+            onClick={() => {
+              editor.cancelChoice();
+              restore();
+            }}
+          >
+            {t("取消切换", "Cancel switch")}
+          </button>
+          {manual !== config.manual && (
+            <small>
+              {t(
+                "新会话只发送下一条内容，不传旧对话。",
+                "Only the next message goes to the new session.",
+              )}
+            </small>
+          )}
+        </div>
+      )}
+      {(problem ||
+        (action.canStop && action.mode !== "stop") ||
+        action.alternate) && (
+        <div className="dock-status" role="status">
+          {problem}
+          <i />
+          {action.alternate && (
+            <button onClick={() => submit(true)}>
+              {action.alternate === "steer"
+                ? t("补充本轮", "Add to turn")
+                : t("加入队列", "Queue message")}
+            </button>
+          )}
+          {action.canStop && action.mode !== "stop" && (
+            <button onClick={interrupt}>
+              <Square />
+              {t("停止执行", "Stop turn")}
+            </button>
+          )}
+        </div>
+      )}
       <div
         className="composer"
         ref={root}
@@ -359,64 +1045,81 @@ export default function Composer({
           if (e.dataTransfer.types.includes("Files")) e.preventDefault();
         }}
         onDrop={(e) => {
-          if (!e.dataTransfer.files.length) return;
           e.preventDefault();
-          notice(
-            t("请用加号选择文本附件。", "Use + to select a text attachment."),
-          );
+          if (e.dataTransfer.files.length) void attach(e.dataTransfer.files);
         }}
       >
         {independent}
-        {attachments.length > 0 && (
+        {!!attachments.length && (
           <div className="dock-files">
             {attachments.map((file, i) => (
-              <div key={i} className="dock-chip">
-                {toggle(
-                  "file-" + i,
-                  file.name,
-                  <>
+              <div
+                key={file.ref ?? i}
+                className="dock-chip"
+                data-failed={!!file.error}
+              >
+                <button
+                  data-key={"file-" + i}
+                  aria-label={file.name}
+                  title={file.error || file.name}
+                  onClick={() => open("file-" + i)}
+                >
+                  {file.mimeType ? (
+                    <img
+                      alt=""
+                      src={"data:" + file.mimeType + ";base64," + file.data}
+                    />
+                  ) : (
                     <FileText />
-                    <span>{file.name}</span>
-                  </>,
+                  )}
+                  <span>{file.name}</span>
+                </button>
+                {file.error && (
+                  <button
+                    disabled={locked}
+                    aria-label={t("重试 ", "Retry ") + file.name}
+                    onClick={() => attach(null, i)}
+                  >
+                    <RotateCcw />
+                  </button>
                 )}
                 <button
                   disabled={locked}
                   aria-label={t("移除 ", "Remove ") + file.name}
                   onClick={() => {
                     open("");
+                    release([file]);
                     update({
                       attachments: attachments.filter((_, j) => i !== j),
                     });
+                    restore();
                   }}
                 >
                   <X />
                 </button>
               </div>
             ))}
-            <small>
-              {t("仅支持独立附件的会话可发送", "Requires attachment support")} ·{" "}
-              {total(attachments)} B
-            </small>
           </div>
         )}
-        {popup.startsWith("file-") &&
-          selected &&
-          panel(
-            popup,
-            <>
-              <strong>{selected.name}</strong>
-              <pre>{selected.text}</pre>
-            </>,
-          )}
         <textarea
           ref={field}
           aria-label={t("工作要求", "Task request")}
           value={text}
           rows={1}
           maxLength={65536}
-          readOnly={recording}
-          onFocus={() => open("")}
-          onChange={(e) => draft(e.target.value)}
+          placeholder={placeholder}
+          onFocus={() => {
+            if (popup !== "usage") open("");
+          }}
+          onBlur={(e) => capture(e.currentTarget)}
+          onSelect={(e) => capture(e.currentTarget)}
+          onScroll={(e) => capture(e.currentTarget)}
+          onChange={(e) => {
+            draft(e.target.value);
+            capture(e.target);
+            highlight(0);
+            dismiss(null);
+          }}
           onCompositionStart={() => {
             composing.current = true;
           }}
@@ -427,12 +1130,7 @@ export default function Composer({
             const el = e.currentTarget;
             if (e.clipboardData.files.length) {
               e.preventDefault();
-              notice(
-                t(
-                  "请用加号选择文本附件。",
-                  "Use + to select a text attachment.",
-                ),
-              );
+              void attach(e.clipboardData.files);
             } else if (
               text.length -
                 el.selectionEnd +
@@ -446,27 +1144,42 @@ export default function Composer({
           }}
           onKeyDown={(e) => {
             const event = e.nativeEvent;
-            if (
-              e.key !== "Enter" ||
-              event.isComposing ||
-              composing.current ||
-              event.keyCode === 229
-            )
+            if (event.isComposing || composing.current || event.keyCode === 229)
               return;
-            if (event.repeat || popup) {
+            if (
+              completing &&
+              ["ArrowUp", "ArrowDown", "Enter"].includes(e.key)
+            ) {
+              e.preventDefault();
+              if (e.key === "Enter") {
+                if (!event.repeat) complete(suggestions[index]);
+              } else
+                highlight(
+                  (index +
+                    (e.key === "ArrowDown" ? 1 : -1) +
+                    suggestions.length) %
+                    suggestions.length,
+                );
+              return;
+            }
+            if (e.key !== "Enter") return;
+            if (event.repeat) {
               e.preventDefault();
               return;
             }
             if (shortcut(event, state.settings.sendShortcut)) {
               e.preventDefault();
-              if (!blocked && !running) void send();
-            } else if (!event.ctrlKey && !event.metaKey && !recording) {
-              const el = e.currentTarget;
-              const item = continueList(
-                text,
-                el.selectionStart,
-                el.selectionEnd,
-              );
+              submit();
+            } else if (
+              action.alternate &&
+              state.settings.sendShortcut !== "mod-enter" &&
+              shortcut(event, "mod-enter")
+            ) {
+              e.preventDefault();
+              submit(true);
+            } else if (!event.ctrlKey && !event.metaKey) {
+              const el = e.currentTarget,
+                item = continueList(text, el.selectionStart, el.selectionEnd);
               if (item || event.altKey) {
                 e.preventDefault();
                 if (item) el.setSelectionRange(item.start, el.selectionEnd);
@@ -476,122 +1189,145 @@ export default function Composer({
               }
             }
           }}
-          autoFocus
-          placeholder={placeholder}
         />
+        {completing && (
+          <section className="dock-pop candidates">
+            {suggestions.map((entry, i) => (
+              <button
+                key={i}
+                aria-pressed={i === index}
+                onClick={() => complete(entry)}
+              >
+                {entry.kind}
+                {nameOf(entry.item)}
+              </button>
+            ))}
+          </section>
+        )}
         {recording && (
-          <span className="dock-speaking" role="status">
-            <AudioLines />{" "}
-            {t("正在听写 · 再点一次结束", "Listening · click again to finish")}
+          <div className="dock-speaking" role="status">
+            <AudioLines />
+            {recording === "finishing"
+              ? t("正在转写…", "Transcribing…")
+              : t(
+                  "正在听写 · 再点一次结束",
+                  "Listening · click again to finish",
+                )}
             <button onClick={cancelDictation}>
               {t("取消听写", "Cancel dictation")}
             </button>
-          </span>
+          </div>
         )}
-        <div
-          className="dock-row"
-          ref={toolbar}
-          onFocusCapture={(e) => focus(e.target.dataset.key || "")}
-          onBlurCapture={() => focus("")}
-        >
+        {suggestion && (
+          <div className="dock-speaking">
+            <button
+              onClick={() =>
+                insert(
+                  suggestion,
+                  field.current.selectionStart,
+                  field.current.selectionEnd,
+                )
+              }
+            >
+              {t("插入识别结果", "Insert transcript")}
+            </button>
+            <button onClick={() => suggest("")}>
+              <X />
+            </button>
+          </div>
+        )}
+        <div className="dock-row" ref={toolbar}>
           <div className="dock-left">
-            {!hidden("attach") && (
-              <button
-                data-key="attach"
-                disabled={cannotAttach}
-                title={attachLabel}
-                aria-label={attachLabel}
-                onClick={attach}
-              >
-                <Plus />
-              </button>
+            {trigger("attach", <Plus />, { disabled: cannotAttach })}
+            {trigger(
+              "access",
+              <>
+                <Icon />
+                <span>{scope}</span>
+                <ChevronDown />
+              </>,
+              { className: "dock-picker access-trigger" },
             )}
-            {!hidden("access") &&
-              toggle(
-                "access",
-                t("权限设置", "Permissions"),
-                <>
-                  {readOnly ? <Hand /> : <ShieldCheck />}
-                  <span>{scope}</span>
-                  <ChevronDown />
-                </>,
-                {
-                  className: "dock-picker access-trigger",
-                  "data-key": "access",
-                },
-              )}
-            {(overflow.length > 0 || popup === "more" || focused === "more") &&
-              toggle("more", t("更多操作", "More actions"), <Ellipsis />, {
-                "data-key": "more",
+            {!!modes.length &&
+              trigger("mode", <span>{choice.mode || labels.mode}</span>, {
+                className: "dock-picker",
               })}
+            {trigger("more", <Ellipsis />)}
           </div>
           <div className="dock-right">
-            {toggle(
+            {trigger(
               "models",
-              t("模型选择", "Choose model") + " · " + modelName,
               <>
+                <AgentIcon agent={manual} />
                 <span>{modelName}</span>
                 <ChevronDown />
               </>,
+              { className: "dock-picker models-trigger" },
+            )}
+            {usage &&
+              trigger("usage", <Meter usage={usage} />, {
+                onMouseEnter: () => hoverUsage(true),
+                onMouseLeave: () => hoverUsage(false),
+                onMouseDown: (e) => e.preventDefault(),
+              })}
+            {trigger(
+              "mic",
+              recording ? <Square fill="currentColor" /> : <Mic />,
               {
-                className: "dock-picker models-trigger",
-                onClick: () => {
-                  show("models");
-                  if (
-                    draftMode &&
-                    popup !== "models" &&
-                    state.settings.agents.some(
-                      (a) =>
-                        !state.quota[a]?.at ||
-                        Date.now() - state.quota[a].at > 60000,
-                    )
-                  )
-                    void call("probe").catch(() => {});
+                disabled: busy || picking || recording === "finishing",
+                "aria-pressed": !!recording,
+                onPointerDown: (e) => {
+                  if (e.button !== 0) return;
+                  if (recording) {
+                    void dictate();
+                    return;
+                  }
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  gesture.current = {
+                    id: e.pointerId,
+                    start: performance.now(),
+                  };
+                  void dictate();
+                },
+                onPointerUp: (e) => {
+                  const hold = gesture.current;
+                  if (!hold || hold.id !== e.pointerId) return;
+                  gesture.current = null;
+                  if (performance.now() - hold.start >= 300 && session.current)
+                    void dictate();
+                },
+                onLostPointerCapture: () => {
+                  if (gesture.current) cancelDictation();
+                },
+                onPointerCancel: cancelDictation,
+                onClick: (e) => {
+                  if (e.detail === 0) void dictate();
                 },
               },
             )}
-            {!hidden("usage") &&
-              toggle(
-                "usage",
-                t("上下文用量", "Context usage") + " · " + percentage,
-                usage ? <Meter usage={usage} /> : <Info />,
-                { "data-key": "usage" },
-              )}
-            {!hidden("mic") && (
-              <button
-                data-key="mic"
-                disabled={busy || picking}
-                title={mic}
-                aria-label={mic}
-                aria-pressed={recording}
-                onClick={dictate}
-              >
-                <Mic />
-              </button>
-            )}
             <button
               type="button"
-              className={"prime dock-primary" + (running ? " is-running" : "")}
+              data-key="primary"
+              className={
+                "prime dock-primary" +
+                (action.mode === "stop" ? " is-running" : "")
+              }
               aria-label={status}
               title={status}
-              aria-disabled={blocked}
+              aria-disabled={action.disabled}
               aria-busy={busy || stopping}
               onMouseDown={(e) => e.preventDefault()}
               onKeyDown={(e) => {
-                if (e.repeat && (e.key === "Enter" || e.key === " "))
+                if (e.repeat && ["Enter", " "].includes(e.key))
                   e.preventDefault();
               }}
               onClick={(e) => {
-                if (blocked || e.detail > 1 || composing.current) return;
-                open("");
-                field.current.focus({ preventScroll: true });
-                if (running) void interrupt();
-                else void send();
+                if (e.detail < 2) submit();
               }}
             >
               {busy || stopping ? (
                 <LoaderCircle />
-              ) : running ? (
+              ) : action.mode === "stop" ? (
                 <Square fill="currentColor" />
               ) : (
                 <ArrowUp />
@@ -599,156 +1335,186 @@ export default function Composer({
             </button>
           </div>
         </div>
-        {panel(
-          "more",
-          overflow.map(([key, , label]) => (
-            <button
-              key={key}
-              onClick={controls[key]}
-              disabled={
-                key === "attach"
-                  ? cannotAttach
-                  : key === "mic" && (busy || picking)
-              }
-            >
-              {label}
-            </button>
-          )),
-        )}
-        {panel(
-          "access",
-          <>
-            <strong>{t("目录权限", "Directory access")}</strong>
-            {draftMode ? (
-              ["readOnly", "confirm"].map((p) => (
+        {popup && (
+          <section
+            className={"dock-pop " + popup}
+            role="group"
+            tabIndex={-1}
+            onMouseEnter={() => {
+              if (popup === "usage") hoverUsage(true);
+            }}
+            onMouseLeave={() => {
+              if (popup === "usage") hoverUsage(false);
+            }}
+          >
+            {selected && (
+              <>
+                <strong>{selected.name}</strong>
+                {selected.mimeType ? (
+                  <img
+                    className="file-preview"
+                    alt={selected.name}
+                    src={
+                      "data:" + selected.mimeType + ";base64," + selected.data
+                    }
+                  />
+                ) : (
+                  <pre>{selected.error ?? selected.text}</pre>
+                )}
+                <button onClick={close}>{t("关闭", "Close")}</button>
+              </>
+            )}
+            {popup === "more" &&
+              overflow.map((key) => (
                 <button
-                  key={p}
-                  disabled={busy}
+                  key={key}
+                  disabled={
+                    key === "mic"
+                      ? busy || picking
+                      : key === "attach" && cannotAttach
+                  }
+                  onClick={() => (controls[key] ? controls[key]() : open(key))}
+                >
+                  {labels[key]} {key === "access" ? scope : ""}{" "}
+                  {key === "attach" &&
+                    cannotAttach &&
+                    t("当前无法添加", "Unavailable")}
+                </button>
+              ))}
+            {popup === "models" && (
+              <Models
+                {...{ state, choice, update, t, busy, close }}
+                locked={settingsLocked}
+              />
+            )}
+            {popup === "access" && (
+              <>
+                <strong>
+                  {t("目录权限", "Directory access")} · {t("当前", "Current")}{" "}
+                  {t(
+                    ...(
+                      permissionInfo[first ? permission : config.permission] ??
+                      permissionInfo.confirm
+                    ).slice(1, 3),
+                  )}
+                </strong>
+                {available.map((item) => {
+                  const key = modelId(item),
+                    info = permissionInfo[key];
+                  if (!info) return null;
+                  const [Glyph, zh, english, description, explanation] = info;
+                  const unsafe =
+                    item.expandsRoots ||
+                    (key === "fullAccess" && item.confined !== true);
+                  return (
+                    <button
+                      key={key}
+                      disabled={
+                        busy || settingsLocked || unsafe || item.disabled
+                      }
+                      aria-label={t(zh, english)}
+                      aria-pressed={permission === key}
+                      onClick={() => {
+                        update({ permission: key });
+                        close();
+                      }}
+                    >
+                      <Glyph />
+                      <span>
+                        {t(zh, english)}
+                        <small>
+                          {unsafe
+                            ? t(
+                                "会超出授权目录",
+                                "Exceeds authorized directories",
+                              )
+                            : (item.reason ?? t(description, explanation))}
+                        </small>
+                      </span>
+                      {permission === key && <Check />}
+                    </button>
+                  );
+                })}
+                {roots.map((d) => (
+                  <small key={d}>{d}</small>
+                ))}
+                <small>
+                  {t(
+                    "附件不会扩大目录权限。",
+                    "Files do not grant directory access.",
+                  )}
+                </small>
+              </>
+            )}
+            {popup === "mode" &&
+              modes.map((m) => (
+                <button
+                  key={modelId(m)}
+                  aria-pressed={choice.mode === modelId(m)}
                   onClick={() => {
-                    update({ permission: p });
-                    open("");
+                    update({ mode: modelId(m) });
+                    close();
                   }}
                 >
-                  {p === "readOnly"
-                    ? t("只读", "Read only")
-                    : t(
-                        "按需请求工具权限",
-                        "Ask for tool permissions as needed",
-                      )}
-                  {permission === p && <Check />}
+                  {nameOf(m)}
                 </button>
-              ))
-            ) : (
-              <p>
-                {scope} · {t("变更需重新拟稿", "Change in a new draft")}
-              </p>
-            )}
-            {(roots ?? w.roots ?? []).map((d) => (
-              <small key={d}>
-                {w.targets?.includes(d) ? "✓ " : ""}
-                {d}
-              </small>
-            ))}
-            <small>
-              {t(
-                "附件不增加目录权限。写回原件需单独确认。",
-                "Attachments do not grant access. Original files require separate approval.",
-              )}
-            </small>
-          </>,
-        )}
-        {panel(
-          "models",
-          draftMode ? (
-            <>
-              <strong>{t("会话智能体与模型", "Agent and model")}</strong>
-              <button disabled={busy} onClick={() => pickAgent("auto")}>
-                {t("自动选择", "Auto")}
-                {manual === "auto" && <Check />}
-              </button>
-              {state.settings.agents.map((a) => (
-                <div key={a}>
-                  <button disabled={busy} onClick={() => pickAgent(a)}>
-                    {a} · {t("默认模型", "Default")}
-                    {manual === a && !model && <Check />}
-                  </button>
-                  {state.quota[a]?.available &&
-                    state.quota[a].models?.map((m) => (
-                      <button
-                        key={m}
-                        disabled={busy}
-                        onClick={() => pickAgent(a, m)}
-                      >
-                        {a} · {m}
-                        {manual === a && model === m && <Check />}
-                      </button>
-                    ))}
-                </div>
               ))}
-              <small>
-                {t(
-                  "发送后沿用本次选择。",
-                  "This selection applies to the conversation.",
+            {popup === "usage" && usage && (
+              <>
+                <strong>
+                  {t("模型上下文", "Model context")} · {percentage}
+                </strong>
+                <p>
+                  {w.agent} · {usage.used.toLocaleString()} /{" "}
+                  {usage.limit.toLocaleString()} tokens
+                </p>
+                {usage.estimated && (
+                  <small>
+                    {t("估算", "Estimated")} · {usage.source}
+                  </small>
                 )}
-              </small>
-            </>
-          ) : (
-            <>
-              <strong>{modelName}</strong>
-              <p>
-                {w.model
-                  ? t("本轮已报告模型", "Reported model")
-                  : t("模型未报告", "Model not reported")}
-              </p>
-              <small>
-                {t(
-                  "新对话可更换智能体和模型。",
-                  "Choose a different agent or model in a new chat.",
-                )}
-              </small>
-            </>
-          ),
-        )}
-        {panel(
-          "usage",
-          <>
-            <strong>
-              {t("模型上下文", "Model context")} · {percentage}
-            </strong>
-            <p>
-              {usage
-                ? w.agent +
-                  " · " +
-                  usage.used.toLocaleString() +
-                  " / " +
-                  usage.limit.toLocaleString() +
-                  " tokens " +
-                  t("（上次报告）", "(last report)")
-                : t("当前 Agent 未报告窗口用量", "No window usage reported")}
-            </p>
-            <small>
-              {t("本次输入", "Input")} {text.length} / 65,536　
-              {t("附件", "Files")} {total(attachments)} / 32,768 B
-            </small>
-            <small>
-              {t(
-                "订阅额度可在设置中查看。",
-                "See Settings for subscription limits.",
-              )}
-            </small>
-          </>,
+                {Object.entries(usage.breakdown ?? {}).map(([name, n]) => (
+                  <small key={name}>
+                    {name} · {String(n)}
+                  </small>
+                ))}
+                {usage.onDemand?.map((item) => (
+                  <small key={nameOf(item)}>{nameOf(item)}</small>
+                ))}
+                <small>
+                  {t(
+                    "订阅额度可在设置中查看。",
+                    "See Settings for subscription limits.",
+                  )}
+                </small>
+              </>
+            )}
+          </section>
         )}
       </div>
-      {directories ||
-        (!!roots?.length && (
-          <div className="dock-workspace">
-            {roots.map((path) => (
-              <span title={path} key={path}>
-                {path.split(/[\\/]/).filter(Boolean).at(-1) || path}
-              </span>
-            ))}
-          </div>
-        ))}
+      <div className="dock-footer">
+        {hint && (
+          <span>
+            {t(
+              "暂无决策建议，需要你直接输入回复",
+              "No suggestion yet. Type your reply.",
+            )}
+          </span>
+        )}
+        <i />
+        {directories ||
+          (!!roots.length && (
+            <div className="dock-workspace">
+              <GitBranch />
+              {roots.map((path) => (
+                <span title={path} key={path}>
+                  {path.split(/[\\/]/).filter(Boolean).at(-1) || path}
+                </span>
+              ))}
+              {w.branch && <span>/ {w.branch}</span>}
+            </div>
+          ))}
+      </div>
     </>
   );
 }

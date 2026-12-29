@@ -2000,3 +2000,54 @@ test("native Feishu controls bind one generation, retire on tool approval and ca
     },
   ]);
 });
+test("live native business questions keep all four choices and reject late or privileged actions", async (t) => {
+  const h = await setup();
+  t.after(() => h.close());
+  await h.bind();
+  const replies = [];
+  h.ctx.api.chat = async (d) => {
+    replies.push(d);
+  };
+  const request = {
+    id: "n1",
+    revision: 7,
+    kind: "question",
+    title: "内部材料用什么语言？",
+    allowText: false,
+    options: ["中文", "英文", "双语", "德文"].map((label, i) => ({
+      id: "internal-" + i,
+      label,
+    })),
+  };
+  const row = work({
+    native: true,
+    status: "waiting",
+    phase: "request",
+    question: null,
+    request,
+  });
+  await h.update(row);
+  const first = h.sent.at(-1);
+  assert.equal(buttons(first.card).length, 4);
+  assert.doesNotMatch(JSON.stringify(first.card), /internal-|proposal/);
+  await h.click(first, token(first, 3));
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].optionId, "internal-3");
+  assert.equal(replies[0].channel, "feishu");
+  assert.equal(replies[0].requestId, "n1");
+  await h.update({ ...row, rev: 2, request: { ...request, revision: 8 } });
+  const current = h.sent.at(-1);
+  await h.click(first, token(first, 1));
+  for (const patch of [
+    { kind: "permission" },
+    { schema: { type: "object" } },
+    { detail: "private key" },
+    { options: [...request.options, { label: "多余", id: "more" }] },
+  ]) {
+    const before = h.sent.length;
+    await h.update({ ...row, rev: 3, request: { ...request, ...patch } });
+    assert.equal(h.sent.length, before);
+  }
+  await h.click(current, token(current, 2));
+  assert.equal(replies.length, 1);
+});

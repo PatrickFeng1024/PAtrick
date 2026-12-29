@@ -55,7 +55,11 @@ function launchHelper(language) {
 export function createDictation({ launch = launchHelper } = {}) {
   let active;
   return async function run(input) {
-    const { action, language } = input ?? {};
+    const { action, language, recordingId, workId, draftId, draftRev } =
+      input ?? {};
+    const scoped = [recordingId, workId, draftId, draftRev].some(
+      (v) => v != null,
+    );
     const failure = (key) =>
       Error(
         messages[Object.hasOwn(messages, key) ? key : "recognition"][
@@ -66,10 +70,34 @@ export function createDictation({ launch = launchHelper } = {}) {
       !["start", "finish", "cancel"].includes(action) ||
       ((action === "start" || language !== undefined) &&
         !["zh", "en"].includes(language)) ||
-      Object.keys(input).some((k) => k !== "action" && k !== "language")
+      Object.keys(input).some(
+        (k) =>
+          ![
+            "action",
+            "language",
+            "recordingId",
+            "workId",
+            "draftId",
+            "draftRev",
+          ].includes(k),
+      ) ||
+      (scoped &&
+        (![recordingId, workId, draftId].every(
+          (v) => typeof v === "string" && v.length > 0 && v.length <= 256,
+        ) ||
+          !Number.isSafeInteger(draftRev) ||
+          draftRev < 0))
     )
       throw failure("invalid");
-    if (action !== "start") return active?.[action]();
+    // An unscoped cancel is used by the main process on window close.
+    const key = scoped
+      ? JSON.stringify([recordingId, workId, draftId, draftRev])
+      : null;
+    if (action !== "start") {
+      if (active && active.key !== key && !(action === "cancel" && !scoped))
+        return;
+      return active?.[action]();
+    }
     if (active) throw failure("busy");
 
     let child;
@@ -96,6 +124,7 @@ export function createDictation({ launch = launchHelper } = {}) {
       timer = setTimeout(() => stop("timeout"), ms);
     }
     active = {
+      key,
       finish() {
         if (finishing || cancelled || fault) return;
         finishing = true;
