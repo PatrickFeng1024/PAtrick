@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - desktop/v3/transcript-scanner.mjs
+  - desktop/v3/test/transcript-scanner.test.mjs
   - desktop/v3/cognitive-files.mjs
   - desktop/v3/cognitive-index.mjs
   - desktop/v3/cognitive-ledger.mjs
@@ -198,6 +200,8 @@ tags: [desktop, electron, v3]
 - **T1 双向传输与会话能力**　JSONL 使用严格字节分帧。写队列不超过 16 MiB，反向请求可独立处理。取消不再派发排队消息，退出限时排空，能力按实际回执提供。
 
 - **T5 分域 Markdown、版本检索和写入恢复**　正文按主题保存，写入经版本和摘要核对。按来源和批次撤回时沿证据关系失效，分享与代答另行核验接收端和授权。
+
+- **T6 当前与归档会话的统一读取**　统计时只读元数据，确认后按冻结顺序分段核对，新增、归档别名、坏行与无日期会话分别处理。两个来源合计最多两个并行读取，同账号串行。
 
 **V3.1 · 自动学习设计**
 

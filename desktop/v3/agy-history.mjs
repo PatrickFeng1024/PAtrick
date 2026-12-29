@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker, workerData, parentPort } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 
@@ -155,7 +155,7 @@ function sliceTurns(row) {
     return { turnId: String(step), itemId: "user:" + step, text };
   });
 }
-function schema(db) {
+function schema(db, metadataOnly = false, range = false) {
   for (const table of [
     "conversation_summaries",
     "search_schema_version",
@@ -177,10 +177,11 @@ function schema(db) {
     .prepare("SELECT version FROM search_schema_version LIMIT 2")
     .all();
   verify(v.length === 1 && v[0].version === 3, "SCHEMA");
-  verify(
-    db.prepare("PRAGMA quick_check(1)").get()?.quick_check === "ok",
-    "MALFORMED",
-  );
+  if (!range)
+    verify(
+      db.prepare("PRAGMA quick_check(1)").get()?.quick_check === "ok",
+      "MALFORMED",
+    );
   const cols = new Set(
     db
       .prepare("PRAGMA table_info(conversation_summaries)")
@@ -214,7 +215,7 @@ function schema(db) {
     .join(" OR ");
   const optional = (col) => (cols.has(col) ? `s.${col}` : "NULL");
   const folder = (col) =>
-    cols.has(col)
+    !metadataOnly && cols.has(col)
       ? `CASE WHEN typeof(s.${col})='text' AND length(cast(s.${col} AS blob))<=8192 THEN s.${col} END`
       : "NULL";
   return `s.source, s.step_count summarySteps,s.last_modified_time at,
@@ -227,11 +228,11 @@ function schema(db) {
     (${owner}) foreignOwner`;
 }
 
-function summaries(db, { archive, after, lookup }) {
+function summaries(db, { archive, after, lookup, metadataOnly, range }) {
   // Only chunk -1 carries the archive flag. Multiple metadata rows are
   // ambiguous even when one happens to match the requested partition.
   // Count unassigned summaries once at source level on the active pass.
-  const columns = schema(db);
+  const columns = schema(db, metadataOnly, range);
   return db
     .prepare(
       `WITH meta AS (
@@ -249,7 +250,7 @@ function summaries(db, { archive, after, lookup }) {
     )
     SELECT * FROM list WHERE (? IS NULL OR id=?) AND (? IS NULL OR pos>?)
       AND (part=? OR (part IS NULL AND ?=0) OR ? IS NOT NULL)
-      ORDER BY pos LIMIT 13`,
+      ORDER BY pos LIMIT ?`,
     )
     .all(
       lookup,
@@ -261,6 +262,7 @@ function summaries(db, { archive, after, lookup }) {
       +archive,
       +archive,
       lookup,
+      range && metadataOnly ? 100001 : 13,
     );
 }
 
@@ -608,7 +610,7 @@ async function read(data) {
   verify(current && current.sourceRef === sourceRef, "SOURCE");
   const repair =
     summaryRef && data.lookup && retry === true && Array.isArray(data.covered);
-  const expected = data.lookup ? data.snapshotRef : stamp;
+  const expected = data.lookup && !data.range ? data.snapshotRef : stamp;
   verify(current.stamp === expected || repair, "CHANGED");
   const stable = async () => {
     const now = await generation(home, name);
@@ -619,6 +621,28 @@ async function read(data) {
       "CHANGED",
     );
   };
+  if (data.range) {
+    // The statistics grant cannot be used to copy the database or run a
+    // whole-file quick_check. Project metadata only. immutable also prevents
+    // SQLite from creating sidecars; generation rejects uncheckpointed WALs.
+    const url = pathToFileURL(pathOf(home, name));
+    url.search = "?mode=ro&immutable=1";
+    const index = new DatabaseSync(url.href, {
+      readOnly: true,
+      allowExtension: false,
+    });
+    let result;
+    try {
+      index.exec(
+        "PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;PRAGMA temp_store=MEMORY;BEGIN",
+      );
+      result = rangeScan(index, data);
+    } finally {
+      index.close();
+    }
+    await stable();
+    return result;
+  }
   const bytes = await snapshot(pathOf(home, name), current);
   await stable();
   const db = new DatabaseSync(":memory:", {
@@ -769,4 +793,203 @@ export async function agyPage(job, signal, home = homedir(), locator) {
         ? { index: index + 1, binding }
         : null;
   return { ...result, partition, next, totalKnown: false };
+}
+
+// V3.2 keeps the catalog separate from the older user-only study reader.
+// The only handle shared between the two queries is the native ID, pinned
+// to the checked library, index generation, partition and step boundary.
+function rangeMetadata(r, data) {
+  verify(validId(r.id));
+  verify(r.summary === r.id, "SUMMARY");
+  if (r.source !== "" || r.foreignOwner || r.child || r.busy) return;
+  verify(r.child === 0 && r.busy === 0);
+  verify(r.part != null, "METADATA");
+  verify(r.part === +data.archive, "MOVED");
+  const summary = timeNs(r.at);
+  verify(summary, "UNDATED");
+  if (summary >= BigInt(data.cutoff) * 1000000n) return;
+  indexedTime(r, summary);
+  verify(r.steps === r.summarySteps, "INDEX_LAG");
+  // Neither the summary mtime nor the database mtime is activity.
+  const last =
+    r.lastStepTime && r.lastStepTime !== "0"
+      ? BigInt(r.lastStepTime)
+      : timeNs(r.userTime);
+  return {
+    id: r.id,
+    accountRef: data.sourceRef,
+    archived: !!r.part,
+    at: last ? Number(last / 1000000n) : null,
+    sourceRev: hash(JSON.stringify([data.stamp, r.id, r.steps, r.changed])),
+    end: r.steps,
+    index: data.name,
+    stamp: data.stamp,
+  };
+}
+
+function rangeTurns(db, r, start, firstChunk) {
+  const rows = [],
+    gaps = [];
+  let last = -1,
+    n = 0,
+    bytes = 0,
+    lastUser = -1;
+  const columns = (who) => `
+    length(cast(${who}_body AS blob)) ${who}Bytes,
+    CASE WHEN length(${who}_step_byte_offsets)<=65536 THEN ${who}_step_byte_offsets END ${who}Offsets,
+    CASE WHEN length(cast(${who}_body AS blob))<=1048576 THEN cast(${who}_body AS blob) END ${who}Body`;
+  const query = db.prepare(`SELECT chunk_index idx,chunk_first_step firstStep,
+    chunk_last_step lastStep,${columns("user")},${columns("agent")}
+    FROM conversations_fts WHERE conversation_id=? AND chunk_index>=0
+    AND chunk_last_step>=? ORDER BY chunk_index LIMIT 129`);
+  for (const chunk of query.iterate(r.id, start)) {
+    if (++n > 128 || bytes >= 2 * 1024 * 1024)
+      return {
+        rows,
+        gaps,
+        next: { step: last + 1, chunk: firstChunk + n - 1 },
+      };
+    const { firstStep, lastStep } = chunk;
+    verify(
+      Number.isSafeInteger(firstStep) &&
+        Number.isSafeInteger(lastStep) &&
+        firstStep === (last < 0 ? start : last + 1) &&
+        lastStep >= firstStep &&
+        lastStep < r.steps &&
+        chunk.idx === firstChunk + n - 1,
+      "INDEX_LAG",
+    );
+    last = lastStep;
+    for (const who of ["user", "agent"]) {
+      const size = chunk[who + "Bytes"],
+        positions = chunk[who + "Offsets"];
+      if (!size && !positions) continue;
+      try {
+        verify(size <= 1048576, "LIMIT");
+        const turns = sliceTurns({
+          firstStep,
+          lastStep,
+          body: chunk[who + "Body"],
+          positions,
+        });
+        for (const turn of turns) {
+          if (who === "user") lastUser = Number(turn.turnId);
+          rows.push({
+            ...turn,
+            actor: who === "user" ? "user" : "assistant",
+            itemId: who + ":" + turn.turnId,
+            index: Number(turn.turnId),
+          });
+        }
+        bytes += size;
+      } catch (e) {
+        // A body with no native positions cannot be attributed or paired.
+        gaps.push({
+          code: reason(e),
+          start: firstStep,
+          end: lastStep + 1,
+          actor: who,
+        });
+      }
+    }
+  }
+  rows.sort((a, b) => a.index - b.index);
+  if (rows.some((row, i) => i && row.index === rows[i - 1].index))
+    return failure("MALFORMED");
+  if (
+    last !== r.steps - 1 ||
+    (r.userStep >= start && r.userStep != null && lastUser !== r.userStep)
+  )
+    gaps.push({ code: "INDEX_LAG", start, end: r.steps });
+  return { rows, gaps, next: null };
+}
+
+function rangeScan(db, data) {
+  const rows = [],
+    gaps = [];
+  for (const archive of data.lookup ? [data.archive] : [false, true]) {
+    const page = summaries(db, {
+      archive,
+      after: null,
+      lookup: data.lookup ?? null,
+      metadataOnly: !data.lookup,
+      range: true,
+    });
+    if (page.length > 100000) return failure("LIMIT");
+    for (const r of page) {
+      try {
+        const entry = rangeMetadata(r, { ...data, archive });
+        if (!entry) continue;
+        if (!data.lookup) rows.push(entry);
+        else {
+          verify(
+            entry.sourceRev === data.revision && entry.end === data.end,
+            "CHANGED",
+          );
+          return {
+            ...rangeTurns(db, r, data.step, data.chunk),
+            cwd: projectFolder(r),
+          };
+        }
+      } catch (e) {
+        gaps.push({ code: reason(e), archived: archive });
+      }
+    }
+  }
+  if (data.lookup && !gaps.length) return failure("MOVED");
+  return { rows, gaps };
+}
+
+export function agyHistorySource(home = homedir()) {
+  return {
+    async list({ cutoff, signal }) {
+      const indexes = await agyGrants(home);
+      const sessions = [],
+        gaps = [];
+      if (!indexes.length) gaps.push({ code: "MISSING" });
+      for (const grant of indexes) {
+        if (grant.error) {
+          gaps.push({ code: grant.error });
+          continue;
+        }
+        const result = await offThread(
+          { ...grant, range: true, home, cutoff },
+          signal,
+        );
+        signal?.throwIfAborted();
+        sessions.push(...result.rows);
+        gaps.push(...result.gaps);
+      }
+      const stamp = hash(JSON.stringify(indexes));
+      return {
+        sessions,
+        gaps,
+        stamp,
+        unstable: stamp !== hash(JSON.stringify(await agyGrants(home))),
+      };
+    },
+    async readRange(entry, { cutoff, signal, cursor }) {
+      const step = cursor?.step ?? 0;
+      verify(Number.isSafeInteger(step) && step >= 0 && step < entry.end);
+      const result = await offThread(
+        {
+          name: entry.index,
+          stamp: entry.stamp,
+          sourceRef: entry.accountRef,
+          range: true,
+          home,
+          cutoff,
+          archive: entry.archived,
+          lookup: entry.id,
+          revision: entry.sourceRev,
+          end: entry.end,
+          step,
+          chunk: cursor?.chunk ?? 0,
+        },
+        signal,
+      );
+      signal?.throwIfAborted();
+      return result;
+    },
+  };
 }

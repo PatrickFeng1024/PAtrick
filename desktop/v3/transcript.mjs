@@ -374,3 +374,129 @@ export function conversation(messages, decisions = []) {
     rows.push({ ...leading[0], index: 0, body: "", related: leading.slice(1) });
   return rows;
 }
+
+// The history adapter consumes the transport itself, never the rendered
+// Markdown. In particular a user-role envelope is not proof of authorship.
+export function transcriptOrigin(message, actor) {
+  if (message.automatic || message.autoReply || message.by === "PAtrick")
+    return "automatic";
+  if (actor === "tool") return "external_tool";
+  if (actor === "assistant") return "model_suggestion";
+  if (message.quoted || message.forwarded || /^\s*>/m.test(message.text))
+    return "quoted";
+  if (
+    message.pasted ||
+    message.paste ||
+    message.text_elements?.length ||
+    message.textElements?.length ||
+    message.injected
+  )
+    return "pasted";
+  return message.ownerVerified === true ? "owner" : "unverified";
+}
+
+export function transcriptMessage(frame) {
+  const p = frame?.payload ?? frame;
+  if (!p || typeof p !== "object") return;
+  let actor, text;
+  if (["userMessage", "user_message"].includes(p.type)) actor = "user";
+  else if (["agentMessage", "agent_message"].includes(p.type))
+    actor = "assistant";
+  else if (
+    p.type === "message" &&
+    ["user", "assistant", "tool"].includes(p.role)
+  )
+    actor = p.role;
+  else if (
+    ["function_call_output", "custom_tool_call_output", "tool_result"].includes(
+      p.type,
+    )
+  ) {
+    actor = "tool";
+    text = p.output;
+  } else return;
+  if (p.role && p.role !== actor) return;
+  const parts = Array.isArray(p.content) ? p.content : [];
+  if (parts.length) {
+    const allowed =
+      actor === "user" ? ["input_text", "text"] : ["output_text", "text"];
+    if (
+      parts.some(
+        (c) => !allowed.includes(c?.type) || typeof c.text !== "string",
+      )
+    )
+      return;
+    text = parts.map((c) => c.text).join("");
+  } else text ??= p.text ?? p.message ?? p.content;
+  if (typeof text !== "string" || !text.isWellFormed()) return;
+  const origin = transcriptOrigin(
+    {
+      ...p,
+      text,
+      ownerVerified: false,
+      pasted:
+        p.pasted ||
+        parts.some(
+          (part) =>
+            part.pasted ||
+            part.text_elements?.length ||
+            part.textElements?.length,
+        ),
+      quoted: p.quoted || parts.some((part) => part.quoted),
+    },
+    actor,
+  );
+  return {
+    actor,
+    text,
+    origin,
+    itemId: p.id ?? p.message_id,
+    turnId: p.turn_id ?? p.turnId ?? frame.turn_id,
+    at: frame.timestamp ?? p.timestamp,
+    phase: p.phase,
+    envelope: frame.type,
+  };
+}
+
+// Use the persisted work ordinal, including internal messages, so resuming
+// from a page boundary never renumbers later events. Live author provenance
+// comes from the host's message, not from text supplied inside the message.
+export function liveTranscriptRows(
+  work,
+  start = 0,
+  end = work.messages.length,
+) {
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end < start ||
+    end > work.messages.length
+  )
+    throw Error("工作记录范围已变化");
+  const rows = [];
+  for (let index = start; index < end; index++) {
+    const m = work.messages[index];
+    if (m.internal || m.origin === "patrick_internal") continue;
+    const actor =
+      m.by === "你"
+        ? "user"
+        : m.by === "PAtrick"
+          ? "patrick"
+          : agent(m.by)
+            ? "assistant"
+            : "tool";
+    if (typeof m.text !== "string" || !m.text.isWellFormed())
+      throw Error("工作记录不完整");
+    rows.push({
+      actor,
+      text: m.text,
+      origin: transcriptOrigin(m, actor),
+      itemId: m.itemId ?? m.id ?? m.clientMessageId,
+      turnId: m.turnId,
+      at: m.at,
+      index,
+    });
+  }
+  return rows;
+}

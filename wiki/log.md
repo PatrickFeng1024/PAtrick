@@ -548,3 +548,7 @@
 ## [2026-12-29] commit-sync | V3.2 T5 分域 Markdown、版本检索和写入恢复
 - **Commit Scope**　desktop/v3 的分域 Markdown、版本检索和写入恢复与相关回归。
 - **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。正文按主题保存，写入经版本和摘要核对。按来源和批次撤回时沿证据关系失效，分享与代答另行核验接收端和授权。
+
+## [2026-12-29] commit-sync | V3.2 T6 当前与归档会话的统一读取
+- **Commit Scope**　desktop/v3 的当前与归档会话的统一读取与相关回归。
+- **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。统计时只读元数据，确认后按冻结顺序分段核对，新增、归档别名、坏行与无日期会话分别处理。两个来源合计最多两个并行读取，同账号串行。

@@ -818,3 +818,81 @@ test("V3.1 adjacent local choice cannot cross a withheld user input, repeated fi
     assert.equal(!!result.rows.at(-1)?.pair, ok);
   }
 });
+
+test("Codex statistics project state metadata only, pin both partitions and reject link or wrong native ID", async (t) => {
+  const { mkdir, mkdtemp, writeFile, symlink, rm, rename } =
+    await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { codexHistorySource } = await import("../history-source.mjs");
+  const { scanJsonl } = await import("../transcript-scanner.mjs");
+  const home = await mkdtemp(join(tmpdir(), "t6-codex-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, ".codex"),
+    archive = join(root, "archived_sessions");
+  const active = join(root, "sessions");
+  await mkdir(active, { recursive: true });
+  await mkdir(archive, { recursive: true });
+  const name = (id) => "rollout-2024-01-02T12-00-00-" + id + ".jsonl";
+  const db = new DatabaseSync(join(root, "state_5.sqlite"));
+  db.exec(
+    "CREATE TABLE threads(id TEXT PRIMARY KEY,source TEXT,archived INTEGER,updated_at INTEGER,title TEXT,archived_at INTEGER)",
+  );
+  const add = db.prepare(
+    "INSERT INTO threads VALUES(?, 'cli', ?, ?, '不准外露', ?)",
+  );
+  for (const id of ["current", "old", "internal", "wrong", "link"]) {
+    add.run(
+      id,
+      +(id === "old"),
+      id === "old" ? 10 : 20,
+      id === "old" ? 10 : null,
+    );
+    if (id === "link") continue;
+    const rows = [
+      {
+        type: "session_meta",
+        payload: { id: id === "wrong" ? "another" : id },
+      },
+      {
+        type: "event_msg",
+        payload: { type: "user_message", message: "私密正文" },
+      },
+    ];
+    await writeFile(
+      join(id === "old" ? archive : active, name(id)),
+      rows.map((row) => JSON.stringify(row) + "\n").join(""),
+    );
+  }
+  db.close();
+  await symlink(join(active, name("current")), join(active, name("link")));
+  const source = codexHistorySource({
+    home,
+    isInternal: (id) => id === "internal",
+  });
+  const result = await source.list();
+  assert.equal(result.sessions.length, 3);
+  assert.ok(result.gaps.some((g) => g.code === "UNSAFE"));
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /不准外露|私密|\.codex|rollout-|internal/,
+  );
+  const find = (id) => result.sessions.find((row) => row.id === id);
+  assert.equal(find("current").at, 20000);
+  assert.equal(find("old").at, null);
+  assert.equal(find("old").archived, true);
+  assert.equal(
+    (await source.readRange(find("wrong"), { scanJsonl })).gaps[0].code,
+    "IDENTITY",
+  );
+  assert.equal(
+    (await source.readRange(find("old"), { scanJsonl })).rows[0].text,
+    "私密正文",
+  );
+  await rename(root, root + "-previous");
+  await mkdir(root);
+  await assert.rejects(source.readRange(find("current"), { scanJsonl }), {
+    code: "ACCOUNT_CHANGED",
+  });
+});

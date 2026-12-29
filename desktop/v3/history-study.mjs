@@ -162,3 +162,116 @@ export function parseStudy(raw, group) {
   for (const i of rejected) found.delete(i);
   return found;
 }
+
+// The denominator is a frozen set of sessions. Multiple slices, retries
+// and questions can contribute at most one count to each progress row.
+export function historyProgress(sessions) {
+  const totals = {
+    total: sessions.length,
+    located: 0,
+    analyzed: 0,
+    checked: 0,
+    noReview: 0,
+    failed: 0,
+    pending: 0,
+    skipped: 0,
+    running: 0,
+    queued: 0,
+    processed: 0,
+  };
+  for (const session of sessions) {
+    const tasks = session.tasks ?? [session];
+    const all = (test) => tasks.length > 0 && tasks.every(test);
+    const finished = (t) =>
+      ["written", "no_content", "processed"].includes(t.state);
+    if (all((t) => t.located || t.analyzed || finished(t))) totals.located++;
+    if (all((t) => t.analyzed || finished(t))) totals.analyzed++;
+    if (all((t) => t.checked || finished(t))) totals.checked++;
+    if (all((t) => t.noReview || t.state === "no_content")) totals.noReview++;
+    const blocked = ["failed", "pending", "skipped"].find((state) =>
+      tasks.some((t) => t.state === state),
+    );
+    if (blocked) totals[blocked]++;
+    else if (all(finished)) totals.processed++;
+    else {
+      totals.running++;
+      if (all((t) => !t.state || t.state === "queued")) totals.queued++;
+    }
+  }
+  return totals;
+}
+
+export function historyRanges(entries, sources, binding, prior = new Map()) {
+  // Dated sessions form a prefix. Equal lengths therefore imply identical
+  // ordered keys. Insert all first, then 50, to resolve equivalent ranges.
+  const total = entries.length;
+  const dated = entries.findIndex((entry) => entry.at == null);
+  const available = dated < 0 ? total : dated;
+  const options = new Map();
+  for (const kind of ["all", "50", "100"]) {
+    const count = kind === "all" ? total : Math.min(available, Number(kind));
+    if (!count || options.has(count)) continue;
+    const bySource = Object.fromEntries(sources.map((source) => [source, 0]));
+    const archivedBySource = { ...bySource };
+    const range = {
+      rangeKind: kind,
+      count,
+      bySource,
+      archivedBySource,
+      archived: 0,
+      processed: 0,
+      changed: 0,
+      added: 0,
+      unavailable: 0,
+      reused: 0,
+      undated: Math.max(0, count - available),
+      estimate: { status: "no_samples" },
+    };
+    const selection = createHash("sha256").update(
+      JSON.stringify([binding, kind]),
+    );
+    for (let i = 0; i < count; i++) {
+      const entry = entries[i];
+      const { source, sourceRef, sourceRev, end, archived } = entry;
+      const previous = prior.get(sourceRef);
+      bySource[source]++;
+      if (archived) {
+        range.archived++;
+        archivedBySource[source]++;
+      }
+      if (previous?.blocked) range.unavailable++;
+      else if (previous?.sourceRev !== sourceRev) {
+        if (previous) range.changed++;
+        else range.added++;
+      } else if (previous.reuse) {
+        range.reused++;
+        if (previous.processed) range.processed++;
+      } else range.added++;
+      selection.update(
+        JSON.stringify([
+          sourceRef,
+          sourceRev,
+          end,
+          archived,
+          previous?.blocked,
+          previous?.reuse,
+          previous?.batchId,
+        ]),
+      );
+    }
+    range.selectionDigest = selection.digest("hex");
+    options.set(count, range);
+  }
+  const ranges = [...options.values()].sort((a, b) => a.count - b.count);
+  return {
+    ranges,
+    total,
+    undated: total - available,
+    defaultRange:
+      total === 0
+        ? null
+        : total < 50 || !available
+          ? "all"
+          : ranges[0].rangeKind,
+  };
+}

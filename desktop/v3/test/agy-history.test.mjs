@@ -745,3 +745,58 @@ test("a truncated database or inconsistent SQLite journal flags fail closed with
     assert.deepEqual(await readFile(a.path), invalid);
   }
 });
+
+test("range catalog uses native activity and partitions and never projects FTS text", async (t) => {
+  const { agyHistorySource } = await import("../agy-history.mjs");
+  const home = await setup(t);
+  const a = fixture(home);
+  a.add("fresh");
+  a.add("old", true);
+  a.add("missing", false, [memory], { missing: true });
+  a.db
+    .exec(`UPDATE conversations_fts SET last_step_created_at=1699900000000000000
+    WHERE chunk_index=-1 AND conversation_id='old';
+    UPDATE conversations_fts SET agent_step_byte_offsets='[[1,0]]'
+    WHERE chunk_index=0 AND conversation_id='old'`);
+  a.db.close();
+  const source = agyHistorySource(home);
+  const options = { cutoff: Date.now() };
+  const list = await source.list(options);
+  assert.deepEqual(
+    list.gaps.map((g) => g.code),
+    ["METADATA"],
+  );
+  assert.deepEqual(
+    list.sessions.map((s) => [s.id, s.archived, s.at]),
+    [
+      ["fresh", false, null],
+      ["old", true, 1699900000000],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(list), /冒充标题|以后|助手|\.gemini/);
+  const body = await source.readRange(list.sessions[1], options);
+  assert.deepEqual(body.gaps, []);
+  assert.deepEqual(
+    body.rows.map((row) => [row.actor, row.index]),
+    [
+      ["user", 0],
+      ["assistant", 1],
+    ],
+  );
+  const incomplete = await source.readRange(list.sessions[0], options);
+  assert.equal(incomplete.gaps[0].code, "MALFORMED");
+  assert.deepEqual(
+    (await source.readRange({ ...list.sessions[1], archived: false }, options))
+      .rows,
+    [],
+  );
+  const db = new DatabaseSync(a.path);
+  db.exec(
+    "UPDATE conversations_fts SET user_body='changed' WHERE chunk_index=0",
+  );
+  db.close();
+  assert.equal(
+    (await source.readRange(list.sessions[1], options)).gaps[0].code,
+    "CHANGED",
+  );
+});

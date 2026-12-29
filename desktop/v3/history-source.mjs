@@ -3,7 +3,14 @@
 import { choiceLabel, resolveChoice, pairRisk } from "./decisions.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { delimiter, isAbsolute } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
+import { homedir } from "node:os";
+import { constants } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { pathToFileURL } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import * as zlib from "node:zlib";
 
 const hashJSON = (value, replacer) =>
   createHash("sha256").update(JSON.stringify(value, replacer)).digest("hex");
@@ -1072,4 +1079,343 @@ export async function threadPage(client, job, signal) {
   const partial = page.gaps[0]?.reason;
   for (const gap of page.gaps) gap.partition = partition;
   return { partition, ...page, partial, totalKnown: false };
+}
+
+// Local V3.2 catalog. The owner grants the local library, not all files
+// reachable from a provider-supplied path. Do not open a rollout, parse
+// session_index.jsonl (titles), or use thread/list (previews) for statistics.
+const localStamp = (s) =>
+  digest(
+    ...[s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs].map(String),
+  );
+function safeNode(s, directory = false) {
+  return (
+    (directory ? s.isDirectory() : s.isFile() && s.nlink === 1n) &&
+    (process.getuid == null ||
+      (s.uid === BigInt(process.getuid()) && !(s.mode & 0o022n)))
+  );
+}
+async function nodeStat(path, directory = false) {
+  try {
+    const s = await lstat(path, { bigint: true });
+    if (safeNode(s, directory)) return s;
+    throw new HistoryError("source", "UNSAFE", "无法核实 Codex 本机文件归属");
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+}
+function localAccount(s) {
+  return digest("Codex-library", ...[s.dev, s.ino, s.birthtimeNs].map(String));
+}
+function ms(value) {
+  if (!Number.isSafeInteger(value) || value <= 0) return null;
+  const time = value < 1e11 ? value * 1000 : value;
+  return time <= 8640000000000000 ? time : null;
+}
+
+async function stateMetadata(root) {
+  const file = join(root, "state_5.sqlite");
+  const stat = await nodeStat(file);
+  if (!stat) return;
+  const check = async () => {
+    for (const side of ["-wal", "-journal", "-shm"]) {
+      const s = await nodeStat(file + side);
+      if (s?.size && side !== "-shm") throw changed();
+    }
+    const now = await nodeStat(file);
+    if (!now || localStamp(now) !== localStamp(stat)) throw changed();
+  };
+  await check();
+  const url = pathToFileURL(file);
+  url.search = "?immutable=1&mode=ro";
+  const db = new DatabaseSync(url.href, {
+    readOnly: true,
+    allowExtension: false,
+  });
+  const threads = new Map();
+  try {
+    db.exec(
+      "PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;PRAGMA temp_store=MEMORY;BEGIN",
+    );
+    const sql = db
+      .prepare(
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='threads'",
+      )
+      .get()?.sql;
+    if (!/^create table /i.test(sql)) throw protocol("state");
+    const cols = new Set(
+      db
+        .prepare("PRAGMA table_info(threads)")
+        .all()
+        .map((c) => c.name),
+    );
+    const field = (name) => (cols.has(name) ? name : "NULL");
+    // updated_at is the native thread clock. Do not rank by file times or
+    // an archive operation that also touched this clock.
+    const query = db.prepare(`SELECT id, archived, source,
+      ${field("agent_role")} agentRole, ${field("originator")} originator,
+      ${field("archived_at")} archivedAt,
+      coalesce(${field("last_activity_at")},${field("updated_at_ms")},${field("updated_at")}) activity
+      FROM threads`);
+    for (const r of query.iterate()) {
+      if (!validId(r.id) || ![0, 1].includes(r.archived) || threads.has(r.id))
+        throw protocol("state");
+      const at = ms(r.activity);
+      threads.set(r.id, {
+        excluded: !interactive(r),
+        archived: !!r.archived,
+        at:
+          r.archivedAt &&
+          Math.floor(ms(r.archivedAt) / 1000) === Math.floor(at / 1000)
+            ? null
+            : at,
+      });
+    }
+  } finally {
+    db.close();
+  }
+  await check();
+  return { threads, check };
+}
+
+const filename =
+  /^rollout-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})-([\w-]{1,128})\.jsonl(\.zst)?$/;
+async function catalog(root, signal, isInternal) {
+  const sessions = [],
+    gaps = [],
+    paths = new Map();
+  const base = await nodeStat(root, true);
+  if (!base) return { sessions, gaps: [{ code: "MISSING" }], paths };
+  const accountRef = localAccount(base);
+  let state;
+  try {
+    state = await stateMetadata(root);
+  } catch (e) {
+    return {
+      sessions,
+      paths,
+      gaps: [{ code: e.code === "CHANGED" ? "CHANGED" : "SCHEMA" }],
+      unstable: e.code === "CHANGED",
+    };
+  }
+  const seen = new Set();
+  let unstable = false,
+    partitions = 0;
+  async function walk(dir, archived, depth) {
+    signal?.throwIfAborted();
+    const before = await nodeStat(dir, true);
+    if (!before) return;
+    if (!depth) partitions++;
+    const items = await readdir(dir, { withFileTypes: true });
+    for (const item of items) {
+      signal?.throwIfAborted();
+      const path = join(dir, item.name);
+      try {
+        if (
+          item.isDirectory() &&
+          depth < 3 &&
+          (depth === 0 ? /^\d{4}$/ : /^\d{2}$/).test(item.name)
+        ) {
+          await walk(path, archived, depth + 1);
+          continue;
+        }
+        if (!/\.jsonl(?:\.zst)?$/.test(item.name)) continue;
+        const match = filename.exec(item.name);
+        if (!match) {
+          gaps.push({ code: "IDENTITY", archived });
+          continue;
+        }
+        const id = match[2];
+        const meta = state?.threads.get(id);
+        if (isInternal?.(id) || meta?.excluded) continue;
+        if (state && !meta) {
+          gaps.push({ code: "INDEX_LAG", archived });
+          continue;
+        }
+        const file = await nodeStat(path);
+        if (
+          !file ||
+          !file.size ||
+          file.size > BigInt(Number.MAX_SAFE_INTEGER)
+        ) {
+          gaps.push({ code: "REVISION", archived });
+          continue;
+        }
+        const entry = {
+          id,
+          accountRef,
+          archived,
+          at: meta?.at ?? null,
+          sourceRev: localStamp(file),
+          end: Number(file.size),
+          compressed: !!match[3],
+        };
+        sessions.push(entry);
+        seen.add(id);
+        paths.set(entry.sourceRev, path);
+      } catch (e) {
+        signal?.throwIfAborted();
+        gaps.push({ code: e.code === "UNSAFE" ? "UNSAFE" : "READ", archived });
+      }
+    }
+    const after = await nodeStat(dir, true);
+    if (!after || localStamp(before) !== localStamp(after)) unstable = true;
+  }
+  for (const [name, archived] of [
+    ["sessions", false],
+    ["archived_sessions", true],
+  ]) {
+    try {
+      await walk(join(root, name), archived, 0);
+    } catch {
+      signal?.throwIfAborted();
+      gaps.push({ code: "UNSAFE", archived });
+    }
+  }
+  if (!partitions) gaps.push({ code: "MISSING" });
+  if (state) {
+    for (const [id, r] of state.threads)
+      if (!r.excluded && !seen.has(id) && !isInternal?.(id))
+        gaps.push({ code: "INDEX_LAG", archived: r.archived });
+    await state.check().catch(() => {
+      unstable = true;
+    });
+  }
+  return {
+    sessions,
+    gaps,
+    paths,
+    unstable,
+    stamp: digest(accountRef, sessions),
+  };
+}
+
+async function* blocks(handle, start, end, signal) {
+  for (let offset = start; offset < end; ) {
+    signal?.throwIfAborted();
+    const length = Math.min(65536, end - offset);
+    const data = Buffer.allocUnsafe(length);
+    const { bytesRead } = await handle.read(data, 0, length, offset);
+    if (!bytesRead) throw changed();
+    offset += bytesRead;
+    yield data.subarray(0, bytesRead);
+  }
+}
+async function prefixHash(handle, end, signal) {
+  const hash = createHash("sha256");
+  for await (const data of blocks(handle, 0, end, signal)) hash.update(data);
+  return hash.digest("hex");
+}
+
+export function codexHistorySource({
+  home,
+  root = home
+    ? join(home, ".codex")
+    : process.env.CODEX_HOME || join(homedir(), ".codex"),
+  isInternal,
+} = {}) {
+  let paths = new Map();
+  const list = async ({ signal } = {}) => {
+    if (!isAbsolute(root)) throw protocol("source");
+    const { paths: files, ...result } = await catalog(root, signal, isInternal);
+    paths = files;
+    return result;
+  };
+  return {
+    list,
+    async readRange(entry, options) {
+      const { cursor, signal, scanJsonl, proof } = options;
+      const source = await nodeStat(root, true);
+      if (
+        !source ||
+        localAccount(source) !== entry.accountRef ||
+        isInternal?.(entry.id)
+      )
+        throw new HistoryError(
+          "grant",
+          "ACCOUNT_CHANGED",
+          "Codex 资料库已变化",
+        );
+      let path = paths.get(entry.sourceRev);
+      const current = path && (await nodeStat(path));
+      if (!current || localStamp(current) !== entry.sourceRev) {
+        const page = await list({ signal });
+        const matches = page.sessions.filter(
+          (r) => r.id === entry.id && r.accountRef === entry.accountRef,
+        );
+        const match =
+          matches.find((r) => r.sourceRev === entry.sourceRev) ??
+          (matches.length === 1 && proof ? matches[0] : null);
+        if (!match || page.unstable || match.compressed !== entry.compressed)
+          throw changed();
+        path = paths.get(match.sourceRev);
+      }
+      // Recheck every path component before opening. No symlinks, devices,
+      // hard links or alternate paths from metadata are permitted.
+      const parts = path.slice(root.length + 1).split(/[\\/]/);
+      let parent = root;
+      for (const part of parts.slice(0, -1)) {
+        parent = join(parent, part);
+        if (!(await nodeStat(parent, true))) throw changed();
+      }
+      const handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        const stat = await handle.stat({ bigint: true });
+        if (!safeNode(stat) || stat.size < BigInt(entry.end)) throw changed();
+        const moved = localStamp(stat) !== entry.sourceRev;
+        if (moved && (!proof || proof.end !== entry.end)) throw changed();
+        if (
+          proof &&
+          (proof.end > entry.end ||
+            (await prefixHash(handle, proof.end, signal)) !== proof.digest)
+        )
+          throw changed();
+        const start = entry.compressed ? 0 : (cursor?.offset ?? 0);
+        const input = blocks(handle, start, entry.end, signal);
+        const scan = (stream) =>
+          scanJsonl(stream, {
+            ...options,
+            start,
+            expectedId: entry.id,
+            compressed: entry.compressed,
+          });
+        let result;
+        if (entry.compressed) {
+          if (!zlib.createZstdDecompress) throw missing();
+          const decoder = zlib.createZstdDecompress();
+          // A page may end long before the frame. Join the producer before
+          // closing its file descriptor, even on abort or early return.
+          const producer = pipeline(input, decoder, { signal }).catch(
+            (error) => error,
+          );
+          let producerError;
+          try {
+            result = await scan(decoder.iterator({ destroyOnReturn: false }));
+          } finally {
+            decoder.destroy();
+            producerError = await producer;
+          }
+          if (producerError && !result.next) throw producerError;
+        } else result = await scan(input);
+        if (!result.next && result.gaps.every((g) => g.code === "TAIL"))
+          result.proof = {
+            end: entry.end,
+            digest: await prefixHash(handle, entry.end, signal),
+          };
+        const after = await nodeStat(path);
+        if (
+          !after ||
+          localStamp(after) !== localStamp(stat) ||
+          localStamp(await handle.stat({ bigint: true })) !== localStamp(stat)
+        )
+          throw changed();
+        return result;
+      } finally {
+        await handle.close();
+      }
+    },
+  };
 }
