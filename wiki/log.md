@@ -540,3 +540,7 @@
 ## [2026-12-29] commit-sync | V3.2 学习流程与联合审阅
 - **Commit Scope**　产品稿与技术稿同步更新授权、选取范围、模型、七步学习、并发、估时及发布验证。加入两端图标及三轮内部和 Carbon 第三方审阅的处理记录。
 - **Wiki Updates**　overview、modules/desktop-v3 补充学习架构及调度索引，保留设计待实施标记。未变更现行工程约束。
+
+## [2026-12-29] commit-sync | V3.2 T1 双向传输与会话能力
+- **Commit Scope**　desktop/v3 的双向传输与会话能力与相关回归。
+- **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。JSONL 使用严格字节分帧。写队列不超过 16 MiB，反向请求可独立处理。取消不再派发排队消息，退出限时排空，能力按实际回执提供。
