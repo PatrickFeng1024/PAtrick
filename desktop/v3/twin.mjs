@@ -14,6 +14,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { installCognitiveStore } from "./cognitive-store.mjs";
+import { parseMarkdown } from "./cognitive-markdown.mjs";
 import { meaning, reportTerms, safe } from "./experience.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -735,7 +737,11 @@ function evaluate(item, baseline, works, consumed, sign) {
 import { resolveDirectory } from "./history-study.mjs";
 export async function installTwin(ctx) {
   const fs = storage(ctx.dir);
+  const cognitive = await installCognitiveStore(ctx);
   const now = () => ctx.now?.() ?? Date.now();
+  const switched = (id) =>
+    cognitive.has(id) &&
+    ctx.cognitiveScopeReady?.(cognitive.scopeOf(id)) === true;
   const records = () => ctx.db.all("item:");
   const works = () => ctx.twinWorks?.() ?? ctx.db.all("work:");
   const key = (id) => "item:" + id;
@@ -856,7 +862,9 @@ export async function installTwin(ctx) {
     workId = query?.workId,
   ) {
     check(!ctx.db.error, "分身只读，已暂停引用");
-    const all = records().map(resolved);
+    const all = records()
+      .filter((r) => !switched(r.id) && !ctx.cognitiveLegacyBlocked?.(r.id))
+      .map(resolved);
     const withdrawn = all.filter(
       (r) => r.withdrawn && canSee(r, projectId, workId),
     );
@@ -913,7 +921,20 @@ export async function installTwin(ctx) {
         ),
       );
     }
-    return { items };
+    // V3.1 stays authoritative for an ID until the migration host flips its
+    // scope. Never mix editions when both trees contain the same ID.
+    const next = cognitive
+      .list()
+      .filter((x) => !get(x.id) || ctx.cognitiveScopeReady?.(x.scope) === true);
+    return {
+      items: [
+        ...items.filter(
+          (x) => !switched(x.id) && !ctx.cognitiveLegacyBlocked?.(x.id),
+        ),
+        ...next,
+      ],
+      cognitive: cognitive.status,
+    };
   });
   ctx.recall = (query) =>
     recall(live(query.projectId, query), query, ctx.settings?.(), now());
@@ -1209,6 +1230,8 @@ export async function installTwin(ctx) {
     check(!ctx.db.error && typeof verify === "function", "学习记录不可核实");
     verify();
     const id = string(d.evidence.id);
+    if (switched(id) || ctx.cognitiveLegacyBlocked?.(id))
+      return { operation: "protected" };
     check(safe(d.text) && kinds.includes(d.kind), "原文不适合自动使用");
     const meta = fields({
       projectId: d.scope === "project" ? d.projectId : null,
@@ -1300,6 +1323,8 @@ export async function installTwin(ctx) {
       text = d.text;
     if (existing) {
       const r = existing;
+      if (switched(r.id) || ctx.cognitiveLegacyBlocked?.(r.id))
+        return { operation: "protected" };
       const previous = view(r);
       const result = { id: r.id, version: previous.version };
       if (
@@ -1468,6 +1493,74 @@ export async function installTwin(ctx) {
     }
   }
 
+  // Only owner edits through the existing item IPC. Contribution metadata,
+  // maturity and outbound permissions are never copied from renderer input.
+  async function cognitiveCommand(d, x) {
+    if (d.action === "read") return x;
+    if (d.action === "version") {
+      const { items } = cognitive.history({
+        scope: x.scope,
+        itemId: x.id,
+        version: d.version,
+      });
+      check(items.length, "版本不可用");
+      return items[0];
+    }
+    check(x.rev === d.rev && d.digest === x.diskDigest, conflict);
+    if (d.action === "forget") {
+      const result = await cognitive.forget(x.id, x.rev);
+      return { id: x.id, forgotten: result.complete };
+    }
+    if (
+      d.action === "confirmExternal" ||
+      (d.action === "confirm" && (x.external != null || !x.rev))
+    ) {
+      await cognitive.confirmExternal(x.id, d.digest);
+      return cognitive.detail(x.id);
+    }
+    check(
+      ["save", "disable", "confirm", "restore"].includes(d.action),
+      "未知条目操作",
+    );
+    let item;
+    if (d.action === "restore") {
+      item = cognitive.history({
+        scope: x.scope,
+        itemId: x.id,
+        version: d.version,
+      }).items[0];
+      check(item && item.origin === "owner", "该版本须先复核来源");
+      item.enabled = x.enabled && item.enabled;
+    } else {
+      const { items, errors } = parseMarkdown(
+        d.action === "save" ? d.text : x.text,
+        x.kind,
+      );
+      check(!errors.length && items.length === 1, "请核对原稿字段");
+      item = items[0];
+      check(
+        item.itemId === x.id &&
+          item.scope === x.scope &&
+          item.version === x.version,
+        conflict,
+      );
+      item.enabled =
+        d.action === "confirm" ||
+        (d.action !== "disable" && x.enabled && item.enabled);
+      item.maturity =
+        item.kind === "standard" &&
+        [item.conditions.audience, item.conditions.workType].includes("unknown")
+          ? "emerging"
+          : "active";
+    }
+    await cognitive.commit({
+      item,
+      baseVersion: x.version,
+      diskDigest: x.diskDigest,
+      relation: "owner",
+    });
+    return cognitive.detail(x.id);
+  }
   async function command(d) {
     const action = d.action;
     if (!["read", "version"].includes(action)) check(!ctx.db.error, "分身只读");
@@ -1499,9 +1592,27 @@ export async function installTwin(ctx) {
         return { ...x, kind: row.kind, topic: row.topic };
       });
     }
-    if (action === "create") return create(d, false);
+    if (action === "create") {
+      check(
+        !ctx.cognitiveWriteBlocked?.(
+          null,
+          d.global ? "global" : "project/" + d.projectId,
+        ),
+        "迁移期间已暂停写入",
+      );
+      return create(d, false);
+    }
     const r = get(string(d.id));
-    check(r && r.status !== "forgotten", "条目不存在或已忘记");
+    if (!r || d.cognitive || switched(d.id)) {
+      const x = cognitive.detail(d.id);
+      if (x && (!r || ctx.cognitiveScopeReady?.(x.scope) === true))
+        return cognitiveCommand(d, x);
+      check(!d.cognitive && !switched(d.id), "条目不可用");
+    }
+    check(
+      r && r.status !== "forgotten" && !ctx.cognitiveLegacyBlocked?.(r.id),
+      "条目不存在或已忘记",
+    );
     const x = view(r);
     if (action === "read") return x;
     if (action === "version") {

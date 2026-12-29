@@ -544,3 +544,7 @@
 ## [2026-12-29] commit-sync | V3.2 T1 双向传输与会话能力
 - **Commit Scope**　desktop/v3 的双向传输与会话能力与相关回归。
 - **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。JSONL 使用严格字节分帧。写队列不超过 16 MiB，反向请求可独立处理。取消不再派发排队消息，退出限时排空，能力按实际回执提供。
+
+## [2026-12-29] commit-sync | V3.2 T5 分域 Markdown、版本检索和写入恢复
+- **Commit Scope**　desktop/v3 的分域 Markdown、版本检索和写入恢复与相关回归。
+- **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。正文按主题保存，写入经版本和摘要核对。按来源和批次撤回时沿证据关系失效，分享与代答另行核验接收端和授权。

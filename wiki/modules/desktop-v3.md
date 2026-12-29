@@ -3,6 +3,13 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - desktop/v3/cognitive-files.mjs
+  - desktop/v3/cognitive-index.mjs
+  - desktop/v3/cognitive-ledger.mjs
+  - desktop/v3/cognitive-markdown.mjs
+  - desktop/v3/cognitive-store.mjs
+  - desktop/v3/test/cognitive-markdown.test.mjs
+  - desktop/v3/test/cognitive-store.test.mjs
   - desktop/v3/acp-runtime.mjs
   - desktop/v3/jsonl-framer.mjs
   - desktop/v3/test/transport-v32.test.mjs
@@ -189,6 +196,8 @@ tags: [desktop, electron, v3]
 **V3.2 实施记录**
 
 - **T1 双向传输与会话能力**　JSONL 使用严格字节分帧。写队列不超过 16 MiB，反向请求可独立处理。取消不再派发排队消息，退出限时排空，能力按实际回执提供。
+
+- **T5 分域 Markdown、版本检索和写入恢复**　正文按主题保存，写入经版本和摘要核对。按来源和批次撤回时沿证据关系失效，分享与代答另行核验接收端和授权。
 
 **V3.1 · 自动学习设计**
 
