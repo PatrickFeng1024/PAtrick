@@ -195,3 +195,25 @@ test("research provider failure keeps original question and accepts a custom ans
   await wait((w) => w.phase === "accept");
   assert.equal(calls[3].prompt, "请补充样本");
 });
+
+test("V3.2 comparisons require two feasible routes and preserve the native option boundary", () => {
+  const input = structuredClone(data.review);
+  input.candidates[1].feasible = false;
+  assert.deepEqual(compare(prompt, input, { strict: true }).options, []);
+  const original = data.review.candidates.map((c) => ({ label: c.title }));
+  const constrained = researchRequest(
+    { goal: data.goal },
+    {
+      title: data.issue.question,
+      returnMode: "rpc",
+      options: original,
+    },
+  );
+  assert.equal(
+    compare(constrained, data.review, { strict: true }).options.length,
+    2,
+  );
+  const forged = structuredClone(data.review);
+  forged.candidates[1].title = "未提供的路线";
+  assert.deepEqual(compare(constrained, forged, { strict: true }).options, []);
+});

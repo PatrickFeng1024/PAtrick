@@ -1,3 +1,4 @@
+import { installQuestionRouter } from "./question-router.mjs";
 // Host only. Install after Twin. Neither hook is an IPC endpoint or a sender.
 // An answer must go through the workflow's existing first-answer transaction.
 import {
@@ -102,8 +103,16 @@ function match(q) {
     const key = Object.keys(card.options).find((k) =>
       equal(card.options[k], details),
     );
-    if (!id(optionId) || !key || options.has(key)) return null;
-    options.set(key, optionId);
+    const nativeKey =
+      q.returnMode === "rpc" &&
+      !q.complex &&
+      !details.description &&
+      Object.keys(card.options).find(
+        (k) => card.options[k].title === details.label,
+      );
+    const resolved = key ?? nativeKey;
+    if (!id(optionId) || !resolved || options.has(resolved)) return null;
+    options.set(resolved, optionId);
   }
   if (new Set(options.values()).size !== 2) return null;
   return { card, options };
@@ -149,15 +158,19 @@ function current(ctx, work, q) {
   const w = ctx.db.get("work:" + work.id);
   if (
     !w ||
-    w.status !== "waiting" ||
-    w.phase !== "reply" ||
+    !(
+      (w.status === "waiting" && w.phase === "reply") ||
+      (w.request &&
+        ["waiting", "active"].includes(w.status) &&
+        q?.returnMode === "rpc")
+    ) ||
     !positive(w.rev) ||
     !positive(w.generation) ||
     !Number.isInteger(w.step) ||
     w.step < 0 ||
     !equal(w, work) ||
     !q ||
-    !equal(w.question, q) ||
+    !equal(w.request ?? w.question, q) ||
     !clean(w, q) ||
     w.steps[w.step]?.agent !== w.agent ||
     w.decisions?.some((d) => d.id === q.id) ||
@@ -205,7 +218,10 @@ function snapshot(w, q, card, at) {
     q.options,
   ]);
   const values = {
-    readOnly: w.targets.length === 0,
+    readOnly:
+      w.nativeVersion >= 2
+        ? w.permission === "readOnly"
+        : w.targets.length === 0,
     hasProject: w.projectId !== null,
     rootCount: w.roots.length,
     stepCount: w.steps.length,
@@ -439,6 +455,11 @@ function activeReference(ctx, w, ref) {
     r.kind === "standard" &&
     r.status === "active" &&
     r.reviewed === true &&
+    r.enabled !== false &&
+    !r.revoked &&
+    (r.maturity == null || r.maturity === "active") &&
+    (r.validFrom == null || r.validFrom <= (ctx.now?.() ?? Date.now())) &&
+    (r.validUntil == null || r.validUntil > (ctx.now?.() ?? Date.now())) &&
     !r.pending &&
     !w.exclude?.includes(r.id) &&
     (r.global ||
@@ -468,6 +489,7 @@ export function installStandards(ctx) {
   const blindFrames = new WeakMap();
   ctx.twinWorks = () => rowsForTwin(ctx);
   installJudgment(ctx, snapshot);
+  installQuestionRouter(ctx);
   ctx.reviewFormat = (w, q) => {
     const card = standardCards.find((c) => c.title === q.title);
     return (
@@ -535,20 +557,22 @@ export function installStandards(ctx) {
       const mode = ctx.settings().judgmentMode;
       if (w.independent || (mode === "blind" && w.blindGroup == null))
         return ask("请本人独立作答");
-      const automatic = mode === "auto" && !requiresOwner(w.goal);
+      const routed = !!(w.native && question.returnMode);
+      const automatic = (mode ?? "auto") === "auto" && !requiresOwner(w.goal);
       if (question.review && noHints(question) && w.blindGroup == null) {
         const result = ctx.checkAssessment(w, question);
         if (!result) return ask("标准或依据已变化，请重新核对");
         const auto =
           automatic &&
           result.fresh &&
-          !w.revisions &&
-          !w.answers?.length &&
-          !w.decisions?.some(
-            (d) =>
-              d.channel !== "auto" ||
-              d.standards?.some((ref) => ref.id === result.refs[0].id),
-          ) &&
+          (routed ||
+            (!w.revisions &&
+              !w.answers?.length &&
+              !w.decisions?.some(
+                (d) =>
+                  d.channel !== "auto" ||
+                  d.standards?.some((ref) => ref.id === result.refs[0].id),
+              ))) &&
           result.refs.every((ref) => activeReference(ctx, w, ref));
         return { ...result, auto, mode: auto ? "auto" : "suggest" };
       }
@@ -607,9 +631,8 @@ export function installStandards(ctx) {
           w.goal,
         ) &&
         /报告|周报|月报|report/i.test(w.goal) &&
-        !w.answers?.length &&
-        !w.decisions?.length &&
-        !w.revisions &&
+        (routed ||
+          (!w.answers?.length && !w.decisions?.length && !w.revisions)) &&
         refs.every((ref) => activeReference(ctx, w, ref));
       return {
         mode: auto ? "auto" : "suggest",

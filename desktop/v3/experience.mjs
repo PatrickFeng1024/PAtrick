@@ -413,6 +413,7 @@ export function episode(question, text, { id, revision, lineage } = {}) {
 }
 
 export function outcome(work) {
+  if (work?.delivery) return verifiedDelivery(work);
   const digest = work?.report?.digest;
   if (
     typeof digest !== "string" ||
@@ -431,4 +432,152 @@ export function outcome(work) {
   );
   if (!proof || (proof.passed && work.status !== "done")) return;
   return { result: proof.passed ? "passed" : "failed", digest };
+}
+
+// A checklist is data from an owner-authored instruction. Unstructured prose,
+// model output and checked boxes are never proof that a criterion passed.
+export function acceptanceCriteria(messages) {
+  const criteria = [];
+  for (const m of messages) {
+    if (
+      m.by !== "你" ||
+      m.questionId ||
+      m.approval ||
+      typeof m.text !== "string"
+    )
+      continue;
+    let reading = false,
+      fence;
+    for (const match of m.text.matchAll(/^([^\r\n]+)\r?$/gm)) {
+      const line = match[1].trim();
+      const marker = /^(\x60{3,}|~{3,})/.exec(line)?.[1];
+      if (marker) {
+        if (!fence) fence = marker;
+        else if (marker.startsWith(fence)) fence = null;
+        reading = false;
+        continue;
+      }
+      if (fence) continue;
+      if (
+        /^(?:#{1,6}\s*)?(?:验收(?:清单|条件|标准)|交付条件|acceptance (?:criteria|checklist))\s*[:：]?$/iu.test(
+          line,
+        )
+      ) {
+        reading = true;
+        continue;
+      }
+      if (!reading) continue;
+      const item = /^(?:[-+*]|\d+[.、)])\s+(?:\[[ xX]\]\s*)?(.+)$/u.exec(line);
+      if (!item) {
+        reading = false;
+        continue;
+      }
+      const text = item[1].trim();
+      const start = match.index + match[1].lastIndexOf(text);
+      criteria.push({
+        id: hash(m.id, start, text),
+        text,
+        messageId: m.id,
+        start,
+        end: start + text.length,
+      });
+    }
+  }
+  return criteria;
+}
+
+const artifactHash = (text) => createHash("sha256").update(text).digest("hex");
+function checkLiteral(criterion, text) {
+  const m =
+    /^(?:正文|结果|交付物|报告|输出)?(?:必须|须|应)?\s*(不包含|不得包含|包含|等于|contains|excludes|equals)\s*[:：]?\s*(?:“([^”]+)”|"([^"]+)"|「([^」]+)」)\s*[。.]?$/iu.exec(
+      criterion,
+    );
+  if (!m) return;
+  const literal = m[2] ?? m[3] ?? m[4];
+  if (/^(?:等于|equals)$/i.test(m[1])) return text === literal;
+  return text.includes(literal) === /^(?:包含|contains)$/i.test(m[1]);
+}
+
+// Only the host's checked receipts may satisfy non-literal criteria. The
+// caller supplies those separately from assistant messages or tool notices.
+export function deliveryEvidence(work, at = Date.now(), receipts = []) {
+  const m = work.messages.at(-1);
+  if (m?.by !== work.agent || !m.id || !m.text?.trim()) return;
+  const artifactDigest = artifactHash(m.text);
+  const criteria = acceptanceCriteria(work.messages);
+  const outcomes = criteria.map((c) => {
+    const value = checkLiteral(c.text, m.text);
+    const proof = receipts.findLast(
+      (r) =>
+        r?.criterionId === c.id &&
+        r.source === "tool" &&
+        r.verified === true &&
+        r.artifactDigest === artifactDigest &&
+        r.proofRef &&
+        typeof r.passed === "boolean" &&
+        r.verifiedAt > 0 &&
+        r.verifiedAt <= at,
+    );
+    const passed = value ?? proof?.passed;
+    return {
+      criterionId: c.id,
+      criterion: c.text,
+      artifactDigest,
+      proofRef: value !== undefined ? "literal:" + m.id : proof?.proofRef,
+      source: passed === undefined ? "unknown" : "tool",
+      verifiedAt: value !== undefined ? at : proof?.verifiedAt,
+      result: passed === undefined ? "unknown" : passed ? "passed" : "failed",
+    };
+  });
+  return {
+    messageId: m.id,
+    artifactDigest,
+    workRev: work.rev,
+    generation: work.generation,
+    criteria,
+    outcomes,
+    canMark: !outcomes.some((r) => r.source === "tool"),
+    passed: !!outcomes.length && outcomes.every((r) => r.result === "passed"),
+  };
+}
+
+function verifiedDelivery(work) {
+  const saved = work.delivery,
+    m = work.messages?.at(-1);
+  if (
+    work.generation !== saved.generation ||
+    saved.messageId !== m?.id ||
+    m.by !== work.agent ||
+    saved.artifactDigest !== artifactHash(m.text)
+  )
+    return;
+  const digest = saved.artifactDigest;
+  if (
+    saved.acceptedBy === "owner" &&
+    saved.canMark &&
+    work.status === "done" &&
+    saved.acceptedAt &&
+    saved.acceptedRev === work.rev - 1
+  )
+    return { result: "passed", digest, source: "owner" };
+  if (
+    !saved.criteria?.length ||
+    saved.criteria.length !== saved.outcomes?.length ||
+    !saved.criteria.every((c, i) => {
+      const p = saved.outcomes[i];
+      return (
+        p.criterionId === c.id &&
+        p.artifactDigest === digest &&
+        p.source === "tool" &&
+        p.proofRef &&
+        p.verifiedAt &&
+        ["passed", "failed"].includes(p.result)
+      );
+    })
+  )
+    return;
+  if (saved.outcomes.some((p) => p.result === "failed"))
+    return { result: "failed", digest, source: "tool" };
+  if (work.status === "done")
+    return { result: "passed", digest, source: "tool" };
 }

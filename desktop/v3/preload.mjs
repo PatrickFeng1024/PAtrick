@@ -14,6 +14,8 @@ const methods = [
   "preview",
   "submit",
   "reply",
+  "questionGrant",
+  "markComplete",
   "confirm",
   "control",
   "probe",

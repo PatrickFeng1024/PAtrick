@@ -6,6 +6,7 @@ import { verify } from "./routing.mjs";
 
 // Invoked once after native completion, never on a delta or replay.
 export async function nativeObservation(ctx, w, text) {
+  if (ctx.routeCompleted) return ctx.routeCompleted(w, text, question);
   const current = () => ctx.db.get("work:" + w.id)?.rev === w.rev;
   if (
     !current() ||

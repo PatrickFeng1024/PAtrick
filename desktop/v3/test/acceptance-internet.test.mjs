@@ -251,3 +251,36 @@ test("explicit tradeoffs and missing public research can trigger search, not pri
     false,
   );
 });
+
+test("private questions and unsafe deep queries never reach the public search service", async () => {
+  const { researchQueries } = await import("../research.mjs");
+  let calls = 0;
+  const reviewer = async () => {
+    calls++;
+    return {
+      output: {
+        query,
+        directions: ["retrieval indexing", "/private/report", "inverted index"],
+      },
+    };
+  };
+  const work = { goal: "比较搜索策略", roots: [] };
+  assert.deepEqual(
+    await researchQueries(
+      work,
+      { title: "内部客户检索选哪种？", options: [] },
+      reviewer,
+    ),
+    [],
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    await researchQueries(
+      work,
+      { title: "公开检索选哪种？", options: [] },
+      reviewer,
+    ),
+    [],
+  );
+  assert.equal(calls, 1);
+});

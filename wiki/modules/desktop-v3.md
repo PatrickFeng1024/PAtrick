@@ -3,6 +3,8 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - desktop/v3/question-router.mjs
+  - desktop/v3/test/question-router.test.mjs
   - desktop/v3/codex-session.mjs
   - desktop/v3/transcript-scanner.mjs
   - desktop/v3/test/transcript-scanner.test.mjs
@@ -205,6 +207,8 @@ tags: [desktop, electron, v3]
 - **T6 当前与归档会话的统一读取**　统计时只读元数据，确认后按冻结顺序分段核对，新增、归档别名、坏行与无日期会话分别处理。两个来源合计最多两个并行读取，同账号串行。
 
 - **T2 双端原生会话、派发和故障恢复**　启动前核对账号、目录、图片和模型能力，锁定队列配置。发送状态未知时不自动重发，隔离分析在确认会话身份后才允许读取输入。
+
+- **T3 原题路由、调研与交付证据**　识别业务问题与真实权限审批，按题目版本和接收账号核对授权。前台判断限时，线上调研按授权取证，人工完成与可验证验收分别记录。
 
 **V3.1 · 自动学习设计**
 
