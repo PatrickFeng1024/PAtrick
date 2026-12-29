@@ -1408,17 +1408,17 @@ function assess(meta, results, throughput, diagnostics) {
     "Diagnostics (additional pass, not included in gates). " +
       JSON.stringify(diagnostics),
     "V3.2 synchronous calls between twin and index-ready marks — " +
-      io.indexReady.readFileSync +
+      (io.indexReady.readFileSync ?? 0) +
       " readFileSync and " +
-      io.indexReady.realpathSync +
+      (io.indexReady.realpathSync ?? 0) +
       " realpathSync. A primed policyCandidates call used " +
-      io.policyCandidates.readFileSync +
+      (io.policyCandidates.readFileSync ?? 0) +
       " readFileSync, " +
-      io.policyCandidates.realpathSync +
+      (io.policyCandidates.realpathSync ?? 0) +
       " realpathSync and " +
-      io.policyCandidates.lstatSync +
+      (io.policyCandidates.lstatSync ?? 0) +
       " lstatSync. Counts include all synchronous reads within each interval.",
-    "Investigate cognitive-store.mjs refreshScope / current and rebuild. Each request scans applicable Markdown, then walks all heads. Rebuild also re-reads scopes after preloading files. Check repeated path validation and duplicate parsed-file/index structures. Preserve digest, withdrawal, counter and stale-source checks.",
+    "Queries check the applicable scopes in cognitive-store.mjs. Compare path validation counts and parsed-file/index retention when changing the store. Preserve digest, withdrawal, counter and stale-source checks.",
     "Compare memory at journal replay, index readiness and end of loop before choosing an optimization. The index gate is visible separately from the first response. Re-run with a packaged, sandboxed renderer for the actual GUI and process-tree gates.",
     "Reproduce from desktop/v3 with node test/v32-bench.mjs --report /path/to/new-file.txt. Source snapshots come from the checkout and local git archive. No build, install or git writes.",
     "",
@@ -1443,11 +1443,18 @@ async function instrument() {
     "fstatSync",
     "readdirSync",
   ]) {
+    function count(fn) {
+      return function (...args) {
+        counts[name] = (counts[name] ?? 0) + 1;
+        return fn.apply(this, args);
+      };
+    }
     const original = fs[name];
-    fs[name] = function (...args) {
-      counts[name] = (counts[name] ?? 0) + 1;
-      return original.apply(this, args);
-    };
+    fs[name] = count(original);
+    // The macOS store uses the native variant. Preserve the method when
+    // instrumenting fs, and include those operations in this diagnostic.
+    if (name === "realpathSync" && original.native)
+      fs[name].native = count(original.native);
   }
   syncBuiltinESMExports();
   return {

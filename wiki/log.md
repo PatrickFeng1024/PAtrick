@@ -580,3 +580,7 @@
 ## [2026-12-29] commit-sync | V3.2 T8.2 减少跨项目检索的目录解析开销
 - **Commit Scope**　desktop/v3 的减少跨项目检索的目录解析开销与相关回归。
 - **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。保留各级目录的身份检查，创建目录前核对父路径，访问前统一解析完整路径。替换祖先目录或改成链接后拒绝读写。
+
+## [2026-12-29] commit-sync | V3.2 T8.3 保留原生路径诊断入口
+- **Commit Scope**　desktop/v3 的保留原生路径诊断入口与相关回归。
+- **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。容量测试的额外诊断同时记录 realpathSync 与其 native 方法，计时轮次不插入探针。
