@@ -1,0 +1,509 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { openJournal } from "../journal.mjs";
+import { installBudget } from "../budget.mjs";
+import { installCognitiveStore } from "../cognitive-store.mjs";
+import {
+  installLearning,
+  installEpisodeLearning,
+  estimateLearning,
+} from "../learning.mjs";
+import { installTranscriptScanner } from "../transcript-scanner.mjs";
+import {
+  anchorEvent,
+  splitExtraction,
+  adjudicate,
+  extractionPrompt,
+  verificationPages,
+  parseVerification,
+} from "../episode-consolidator.mjs";
+
+const text = "本项目以后内部文档一律用简体中文。";
+const plan = {
+  agent: "Codex",
+  accountRef: "owner",
+  extract: { model: "light", effort: "low" },
+  verify: { model: "deep", effort: "medium" },
+};
+const grant = (refs, expiry = Date.now() + 100000, grantRev = 1) => ({
+  grantRev,
+  readRange: refs,
+  processors: ["extract", "verify"].map((purpose) => ({
+    agent: "Codex",
+    accountRef: "owner",
+    allowedRefs: refs,
+    purpose,
+    expiry,
+  })),
+});
+const event = (id = "a", value = text) => ({
+  text: value,
+  actor: "user",
+  origin: "owner",
+  eventId: id,
+  at: Date.now() - 10000,
+});
+function job(id) {
+  return {
+    sourceRef: id,
+    sourceRev: "r1",
+    sessionId: id,
+    accountRef: "a",
+    projectId: "p",
+    workId: id,
+    lineageId: id,
+    range: [0, 1],
+  };
+}
+function answer(data) {
+  if (data.events)
+    return {
+      coverage: data.events.map((x) => x.ref),
+      candidates: data.events
+        .filter((x) => x.actor === "owner")
+        .map((x) => ({
+          answerRef: x.ref,
+          ownerQuote: x.text,
+          kind: "standard",
+          stance: "affirm",
+          duration: "long",
+          scope: "project",
+          action: "简体中文",
+        })),
+      missing: [],
+    };
+  return {
+    targetId: data.targetId,
+    page: data.page,
+    baseVersion: data.baseVersion,
+    operation: "support",
+    support: ["c", ...data.old.map((x) => x.ref)],
+    oppose: [],
+    agrees: true,
+  };
+}
+async function fixture(t, scanner = false) {
+  const dir = await mkdtemp(join(import.meta.dirname, ".episodes-"));
+  const f = { calls: [], data: new Map(), reads: 0, clock: Date.now() };
+  let sequence = 0;
+  async function close() {
+    await f.ctx?.episodeLearning?.close();
+    if (f.ctx) for (const fn of f.ctx.dispose) await fn();
+    await f.ctx?.db.close();
+  }
+  t.after(async () => {
+    await close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  f.boot = async () => {
+    await close();
+    const db = await openJournal(dir);
+    const ctx = (f.ctx = {
+      dir,
+      db,
+      save: db.save,
+      views: [],
+      dispose: [],
+      api: {},
+      settings: () => ({ capacity: 48 }),
+      now: () => f.clock,
+      async rereadLearning(j) {
+        f.reads++;
+        return f.data.get(j.sourceRef);
+      },
+      async analyzeLearning(req) {
+        const sessionId = "session-" + ++sequence;
+        const payload = await req.openInput({
+          ...req,
+          sessionId,
+          isolated: true,
+          ...f.init,
+        });
+        const data = JSON.parse(payload.split("\n").at(-1));
+        f.calls.push({ data, stage: req.stage, model: req.model });
+        const result = await (f.answer ?? answer)(data, req);
+        return { sessionId, text: JSON.stringify(result), ...f.receipt };
+      },
+    });
+    installBudget(ctx);
+    f.store = await installCognitiveStore(ctx);
+    await f.store.ready;
+    if (scanner) {
+      ctx.historyAdapters = {
+        Codex: {
+          list: async () => ({
+            sessions: [
+              {
+                id: "s",
+                sourceRev: "v",
+                accountRef: "a",
+                archived: false,
+                end: 1,
+                at: f.clock - 100000,
+              },
+            ],
+            stamp: "1",
+          }),
+          readRange: async () => ({
+            rows: [
+              {
+                actor: "user",
+                origin: "owner",
+                text,
+                itemId: "a",
+                index: 0,
+                at: f.clock - 100000,
+              },
+            ],
+          }),
+        },
+      };
+      await installLearning(ctx);
+      await installTranscriptScanner(ctx);
+      await ctx.episodeLearning.connectScanner();
+    } else await installEpisodeLearning(ctx);
+    f.service = ctx.episodeLearning;
+  };
+  await f.boot();
+  f.run = async (id = "s", overrides = {}) => {
+    if (!f.data.has(id)) f.data.set(id, [event(id)]);
+    await f.service.enqueue({
+      batchId: id,
+      jobs: [job(id)],
+      processorPlan: plan,
+      grant: grant([id]),
+      ...overrides,
+    });
+    await f.service.idle();
+    return f.service.control({
+      batchId: overrides.batchId ?? id,
+      action: "status",
+    });
+  };
+  return f;
+}
+test("two isolated stages, exact evidence, durable replay, withdrawal and no silent re-import", async (t) => {
+  const f = await fixture(t);
+  const status = await f.run();
+  assert.equal(status.processed, 1, JSON.stringify(status));
+  assert.deepEqual(
+    f.calls.map((c) => c.model),
+    ["light", "deep"],
+  );
+  assert.ok(f.reads >= 5);
+  assert.equal(f.store.lookup({ projectId: "p" })[0]?.maturity, "active");
+  assert.ok(!JSON.stringify(f.ctx.db.all("episodeJob:")).includes(text));
+  await f.boot();
+  assert.equal(f.store.lookup({ projectId: "p" }).length, 1);
+  await f.run("s", { batchId: "again" });
+  assert.equal(f.calls.length, 2);
+  await f.service.control({ action: "revoke", batchId: "s", confirm: true });
+  assert.equal(f.store.lookup({ projectId: "p" }).length, 0);
+  await f.boot();
+  await f.run("s", { batchId: "other" });
+  assert.equal(f.calls.length, 2);
+});
+test("invalid initialization, local only and expired processor never release content", async (t) => {
+  const f = await fixture(t);
+  f.init = { model: "replacement" };
+  assert.equal((await f.run()).reasonCode, "binding");
+  assert.equal((await f.run("b", { processorPlan: null })).state, "local");
+  assert.equal(
+    (await f.run("c", { grant: grant(["c"], 1) })).reasonCode,
+    "grant",
+  );
+  assert.equal(f.calls.length, 0);
+});
+test("T6 online feed reaches T5, scanner commits only after both stages", async (t) => {
+  const f = await fixture(t, true);
+  const history = f.ctx.api.historyRange;
+  const preview = await history({
+    action: "preview",
+    sources: ["Codex"],
+    processorPlan: plan,
+  });
+  const b = await history({
+    action: "confirm",
+    snapshotId: preview.snapshotId,
+    ...preview.ranges[0],
+    processorPlan: plan,
+    allowOnline: true,
+  });
+  for (let i = 0; i < 100 && !f.service.has(b.batchId); i++) await delay(10);
+  await f.service.idle();
+  const status = await history({ action: "status", batchId: b.batchId });
+  assert.equal(
+    status.progress.processed,
+    1,
+    JSON.stringify([status, f.service.snapshot()]),
+  );
+  assert.deepEqual(
+    f.calls.map((x) => x.stage),
+    ["extract", "verify"],
+  );
+  assert.equal(f.store.list().length, 1);
+});
+test("ETA uses request counts and subtracts active time", () => {
+  const now = Date.now();
+  const samples = ["extract", "verify"].flatMap((stage) =>
+    [6000, 6000, 9000, 12000, 12000].map((ms) => ({ at: now, ms, stage })),
+  );
+  const eta = estimateLearning({ samples, extract: 60, verify: 20, ratio: 0 });
+  assert.deepEqual([eta.lowMs, eta.highMs], [480000, 960000]);
+  assert.equal(
+    estimateLearning({ samples, extract: 30, verify: 10, ratio: 0 }).highMs,
+    480000,
+  );
+  assert.equal(
+    estimateLearning({
+      samples,
+      inflight: { stage: "verify", elapsedMs: 6000 },
+    }).highMs,
+    6000,
+  );
+  assert.equal(
+    estimateLearning({ samples, blocked: "quota" }).highMs,
+    undefined,
+  );
+  assert.equal(
+    estimateLearning({ samples: samples.slice(0, 5), verify: 1 }).state,
+    "extract",
+  );
+});
+test("UTF-8 slices have no byte gaps, counter in final page blocks promotion", () => {
+  const events = [event("x", "🚲中文".repeat(4000) + "并非我的规则")];
+  const anchors = events.map(anchorEvent);
+  const { pages } = splitExtraction(events, anchors, 8192);
+  assert.ok(pages.length > 1);
+  assert.equal(
+    pages
+      .map((page) => {
+        const prompt = extractionPrompt(events, anchors, page);
+        assert.ok(Buffer.byteLength(prompt) <= 8192);
+        return JSON.parse(prompt.split("\n").at(-1)).events[0].text;
+      })
+      .join(""),
+    events[0].text,
+  );
+  const checks = verificationPages(
+    {},
+    Array.from({ length: 9 }, (_, i) => ({ ref: "o" + i })),
+    "t",
+    2,
+    8192,
+  );
+  assert.equal(checks.length, 2);
+  const verdicts = checks.map((p) =>
+    parseVerification(
+      {
+        targetId: "t",
+        baseVersion: 2,
+        page: p.page,
+        operation: "support",
+        support: p.page === 1 ? p.refs : ["c"],
+        oppose: p.page === 1 ? [] : p.refs.slice(1),
+        agrees: true,
+      },
+      p,
+    ),
+  );
+  assert.equal(
+    adjudicate({ explicit: true }, [], verdicts).operation,
+    "conflict",
+  );
+});
+test("old evidence needs an intersection grant, supplementation resumes verify only, withdrawal rebuilds surviving item", async (t) => {
+  const f = await fixture(t);
+  await f.run("first");
+  const limited = await f.run("next");
+  assert.equal(limited.reasonCode, "blocked");
+  assert.equal(f.calls.length, 3);
+  await f.service.supplement(
+    "next",
+    grant(["first", "next"], Date.now() + 100000, 2),
+  );
+  await f.service.idle();
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.store.lookup({ projectId: "p" })[0].evidenceRefs.length, 2);
+  await f.service.revokeBatch("first");
+  await f.service.idle();
+  const result = f.store.lookup({ projectId: "p" });
+  assert.equal(result.length, 1, JSON.stringify(f.service.snapshot()));
+  assert.equal(result[0].evidenceRefs.length, 1);
+});
+test("preempt, reject late output and require explicit retry when delivery is ambiguous", async (t) => {
+  const f = await fixture(t);
+  const started = Promise.withResolvers(),
+    end = Promise.withResolvers();
+  f.answer = async (data) => {
+    started.resolve();
+    await end.promise;
+    return answer(data);
+  };
+  const task = f.run("a");
+  await started.promise;
+  assert.equal(await f.service.foreground(() => 17), 17);
+  end.resolve();
+  assert.equal((await task).reasonCode, "unknown");
+  await assert.rejects(f.service.control({ batchId: "a", action: "retry" }));
+  assert.equal(f.store.list().length, 0);
+  await f.service.control({ batchId: "a", action: "retry", confirm: true });
+  await f.service.idle();
+  assert.equal(f.store.list().length, 1);
+});
+test("failed structured output retries once across a reboot and cannot count as empty", async (t) => {
+  const f = await fixture(t);
+  f.answer = () => ({ coverage: [], candidates: [] });
+  assert.equal((await f.run()).retryAt, f.clock + 5000);
+  f.clock += 5000;
+  await f.boot();
+  await f.service.idle();
+  const [b] = f.service.snapshot().learningBatches;
+  assert.equal(f.calls.length, 2);
+  assert.equal(b.failed, 1);
+  assert.equal(b.processed, 0);
+  assert.equal(b.noVerification, 0);
+});
+test("no candidate makes one extraction only, and outcome proofs do not create independent votes", async (t) => {
+  const f = await fixture(t);
+  f.answer = (data) => ({
+    coverage: data.events.map((x) => x.ref),
+    candidates: [],
+  });
+  assert.equal((await f.run()).noVerification, 1);
+  assert.equal(f.calls.length, 1);
+  const c = {
+    independent: true,
+    key: "q",
+    lineageId: "a",
+    eventId: "1",
+    workId: "1",
+    direction: "A",
+    scope: "project/p",
+    proofs: [{ result: "passed" }],
+  };
+  const v = [
+    { agrees: true, oppose: [], support: ["c", "old"], operation: "support" },
+  ];
+  const old = { ...c, eventId: "2", workId: "2", ref: "old", proofs: [] };
+  assert.equal(adjudicate(c, [old], v).maturity, "emerging");
+  assert.equal(
+    adjudicate(c, [{ ...old, lineageId: "b" }], v).maturity,
+    "active",
+  );
+});
+test("live decision and late proof use the committed work and the exact artifact digest", async (t) => {
+  const f = await fixture(t);
+  const artifact = "a".repeat(64);
+  const w = {
+    id: "w",
+    projectId: "p",
+    agent: "Codex",
+    messages: [],
+    decisions: [
+      {
+        id: "q",
+        revision: 1,
+        title: "内部文档用哪种语言？",
+        constraints: ["发布说明"],
+        options: [
+          { id: "A", title: "英文" },
+          { id: "B", title: "简体中文" },
+        ],
+        choiceIndex: 1,
+        answer: "简体中文",
+        channel: "desktop",
+        at: f.clock - 1000,
+        artifactDigest: artifact,
+      },
+    ],
+  };
+  f.answer = (data) => {
+    if (!data.events) return answer(data);
+    const result = answer(data);
+    for (const c of result.candidates)
+      Object.assign(c, {
+        kind: "choice",
+        questionRef: "e0",
+        optionId: "B",
+        duration: "unknown",
+      });
+    return result;
+  };
+  const auth = {
+    grant: grant(["work:w"]),
+    processorPlan: { ...plan, allowPrevious: true },
+  };
+  const observe = async (row) => {
+    const saved = await f.ctx.save(
+      "work:w",
+      row,
+      f.ctx.db.get("work:w")?.rev ?? 0,
+    );
+    await f.service.observeWork(saved, auth);
+    await f.service.idle();
+  };
+  await observe(w);
+  assert.equal(
+    f.store.list()[0]?.maturity,
+    "emerging",
+    JSON.stringify(f.service.snapshot()),
+  );
+  const done = (digest) => ({
+    ...w,
+    status: "done",
+    completedAt: f.clock,
+    report: { digest },
+    verdict: { digest, passed: true },
+    evidence: [
+      {
+        source: "owner",
+        verified: true,
+        criterionId: "goal",
+        digest,
+        passed: true,
+      },
+    ],
+  });
+  await observe(done("b".repeat(64)));
+  assert.equal(f.calls.length, 2);
+  await observe(done(artifact));
+  assert.equal(f.calls.length, 3, JSON.stringify(f.service.snapshot()));
+  assert.deepEqual(f.calls.at(-1).data.candidate.outcomes, ["passed"]);
+});
+test("withdrawal never implicitly revives a source. Explicit relearning creates new evidence", async (t) => {
+  const f = await fixture(t);
+  await f.run();
+  await f.service.revokeBatch("s");
+  assert.equal((await f.run("s", { batchId: "reused" })).skipped, 1);
+  const again = await f.run("s", {
+    batchId: "explicit",
+    relearn: true,
+    grant: grant(["s"], Date.now() + 100000, 2),
+  });
+  assert.equal(again.processed, 1, JSON.stringify(again));
+  assert.equal(f.store.list()[0]?.version, 2);
+});
+test("grant expiry on return, an edited earlier event and an unexpected final model prevent adoption", async (t) => {
+  const f = await fixture(t);
+  f.answer = (data) => {
+    f.clock += 100;
+    return answer(data);
+  };
+  assert.equal(
+    (await f.run("a", { grant: grant(["a"], f.clock + 50) })).reasonCode,
+    "grant",
+  );
+  f.answer = (data) => {
+    f.data.set("b", [event("b", "后来更正了原文")]);
+    return answer(data);
+  };
+  assert.equal((await f.run("b")).processed, 0);
+  f.answer = answer;
+  f.receipt = { model: "other" };
+  assert.equal((await f.run("c")).reasonCode, "binding");
+  assert.equal(f.store.list().length, 0);
+});

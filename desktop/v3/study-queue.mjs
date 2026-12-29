@@ -32,3 +32,74 @@ export function nextGroup(j) {
   }
   return items;
 }
+
+// The first round also supplies the calibration sample. Sampling never causes
+// a separate read. Unranked sessions retain the order of the frozen selection.
+export function calibrationOrder(rows) {
+  const sorted = rows.slice();
+  if (rows.every((r) => Number.isFinite(r.lengthHint)))
+    sorted.sort((a, b) => a.lengthHint - b.lengthHint);
+  const n = Math.min(5, rows.length);
+  return Array.from(
+    { length: n },
+    (_, i) => sorted[Math.round((i * (rows.length - 1)) / Math.max(1, n - 1))],
+  );
+}
+
+export function learningQueue() {
+  let lastBatch,
+    lastStage,
+    live = 0;
+  const lastSession = new Map();
+  function rotate(list, last, key) {
+    const order = [...new Set(list.map(key))].sort();
+    const next = order.find((s) => s > last) ?? order[0];
+    return list.filter((r) => key(r) === next);
+  }
+  return (rows) => {
+    if (!rows.length) return;
+    const history = rows.filter((r) => !r.live);
+    const recent = rows.filter((r) => r.live);
+    let ready =
+      recent.length && (live < 2 || !history.length) ? recent : history;
+    live = ready === history ? 0 : live + 1;
+    if (ready.some((r) => r.correction))
+      ready = ready.filter((r) => r.correction);
+    ready = rotate(ready, lastBatch, (r) => r.batchId);
+    lastBatch = ready[0].batchId;
+    const sample = ready.filter((r) => r.sample && !r.extracted && !r.cursor);
+    if (sample.length) ready = sample;
+    else if (ready.some((r) => r.stage !== lastStage))
+      ready = ready.filter((r) => r.stage !== lastStage);
+    ready = rotate(ready, lastSession.get(lastBatch), (r) => r.sessionKey);
+    lastSession.set(lastBatch, ready[0].sessionKey);
+    lastStage = ready[0].stage;
+    return ready[0];
+  };
+}
+
+// Bound the operation itself, including cleanup, not just its acquisition.
+export function learningReaders() {
+  const busy = new Set(),
+    pending = [];
+  function drain() {
+    while (busy.size < 2) {
+      const i = pending.findIndex((r) => !busy.has(r.account));
+      if (i < 0) break;
+      const [{ account, run, resolve, reject }] = pending.splice(i, 1);
+      busy.add(account);
+      Promise.resolve()
+        .then(run)
+        .then(resolve, reject)
+        .finally(() => {
+          busy.delete(account);
+          drain();
+        });
+    }
+  }
+  return (account, run) =>
+    new Promise((resolve, reject) => {
+      pending.push({ account, run, resolve, reject });
+      drain();
+    });
+}

@@ -3,6 +3,15 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-29
 sources:
+  - desktop/v3/episode-consolidator.mjs
+  - desktop/v3/learning-access.mjs
+  - desktop/v3/learning-live.mjs
+  - desktop/v3/learning-metrics.mjs
+  - desktop/v3/learning-pipeline.mjs
+  - desktop/v3/learning-scanner.mjs
+  - desktop/v3/test/episode-learning.test.mjs
+  - desktop/v3/learning-providers.mjs
+  - desktop/v3/test/learning-providers.test.mjs
   - desktop/v3/AgentIcon.jsx
   - desktop/v3/test/composer-renderer.test.mjs
   - desktop/v3/codex.png
@@ -215,6 +224,8 @@ tags: [desktop, electron, v3]
 - **T3 原题路由、调研与交付证据**　识别业务问题与真实权限审批，按题目版本和接收账号核对授权。前台判断限时，线上调研按授权取证，人工完成与可验证验收分别记录。
 
 - **T4 输入框交互、原文消息与跨端首答**　编辑器跟随能力展示附件、模型、听写和发送状态，保留原题与草稿。桌面和飞书按同一版本抢答，工具审批和复合表单留在桌面。
+
+- **T7 两阶段提取、核对与可撤回学习**　提取与核对按不同模型和授权分开执行。后台在线调用串行，前台判断优先。按会话、事件和候选记录进度，支持断点恢复、撤回依赖重算和逐工作授权。
 
 **V3.1 · 自动学习设计**
 

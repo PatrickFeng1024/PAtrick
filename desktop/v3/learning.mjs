@@ -1,3 +1,7 @@
+import { installEpisodeLearning } from "./learning-pipeline.mjs";
+export { installEpisodeLearning };
+export { recommendLearningPlan } from "./learning-access.mjs";
+export { estimateLearning } from "./learning-metrics.mjs";
 import { choiceLabel, resolveChoice, pairRisk } from "./decisions.mjs";
 import { fairOrder, studyBudget, nextGroup } from "./study-queue.mjs";
 import {
@@ -517,6 +521,7 @@ function workRef(source) {
 
 export async function installLearning(ctx) {
   const { db } = ctx;
+  const episodes = await installEpisodeLearning(ctx, { separateView: false });
   const jobs = () => db.all("learning:");
   const read = (id) => db.get(key(id));
   const previews = await previewStore(ctx.dir);
@@ -1336,6 +1341,7 @@ export async function installLearning(ctx) {
             work.blindGroup != null))
       )
         return;
+      if (work && await episodes.observeWork(work)) return;
       const id = digest("work", projectId, workId, data.id);
       if (read(id)) return;
       const answer = work?.decisions?.find((d) => d.id === data.id);
@@ -2227,8 +2233,10 @@ export async function installLearning(ctx) {
   ctx.views.push(() => {
     const ix = index(),
       running = active && !active.controller.signal.aborted ? active.id : null;
+    const v32 = episodes.snapshot();
     return {
-      learning: !!running || live > 0,
+      ...(v32.learningBatches.length || ctx.transcriptScanner ? v32 : {}),
+      learning: !!running || live > 0 || v32.learningActive,
       jobs: jobs().map((j) => {
         const candidates = [],
           changes = [];
@@ -2386,6 +2394,7 @@ export async function installLearning(ctx) {
   cleanup.unref();
   ctx.dispose.push(async () => {
     stopped = true;
+    await episodes.close();
     clearTimeout(timer);
     clearInterval(cleanup);
     stopActive();

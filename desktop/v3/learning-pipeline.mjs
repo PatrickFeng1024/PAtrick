@@ -1,0 +1,1687 @@
+import { resolveDirectory } from "./history-study.mjs";
+import { safe } from "./experience.mjs";
+import { randomUUID } from "node:crypto";
+import { hash } from "./journal.mjs";
+import {
+  learningQueue,
+  learningReaders,
+  calibrationOrder,
+} from "./study-queue.mjs";
+import {
+  estimateLearning,
+  learningProgress,
+  recentTimings,
+} from "./learning-metrics.mjs";
+import {
+  installLearningScanner,
+  durableLocator,
+  scannerPlan,
+  scannerChild,
+} from "./learning-scanner.mjs";
+import { workEvents, workBatch } from "./learning-live.mjs";
+import {
+  freezeGrant,
+  freezeLearningPlan,
+  fingerprint,
+  permits,
+  requireThat,
+  ref,
+  inputLimit,
+  isolatedAnalysis,
+  promptVersion,
+  fail,
+} from "./learning-access.mjs";
+import {
+  anchorEvent,
+  restoredCases,
+  splitExtraction,
+  extractionPrompt,
+  parseExtraction,
+  materialize,
+  verificationPages,
+  parseVerification,
+  adjudicate,
+} from "./episode-consolidator.mjs";
+
+const batchKey = (id) => "episodeBatch:" + id;
+const jobKey = (id) => "episodeJob:" + id;
+const timingKey = (plan) => "episodeSpeed:" + plan.key;
+const quotaKey = (plan) =>
+  "episodeQuota:" + fingerprint(plan.agent, plan.accountRef);
+const closed = (b) => !b || ["revoking", "revoked"].includes(b.state);
+const reasonText = {
+  grant: "待补授权",
+  source: "来源变化或无法复核",
+  missing: "证据不完整",
+  binding: "模型或账号回执不符",
+  format: "分析结果格式有误",
+  quota: "等待额度",
+  unknown: "送达不明，重试可能重复消耗",
+  transient: "等待重试",
+  unsupported: "处理端不支持隔离分析",
+  storage: "保存失败，请检查磁盘",
+  oversize: "片段超出可核对范围",
+  version: "条目版本变化",
+  private: "仅在本机保留",
+  withdrawn: "已撤回，需单独重新分析",
+  cancelled: "已取消",
+  local: "待在线分析",
+  edited: "手动修改待核对",
+  blocked: "等待旧例授权",
+  locator: "无法安全定位",
+  failed: "分析未完成",
+  gap: "来源存在缺口",
+};
+const band = (n) =>
+  n == null ? "unknown" : n < 4096 ? "short" : n < 32768 ? "medium" : "long";
+const finished = (j) => j.state === "done";
+const jobSignature = (j) =>
+  fingerprint(
+    j.sourceRef,
+    j.sourceRev,
+    j.scanner ? { end: j.range.end, cursor: j.range.cursor } : j.range,
+    promptVersion,
+  );
+const retryable = (err) =>
+  err?.code === "transient" ||
+  err?.notSent ||
+  err?.delivery === "not_sent" ||
+  err?.delivery === "failed";
+const errorCode = (err, sent) => {
+  if (["QUOTA_EXCEEDED", 429, 402, "quota"].includes(err?.code)) return "quota";
+  if (Object.hasOwn(reasonText, err?.code)) return err.code;
+  if (["ENOSPC", "CAPACITY_FULL"].includes(err?.code)) return "storage";
+  if (err?.message?.includes("VERSION_CONFLICT")) return "version";
+  if (retryable(err)) return "transient";
+  return sent ? "unknown" : "failed";
+};
+
+function jobRow(raw, b, sample) {
+  const {
+    sourceRef,
+    sourceRev,
+    sessionId,
+    accountRef,
+    range,
+    workId,
+    projectId,
+    lineageId,
+  } = raw;
+  ref(String(sourceRev ?? ""));
+  requireThat(range != null, "locator");
+  const sessionKey = fingerprint(ref(accountRef), ref(sessionId), raw.source);
+  const j = {
+    batchId: b.batchId,
+    sessionKey,
+    sourceRef: ref(sourceRef),
+    sourceRev,
+    accountRef,
+    sessionId,
+    workId: workId && ref(workId),
+    projectId: projectId && ref(projectId),
+    lineageId: lineageId && ref(lineageId),
+    range: durableLocator(range),
+    scanner: !!raw.scanner,
+    source: raw.source && ref(raw.source),
+    ordinal: raw.ordinal,
+    cursorToken: raw.cursorToken,
+    sample,
+    band: band(raw.lengthHint),
+    live: b.live,
+    extractorVersion: promptVersion,
+  };
+  j.signature = jobSignature(j);
+  j.jobId = fingerprint(b.batchId, j.signature);
+  return {
+    ...j,
+    state: "queued",
+    stage: "locate",
+    attempts: 0,
+    epoch: b.epoch,
+    grantRev: b.grant.grantRev,
+    cursor: 0,
+    anchors: [],
+    cases: [],
+    candidates: [],
+    results: [],
+    audits: [],
+    elapsedMs: 0,
+  };
+}
+
+export async function installEpisodeLearning(
+  ctx,
+  { separateView = true } = {},
+) {
+  if (ctx.episodeLearning) return ctx.episodeLearning;
+  const { db } = ctx;
+  const now = () => ctx.now?.() ?? ctx.historyNow?.() ?? Date.now();
+  const batches = new Map(db.all("episodeBatch:").map((b) => [b.batchId, b]));
+  const rows = new Map(db.all("episodeJob:").map((j) => [j.jobId, j]));
+  const members = (id) => [...rows.values()].filter((j) => j.batchId === id);
+  const readers = learningReaders(),
+    next = learningQueue(),
+    sessions = new Set();
+  const store = () => ctx.cognitive ?? ctx.cognitiveStore;
+  const withheld = new Set(),
+    verified = new Set(),
+    retired = new Set();
+  let active,
+    worker,
+    alarm,
+    stopped = false,
+    front,
+    suspended = "",
+    storageError = "",
+    tail = Promise.resolve();
+  let insideStore = false;
+  const cleanupTasks = new Set();
+  async function withStore(run) {
+    insideStore = true;
+    try {
+      return await run();
+    } finally {
+      insideStore = false;
+    }
+  }
+  const serialize = (fn) => {
+    const p = tail.then(fn);
+    tail = p.catch(() => {});
+    return p;
+  };
+  const notify = () => ctx.changed?.();
+  async function save(key, value) {
+    const saved = await ctx.save(
+      key,
+      { ...value, updatedAt: now() },
+      value.rev ?? 0,
+      undefined,
+      "episode",
+    );
+    notify();
+    return saved;
+  }
+  async function saveBatch(b) {
+    const saved = await save(batchKey(b.batchId), b);
+    batches.set(saved.batchId, saved);
+    return saved;
+  }
+  async function saveJob(j) {
+    const saved = await save(jobKey(j.jobId), j);
+    rows.set(saved.jobId, saved);
+    return saved;
+  }
+  const usable = (j) =>
+    !!j &&
+    !j.invalid &&
+    !closed(batches.get(j.batchId)) &&
+    !retired.has(j.jobId);
+  const priorActive = ctx.cognitiveSourceActive;
+  ctx.cognitiveSourceActive = (op) => {
+    if (!batches.has(op.batchId)) return !priorActive || priorActive(op);
+    return (
+      !closed(batches.get(op.batchId)) &&
+      !withheld.has(op.batchId) &&
+      op.evidenceRefs.every((id) => verified.has(id) && usable(rows.get(id)))
+    );
+  };
+  function checkAccess(j, b, stage, signal) {
+    signal?.throwIfAborted();
+    requireThat(
+      !stopped &&
+        !db.error &&
+        usable(j) &&
+        b.epoch === batches.get(b.batchId)?.epoch &&
+        !withheld.has(b.batchId),
+      "grant",
+    );
+    const owner = batches.get(j.batchId);
+    const previous = b.batchId !== j.batchId;
+    requireThat(
+      !withheld.has(owner.batchId) &&
+        permits(owner.grant, j, null, null, now()),
+      "grant",
+    );
+    if (stage) {
+      const granted = permits(b.grant, j, b.processorPlan, stage, now());
+      if (previous)
+        requireThat(
+          (b.allowPrevious &&
+            permits(owner.grant, j, b.processorPlan, stage, now())) ||
+            (b.supplemented && granted),
+          "blocked",
+        );
+      else requireThat(granted, "grant");
+    }
+  }
+  async function read(j, b, stage, signal) {
+    checkAccess(j, b, stage, signal);
+    return readers(j.accountRef, async () => {
+      checkAccess(j, b, stage, signal);
+      let data;
+      if (j.live) {
+        const w = db.get("work:" + j.workId);
+        requireThat(
+          w && (w.projectId ?? null) === (j.projectId ?? null),
+          "source",
+        );
+        const all = workEvents(w);
+        data = j.range.map((id) => all.find((e) => e.eventId === id));
+      } else if (j.scanner && j.locators)
+        data = await scanner.reread(j, signal);
+      else data = await ctx.rereadLearning?.(structuredClone(j), signal);
+      checkAccess(j, b, stage, signal);
+      const events = data?.events ?? data;
+      requireThat(
+        Array.isArray(events) &&
+          !data?.gaps?.length &&
+          events.every(
+            (e) =>
+              e &&
+              (e.sourceRef == null || e.sourceRef === j.sourceRef) &&
+              (e.sourceRev == null || e.sourceRev === j.sourceRev) &&
+              (e.accountRef == null || e.accountRef === j.accountRef) &&
+              (e.sessionId == null || e.sessionId === j.sessionId),
+          ),
+        "source",
+      );
+      if (j.located) {
+        requireThat(
+          fingerprint(events.map(anchorEvent)) === j.eventDigest,
+          "source",
+        );
+        if (j.directoryBound)
+          requireThat(
+            resolveDirectory(events[0]?.directory, db.all("project:")) ===
+              j.projectId,
+            "source",
+          );
+      }
+      return events;
+    });
+  }
+
+  async function enqueue(raw) {
+    const id = ref(raw.batchId ?? randomUUID());
+    const existing = batches.get(id);
+    if (existing) {
+      requireThat(
+        !closed(existing) && existing.selectionDigest === raw.selectionDigest,
+        "grant",
+      );
+      if (raw.epoch > existing.epoch && existing.state === "paused")
+        await control({ action: "resume", batchId: id, epoch: raw.epoch });
+      return { batchId: id };
+    }
+    const processorPlan = freezeLearningPlan(scannerPlan(raw.processorPlan));
+    const b = {
+      batchId: id,
+      grant: freezeGrant(raw.grant),
+      processorPlan,
+      allowPrevious: raw.processorPlan?.allowPrevious === true,
+      scanner: raw.scanner === true,
+      live: raw.live === true,
+      relearn: raw.relearn === true,
+      createdAt: now(),
+      snapshotId: raw.snapshotId,
+      selectionDigest: raw.selectionDigest,
+      rangeKind: raw.rangeKind,
+      cutoff: raw.cutoff,
+      state: "preparing",
+      epoch: raw.epoch ?? 1,
+    };
+    const sample = new Set(calibrationOrder(raw.jobs));
+    const list = raw.jobs.map((r) => jobRow(r, b, sample.has(r)));
+    b.selectedCount =
+      raw.selectedCount ?? new Set(list.map((j) => j.sessionKey)).size;
+    requireThat(
+      b.selectedCount > 0 &&
+        new Set(list.map((j) => j.jobId)).size === list.length,
+      "missing",
+    );
+    for (const j of list)
+      requireThat(permits(b.grant, j, null, null, now()), "grant");
+    const saved = await saveBatch(b);
+    for (const [i, j] of list.entries()) {
+      const prior = [...rows.values()].filter(
+        (o) => o.signature === j.signature,
+      );
+      const withdrawn = db.get("episodeWithdrawn:" + fingerprint(j.sourceRef));
+      if (withdrawn && !b.relearn)
+        Object.assign(j, { state: "skipped", reason: "withdrawn" });
+      else {
+        const match = prior.find((o) => usable(o) && finished(o));
+        if (match && !b.relearn && !b.scanner)
+          Object.assign(j, {
+            state: "done",
+            located: true,
+            extracted: true,
+            reuse: match.jobId,
+            requiresVerification: match.requiresVerification,
+          });
+        else if (raw.jobs[i].events) {
+          const events = raw.jobs[i].events;
+          j.eventDigest = fingerprint(events.map(anchorEvent));
+          j.located = true;
+          j.anchors = events.map(anchorEvent);
+          j.correction = j.anchors.some((a) => a.correction);
+        }
+      }
+      await saveJob(j);
+    }
+    await saveBatch({ ...saved, state: "running" });
+    wake();
+    return { batchId: id, selectedCount: b.selectedCount };
+  }
+
+  async function runTask(initial, token) {
+    const b = batches.get(initial.batchId),
+      plan = b.processorPlan;
+    const signal = token.controller.signal;
+    let j = initial;
+    const guard = () => {
+      checkAccess(j, b, null, signal);
+      if (initial.stage !== "locate") checkAccess(j, b, initial.stage, signal);
+    };
+    const update = async (patch) => {
+      guard();
+      j = await saveJob({ ...j, ...patch });
+      guard();
+    };
+    const clean = {
+      attempts: 0,
+      failures: 0,
+      formatErrors: 0,
+      reason: null,
+      retryAt: null,
+      state: "queued",
+      session: null,
+    };
+    const dependencies = new Map();
+    async function readEvidence(row, stage) {
+      const data = await read(row, b, stage, signal);
+      dependencies.set(row.jobId, row);
+      return data;
+    }
+    async function recheck() {
+      guard();
+      for (const row of dependencies.values())
+        await read(row, b, j.stage, signal);
+      guard();
+    }
+    async function call(text, parse) {
+      const start = now();
+      const quota = db.get(quotaKey(plan));
+      if (quota?.blocked && (!quota.retryAt || quota.retryAt > now()))
+        throw Object.assign(Error("quota"), {
+          code: "quota",
+          retryAt: quota.retryAt,
+        });
+      const timeout = AbortSignal.timeout(90000);
+      const combined = AbortSignal.any([signal, timeout]);
+      const abort = new Promise((_, reject) =>
+        combined.addEventListener("abort", () => reject(combined.reason), {
+          once: true,
+        }),
+      );
+      const output = await Promise.race([
+        abort,
+        isolatedAnalysis({
+          analyze: ctx.analyzeLearning,
+          plan,
+          stage: j.stage,
+          signal: combined,
+          prompt: text,
+          check: recheck,
+          sessionUsed: (id) => {
+            const k = fingerprint(id);
+            if (sessions.has(k) || db.get("episodeSession:" + k)) return true;
+            sessions.add(k);
+            return false;
+          },
+          dispatch: async (id) => {
+            guard();
+            await save("episodeSession:" + fingerprint(id), { internal: true });
+            await update({
+              state: "sending",
+              attempts: j.attempts + 1,
+              session: fingerprint(id),
+            });
+            for (const row of dependencies.values())
+              checkAccess(row, b, j.stage, signal);
+            token.sent = true;
+          },
+        }),
+      ]);
+      const result = parse(output.value);
+      token.sent = false;
+      await recheck();
+      const ms = Math.max(0, now() - start);
+      const key = timingKey(plan),
+        prev = db.get(key);
+      const timing = {
+        at: now(),
+        ms,
+        band: j.band,
+        stage: j.stage,
+        fragments: j.pages.length,
+      };
+      await save(key, {
+        rev: prev?.rev,
+        rows: recentTimings([timing, ...(prev?.rows ?? [])], now()),
+      });
+      const audit = {
+        ...output.audit,
+        inputRefs: [...dependencies.keys()],
+        inputDigest: hash(text),
+      };
+      return {
+        result,
+        patch: {
+          ...clean,
+          elapsedMs: j.elapsedMs + ms,
+          audits: [...j.audits, audit],
+        },
+      };
+    }
+
+    try {
+      guard();
+      if (j.stage === "locate") {
+        let page, events;
+        if (j.scanner) {
+          page = await readers(j.accountRef, () => scanner.locate(j, signal));
+          events = page.events;
+          requireThat(
+            Array.isArray(events) &&
+              events.every(
+                (e) =>
+                  e.sourceRef === j.sourceRef && e.sourceRev === j.sourceRev,
+              ),
+            "source",
+          );
+        } else events = await read(j, b, null, signal);
+        const anchors = events.map(anchorEvent);
+        const directoryBound = !!(j.scanner && events[0]?.directory);
+        const projectId = directoryBound
+          ? resolveDirectory(events[0].directory, db.all("project:"))
+          : j.projectId;
+        const previous = [...rows.values()].filter(
+          (o) =>
+            o.jobId !== j.jobId &&
+            usable(o) &&
+            (o.sessionKey === j.sessionKey ||
+              (j.workId && j.workId === o.workId)),
+        );
+        const answered = new Set(
+          previous.flatMap((o) =>
+            o.cases.filter((c) => c.answer).map((c) => c.caseId),
+          ),
+        );
+        const open = previous.flatMap((o) =>
+          o.cases.filter((c) => !c.answer && !answered.has(c.caseId)),
+        );
+        const cases = restoredCases({ ...j, anchors }, events, open);
+        const seen = new Set(
+          previous.flatMap((o) =>
+            o.anchors.map((a) => fingerprint(a.eventId, a.digest)),
+          ),
+        );
+        let aliases = 0;
+        const selected = anchors.map((a) => {
+          const key = fingerprint(a.eventId, a.digest);
+          if (seen.has(key)) {
+            aliases++;
+            return { ...a, excluded: true };
+          }
+          seen.add(key);
+          return a;
+        });
+        const { pages, withheld: privateRows } = plan
+          ? splitExtraction(events, selected, inputLimit(plan, "extract"))
+          : { pages: [], withheld: [] };
+        const damaged = page?.gaps?.length ?? 0;
+        const gap = damaged ? "gap" : privateRows.length ? "private" : null;
+        const state = !plan
+          ? "local"
+          : pages.length
+            ? "queued"
+            : gap
+              ? "pending"
+              : "done";
+        const checkpoint = !!page;
+        // A crash here reopens the same page. The scanner only advances after
+        // both the locators and the following page task are durable.
+        const stage = checkpoint ? "locate" : "extract";
+        await update({
+          ...clean,
+          anchors,
+          cases,
+          pages,
+          directoryBound,
+          projectId,
+          eventDigest: fingerprint(anchors),
+          located: true,
+          correction: anchors.some((a) => a.correction),
+          locators: page?.events.map((e) => durableLocator(e.locator)),
+          input: {
+            raw: anchors.length + damaged,
+            aliases,
+            unique: anchors.length - aliases,
+            damaged,
+            unauthorized: 0,
+          },
+          gap,
+          reason: !plan ? "local" : gap,
+          stage,
+          state: checkpoint ? "queued" : state,
+          extracted: state === "done",
+        });
+        if (page) {
+          if (page.next != null && !page.done) {
+            const child = jobRow(scannerChild(j, page.next), b, false);
+            requireThat(child.jobId !== j.jobId, "gap");
+            if (!rows.has(child.jobId)) await saveJob(child);
+          }
+          await scanner.checkpoint(j, page);
+          await update({ stage: "extract", state });
+        }
+        verified.add(j.jobId);
+        await feedback(j);
+        return;
+      }
+      const events = await readEvidence(j, j.stage);
+      if (j.stage === "extract") {
+        const page = j.pages[j.cursor];
+        const context = [];
+        for (const { index } of page) {
+          const entry = j.cases.find((x) => x.answer?.index === index);
+          const q = entry?.question;
+          if (
+            !q ||
+            (q.jobId === j.jobId && page.some((r) => r.index === q.index))
+          )
+            continue;
+          const source = rows.get(q.jobId);
+          requireThat(usable(source), "missing");
+          const original = (
+            source.jobId === j.jobId
+              ? events
+              : await readEvidence(source, "extract")
+          )[q.index];
+          const options = original.options?.map((o) => ({
+            id: o.id,
+            title: o.title ?? o.label,
+          }));
+          requireThat(
+            safe(original.text, 1) &&
+              (!options ||
+                options.every((o) => safe(o.title, 1) && safe(o.id, 1))),
+            "private",
+          );
+          context.push({
+            ref: "q" + index,
+            actor: "assistant",
+            text: original.text,
+            options,
+          });
+        }
+        const prompt = extractionPrompt(events, j.anchors, page, context);
+        const { result, patch } = await call(prompt, (v) =>
+          parseExtraction(v, j, events, page),
+        );
+        const candidates = [...j.candidates, ...result.candidates];
+        const gap = result.missing.length ? "missing" : j.gap;
+        const extracted = j.cursor + 1 === j.pages.length;
+        const waiting =
+          extracted && (gap || candidates.some((c) => c.fragment));
+        const state = !extracted
+          ? "queued"
+          : waiting
+            ? "pending"
+            : candidates.length
+              ? "queued"
+              : "done";
+        await update({
+          ...patch,
+          candidates,
+          extracted,
+          requiresVerification: !!candidates.length,
+          gap,
+          state,
+          reason: waiting ? (gap ?? "missing") : null,
+          cursor: extracted ? 0 : j.cursor + 1,
+          stage: extracted ? "verify" : "extract",
+        });
+        return;
+      }
+      const c = j.candidates[j.cursor];
+      async function restore(row, candidate, data) {
+        const item = row.cases.find((x) => x.caseId === candidate.caseId);
+        let question;
+        if (item.question) {
+          const q = rows.get(item.question.jobId);
+          requireThat(usable(q), "missing");
+          question = (
+            q.jobId === row.jobId ? data : await readEvidence(q, "verify")
+          )[item.question.index];
+          requireThat(
+            safe(question.text, 1) &&
+              (question.options ?? []).every(
+                (o) => safe(o.title ?? o.label, 1) && safe(o.id, 1),
+              ),
+            "private",
+          );
+        }
+        const proofs = [];
+        for (const o of rows.values()) {
+          if (
+            !usable(o) ||
+            o.workId !== row.workId ||
+            (!row.workId && o.sessionKey !== row.sessionKey)
+          )
+            continue;
+          for (const a of o.anchors)
+            if (a.proof && a.proof.artifactDigest === item.artifactDigest) {
+              if (o.jobId !== row.jobId) await readEvidence(o, "verify");
+              proofs.push(a.proof);
+            }
+        }
+        return materialize(row, candidate, data, question, proofs);
+      }
+      const current = await restore(j, c, events);
+      const evidence = await compare(
+        ctx,
+        j,
+        c,
+        current,
+        rows,
+        usable,
+        restore,
+        readEvidence,
+      );
+      const { old, targetId, baseVersion, prior } = evidence;
+      const group = verificationPages(
+        wire(current),
+        old.map(wire),
+        targetId,
+        baseVersion,
+        inputLimit(plan, "verify"),
+      );
+      const digest = fingerprint(group.map((p) => hash(p.text)));
+      let verdicts = j.groupDigest === digest ? j.verdicts : [];
+      const page = group[verdicts.length];
+      if (page) {
+        const { patch, result } = await call(page.text, (v) =>
+          parseVerification(v, page),
+        );
+        verdicts = [...verdicts, result];
+        await update({
+          ...patch,
+          groupDigest: digest,
+          verdicts,
+          pageCount: group.length,
+        });
+        if (verdicts.length < group.length) return;
+      }
+      // The last response cannot write through an intervening edit or another producer.
+      const target = store()?.detail ? await store().detail(targetId) : prior;
+      if (
+        (target?.version ?? 0) !== (prior?.version ?? 0) ||
+        target?.digest !== prior?.digest
+      )
+        fail("version");
+      const verdict = adjudicate(current, old, verdicts);
+      const deps = [...dependencies.values()];
+      let result = {
+        operation: verdict.operation,
+        caseId: c.caseId,
+        dependencies: deps.map((d) => d.jobId),
+      };
+      if (
+        verdict.operation !== "unchanged" &&
+        (!current.caseOnly || (verdict.operation === "conflict" && prior))
+      ) {
+        const input = contribution(j, b, current, c, verdict, evidence, deps);
+        if (input) {
+          await recheck();
+          await update({ state: "committing", opId: input.opId });
+          requireThat(store()?.commit, "storage");
+          for (const dep of deps) verified.add(dep.jobId);
+          const saved = await withStore(() =>
+            store().commit(input, async () => {
+              await recheck();
+              return true;
+            }),
+          );
+          guard();
+          result = {
+            ...result,
+            opId: input.opId,
+            itemId: targetId,
+            version: saved.version,
+            operation: input.conflict
+              ? "conflict"
+              : baseVersion === 0
+                ? "created"
+                : input.relation === "support"
+                  ? "merged"
+                  : "updated",
+          };
+        } else result.operation = "unchanged";
+      }
+      const cursor = j.cursor + 1;
+      await update({
+        ...clean,
+        cursor,
+        groupDigest: null,
+        pageCount: 0,
+        verdicts: [],
+        opId: null,
+        results: [...j.results, result],
+        state: cursor === j.candidates.length ? "done" : "queued",
+      });
+    } catch (err) {
+      if (
+        signal.aborted ||
+        closed(batches.get(j.batchId)) ||
+        stopped ||
+        token.stale
+      )
+        return;
+      if (batches.get(j.batchId)?.state === "paused" && j.scanner) {
+        await saveJob({
+          ...j,
+          state: token.sent ? "pending" : "queued",
+          reason: token.sent ? "unknown" : null,
+        });
+        return;
+      }
+      const reason = errorCode(err, token.sent);
+      const formatErrors = (j.formatErrors ?? 0) + Number(reason === "format");
+      const retry =
+        reason === "quota"
+          ? Number(err.resetAt ?? err.retryAt)
+          : (reason === "transient" ||
+                (reason === "format" && formatErrors < 2) ||
+                reason === "version") &&
+              Math.max(j.attempts, j.failures ?? 0) < 3
+            ? now() + (j.attempts <= 1 ? 5000 : 30000)
+            : 0;
+      const retryAt = retry > now() && Number.isFinite(retry) ? retry : null;
+      if (reason === "quota" && plan) {
+        const key = quotaKey(plan);
+        const old = db.get(key);
+        if (!old?.blocked || old.retryAt !== retryAt)
+          await save(key, { blocked: true, retryAt, rev: old?.rev });
+      }
+      const state = retryAt
+        ? "queued"
+        : [
+              "private",
+              "grant",
+              "quota",
+              "unknown",
+              "blocked",
+              "missing",
+              "binding",
+              "oversize",
+              "edited",
+              "unsupported",
+            ].includes(reason)
+          ? "pending"
+          : "failed";
+      await saveJob({
+        ...j,
+        state,
+        reason,
+        formatErrors,
+        retryAt,
+        failures: (j.failures ?? 0) + 1,
+      });
+      if (reason === "source")
+        await invalidateSource(j.sourceRef, j.sourceRev, reason);
+    }
+  }
+
+  async function feedback(j) {
+    for (const a of j.anchors) {
+      if (!a.proof && !a.corrects) continue;
+      for (const old of rows.values()) {
+        if (
+          !usable(old) ||
+          !finished(old) ||
+          !old.candidates.length ||
+          old.jobId === j.jobId
+        )
+          continue;
+        const affected =
+          old.cases.some(
+            (c) =>
+              c.artifactDigest &&
+              a.proof &&
+              c.artifactDigest === a.proof.artifactDigest &&
+              (!old.workId || old.workId === j.workId),
+          ) ||
+          (a.corrects &&
+            old.sessionKey === j.sessionKey &&
+            old.anchors.some((e) => fingerprint(e.eventId) === a.corrects));
+        if (!affected) continue;
+        if (a.corrects || a.proof?.result !== "passed") {
+          await store()?.invalidateSource(
+            old.sourceRef,
+            old.sourceRev,
+            "correction",
+          );
+          retired.add(old.jobId);
+          await saveJob({
+            ...old,
+            invalid: true,
+            state: "skipped",
+            reason: "source",
+          });
+        } else await requeue(old);
+      }
+    }
+  }
+  const requeue = (j) =>
+    saveJob({
+      ...j,
+      state: "queued",
+      stage: "verify",
+      cursor: 0,
+      results: [],
+      verdicts: [],
+      groupDigest: null,
+      recompute: true,
+      attempts: 0,
+      reason: null,
+      retryAt: null,
+    });
+  function halt(id, reason) {
+    const t = active;
+    if (!t || (id && t.batchId !== id)) return;
+    t.stale = true;
+    t.controller.abort(Error(reason));
+  }
+  async function invalidateSource(sourceRef, sourceRev, reason) {
+    const changed = [...rows.values()].filter(
+      (j) =>
+        !j.invalid &&
+        j.sourceRef === sourceRef &&
+        (sourceRev == null || j.sourceRev === sourceRev),
+    );
+    for (const j of changed) {
+      retired.add(j.jobId);
+      verified.delete(j.jobId);
+      halt(j.batchId, reason);
+    }
+    const target = store();
+    if (!changed.length && target?.sourceInvalid?.(sourceRef, sourceRev))
+      return;
+    const mark = target?.invalidateSource(sourceRef, sourceRev, reason);
+    // A T6 reread can discover a rewrite while T5 owns its serial writer.
+    // Invalidate synchronously. Wait for cleanup outside the writer callback.
+    if (insideStore) {
+      const task = Promise.resolve(mark).then((result) =>
+        retire(changed, result),
+      );
+      cleanupTasks.add(task);
+      task
+        .catch(() => {
+          storageError = reasonText.storage;
+          notify();
+        })
+        .finally(() => cleanupTasks.delete(task));
+      return;
+    }
+    return retire(changed, await mark);
+  }
+  async function retire(changed, result) {
+    for (const row of changed)
+      await saveJob({
+        ...rows.get(row.jobId),
+        state: "skipped",
+        invalid: true,
+        reason: "source",
+      });
+    await rebuild(changed, result?.affected);
+    return result;
+  }
+  async function rebuild(changed, affected = []) {
+    const ids = new Set(changed.map((j) => j.jobId));
+    const targets = new Map();
+    for (const r of affected)
+      targets.set(r.itemId, Math.max(targets.get(r.itemId) ?? 0, r.version));
+    for (const j of changed)
+      for (const r of j.results)
+        if (r.itemId && !targets.has(r.itemId))
+          targets.set(r.itemId, r.version);
+    for (const [id, version] of targets) {
+      const key = "episodeInvalidVersion:" + id;
+      const old = db.get(key);
+      if (!old || old.version < version)
+        await save(key, { version, rev: old?.rev });
+    }
+    for (const j of rows.values()) {
+      if (
+        !usable(j) ||
+        ids.has(j.jobId) ||
+        !j.extracted ||
+        !j.candidates.length
+      )
+        continue;
+      if (
+        j.results.some(
+          (r) =>
+            targets.has(r.itemId) || r.dependencies?.some((id) => ids.has(id)),
+        )
+      ) {
+        await requeue({ ...j, invalidVersions: [...targets] });
+      }
+    }
+    wake();
+  }
+  async function revokeBatch(id) {
+    const b = batches.get(id);
+    if (b.state === "revoked") return true;
+    withheld.add(id);
+    halt(id, "withdraw");
+    const pending =
+      b.state === "revoking"
+        ? b
+        : await saveBatch({ ...b, state: "revoking", epoch: b.epoch + 1 });
+    const changed = members(id);
+    const result = await store()?.invalidateBatch(id, "withdraw");
+    for (const j of changed) {
+      if (!j.sourceRef) continue;
+      const key = "episodeWithdrawn:" + fingerprint(j.sourceRef);
+      await save(key, { rev: db.get(key)?.rev, withdrawnAt: now() });
+      verified.delete(j.jobId);
+    }
+    if (result?.complete === false) return false;
+    await rebuild(changed, result?.affected);
+    for (const j of changed)
+      await saveJob({
+        jobId: j.jobId,
+        batchId: id,
+        sessionKey: j.sessionKey,
+        rev: j.rev,
+        state: "skipped",
+        reason: "withdrawn",
+        anchors: [],
+        cases: [],
+        candidates: [],
+        results: [],
+        audits: [],
+        invalid: true,
+      });
+    await saveBatch({ ...pending, grant: null, state: "revoked" });
+    return true;
+  }
+  async function control({ batchId: id, action, confirm, epoch }) {
+    const b = batches.get(id);
+    requireThat(b, "missing");
+    if (action === "status") return status(b);
+    if (action === "impact")
+      return {
+        affected: new Set(
+          (store()?.affectedByBatch(id) ?? []).map((r) => r.itemId),
+        ).size,
+      };
+    if (action === "revoke") {
+      requireThat(confirm === true, "grant");
+      return revokeBatch(id);
+    }
+    requireThat(!closed(b) && b.state !== "cancelled", "grant");
+    if (action === "pause") await saveBatch({ ...b, state: "paused" });
+    else if (action === "cancel") {
+      halt(id, "cancel");
+      await saveBatch({ ...b, epoch: b.epoch + 1, state: "cancelled" });
+      for (const j of members(id))
+        if (!finished(j))
+          await saveJob({ ...j, state: "skipped", reason: "cancelled" });
+    } else if (action === "resume" || action === "retry") {
+      if (action === "retry") {
+        const list = members(id).filter(
+          (j) => ["pending", "failed"].includes(j.state) || j.retryAt,
+        );
+        requireThat(
+          confirm === true || !list.some((j) => j.reason === "unknown"),
+          "unknown",
+        );
+        if (b.processorPlan && list.some((j) => j.reason === "quota")) {
+          const key = quotaKey(b.processorPlan),
+            old = db.get(key);
+          if (old) await save(key, { rev: old.rev, blocked: false });
+        }
+        for (const j of list)
+          if (!j.invalid && !j.gap && j.reason !== "missing")
+            await saveJob({
+              ...j,
+              state: "queued",
+              attempts: 0,
+              failures: 0,
+              formatErrors: 0,
+              retryAt: null,
+              reason: null,
+            });
+        storageError = "";
+      }
+      await saveBatch({ ...b, state: "running", epoch: epoch ?? b.epoch });
+    } else fail("grant");
+    wake();
+    return true;
+  }
+  async function supplement(id, g) {
+    const b = batches.get(id),
+      grant = freezeGrant(g);
+    requireThat(
+      !closed(b) &&
+        b.state !== "cancelled" &&
+        grant.grantRev > b.grant.grantRev,
+      "grant",
+    );
+    halt(id, "grant");
+    await saveBatch({ ...b, grant, epoch: b.epoch + 1, supplemented: true });
+    for (const j of members(id))
+      if (["blocked", "grant"].includes(j.reason))
+        await saveJob({
+          ...j,
+          state: "queued",
+          reason: null,
+          groupDigest: null,
+          grantRev: grant.grantRev,
+        });
+    wake();
+  }
+  function status(b) {
+    const jobs = members(b.batchId);
+    const counts = learningProgress(b, jobs);
+    if (
+      b.scanner &&
+      scanner.ready &&
+      b.selectedCount > new Set(jobs.map((j) => j.sessionKey)).size
+    ) {
+      const p = ctx.transcriptScanner.status(b.batchId).progress;
+      Object.assign(counts, {
+        processed: p.processed,
+        located: p.located,
+        analyzed: p.analyzed,
+        verified: p.checked,
+        noVerification: p.noReview,
+        pending: p.pending,
+        processing: p.running,
+        failed: p.failed,
+        skipped: p.skipped,
+      });
+    }
+    const inFlight = active?.batchId === b.batchId ? active : null;
+    const plan = b.processorPlan;
+    const pending = jobs.find((j) => j.reason);
+    const state =
+      b.state === "paused" && inFlight
+        ? "pausing"
+        : b.state !== "running"
+          ? b.state
+          : inFlight
+            ? "running"
+            : counts.processed === counts.total
+              ? "done"
+              : !counts.processing
+                ? plan
+                  ? "partial"
+                  : "local"
+                : "queued";
+    const blocked =
+      storageError ||
+      suspended ||
+      (front ? "foreground" : "") ||
+      ([
+        "paused",
+        "pausing",
+        "cancelled",
+        "revoked",
+        "revoking",
+        "local",
+      ].includes(state)
+        ? state
+        : null) ||
+      (pending && (!counts.processing || pending.retryAt > now())
+        ? pending.reason
+        : null);
+    const unstarted = jobs.filter(
+      (j) => j.state === "queued" && j.jobId !== inFlight?.jobId,
+    );
+    const extract = unstarted.reduce(
+      (n, j) => n + (j.stage === "extract" ? j.pages.length - j.cursor : 0),
+      0,
+    );
+    const verify = unstarted.reduce(
+      (n, j) =>
+        n +
+        (j.stage === "verify"
+          ? j.candidates.length -
+            j.cursor +
+            Math.max(0, (j.pageCount ?? 0) - (j.verdicts?.length ?? 0) - 1)
+          : 0),
+      0,
+    );
+    const eta = estimateLearning({
+      samples: plan ? db.get(timingKey(plan))?.rows : [],
+      now: now(),
+      extract,
+      verify,
+      unlocated: unstarted
+        .filter((j) => j.stage === "locate")
+        .map((j) => j.band),
+      pendingCandidates: verify > 0,
+      blocked,
+      done: state === "done",
+      inflight:
+        inFlight && inFlight.stage !== "locate"
+          ? { stage: inFlight.stage, elapsedMs: now() - inFlight.started }
+          : null,
+    });
+    return {
+      ...counts,
+      id: b.batchId,
+      liveWorkId: b.live ? jobs[0]?.workId : undefined,
+      batchId: b.batchId,
+      rev: b.rev,
+      state,
+      status: state,
+      stage: inFlight?.stage ?? unstarted[0]?.stage,
+      processorPlan: plan
+        ? {
+            agent: plan.agent,
+            accountRef: plan.accountRef.slice(0, 6) + "…",
+            extract: { ...plan.extract },
+            verify: { ...plan.verify },
+          }
+        : null,
+      createdAt: b.createdAt,
+      elapsedMs: jobs.reduce((n, j) => n + (j.elapsedMs ?? 0), 0),
+      eta,
+      retryAt: pending?.retryAt,
+      reason: storageError ? "storage" : (pending?.reason ?? ""),
+      reasonText: storageError || reasonText[pending?.reason] || "",
+      reasonCode: pending?.reason,
+      background: inFlight ? 1 : 0,
+      rangeKind: b.rangeKind,
+      sourceCount: new Set(jobs.map((j) => j.source)).size,
+      issues: jobs
+        .filter((j) => j.reason)
+        .map((j) => ({
+          jobId: j.jobId,
+          reason: j.reason,
+          retryAt: j.retryAt,
+          stage: j.stage,
+        })),
+    };
+  }
+  const snapshot = () => ({
+    learningActive: !!active && !active.stale,
+    learningBatches: [...batches.values()]
+      .map(status)
+      .sort((a, b) => b.createdAt - a.createdAt),
+  });
+  async function pump() {
+    while (!stopped && !front && !suspended && !storageError) {
+      const list = [...rows.values()].filter(
+        (j) =>
+          j.state === "queued" &&
+          usable(j) &&
+          batches.get(j.batchId).state === "running" &&
+          (!j.scanner || scanner.ready),
+      );
+      const row = next(list.filter((j) => !(j.retryAt > now())));
+      if (!row) {
+        const retryAt = Math.min(...list.map((j) => j.retryAt).filter(Boolean));
+        if (Number.isFinite(retryAt)) {
+          clearTimeout(alarm);
+          alarm = setTimeout(
+            wake,
+            Math.max(1, Math.min(2147483647, retryAt - now())),
+          );
+          alarm.unref();
+        }
+        break;
+      }
+      const token = {
+        jobId: row.jobId,
+        batchId: row.batchId,
+        stage: row.stage,
+        started: now(),
+        controller: new AbortController(),
+      };
+      active = token;
+      notify();
+      try {
+        await runTask(row, token);
+        const j = rows.get(row.jobId);
+        if (
+          !token.stale &&
+          row.scanner &&
+          j.state !== "queued" &&
+          batches.get(row.batchId).state === "running"
+        ) {
+          try {
+            await scanner.settle(
+              j,
+              members(row.batchId),
+              batches.get(row.batchId),
+            );
+          } catch {
+            if (!token.stale && batches.get(row.batchId).state === "running")
+              throw Error("checkpoint");
+          }
+        }
+      } finally {
+        active = null;
+        notify();
+      }
+    }
+  }
+  function wake() {
+    if (!worker && !stopped)
+      worker = Promise.resolve()
+        .then(pump)
+        .catch(() => {
+          storageError = reasonText.storage;
+          notify();
+        })
+        .finally(() => {
+          worker = null;
+        });
+  }
+  async function foreground(fn, { serial = true } = {}) {
+    requireThat(!front, "blocked");
+    front = new AbortController();
+    const settled = Promise.withResolvers();
+    front.settled = settled.promise;
+    const token = active;
+    if (serial) halt(null, "foreground");
+    const timeout = AbortSignal.timeout(8000);
+    const signal = AbortSignal.any([front.signal, timeout]);
+    try {
+      const result = Promise.resolve().then(() => fn(signal));
+      return await Promise.race([
+        result,
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        ),
+      ]);
+    } finally {
+      try {
+        if (token?.stale) {
+          const j = rows.get(token.jobId);
+          if (
+            j.state === "sending" &&
+            usable(j) &&
+            batches.get(j.batchId).state === "running"
+          ) {
+            const unsent =
+              (await ctx.reconcileLearning?.(j.session)) === "not_sent";
+            await saveJob({
+              ...j,
+              state: unsent ? "queued" : "pending",
+              reason: unsent ? null : "unknown",
+            });
+          }
+        }
+      } finally {
+        front = null;
+        wake();
+        settled.resolve();
+      }
+    }
+  }
+  const previousCheck = ctx.verifyCognitiveContribution;
+  ctx.verifyCognitiveContribution = async (op) => {
+    if (!batches.has(op.batchId)) return previousCheck?.(op) ?? false;
+    for (const id of op.evidenceRefs) {
+      const j = rows.get(id);
+      if (!usable(j) || (j.scanner && !scanner.ready)) return false;
+      if (!verified.has(id)) {
+        await read(
+          j,
+          batches.get(j.batchId),
+          null,
+          new AbortController().signal,
+        );
+        verified.add(id);
+      }
+    }
+    return ctx.cognitiveSourceActive(op);
+  };
+  async function recover(scanning = false) {
+    for (const b of batches.values())
+      if (b.state === "revoking") await revokeBatch(b.batchId);
+    for (const j of rows.values()) {
+      if (!usable(j) || !!j.scanner !== scanning) continue;
+      if (
+        j.scanner &&
+        finished(j) &&
+        batches.get(j.batchId).state === "running"
+      ) {
+        const info = ctx.transcriptScanner.status(j.batchId);
+        if (
+          info.state === "running" &&
+          info.epoch === batches.get(j.batchId).epoch
+        ) {
+          const point = await ctx.transcriptScanner.checkpoint(j);
+          if (point?.located && !point.checked)
+            await scanner.settle(j, members(j.batchId), batches.get(j.batchId));
+        }
+      }
+      if (j.state === "sending") {
+        const unsent =
+          (await ctx.reconcileLearning?.(j.session)) === "not_sent";
+        await saveJob({
+          ...j,
+          state: unsent ? "queued" : "pending",
+          reason: unsent ? null : "unknown",
+        });
+      }
+      if (j.state === "committing") {
+        const op = db.get("cognitive:op:" + hash(j.opId));
+        if (op?.state === "confirmed") {
+          const cursor = j.cursor + 1;
+          await saveJob({
+            ...j,
+            state: cursor === j.candidates.length ? "done" : "queued",
+            cursor,
+            opId: null,
+            results: [
+              ...j.results,
+              {
+                operation: op.baseVersion ? "updated" : "created",
+                opId: op.opId,
+                itemId: op.itemId,
+                version: op.version,
+                dependencies: op.evidenceRefs,
+              },
+            ],
+          });
+        } else await saveJob({ ...j, state: "queued" });
+      }
+    }
+    if (batches.size)
+      await withStore(() =>
+        store()?.revalidate?.(ctx.verifyCognitiveContribution),
+      );
+    wake();
+  }
+  const internal = ctx.isInternalSession;
+  ctx.isInternalSession = (agent, id) =>
+    !!db.get("episodeSession:" + fingerprint(id)) || !!internal?.(agent, id);
+  async function observeWork(w, authorization) {
+    if (!w || stopped) return false;
+    const allowed = authorization ?? (await ctx.learningGrantForWork?.(w));
+    if (!allowed) return false;
+    const previous = new Set(
+      [...rows.values()]
+        .filter((j) => j.live && j.workId === w.id)
+        .flatMap((j) => j.anchors.map((a) => fingerprint(a))),
+    );
+    const data = workBatch(w, allowed, previous);
+    if (data) await enqueue(data);
+    return true;
+  }
+  const service = (ctx.episodeLearning = {
+    enqueue: (d) => serialize(() => enqueue(d)),
+    has: (id) => batches.has(id),
+    recover,
+    snapshot,
+    invalidateSource,
+    revokeBatch,
+    foreground,
+    supplement,
+    wake,
+    control: (d) => serialize(() => control(d)),
+    observeWork: (w, g) => serialize(() => observeWork(w, g)),
+    connectScanner: () => scanner.connect(),
+    async idle() {
+      await tail;
+      while (worker || front) await (worker ?? front.settled);
+    },
+    suspend(reason) {
+      suspended = reason;
+      notify();
+      if (!reason) wake();
+    },
+    async close() {
+      stopped = true;
+      clearTimeout(alarm);
+      front?.abort();
+      halt(null, "close");
+      await worker;
+      await tail;
+      await Promise.allSettled(cleanupTasks);
+    },
+  });
+  const scanner = installLearningScanner(ctx, service);
+  // Retain the original save semantics. Learning observes only successfully
+  // committed, explicitly enrolled work, including approvals and rework that
+  // do not go through the legacy owner-message callback.
+  const originalSave = ctx.save;
+  if (ctx.learningGrantForWork)
+    ctx.save = async function (key, ...args) {
+      const saved = await originalSave.call(ctx, key, ...args);
+      if (key.startsWith("work:") && !stopped)
+        void service.observeWork(saved).catch(() => {
+          storageError = reasonText.storage;
+          notify();
+        });
+      return saved;
+    };
+  ctx.invalidateSource = invalidateSource;
+  ctx.api.learningTask = async (d) => {
+    const { action, batchId, confirm } = d ?? {};
+    requireThat(typeof batchId === "string", "missing");
+    if (
+      batches.get(batchId)?.scanner &&
+      ["pause", "resume", "cancel", "revoke"].includes(action)
+    ) {
+      if (action === "revoke") requireThat(confirm === true, "grant");
+      return ctx.api.historyRange({ action, batchId });
+    }
+    return service.control({ batchId, action, confirm });
+  };
+  if (separateView) ctx.views.push(snapshot);
+  if (separateView) ctx.dispose.push(service.close);
+  await recover();
+  return service;
+}
+
+// Keep native names, work/account identities and proof handles local. References
+// in the verification context are valid only for the current evidence set.
+function wire(x) {
+  return {
+    ref: x.ref ?? "c",
+    scope: x.scope.split("/")[0],
+    kind: x.kind,
+    conditions: x.conditions,
+    owner: x.owner,
+    quote: x.quote,
+    action: x.action,
+    reason: x.reason,
+    question: x.question,
+    options: x.options,
+    recommendationSeen: x.recommendation,
+    occurredAt: x.at,
+    outcomes: x.proofs?.map((p) => p.result),
+  };
+}
+
+async function compare(
+  ctx,
+  j,
+  c,
+  current,
+  rows,
+  usable,
+  restore,
+  readEvidence,
+) {
+  const store = ctx.cognitive ?? ctx.cognitiveStore;
+  const lookup =
+    (await store?.lookup?.({
+      scope: current.scope,
+      query: current.topic,
+      kind: current.kind,
+    })) ?? [];
+  const same = lookup.find(
+    (x) =>
+      x.topic === current.topic &&
+      (x.kind === "memory" ||
+        fingerprint(x.conditions) === fingerprint(current.conditions)),
+  );
+  const targetId =
+    same?.itemId ??
+    fingerprint(
+      current.kind,
+      current.scope,
+      current.topic,
+      current.kind === "standard" ? current.conditions : null,
+    );
+  const prior = same ?? (await store?.detail?.(targetId));
+  requireThat(
+    !prior || (prior.origin === "automatic" && prior.enabled && !prior.problem),
+    "edited",
+  );
+  const invalidVersion =
+    new Map(j.invalidVersions).get(targetId) ??
+    ctx.db.get("episodeInvalidVersion:" + targetId)?.version;
+  const baseVersion = prior?.version ?? invalidVersion ?? 0;
+  const old = [],
+    seen = new Set();
+  const relevant = new Set();
+  for (const x of lookup) {
+    if (
+      x.itemId !== targetId &&
+      !x.matched &&
+      !x.conflict &&
+      !x.exceptions?.length &&
+      !x.counterRefs?.length
+    )
+      continue;
+    requireThat(x.origin === "automatic" && x.evidenceRefs?.length, "blocked");
+    for (const id of x.evidenceRefs) {
+      requireThat(usable(rows.get(id)), "blocked");
+      relevant.add(id);
+    }
+  }
+  for (const o of rows.values()) {
+    if (
+      !usable(o) ||
+      !o.extracted ||
+      o.jobId === j.jobId ||
+      ["skipped", "failed"].includes(o.state)
+    )
+      continue;
+    if (
+      !relevant.has(o.jobId) &&
+      !(
+        ((j.projectId && o.projectId === j.projectId) ||
+          (j.workId && o.workId === j.workId) ||
+          o.sessionKey === j.sessionKey ||
+          current.scope === "global") &&
+        o.candidates.some(
+          (candidate) =>
+            candidate.topicHash === c.topicHash ||
+            (candidate.kind === "choice" && c.kind === "choice"),
+        )
+      )
+    )
+      continue;
+    const data = await readEvidence(o, "verify");
+    for (const other of o.candidates) {
+      if (seen.has(other.caseId)) continue;
+      const x = await restore(o, other, data);
+      if (x.scope !== current.scope || x.kind !== current.kind || x.caseOnly)
+        continue;
+      old.push({ ...x, ref: "o" + old.length });
+      seen.add(other.caseId);
+    }
+  }
+  return { targetId, baseVersion, prior, old };
+}
+function contribution(j, b, x, c, v, { targetId, baseVersion, prior }, deps) {
+  if (prior && (Date.parse(prior.validFrom) > x.at || !prior.enabled)) return;
+  const conflict =
+    v.operation === "conflict" ||
+    (prior &&
+      prior.action !== undefined &&
+      prior.action !== x.action &&
+      !(v.operation === "replace" && x.explicit && x.correction));
+  if (conflict && !prior) return;
+  const caseIds = v.caseIds ?? [c.caseId];
+  const common = {
+    itemId: targetId,
+    scope: x.scope,
+    kind: x.kind,
+    topic: x.topic,
+    enabled: true,
+    maturity: v.maturity ?? "emerging",
+    validFrom: x.at,
+    validUntil: x.validUntil,
+  };
+  const item = conflict
+    ? { ...prior, maturity: "emerging" }
+    : x.kind === "memory"
+      ? {
+          ...common,
+          body: x.quote,
+          category: c.kind === "fact" ? "fact" : "preference",
+          duration: x.validUntil ? "short" : "long",
+          purpose: "相关工作背景",
+        }
+      : {
+          ...common,
+          trigger: x.question ?? x.topic,
+          action: x.action,
+          conditions: x.conditions,
+          exceptions: [],
+          exception: "无",
+          reason:
+            x.reason ?? (x.explicit ? "本人明确规定" : "来自可核对的选择"),
+          caseIds,
+          cases: caseIds.join("，"),
+        };
+  const relation = conflict
+    ? "conflict"
+    : !baseVersion
+      ? "create"
+      : j.recompute || v.operation === "replace"
+        ? "replace"
+        : "support";
+  const evidenceRefs = deps.map((d) => d.jobId).sort();
+  const opId = fingerprint(
+    targetId,
+    baseVersion,
+    evidenceRefs,
+    c.caseId,
+    c.action,
+    relation,
+  );
+  return {
+    item,
+    opId,
+    relation,
+    evidenceRefs,
+    baseVersion,
+    caseIds,
+    batchId: b.batchId,
+    batchIds: [...new Set(deps.map((d) => d.batchId))],
+    sources: deps.map(({ sourceRef, sourceRev }) => ({ sourceRef, sourceRev })),
+    occurredAt: x.at,
+    grantRev: b.grant.grantRev,
+    recompute: !!j.recompute || b.relearn,
+    conflict: !!conflict,
+    counterRefs: conflict ? [j.jobId] : [],
+  };
+}
