@@ -476,3 +476,88 @@ test("an attachment on the first message or the answer disqualifies the entire b
     assert.equal(scored.report.independent, id === "control" ? 1 : 0);
   }
 });
+
+test("scoped picker retains individual successes, authenticates bytes and expires or releases grants", async (t) => {
+  const { checkedAttachments } = await import("../attachments.mjs");
+  const { file, project } = await setup(t);
+  const text = await file("a.md", "资料");
+  const ctx = {
+    pick: async () => [project, text, await file("fake.png", "hello")],
+  };
+  const scope = { workId: "work", draftId: "draft", draftRev: 3 };
+  const [directory, good, bad] = await pickAttachments(ctx, {
+    ...scope,
+    action: "pick",
+  });
+  assert.ok(directory.error);
+  assert.equal(good.text, "资料");
+  assert.ok(bad.error);
+  const target = { ...scope, capabilities: { embeddedContext: true } };
+  for (const invalid of [
+    { workId: "other" },
+    { draftId: "other" },
+    { draftRev: 2 },
+    { capabilities: { images: true } },
+  ])
+    assert.throws(() =>
+      checkedAttachments(ctx, [good], { ...target, ...invalid }),
+    );
+  assert.throws(() =>
+    checkedAttachments(ctx, [{ ...good, text: "changed" }], target),
+  );
+  const files = checkedAttachments(ctx, [good], target);
+  assert.deepEqual(files, [{ name: "a.md", text: "资料" }]);
+  await assert.rejects(
+    saveWithAttachments(ctx, files, async () => {
+      throw Error("write failed");
+    }),
+  );
+  assert.deepEqual(checkedAttachments(ctx, [good], target), files);
+  await saveWithAttachments(ctx, files, async () => true);
+  await assert.rejects(saveWithAttachments(ctx, files, async () => true));
+  const [again] = await pickAttachments(ctx, {
+    ...scope,
+    action: "import",
+    files: [{ name: "a.md", bytes: Buffer.from("资料") }],
+  });
+  assert.notEqual(again.ref, good.ref);
+  await pickAttachments(ctx, {
+    ...scope,
+    action: "release",
+    refs: [again.ref],
+  });
+  assert.throws(() => checkedAttachments(ctx, [again], target));
+});
+
+test("PNG drops require a valid frame, matching MIME and negotiated image channel", async () => {
+  const { checkedAttachments } = await import("../attachments.mjs");
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgEpH7DwABpAE8k4sOtwAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const ctx = {},
+    scope = { workId: "one", draftId: "d", draftRev: 9 };
+  const file = { name: "reference.png", type: "image/png", bytes };
+  const [good, bad, broken] = await pickAttachments(ctx, {
+    ...scope,
+    action: "import",
+    files: [
+      file,
+      { ...file, type: "image/jpeg" },
+      { ...file, bytes: bytes.subarray(0, -1) },
+    ],
+  });
+  assert.ok(good.ref);
+  assert.ok(bad.error && broken.error);
+  assert.throws(() =>
+    checkedAttachments(ctx, [good], {
+      ...scope,
+      capabilities: { embeddedContext: true },
+    }),
+  );
+  const target = { ...scope, capabilities: { images: true } };
+  const [image] = checkedAttachments(ctx, [good], target);
+  assert.equal(image.data, bytes.toString("base64"));
+  ctx.attachmentGrants.get(good.ref).expires = 0;
+  assert.throws(() => checkedAttachments(ctx, [good], target));
+});

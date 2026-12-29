@@ -15,7 +15,12 @@ export function route(quota, allowed, manual, last, now = Date.now()) {
       allowed.includes(k) &&
       quota[k]?.available &&
       !quota[k].blocked &&
-      !quota[k].windows?.some(([, v]) => v === 0),
+      quota[k].authorized !== false &&
+      !quota[k].fault &&
+      !(
+        Array.isArray(quota[k].windows) &&
+        quota[k].windows.some((w) => w?.[1] <= 0)
+      ),
   );
   if (!ids.length) throw Error("请在设置中检查 Agent 并允许处理工作资料");
   if (manual !== "auto") {
@@ -24,27 +29,44 @@ export function route(quota, allowed, manual, last, now = Date.now()) {
   }
   if (ids.length === 1) return { agent: ids[0], reason: "唯一可用" };
   const pair = ids.map((k) => quota[k]);
+  const windows = pair.map(({ windows, at }) => {
+    if (
+      !Number.isFinite(at) ||
+      at > now ||
+      now - at >= 60000 ||
+      !Array.isArray(windows) ||
+      !windows.length
+    )
+      return;
+    const byDuration = new Map();
+    for (const row of windows) {
+      if (!Array.isArray(row)) return;
+      const [minutes, remaining] = row;
+      if (
+        !Number.isSafeInteger(minutes) ||
+        minutes <= 0 ||
+        byDuration.has(minutes) ||
+        !Number.isFinite(remaining) ||
+        remaining < 0 ||
+        remaining > 100
+      )
+        return;
+      byDuration.set(minutes, remaining);
+    }
+    return byDuration;
+  });
+  const [left, right] = windows;
   const comparable =
-    pair.every(
-      (o) =>
-        o.windows?.length &&
-        o.at <= now &&
-        now - o.at < 60000 &&
-        o.windows.every(
-          ([m, v]) => m > 0 && Number.isFinite(v) && v >= 0 && v <= 100,
-        ),
-    ) &&
-    pair[0].windows.map((a) => a[0]).join() ===
-      pair[1].windows.map((a) => a[0]).join();
+    left &&
+    right &&
+    left.size === right.size &&
+    [...left.keys()].every((n) => right.has(n));
   if (comparable) {
-    const [a, b] = pair.map((q) =>
-      Math.min(...q.windows.map((w) => Math.round(w[1] * 100))),
-    );
+    const [a, b] = windows.map((w) => Math.min(...w.values()));
     if (a !== b)
       return {
         agent: ids[a > b ? 0 : 1],
-        reason:
-          "最低余量 · Codex " + a / 100 + "% / Antigravity " + b / 100 + "%",
+        reason: "最低余量 · Codex " + a + "% / Antigravity " + b + "%",
       };
   }
   return {
@@ -84,8 +106,28 @@ export function installRouting(ctx) {
             Promise.resolve()
               .then(() => provider.probe())
               .catch((e) => ({ available: false, reason: e.message }))
-              .then((o) => {
-                quota[k] = { ...o, at: Date.now() };
+              .then(async (o) => {
+                const at = Date.now();
+                let capabilities = o.capabilities;
+                if (
+                  o.available &&
+                  !o.blocked &&
+                  o.account &&
+                  provider.openSession?.probeCapabilities
+                ) {
+                  const inputs = await provider.openSession
+                    .probeCapabilities({
+                      account: o.account,
+                      signal: AbortSignal.timeout(8000),
+                    })
+                    .catch(() => null);
+                  if (inputs) capabilities = { ...capabilities, ...inputs };
+                }
+                quota[k] = {
+                  ...o,
+                  at,
+                  ...(capabilities ? { capabilities } : {}),
+                };
                 ctx.changed();
               })
               .finally(() => update.delete(k)),
@@ -103,7 +145,7 @@ export function installRouting(ctx) {
   ctx.views.push(() => ({ quota, streaming: Object.fromEntries(partial) }));
   ctx.abortDisabled = (agents) => {
     for (const [id, controller] of active) {
-      if (!agents.includes(db.get("work:" + id)?.agent)) {
+      if (!agents.includes(controller.agent ?? db.get("work:" + id)?.agent)) {
         ctx.cancelNative?.(id);
         controller.abort();
       }
@@ -241,7 +283,7 @@ export function installRouting(ctx) {
     .sort((a, b) => b.autoAt - a.autoAt)[0]?.initial;
   let serial = Promise.resolve();
   const work = (id) => db.get("work:" + id);
-  api.attachments = () => pickAttachments(ctx);
+  api.attachments = (request) => pickAttachments(ctx, request);
   api.preview = async ({
     id,
     manual = "auto",

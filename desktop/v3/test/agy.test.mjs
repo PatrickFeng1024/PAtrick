@@ -117,7 +117,7 @@ async function setup(t) {
       proc.stdout.write(line.subarray(0, line.length - 5));
       proc.stdout.write(line.subarray(line.length - 5));
     };
-    setImmediate(() => {
+    setImmediate(async () => {
       if (cmd === "--agent") {
         call.agent = readFileSync(
           join(options.cwd, ".agents/agents/patrick.md"),
@@ -133,6 +133,8 @@ async function setup(t) {
         };
         send({ event: "init", conversation_id: session, init });
         state.afterInit?.();
+        if (state.waitForInput && !call.data)
+          await new Promise((resolve) => proc.stdin.once("data", resolve));
         for (const event of state.events) send(event);
       } else if (state[cmd] !== null) proc.stdout.write(state[cmd] + "\n");
       proc.stdout.end();
@@ -516,4 +518,28 @@ test("quoted follow-up material fits without splitting files or relaxing authori
     () => withPatchMaterials({ ...cp, task: "x".repeat(65536) }, materials),
     { code: "CHECKPOINT_UNSUPPORTED" },
   );
+});
+test("learning binds account and verifies strict init before opening input", async (t) => {
+  const s = await setup(t);
+  s["--version"] = "1.6.5";
+  const p = await probe();
+  assert.equal(p.version, "1.6.5");
+  let released = 0;
+  const req = {
+    ...s.request,
+    model,
+    accountRef: p.account,
+    openInput: async (ack) => {
+      released++;
+      assert.equal(ack.sessionId, session);
+      return "authorized excerpt";
+    },
+  };
+  await assert.rejects(run({ ...req, accountRef: "wrong" }));
+  assert.equal(released, 0);
+  s.waitForInput = true;
+  const out = await run(req);
+  assert.equal(out.session, session);
+  assert.equal(released, 1);
+  assert.match(s.calls.at(-1).data, /authorized excerpt/);
 });

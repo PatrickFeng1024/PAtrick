@@ -182,7 +182,8 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
         if (failure) break;
         if (!line.trim()) continue;
         try {
-          consume(JSON.parse(line), proc.stdin);
+          const task = consume(JSON.parse(line), proc.stdin);
+          if (task) Promise.resolve(task).catch(() => fail(invalid()));
         } catch (e) {
           fail(
             e === quota
@@ -210,7 +211,8 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
 
 async function identify(ctx, signal, retryStatus = false) {
   const actual = await invoke(ctx, ["--version"], { signal });
-  if (actual !== version)
+  ctx.version = actual;
+  if (actual !== version && actual !== "1.6.5")
     throw Object.assign(error("VERSION", "Antigravity 版本尚未验证"), {
       version: /^\d+\.\d+\.\d+$/.test(actual) ? actual : "",
     });
@@ -316,7 +318,7 @@ export async function probe() {
     return await isolated(os.tmpdir(), async (ctx) => {
       try {
         base.account = await identify(ctx, undefined, true);
-        base.version = version;
+        base.version = ctx.version;
         const models = catalog(await invoke(ctx, ["models"]));
         base.models = [...models.keys()];
         if (!models.has(startModel))
@@ -353,13 +355,14 @@ export async function probe() {
   }
 }
 
-function stream(ctx, model, prompt, schema, onText, web) {
+function stream(ctx, model, prompt, schema, onText, web, release) {
+  let awaiting = false;
   let session,
     receipt,
     emitted = false;
   return {
     consume(event, stdin) {
-      if (receipt || !object(event)) throw invalid();
+      if (awaiting || receipt || !object(event)) throw invalid();
       if (event.event === "init") {
         const init = event.init;
         if (
@@ -375,6 +378,21 @@ function stream(ctx, model, prompt, schema, onText, web) {
         )
           throw invalid();
         session = event.conversation_id;
+        if (release) {
+          awaiting = true;
+          return release(session).then((content) => {
+            if (
+              !stdin.writable ||
+              typeof content !== "string" ||
+              !content.trim()
+            )
+              throw invalid();
+            awaiting = false;
+            stdin.end(
+              JSON.stringify({ event: "user", message: { content } }) + "\n",
+            );
+          });
+        }
         stdin.end(
           JSON.stringify({ event: "user", message: { content: prompt } }) +
             "\n",
@@ -527,6 +545,8 @@ function checkpointContext(checkpoint) {
 
 export async function run({
   prompt,
+  openInput,
+  accountRef,
   model = startModel,
   cwd,
   signal,
@@ -545,9 +565,11 @@ export async function run({
   if (
     (signal !== undefined && !(signal instanceof AbortSignal)) ||
     (onText !== undefined && typeof onText !== "function") ||
-    typeof prompt !== "string" ||
-    !prompt.trim() ||
-    !prompt.isWellFormed() ||
+    (openInput
+      ? !accountRef || checkpoint != null
+      : typeof prompt !== "string" ||
+        !prompt.trim() ||
+        !prompt.isWellFormed()) ||
     typeof cwd !== "string" ||
     !isAbsolute(cwd) ||
     typeof model !== "string" ||
@@ -567,6 +589,8 @@ export async function run({
     signal,
     prompt,
     encoded,
+    openInput,
+    accountRef,
     onText,
     definition: `---
 name: patrick
@@ -724,6 +748,8 @@ export async function search({ query, signal, model = startModel } = {}) {
 
 async function agentTurn({
   parent,
+  openInput,
+  accountRef,
   model,
   signal,
   definition,
@@ -733,7 +759,9 @@ async function agentTurn({
   web,
 }) {
   return isolated(parent, async (ctx) => {
-    await identify(ctx, signal);
+    const account = await identify(ctx, signal);
+    if (openInput && account !== accountRef)
+      throw error("LOGIN", "分析账号已变化");
     const models = catalog(await invoke(ctx, ["models"], { signal }));
     if (!models.has(model)) throw error("MODEL", "Antigravity 当前没有此模型");
     // init.tools lists the whole CLI registry, including tools omitted from
@@ -749,6 +777,19 @@ async function agentTurn({
       encoded && JSON.parse(encoded),
       onText,
       web,
+      openInput
+        ? async (sessionId) => {
+            const text = await openInput({
+              agent: "Antigravity",
+              accountRef: account,
+              sessionId,
+              model,
+              isolated: true,
+            });
+            signal?.throwIfAborted();
+            return text;
+          }
+        : null,
     );
     await invoke(
       ctx,

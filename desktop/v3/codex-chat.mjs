@@ -1,12 +1,27 @@
 // Foreground Codex v2. Keep the native thread, never a shell or a second
 // copy of the dialogue. The caller owns the lease on the authorized copy.
 import childProcess from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { constants, promises as fs, unlinkSync } from "node:fs";
 import os from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  resolve,
+  sep,
+} from "node:path";
 import { createRPC } from "./chat-rpc.mjs";
+import { codexInput, codexDispatches } from "./codex-session.mjs";
+import {
+  pinSessionPaths,
+  sameDirectories,
+  versionAtLeast,
+  containsPath,
+} from "./chat-pool.mjs";
 import { windowUsage } from "./chat-flow.mjs";
 
 class ChatError extends Error {}
@@ -141,7 +156,7 @@ async function directory(path) {
   return [s.dev, s.ino, s.birthtimeMs].join(":");
 }
 
-async function launch(cwd, account, readOnly, command, signal) {
+async function launch(cwd, account, readOnly, command, signal, extra, workId) {
   if (os.platform() !== "darwin") throw isolation();
   const temp = await fs.realpath(os.tmpdir());
   const source = resolve(
@@ -154,9 +169,7 @@ async function launch(cwd, account, readOnly, command, signal) {
   )
     throw isolation();
   const stamp = await directory(cwd);
-  const verify = async () => {
-    if ((await directory(cwd).catch(() => null)) !== stamp) throw isolation();
-  };
+
   const [program, ...args] = Array.isArray(command) ? command : [command];
   if (
     command != null &&
@@ -174,12 +187,38 @@ async function launch(cwd, account, readOnly, command, signal) {
     ? await executable(join(dirname(entry), "node"), cwd)
     : entry;
   if (script) args.unshift(entry);
+  if (
+    !Array.isArray(extra) ||
+    extra.some(
+      (p) =>
+        typeof p !== "string" ||
+        containsPath(p, source) ||
+        containsPath(source, p) ||
+        containsPath(p, temp),
+    )
+  )
+    throw isolation();
+  const { verify, identities } = await pinSessionPaths(
+    cwd,
+    extra,
+    [entry, bin],
+    isolation,
+  );
   // Keep CLI rollouts separate from both the materialized copy and ~/.codex.
   // Losing this private directory means resume must fail, never start over.
   const root = join(
     temp,
     "patrick-codex-chat-" +
-      hash(cwd, stamp, account, readOnly, entry, !!command),
+      hash(
+        cwd,
+        stamp,
+        account,
+        readOnly,
+        entry,
+        !!command,
+        ...(extra.length ? [extra, identities] : []),
+        ...(workId ? [workId] : []),
+      ),
   );
   const home = join(root, "state");
   for (const dir of [root, home]) {
@@ -294,7 +333,15 @@ async function discover(request, account, model) {
             entry.inputModalities.includes("text"))) &&
         (model == null ? entry.isDefault === true : entry.model === model)
       )
-        return { key, model: entry.model };
+        return {
+          key,
+          model: entry.model,
+          images: entry.inputModalities?.includes("image") === true,
+          efforts:
+            entry.supportedReasoningEfforts
+              ?.map((e) => e.reasoningEffort)
+              .filter(id) ?? [],
+        };
     }
     cursor = page.nextCursor;
     if (
@@ -307,10 +354,11 @@ async function discover(request, account, model) {
   throw wrongModel();
 }
 
-function validateThread(r, { cwd, model, sessionId, home }) {
+function validateThread(r, { cwd, model, sessionId, home, roots, effort }) {
   const t = r?.thread;
   if (
     r?.model !== model ||
+    (effort != null && r.reasoningEffort !== effort) ||
     r.modelProvider !== "openai" ||
     (r.serviceTier != null && r.serviceTier !== "default")
   )
@@ -323,14 +371,14 @@ function validateThread(r, { cwd, model, sessionId, home }) {
     t.ephemeral !== false ||
     t.cwd !== cwd ||
     r.cwd !== cwd ||
-    !empty(r.runtimeWorkspaceRoots) ||
+    !sameDirectories(r.runtimeWorkspaceRoots, roots) ||
     !empty(r.instructionSources) ||
     !Array.isArray(t.environments) ||
     t.environments.some(
       (e) =>
         e?.environmentId !== "local" ||
         e.cwd !== cwd ||
-        !empty(e.runtimeWorkspaceRoots),
+        !sameDirectories(e.runtimeWorkspaceRoots, roots),
     ) ||
     (t.path != null &&
       !resolve(t.path).startsWith(join(home, "sessions") + sep)) ||
@@ -354,11 +402,14 @@ function validateThread(r, { cwd, model, sessionId, home }) {
 // Only these App Server dynamic tools can touch the copy. No process has
 // both access to a shell and access to the CLI's login or session store.
 const fileTools = [
-  ["list_files", "List a directory of the work copy (. for the root)."],
-  ["read_text", "Read a UTF-8 file in the work copy using a relative path."],
+  ["list_files", "List an authorized directory (. for the root)."],
+  [
+    "read_text",
+    "Read a UTF-8 file in the authorized directory using a relative path.",
+  ],
   [
     "write_text",
-    "Request permission to create or replace a UTF-8 file in the work copy.",
+    "Request permission to create or replace a UTF-8 file in the authorized directory.",
   ],
 ].map(([name, description]) => {
   const properties = { path: { type: "string" } };
@@ -396,6 +447,11 @@ async function copyCall({ tool, arguments: a, namespace }, scope, ask, live) {
     (!(list && a.path === ".") && !a.path.split("/").every(nameOK))
   )
     return toolResult();
+  if (
+    (scope.roots.length > 1 || a.root != null) &&
+    !scope.roots.includes(a.root)
+  )
+    return toolResult();
   if (write) {
     if (
       typeof a.text !== "string" ||
@@ -406,8 +462,11 @@ async function copyCall({ tool, arguments: a, namespace }, scope, ask, live) {
       return toolResult();
     const answer = await ask({
       kind: "permission",
-      title: "修改工作副本",
-      detail: "创建或替换 " + a.path + "，仅本次生效。",
+      title: "修改已授权目录",
+      detail:
+        "创建或替换 " +
+        join(basename(a.root ?? scope.cwd), a.path) +
+        "，仅本次生效。",
       allowText: false,
       options: [{ id: "accept", label: "允许这一次" }, decline],
     });
@@ -420,7 +479,9 @@ async function copyCall({ tool, arguments: a, namespace }, scope, ask, live) {
   }
   await scope.verify();
   if (!live()) return toolResult();
-  const path = join(scope.cwd, a.path);
+  const root = a.root ?? scope.cwd;
+  if (!scope.roots.includes(root)) return toolResult();
+  const path = join(root, a.path);
   // Darwin O_NOFOLLOW_ANY covers intermediate components too. Check the
   // opened descriptor before reading or truncating, including hard links.
   const flags =
@@ -497,6 +558,11 @@ async function questions(params, ask) {
   const rejected = deny(question);
   if (!Array.isArray(fields) || !fields.length || fields.length > 16)
     return rejected;
+  if (
+    new Set(fields.map((q) => q?.id)).size !== fields.length ||
+    fields.some((q) => !id(q?.id) || q.isSecret)
+  )
+    return rejected;
   const answers = new Map();
   for (const q of fields) {
     if (
@@ -518,6 +584,7 @@ async function questions(params, ask) {
     const allowText = !options.length || q.isOther === true;
     const answer = await ask({
       id: q.id,
+      ...(fields.length > 1 ? { compound: true } : {}),
       kind: "question",
       title: valid(q.header) ? q.header : "Codex 提问",
       detail: q.question,
@@ -536,16 +603,6 @@ async function questions(params, ask) {
     answers.set(q.id, { answers: [text] });
   }
   return { answers: Object.fromEntries(answers) };
-}
-
-function inputOf(text, attachments) {
-  if (!empty(attachments))
-    throw error(
-      "UNSUPPORTED_ATTACHMENT",
-      "Codex 无法独立接收第 1 个附件。请移除附件后再发送。",
-    );
-  if (!valid(text)) throw error("INPUT", "请输入可无损发送的正文");
-  return [{ type: "text", text, text_elements: [] }];
 }
 
 const titles = new Map([
@@ -637,7 +694,8 @@ function output(hooks) {
 // ownership. A bare turn/started (including a replay) never authorizes a tool.
 function startTurn(session, input, hooks) {
   const { rpc, sessionId: threadId, seen, scope, model } = session;
-  const clientUserMessageId = randomUUID();
+  const dispatch = session.dispatches.register(hooks.clientMessageId);
+  const clientUserMessageId = dispatch.clientId;
   const done = Promise.withResolvers(),
     ready = Promise.withResolvers();
   const stream = output(hooks),
@@ -679,7 +737,13 @@ function startTurn(session, input, hooks) {
     );
   }
   function settle() {
-    if (finished || !terminal || !acknowledged || delivering) return;
+    if (
+      finished ||
+      !terminal ||
+      (!acknowledged && !dispatch.echoed) ||
+      delivering
+    )
+      return;
     if (stream.running.size || pending) {
       barrier();
       return;
@@ -739,6 +803,7 @@ function startTurn(session, input, hooks) {
       throw protocol();
     if (turnId) return;
     turnId = value;
+    dispatch.turnId = value;
     if (stopping) interrupt();
     delivering = true;
     // Preserve the host's durable acceptance before serving any question.
@@ -767,10 +832,9 @@ function startTurn(session, input, hooks) {
     const tid = p.turnId ?? p.turn?.id;
     if (!id(tid) || seen.has(tid) || (turnId && tid !== turnId)) return;
     if (
-      !turnId &&
-      p.item?.type === "userMessage" &&
-      p.item.clientId === clientUserMessageId &&
-      ["item/started", "item/completed"].includes(method)
+      ["item/started", "item/completed"].includes(method) &&
+      session.dispatches.echo(p.item, tid) === dispatch &&
+      !turnId
     )
       bind(tid);
     if (!turnId || delivering) {
@@ -816,7 +880,12 @@ function startTurn(session, input, hooks) {
     const ask = async (q) => {
       if (!live() || !hooks.onRequest) return;
       const reply = await Promise.race([
-        hooks.onRequest(structuredClone({ id: String(rpcId), ...q })),
+        hooks.onRequest(structuredClone({ id: String(rpcId), ...q }), {
+          rpcId,
+          turnId,
+          method,
+          sessionId: threadId,
+        }),
         invalid.promise,
       ]);
       if (live()) return reply;
@@ -828,6 +897,25 @@ function startTurn(session, input, hooks) {
         if (!id(p.callId) || calls.has(p.callId)) return deny(method);
         calls.add(p.callId);
         return await copyCall(p, scope, ask, live);
+      }
+      if (
+        hooks.onNativeQuestion &&
+        (method === question || method === "mcpServer/elicitation/request")
+      ) {
+        if (method === question && !id(p.itemId)) return deny(method);
+        const result = await Promise.race([
+          hooks.onNativeQuestion(method, p, {
+            rpcId,
+            turnId,
+            method,
+            sessionId: threadId,
+          }),
+          invalid.promise,
+        ]);
+        if (!live() || !result) return deny(method);
+        if (method === question && !Object.keys(result.answers ?? {}).length)
+          cancel();
+        return result;
       }
       if (!id(p.itemId)) return deny(method);
       if (method === question) return await questions(p, ask);
@@ -880,6 +968,8 @@ function startTurn(session, input, hooks) {
       clientUserMessageId,
       input,
       model,
+      ...(session.effort ? { effort: session.effort } : {}),
+      ...(scope.roots.length > 1 ? { runtimeWorkspaceRoots: scope.roots } : {}),
       environments: [],
       approvalPolicy: "on-request",
       approvalsReviewer: "user",
@@ -899,16 +989,29 @@ function startTurn(session, input, hooks) {
       } else event("turn/completed", { threadId, turn: r });
       settle();
     })
-    .catch(unknown);
+    .catch((e) => {
+      if (!turnId && session.dispatches.reject(dispatch, e))
+        finish(Object.assign(remote(e), { sent: false }));
+      else unknown(e);
+    });
   return turn;
 }
 
 function client({ child, verify, dispose }, scope) {
   let closed = false;
-  const state = { scope, seen: new Set() };
+  const state = { scope, seen: new Set(), dispatches: codexDispatches() };
   const rpc = createRPC(child, {
     onEvent(method, p) {
       try {
+        if (
+          method === "account/updated" &&
+          p?.reason !== "workspaceRoutingReady"
+        ) {
+          closed = true;
+          state.active?.unknown?.(error("LOGIN", "Codex 账号已改变"));
+          state.rpc.close();
+          return;
+        }
         state.active?.event?.(method, p);
       } catch {
         state.active?.unknown?.(protocol());
@@ -929,7 +1032,7 @@ function client({ child, verify, dispose }, scope) {
     if (closed) throw offline();
   }
   async function send({ text, attachments = [], signal, onWriting, ...hooks }) {
-    const input = inputOf(text, attachments);
+    const input = codexInput(text, attachments, state.images);
     check(signal);
     if (state.active) throw error("BUSY", "Codex 上一轮尚未结束");
     state.active = {};
@@ -952,11 +1055,12 @@ function client({ child, verify, dispose }, scope) {
     text,
     attachments = [],
     expectedTurnId,
+    clientMessageId,
     signal,
     onWriting,
     onAccepted,
   }) {
-    const input = inputOf(text, attachments);
+    const input = codexInput(text, attachments, state.images);
     const active = state.active,
       turnId = active?.current?.();
     const guard = () => {
@@ -967,33 +1071,47 @@ function client({ child, verify, dispose }, scope) {
         state.active !== active ||
         active.current() !== turnId
       )
-        throw error("STALE", "Codex 当前轮已改变");
+        throw Object.assign(error("STALE", "Codex 当前轮已改变"), {
+          sent: false,
+        });
     };
     guard();
     await verify();
     guard();
     await onWriting?.();
     guard();
+    const dispatch = state.dispatches.register(clientMessageId, turnId);
     try {
       const reply = await rpc.request(
         "turn/steer",
         {
           threadId: state.sessionId,
           expectedTurnId: turnId,
-          clientUserMessageId: randomUUID(),
+          clientUserMessageId: dispatch.clientId,
           input,
         },
         { signal },
       );
       if (reply?.turnId !== turnId) throw protocol();
     } catch (e) {
-      throw remote(e);
+      if (state.dispatches.reject(dispatch, e))
+        throw Object.assign(remote(e), { sent: false });
+      if (!dispatch.echoed) throw remote(e);
     }
     const accepted = { sessionId: state.sessionId, turnId };
     await onAccepted?.(accepted);
     return accepted;
   }
-  return { state, send, steer, close: () => rpc.close(), check };
+  return {
+    state,
+    send,
+    steer,
+    close: () => {
+      closed = true;
+      return rpc.close();
+    },
+    check,
+  };
 }
 
 export async function openSession({
@@ -1004,6 +1122,10 @@ export async function openSession({
   signal,
   account,
   command,
+  workId,
+  effort,
+  developerInstructions,
+  additionalDirectories = [],
 }) {
   if (
     typeof cwd !== "string" ||
@@ -1018,24 +1140,37 @@ export async function openSession({
     cwd = "/private" + cwd;
   let connection;
   try {
-    const launchInfo = await launch(cwd, account, readOnly, command, signal);
+    const launchInfo = await launch(
+      cwd,
+      account,
+      readOnly,
+      command,
+      signal,
+      additionalDirectories,
+      workId,
+    );
+    const roots = [cwd, ...additionalDirectories];
+    const wireRoots = additionalDirectories.length ? roots : [];
     const { home, root, verify } = launchInfo;
     const tools = [];
-    connection = client(launchInfo, { cwd, verify, tools });
+    connection = client(launchInfo, { cwd, verify, tools, roots });
     const { state, send, steer, close, check } = connection;
     const request = (m, p) => state.rpc.request(m, p, { signal });
     const init = await request("initialize", {
-      clientInfo: { name: "patrick", title: "PAtrick", version: "3.1.0" },
+      clientInfo: { name: "patrick", title: "PAtrick", version: "3.2.0" },
       capabilities: { experimentalApi: true },
     });
-    if (
-      init?.codexHome !== home ||
-      !/^patrick\/0\.180\.0\s/.test(init.userAgent)
-    )
-      throw error("ISOLATION", "未验证此 Codex 版本的会话隔离");
+    const version = /^patrick\/(\d+\.\d+\.\d+)\s/.exec(init?.userAgent)?.[1];
+    if (!versionAtLeast(version, "0.110.0"))
+      throw error("VERSION", "Codex 版本过低或无法核对");
+    if (init?.codexHome !== home) throw isolation();
     state.rpc.notify("initialized");
     const selected = await discover(request, account, model);
     model = selected.model;
+    if (effort != null && !selected.efforts.includes(effort))
+      throw wrongModel();
+    state.effort = effort;
+    state.images = selected.images;
     // Verify the binding before resume. Never look up an arbitrary personal
     // thread, never fall back to starting a fresh conversation on failure.
     const binding = (tid) => join(root, hash(selected.key, tid));
@@ -1048,15 +1183,32 @@ export async function openSession({
     )
       throw error("RESUME", "无法核对原会话的账号或工作目录");
     await verify();
-    if ((await fs.readdir(cwd)).length)
-      tools.push(...(readOnly ? fileTools.slice(0, 2) : fileTools));
+    if (
+      workId ||
+      additionalDirectories.length ||
+      (await fs.readdir(cwd)).length
+    ) {
+      const offered = structuredClone(
+        readOnly ? fileTools.slice(0, 2) : fileTools,
+      );
+      if (additionalDirectories.length)
+        for (const tool of offered) {
+          tool.inputSchema.properties.root = { type: "string", enum: roots };
+          tool.inputSchema.required.push("root");
+        }
+      tools.push(...offered);
+    }
     const config = {
       cwd,
       model,
       modelProvider: "openai",
       useSearchMcp: false,
       serviceTier: null,
-      runtimeWorkspaceRoots: [],
+      runtimeWorkspaceRoots: wireRoots,
+      ...(effort ? { config: { model_reasoning_effort: effort } } : {}),
+      ...(!sessionId && valid(developerInstructions)
+        ? { developerInstructions }
+        : {}),
       approvalPolicy: "on-request",
       approvalsReviewer: "user",
       sandbox: "read-only",
@@ -1074,14 +1226,46 @@ export async function openSession({
           environments: [],
           dynamicTools: tools,
         });
-    const thread = validateThread(response, { cwd, model, sessionId, home });
+    const thread = validateThread(response, {
+      cwd,
+      model,
+      sessionId,
+      home,
+      roots: wireRoots,
+      effort,
+    });
+    await verify();
     if (!sessionId)
       await fs.writeFile(binding(thread.id), "", { flag: "wx", mode: 0o600 });
     check(signal);
     state.sessionId = thread.id;
     state.model = model;
     for (const t of thread.turns) state.seen.add(t.id);
-    return { sessionId: thread.id, send, steer, close };
+    const canSteer =
+      version === "0.180.0" || init.capabilities?.turnSteer === true;
+    const canResume =
+      !!sessionId ||
+      version === "0.180.0" ||
+      init.capabilities?.threadResume === true;
+    return {
+      sessionId: thread.id,
+      account: selected.key,
+      canResume,
+      attachmentTypes: { images: selected.images, embeddedContext: false },
+      send,
+      ...(canSteer ? { steer } : {}),
+      close,
+      capabilities: Object.freeze({
+        resume: canResume,
+        model: true,
+        effort: selected.efforts.length > 0,
+        attachments: selected.images,
+        directories: wireRoots.length > 0,
+        permission: true,
+        steer: canSteer,
+        backgroundIsolation: false,
+      }),
+    };
   } catch (e) {
     connection?.close();
     signal?.throwIfAborted();

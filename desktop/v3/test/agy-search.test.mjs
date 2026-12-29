@@ -321,7 +321,7 @@ test("search checks inputs, model, version, login and strict init before writing
   });
   assert.equal(s.calls.length, 0);
   await assert.rejects(search({ query, model: "missing" }), { code: "MODEL" });
-  s["--version"] = "1.6.5";
+  s["--version"] = "1.7.0";
   await assert.rejects(search({ query }), { code: "VERSION" });
   s["--version"] = "1.6.4";
   const login = s.login;

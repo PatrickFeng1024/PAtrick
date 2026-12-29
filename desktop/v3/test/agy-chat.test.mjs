@@ -755,3 +755,85 @@ test("missing cancellation terminal times out as unknown even after a tool finis
   t.mock.timers.tick(10001);
   await assert.rejects(sent, (e) => e.code === "DISCONNECTED" && !e.cancelled);
 });
+
+test("V3.2 ACP verifies all additional directories, actual option IDs and image blocks", async (t) => {
+  const f = await fixture(t),
+    other = join(f.root, "other");
+  await fs.mkdir(other);
+  f.init = { agentInfo: { version: "1.6.5" } };
+  f.caps.promptCapabilities.image = true;
+  f.caps._meta = { antigravity: { systemPrompt: { append: true } } };
+  f.opened.configOptions[0].id = "real-model";
+  f.opened.configOptions[1].id = "real-effort";
+  const options = {
+    additionalDirectories: [other],
+    developerInstructions: "背景",
+  };
+  await assert.rejects(f.open(options), /目录|恢复/);
+  f.opened.additionalDirectories = [other];
+  const s = await f.open(options);
+  assert.equal(s.capabilities.directories, true);
+  assert.equal(s.capabilities.effort, true);
+  assert.ok(f.sent.some((p) => p.params?.configId === "real-effort"));
+  assert.equal(
+    f.sent.findLast((p) => p.method === "session/new").params._meta.antigravity
+      .systemPrompt.append,
+    "背景",
+  );
+  const data =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgEpH7DwABpAE8k4sOtwAAAABJRU5ErkJggg==";
+  await s.send({
+    text: "",
+    attachments: [{ name: "test.png", mimeType: "image/png", data }],
+  });
+  assert.deepEqual(f.sent.at(-1).params.prompt, [
+    { type: "text", text: "" },
+    { type: "image", data, mimeType: "image/png" },
+  ]);
+  await assert.rejects(
+    s.send({
+      text: "x",
+      attachments: [
+        { name: "test.png", mimeType: "image/png", data: "file:///private" },
+      ],
+    }),
+    { code: "ATTACHMENT" },
+  );
+  await fs.rename(other, other + "-old");
+  await fs.mkdir(other);
+  await assert.rejects(s.send({ text: "x" }), { code: "ISOLATION" });
+});
+
+test("ACP concurrent prompt acknowledgements serialize without completing the parent", async (t) => {
+  const f = await fixture(t);
+  f.caps.promptCapabilities.concurrentPrompt = true;
+  const s = await f.open();
+  const ready = Promise.withResolvers(),
+    first = Promise.withResolvers();
+  const sent = [];
+  f.prompt = (packet) => {
+    const value = packet.params.prompt[0].text;
+    sent.push(value);
+    if (value === "main") {
+      packet.update(chunk("answer", { turnId: "active" }));
+      ready.resolve(packet);
+    } else if (value === "a") first.resolve(packet);
+    else packet.reply({ turnId: "active" });
+  };
+  let done = false;
+  const main = s.send({ text: "main" }).finally(() => {
+    done = true;
+  });
+  const parent = await ready.promise;
+  const jobs = ["a", "b"].map((text) =>
+    s.steer({ text, expectedTurnId: "active" }),
+  );
+  const a = await first.promise;
+  assert.deepEqual(sent, ["main", "a"]);
+  a.reply({ turnId: "active" });
+  await Promise.all(jobs);
+  assert.deepEqual(sent, ["main", "a", "b"]);
+  assert.equal(done, false);
+  parent.reply({ ...end, turnId: "active" });
+  assert.equal((await main).text, "answer");
+});

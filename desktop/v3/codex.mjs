@@ -407,6 +407,29 @@ async function discover(rpc, state, requested) {
         continue;
       if (!state.models.includes(entry.model)) state.models.push(entry.model);
       if (entry.isDefault === true) state.model = entry.model;
+      if (state.modelDetails)
+        state.modelDetails[entry.model] = {
+          images:
+            Array.isArray(entry.inputModalities) &&
+            entry.inputModalities.includes("image"),
+          supportedReasoningEfforts: Array.isArray(
+            entry.supportedReasoningEfforts,
+          )
+            ? entry.supportedReasoningEfforts
+            : [],
+        };
+      if (
+        state.learningModels &&
+        Array.isArray(entry.supportedReasoningEfforts)
+      ) {
+        const efforts = entry.supportedReasoningEfforts
+          .map((e) => e?.reasoningEffort ?? e)
+          .filter((e) =>
+            ["minimal", "low", "medium", "high", "xhigh"].includes(e),
+          );
+        if (efforts.length)
+          state.learningModels.push({ model: entry.model, efforts });
+      }
     }
     cursor = page.nextCursor;
     if (
@@ -538,13 +561,15 @@ async function start(
 }
 
 export { openSession } from "./codex-chat.mjs";
-export async function probe() {
+export async function probe({ learning = false } = {}) {
   const state = {
     available: false,
     version: "",
     model: "",
     models: [],
     windows: [],
+    modelDetails: Object.create(null),
+    ...(learning ? { learningModels: [] } : {}),
     blocked: false,
   };
   const controller = new AbortController();
@@ -553,6 +578,9 @@ export async function probe() {
     await withServer(controller.signal, async (rpc, cwd, version) => {
       state.version = version;
       const workspace = await discover(rpc, state);
+      state.capabilities = {
+        images: state.modelDetails[state.model]?.images === true,
+      };
       await start(rpc, cwd, state.model);
       state.available = true;
       // Usage is optional. A slow usage service must not take a working client offline.
@@ -591,6 +619,7 @@ async function turn(rpc, thread, options, copy, signal) {
   const { turn } = await rpc.request("turn/start", {
     threadId,
     model: thread.model,
+    ...(options.effort ? { effort: options.effort } : {}),
     environments: [],
     approvalPolicy: "never",
     serviceTierForTurn: "default",
@@ -925,6 +954,9 @@ export async function search({ query, signal, model }) {
 
 export async function run({
   prompt,
+  accountRef,
+  openInput,
+  effort,
   model,
   cwd,
   signal,
@@ -935,8 +967,14 @@ export async function run({
   checkpoint,
 }) {
   if (
-    typeof prompt !== "string" ||
-    !prompt.trim() ||
+    (openInput
+      ? write ||
+        folders != null ||
+        checkpoint != null ||
+        !accountRef ||
+        !model ||
+        !effort
+      : typeof prompt !== "string" || !prompt.trim()) ||
     typeof write !== "boolean" ||
     !(signal instanceof AbortSignal) ||
     !isAbsolute(cwd ?? "") ||
@@ -975,18 +1013,44 @@ export async function run({
           "此 Codex 版本未验证独立续答上下文，未发送答复",
         );
       if ((write || read) && version !== verifiedVersion) throw isolation();
-      const state = { models: [], model: "" };
+      const state = { models: [], model: "", learningModels: [] };
       await discover(rpc, state, model);
+      if (
+        openInput &&
+        (state.account !== accountRef ||
+          !state.learningModels.some(
+            (m) => m.model === model && m.efforts.includes(effort),
+          ))
+      )
+        throw isolation();
       const thread = await start(rpc, empty, state.model, {
         write,
         continuation: !!checkpoint,
         read,
       });
+      if (openInput) {
+        prompt = await openInput({
+          agent: "Codex",
+          accountRef: state.account,
+          model: thread.model,
+          effort,
+          sessionId: thread.thread.id,
+          isolated: true,
+        });
+        bound.throwIfAborted();
+        if (typeof prompt !== "string" || !prompt.trim()) throw protocol();
+      }
       clearTimeout(startup);
       return turn(
         rpc,
         thread,
-        { prompt, onText, schema, checkpoint },
+        {
+          prompt,
+          onText,
+          schema,
+          checkpoint,
+          effort: openInput ? effort : undefined,
+        },
         copy,
         bound,
       );

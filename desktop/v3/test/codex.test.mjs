@@ -136,7 +136,17 @@ async function fixture(t) {
                   nextCursor: null,
                 }
               : {
-                  data: [{ model: "demo", isDefault: true }],
+                  data: [
+                    {
+                      model: "demo",
+                      isDefault: true,
+                      inputModalities: ["text", "image"],
+                      supportedReasoningEfforts: [
+                        { reasoningEffort: "low" },
+                        { reasoningEffort: "medium" },
+                      ],
+                    },
+                  ],
                   nextCursor: "more",
                 },
           );
@@ -183,6 +193,17 @@ test("probe verifies a no-inference ephemeral thread and paginates public models
     version: "0.180.0",
     model: "demo",
     models: ["demo", "other"],
+    capabilities: { images: true },
+    modelDetails: Object.assign(Object.create(null), {
+      demo: {
+        images: true,
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low" },
+          { reasoningEffort: "medium" },
+        ],
+      },
+      other: { images: false, supportedReasoningEfforts: [] },
+    }),
     windows: [
       [300, 80],
       [10080, 30],
@@ -518,4 +539,31 @@ test("only the current Codex turn supplies context usage, not cumulative billing
     used: 500,
     limit: 3000,
   });
+});
+test("learning revalidates the selected account, model and reasoning tier before releasing source text", async (t) => {
+  const f = await fixture(t);
+  const p = await probe({ learning: true });
+  assert.equal(p.capabilities.images, true);
+  assert.equal(p.modelDetails.other.images, false);
+  assert.deepEqual(p.learningModels, [
+    { model: "demo", efforts: ["low", "medium"] },
+  ]);
+  let opened = 0;
+  const params = {
+    model: "demo",
+    effort: "low",
+    accountRef: p.account,
+    openInput: async (ack) => {
+      opened++;
+      assert.equal(ack.sessionId, "thread");
+      return "authorized snippet";
+    },
+  };
+  await assert.rejects(f.run({ ...params, accountRef: "changed" }));
+  await assert.rejects(f.run({ ...params, effort: "xhigh" }));
+  assert.equal(opened, 0);
+  assert.equal((await f.run(params)).session, "thread");
+  assert.equal(opened, 1);
+  assert.equal(f.params("turn/start").effort, "low");
+  assert.equal(f.params("turn/start").input[0].text, "authorized snippet");
 });

@@ -75,6 +75,7 @@ async function fixture(t, respond, agents = ["Codex"]) {
     call({ action: "send", text, requestId });
   return {
     api,
+    providers,
     id,
     until,
     call,
@@ -388,4 +389,246 @@ test("original native turn remains verbatim while local related items require sc
     agents: [],
   });
   assert.deepEqual(await query(), []);
+});
+
+test("V3.2 freezes queued destinations, answers on original session and only switches on acceptance", async (t) => {
+  const ready = Promise.withResolvers();
+  const a = await fixture(
+    t,
+    async (input, agent, n) => {
+      if (n === 1) {
+        await ready.promise;
+        const answer = await input.onRequest({
+          kind: "question",
+          id: "native",
+          title: "日期",
+          allowText: true,
+          options: [],
+        });
+        assert.deepEqual(answer, { text: " 明天\n" });
+      }
+      return { text: "ok " + n };
+    },
+    ["Codex", "Antigravity"],
+  );
+  await a.send();
+  await a.until((w) => w.dispatch === "accepted");
+  await a.send("旧端", "queued");
+  await a.call({ action: "select", manual: "Antigravity", model: "m" });
+  await a.send("新端", "switched");
+  assert.equal(a.status().agent, "Codex");
+  assert.deepEqual(
+    a.status().queue.map((l) => l.requestedConfig.agent),
+    ["Codex", "Antigravity"],
+  );
+  ready.resolve();
+  const w = await a.until((w) => w.request);
+  const answer = {
+    action: "answer",
+    rev: w.rev,
+    generation: w.generation,
+    revision: w.request.revision,
+    requestId: w.request.id,
+    channel: "feishu",
+    text: " 明天\n",
+  };
+  for (const invalid of [{ generation: 0 }, { revision: 0 }, { rev: 0 }])
+    await assert.rejects(a.call({ ...answer, ...invalid }));
+  await a.call(answer);
+  await assert.rejects(a.call(answer));
+  const last = await a.until(
+    (w) => w.dispatch === "settled" && w.agent === "Antigravity",
+  );
+  assert.equal(last.requestReceipts[0].channel, "feishu");
+  assert.equal(last.requestReceipts[0].generation, w.generation);
+  assert.equal(last.requestReceipts[0].revision, w.request.revision);
+  assert.deepEqual(
+    a.opened.map((x) => x.agent),
+    ["Codex", "Antigravity"],
+  );
+  assert.deepEqual(a.texts, [goal, "旧端", "新端"]);
+});
+
+test("V3.2 refuses mobile permission and form replies, including forged stale revisions", async (t) => {
+  const a = await fixture(t, async (input) => {
+    for (const props of [
+      { kind: "permission" },
+      { kind: "question", fields: [{ type: "string" }] },
+    ]) {
+      const r = await input.onRequest({
+        ...props,
+        title: "request",
+        options: [{ id: "no", label: "否" }],
+      });
+      assert.equal(r.cancelled, true);
+    }
+    return { text: "OK" };
+  });
+  await a.send();
+  for (const kind of ["permission", "question"]) {
+    const w = await a.until((w) => w.request?.kind === kind);
+    const d = {
+      action: "answer",
+      requestId: w.request.id,
+      generation: w.generation,
+      expectedRev: w.rev,
+      revision: w.request.revision,
+    };
+    await assert.rejects(a.call({ ...d, channel: "feishu", optionId: "no" }));
+    await a.call({ ...d, cancelled: true });
+  }
+  await a.until((w) => w.dispatch === "settled");
+});
+
+test("auto fails over once before writing; manual and resumed turns never transfer", async (t) => {
+  for (const kind of ["auto", "Codex", "resume"])
+    await t.test(kind, async (t) => {
+      const a = await fixture(t, async () => ({ text: "ok" }), [
+        "Codex",
+        "Antigravity",
+      ]);
+      let original;
+      if (kind === "resume") {
+        await a.send();
+        original = await a.until((w) => w.dispatch === "settled");
+        await a.restart();
+      }
+      const attempts = [];
+      a.providers.Codex.openSession = async (options) => {
+        attempts.push(options);
+        throw Object.assign(Error("不可用"), { code: "OFFLINE" });
+      };
+      if (kind === "resume") await a.send("  续轮\n");
+      else
+        await a.call({
+          action: "send",
+          manual: kind,
+          text: goal,
+          requestId: "first",
+        });
+      if (kind === "auto") {
+        const w = await a.until((w) => w.dispatch === "settled");
+        assert.equal(w.agent, "Antigravity");
+        assert.equal(w.fallback, true);
+        assert.match(w.reason, /Codex/);
+        assert.deepEqual(a.texts, [goal]);
+      } else {
+        const w = await a.until((w) => w.status === "paused");
+        assert.equal(w.dispatch, "prepared");
+        assert.equal(w.agent, "Codex");
+        assert.equal(attempts[0].sessionId, original?.sessionId);
+        assert.equal(a.texts.length, kind === "resume" ? 1 : 0);
+        if (kind === "resume") {
+          await a.call({ action: "newSession", manual: "Antigravity" });
+          await a.until((w) => w.dispatch === "settled");
+          assert.deepEqual(a.texts, [goal, "  续轮\n"]);
+        }
+      }
+      assert.equal(attempts.length, 1);
+    });
+});
+
+test("steer writes serialize, receipts do not settle the main turn and an old generation cannot steer", async (t) => {
+  const end = Promise.withResolvers();
+  const a = await fixture(t, async () => {
+    await end.promise;
+    return { text: "done" };
+  });
+  const original = a.providers.Codex.openSession,
+    sent = [];
+  a.providers.Codex.openSession = async (opts) => ({
+    ...(await original(opts)),
+    capabilities: { steer: true },
+    async steer(input) {
+      await input.onWriting();
+      assert.equal(input.expectedTurnId, "turn-1");
+      sent.push(input.text);
+      await input.onAccepted({ turnId: input.expectedTurnId });
+    },
+  });
+  await a.send();
+  const w = await a.until((w) => w.dispatch === "accepted");
+  const steer = (text, generation = w.generation) =>
+    a.call({ action: "steer", generation, text, requestId: randomUUID() });
+  try {
+    await assert.rejects(steer("old", 0));
+    await Promise.all([steer("1"), steer("2")]);
+    assert.deepEqual(sent, ["1", "2"]);
+    assert.equal(a.status().dispatch, "accepted");
+  } finally {
+    end.resolve();
+  }
+  await a.until((w) => w.dispatch === "settled");
+});
+
+test("versioned picker grants bind to work and draft; images keep the exact original text", async (t) => {
+  const a = await fixture(t, async (input) => {
+    assert.equal(input.attachments[0].mimeType, "image/png");
+    assert.equal(input.attachments[0].ref, undefined);
+    return { text: "ok" };
+  });
+  const original = a.providers.Codex.openSession;
+  const capabilities = { images: true, attachments: true };
+  a.providers.Codex.openSession = async (opts) => ({
+    ...(await original(opts)),
+    capabilities,
+  });
+  a.providers.Codex.probe = async () => ({
+    available: true,
+    account: "Codex",
+    model: "m",
+    models: ["m"],
+    capabilities,
+  });
+  await a.api.probe();
+  const scope = { workId: a.id, draftId: "d", draftRev: 1 };
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgEpH7DwABpAE8k4sOtwAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const attachments = await a.api.attachments({
+    ...scope,
+    action: "import",
+    files: [{ name: "a.png", bytes, type: "image/png" }],
+  });
+  assert.ok(attachments[0].ref, attachments[0].error);
+  const command = {
+    ...scope,
+    action: "send",
+    requestId: "first",
+    text: goal,
+    attachments,
+  };
+  await assert.rejects(a.call({ ...command, draftId: "other" }));
+  await a.call(command);
+  await a.until((w) => w.dispatch === "settled");
+  await assert.rejects(a.call({ ...command, requestId: "second" }));
+  assert.deepEqual(a.texts, [goal]);
+});
+
+test("a versioned editor retains a rejected switch and the original accepted session", async (t) => {
+  const a = await fixture(t, async () => ({ text: "OK" }), [
+    "Codex",
+    "Antigravity",
+  ]);
+  await a.send();
+  const first = await a.until((w) => w.dispatch === "settled");
+  a.providers.Antigravity.openSession = async () => {
+    throw Object.assign(Error("模型不可用"), { code: "MODEL" });
+  };
+  const result = await a.call({
+    action: "send",
+    requestId: "switch",
+    manual: "Antigravity",
+    draftId: "d",
+    draftRev: 1,
+    text: "  next\n",
+  });
+  assert.equal(result.accepted, false);
+  const w = a.status();
+  assert.equal(w.status, "paused");
+  assert.equal(w.sessionId, first.sessionId);
+  assert.equal(w.agent, "Codex");
+  assert.equal(w.messages.at(-1).text, "  next\n");
+  assert.deepEqual(a.texts, [goal]);
 });

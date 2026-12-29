@@ -24,3 +24,37 @@ test("route, ties, manual and stale signals", () => {
   assert.throws(() => route(snap, both, "Codex"));
   assert.deepEqual(parsed({ text: "raw" }), {});
 });
+
+test("matching windows compare independent of order and retain full precision", () => {
+  const now = 100000,
+    both = ["Codex", "Antigravity"];
+  const a = {
+    available: true,
+    at: now,
+    windows: [
+      [300, 1.002],
+      [10080, 50],
+    ],
+  };
+  const b = {
+    available: true,
+    at: now,
+    windows: [
+      [10080, 50],
+      [300, 1.001],
+    ],
+  };
+  const choose = () =>
+    route({ Codex: a, Antigravity: b }, both, "auto", "Codex", now);
+  assert.equal(choose().agent, "Codex");
+  b.at = now - 60000;
+  assert.match(choose().reason, /不可比/);
+  b.at = now;
+  b.windows = [
+    [300, 2],
+    [300, 5],
+  ];
+  assert.match(choose().reason, /不可比/);
+  b.windows = [[300, 0]];
+  assert.equal(choose().agent, "Codex");
+});

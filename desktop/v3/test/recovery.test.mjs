@@ -94,3 +94,63 @@ for (const stage of ["blob", "transaction", "ack", "full"])
       await app.close();
     }
   });
+
+test("V3.2 recovers prepared, writing and accepted sends without replay or reviving a remote approval", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-restart-"));
+
+  const db = await openJournal(dir);
+  for (const dispatch of ["prepared", "writing", "accepted"]) {
+    await db.save("work:" + dispatch, {
+      id: dispatch,
+      native: true,
+      dispatch,
+      status: "active",
+      generation: 2,
+      agent: "Codex",
+      phase: "chat",
+      messages: [{ id: "m", by: "你", text: "合成" }],
+      pendingId: "m",
+      queue: [
+        {
+          id: "queued",
+          text: "later",
+          requestedConfig: { agent: "Antigravity" },
+        },
+      ],
+      ...(dispatch === "accepted"
+        ? {
+            request: { id: "x", kind: "permission" },
+            requestReceipts: [{ id: "old", dispatch: "writing" }],
+          }
+        : {}),
+    });
+  }
+  await db.close();
+  let opens = 0;
+  const app = await runtime({
+    dir,
+    changed() {},
+    providers: {
+      Codex: {
+        async openSession() {
+          opens++;
+        },
+      },
+    },
+  });
+  t.after(async () => {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (const w of app.api.snapshot().works) {
+    assert.equal(w.status, "paused");
+    assert.equal(w.request, null);
+    assert.equal(w.queue[0].requestedConfig.agent, "Antigravity");
+    assert.equal(w.dispatch, w.id === "prepared" ? "prepared" : "unknown");
+    if (w.id !== "prepared")
+      await assert.rejects(app.api.chat({ id: w.id, action: "resume" }));
+    if (w.id === "accepted")
+      assert.equal(w.requestReceipts[0].dispatch, "unknown");
+  }
+  assert.equal(opens, 0);
+});

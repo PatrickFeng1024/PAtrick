@@ -5,6 +5,12 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  nativeImage,
+  pinSessionPaths,
+  sameDirectories,
+  versionAtLeast,
+} from "./chat-pool.mjs";
 import { createRPC } from "./chat-rpc.mjs";
 
 class ChatError extends Error {}
@@ -50,7 +56,7 @@ const profile = `(version 1)
 (allow process-exec (literal (param "BIN")) (literal "/usr/bin/security"))
 (allow file-read-data file-write* (subpath (param "PRIVATE")) (literal "/dev/null"))`;
 
-function launch(bin, cwd, dir, readOnly) {
+function launch(bin, cwd, dir, readOnly, extra = []) {
   const home = os.homedir();
   const policy = readOnly
     ? profile
@@ -58,7 +64,18 @@ function launch(bin, cwd, dir, readOnly) {
   return {
     args: [
       "-p",
-      policy,
+      policy +
+        extra
+          .map(
+            (_, i) =>
+              "\n(allow file-read-data " +
+              (readOnly ? "" : "file-write* ") +
+              '(subpath (param "EXTRA' +
+              i +
+              '")))',
+          )
+          .join(""),
+      ...extra.flatMap((path, i) => ["-D", "EXTRA" + i + "=" + path]),
       "-D",
       "WORK=" + cwd,
       "-D",
@@ -108,24 +125,35 @@ async function identity(bin, tmp, signal) {
   throw failure("LOGIN", "请使用 agy login 核对 Antigravity 登录");
 }
 
-async function start({ cwd, account, command, sessionId, readOnly, signal }) {
+async function start({
+  cwd,
+  account,
+  command,
+  sessionId,
+  readOnly,
+  signal,
+  extra,
+  workId,
+  slot,
+}) {
   if (os.platform() !== "darwin") throw isolation();
   const bin = command ?? join(os.homedir(), ".local/bin/agy");
   const info = await fs.lstat(cwd, { bigint: true });
-  async function verify() {
-    const now = await fs.lstat(cwd, { bigint: true }).catch(() => null);
-    if (
-      !now?.isDirectory() ||
-      now.dev !== info.dev ||
-      now.ino !== info.ino ||
-      now.birthtimeNs !== info.birthtimeNs ||
-      (await fs.realpath(cwd).catch(() => null)) !== cwd
-    )
-      throw isolation();
-  }
+  const { verify, identities } = await pinSessionPaths(
+    cwd,
+    extra,
+    [bin],
+    isolation,
+  );
   const tmp = await fs.realpath(os.tmpdir());
   if (
     !info.isDirectory() ||
+    extra.some(
+      (p) =>
+        contained(p, tmp) ||
+        contained(p, join(os.homedir(), ".gemini")) ||
+        contained(join(os.homedir(), ".gemini"), p),
+    ) ||
     cwd === process.cwd() ||
     contained(cwd, join(os.homedir(), ".gemini")) ||
     contained(join(os.homedir(), ".gemini"), cwd) ||
@@ -137,6 +165,7 @@ async function start({ cwd, account, command, sessionId, readOnly, signal }) {
     (await fs.realpath(bin)) !== bin
   )
     throw isolation();
+  await verify();
   const current = await identity(bin, tmp, signal);
   if (account && account !== current)
     throw failure("ACCOUNT", "Antigravity 登录账号已改变，请核对后再发送");
@@ -144,11 +173,19 @@ async function start({ cwd, account, command, sessionId, readOnly, signal }) {
   // A dedicated per-copy native store survives idle eviction. The OS can
   // purge temporary data. A missing store must never cause a new prompt.
   const scope = digest(
-    [current, bin, cwd, info.dev, info.ino, info.birthtimeNs, readOnly].join(
-      "\0",
-    ),
+    [
+      current,
+      bin,
+      cwd,
+      info.dev,
+      info.ino,
+      info.birthtimeNs,
+      readOnly,
+      ...(extra.length ? [JSON.stringify([extra, identities])] : []),
+      ...(workId ? [workId] : []),
+    ].join("\0"),
   );
-  const dir = join(tmp, "patrick-acp-" + scope);
+  const dir = slot ?? join(tmp, "patrick-acp-" + scope);
   const gemini = join(dir, "gemini"),
     data = join(gemini, "antigravity-cli");
   for (const path of [dir, gemini, data]) {
@@ -197,14 +234,18 @@ async function start({ cwd, account, command, sessionId, readOnly, signal }) {
 
   await verify();
   signal?.throwIfAborted();
-  const { args, env } = launch(bin, cwd, dir, readOnly);
+  const { args, env } = launch(bin, cwd, dir, readOnly, extra);
+  // agy resolves --gemini-dir relative to HOME. New work gets a private
+  // HOME and a relative slot. Retain the legacy store for old session IDs.
+  if (workId) env.HOME = dir;
   const child = childProcess.spawn(
     sandbox,
     [
       ...args,
       "acp",
+      ...extra.flatMap((path) => ["--add-dir", path]),
       "--gemini-dir",
-      gemini,
+      workId ? "gemini" : gemini,
       "--sandbox",
       "--disable-telemetry",
       "--include-default-customizations=false",
@@ -213,10 +254,10 @@ async function start({ cwd, account, command, sessionId, readOnly, signal }) {
     ],
     { cwd, env, shell: false, stdio: ["pipe", "pipe", "pipe"] },
   );
-  return { child, verify };
+  return { child, verify, account: current, dir };
 }
 
-function blocks(text, attachments, embedded) {
+function blocks(text, attachments, capabilities) {
   if (typeof text !== "string" || !text.isWellFormed() || text.includes("\0"))
     throw failure("INPUT", "Antigravity 无法无损传输这条消息");
   const unsupported = () =>
@@ -224,15 +265,24 @@ function blocks(text, attachments, embedded) {
       "ATTACHMENT",
       "此会话无法独立发送该附件，请移除或改选支持的文本文件",
     );
-  if (
-    !Array.isArray(attachments) ||
-    attachments.length > 4 ||
-    (attachments.length && !embedded)
-  )
+  if (!Array.isArray(attachments) || attachments.length > 4)
     throw unsupported();
   const prompt = [{ type: "text", text }];
-  let bytes = 0;
+  let bytes = 0,
+    imageBytes = 0;
   for (const item of attachments) {
+    if (item?.mimeType) {
+      const image = nativeImage(item);
+      if (
+        !image ||
+        capabilities?.image !== true ||
+        (imageBytes += image.data.length) > 12 * 1024 * 1024
+      )
+        throw unsupported();
+      prompt.push(image);
+      continue;
+    }
+    if (capabilities?.embeddedContext !== true) throw unsupported();
     const { name, text: body } = item ?? {};
     if (
       !valid(name) ||
@@ -265,7 +315,7 @@ const option = (list, key) =>
   list?.find((c) => c.category === key || c.id === key);
 const values = (c) =>
   c?.options?.flatMap((o) => o.options?.map((v) => v.value) ?? [o.value]) ?? [];
-async function configure(call, sessionId, opened, model) {
+async function configure(call, sessionId, opened, model, effort) {
   let config = opened.configOptions;
   async function set(key, value) {
     const c = option(config, key);
@@ -311,8 +361,9 @@ async function configure(call, sessionId, opened, model) {
       if (!family || !catalog) throw modelError();
     }
     await set("model", family);
-    if (family !== wanted)
-      await set("thought_level", wanted.slice(family.length + 1));
+    const level = family !== wanted ? wanted.slice(family.length + 1) : effort;
+    if (effort != null && effort !== level) throw modelError();
+    if (level) await set("thought_level", level);
     if (option(config, "model")?.currentValue !== family) throw modelError();
   } else if (catalog?.currentModelId !== wanted) {
     if (!catalog) throw modelError();
@@ -323,6 +374,11 @@ async function configure(call, sessionId, opened, model) {
     if ((result?.models?.currentModelId ?? result?.currentModelId) !== wanted)
       throw modelError();
   }
+  if (
+    effort != null &&
+    option(config, "thought_level")?.currentValue !== effort
+  )
+    throw modelError();
   if (mode && option(config, "mode")?.currentValue !== "default")
     throw isolation();
   return config;
@@ -405,15 +461,25 @@ async function question(params, ask) {
 
 // A choice is not permission to extend the sandbox. No persistent grants,
 // commands, network, MCP, or access outside the approved copy.
-async function permission({ toolCall: tool, options }, ask, cwd, readOnly) {
+async function permission(
+  { toolCall: tool, options },
+  ask,
+  cwd,
+  readOnly,
+  extra,
+) {
   if (!idOK(tool?.toolCallId) || !valid(tool.title) || !Array.isArray(options))
     return deny;
   const interaction = tool.toolCallId.startsWith("interaction_");
   if (
     interaction &&
     ((tool.kind && tool.kind !== "other") ||
-      tool.rawInput ||
-      tool.locations?.length)
+      Object.keys(tool).some(
+        (k) => !["toolCallId", "title", "kind", "status"].includes(k),
+      ) ||
+      /授权|权限|执行命令|发布|删除|付款|\b(approve|permission|execute|access|delete|deploy)\b/i.test(
+        tool.title,
+      ))
   )
     return deny;
   const locations = tool.locations;
@@ -422,7 +488,9 @@ async function permission({ toolCall: tool, options }, ask, cwd, readOnly) {
     Array.isArray(locations) &&
     locations.length > 0 &&
     locations.every(
-      (l) => valid(l?.path) && contained(cwd, resolve(cwd, l.path)),
+      (l) =>
+        valid(l?.path) &&
+        [cwd, ...extra].some((root) => contained(root, resolve(cwd, l.path))),
     );
   const offered = options.map((o) => ({
     id: o.optionId,
@@ -605,7 +673,7 @@ function makeTurn(sessionId, hooks, previous) {
       settled();
     }
   }
-  async function request(method, p, id, cwd, readOnly) {
+  async function request(method, p, id, cwd, readOnly, extra) {
     const form = method === "elicitation/create";
     const reject = form ? decline : deny;
     if (
@@ -619,15 +687,31 @@ function makeTurn(sessionId, hooks, previous) {
       await accept();
       if (terminal || stopping || !hooks.onRequest) return;
       const answer = await Promise.race([
-        hooks.onRequest({ id: String(id), ...body }),
+        hooks.onRequest(
+          { id: String(id), ...body },
+          { method, rpcId: id, turnId, sessionId },
+        ),
         finished.promise,
       ]);
       if (!terminal && !stopping) return answer;
     };
     try {
+      if (
+        hooks.onNativeQuestion &&
+        (form || p.toolCall?.toolCallId?.startsWith("interaction_"))
+      ) {
+        await accept();
+        if (terminal || stopping) return reject;
+        return (
+          (await Promise.race([
+            hooks.onNativeQuestion(method, p, { rpcId: id, turnId, sessionId }),
+            finished.promise,
+          ])) ?? reject
+        );
+      }
       return form
         ? await question(p, ask)
-        : await permission(p, ask, cwd, readOnly);
+        : await permission(p, ask, cwd, readOnly, extra);
     } catch {
       return reject;
     }
@@ -682,8 +766,64 @@ function makeTurn(sessionId, hooks, previous) {
       throw failure("EMPTY_REPLY", "Antigravity 未返回可见答复，请核对后再试");
     return { ...receipt(), text };
   }
-  return { event, request, stop, dispose, result };
+  return {
+    event,
+    request,
+    stop,
+    dispose,
+    result,
+    hasReceipt: () => !!accepted,
+    current: () => !terminal && !stopping && accepted && turnId,
+  };
 }
+
+const initialize = async (call) => {
+  const init = await call("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: { elicitation: { form: {} } },
+    clientInfo: { name: "PAtrick", version: "3.2.0" },
+  });
+  if (
+    init?.protocolVersion !== 1 ||
+    !versionAtLeast(init.agentInfo?.version, "1.5.5")
+  )
+    throw failure("VERSION", "Antigravity ACP 版本尚未验证");
+  return init.agentCapabilities;
+};
+
+// Only negotiate wire input types. No session/new, project, transcript or
+// model request is needed to enable the picker's first-message controls.
+async function probeCapabilities({ account, signal }) {
+  const root = await fs.mkdtemp(
+    join(await fs.realpath(os.tmpdir()), "patrick-acp-probe-"),
+  );
+  let rpc;
+  try {
+    const cwd = join(root, "empty");
+    await fs.mkdir(cwd, { mode: 0o700 });
+    const { child } = await start({
+      cwd,
+      account,
+      signal,
+      readOnly: true,
+      extra: [],
+      workId: "probe",
+      slot: join(root, "slot"),
+    });
+    rpc = createRPC(child);
+    const caps = await initialize((method, params) =>
+      rpc.request(method, params, { signal, timeout: 5000 }),
+    );
+    return {
+      images: caps?.promptCapabilities?.image === true,
+      embeddedContext: caps?.promptCapabilities?.embeddedContext === true,
+    };
+  } finally {
+    await rpc?.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+openSession.probeCapabilities = probeCapabilities;
 
 export async function openSession({
   cwd,
@@ -693,6 +833,10 @@ export async function openSession({
   signal,
   account,
   command,
+  workId,
+  effort,
+  additionalDirectories: extra = [],
+  developerInstructions,
 }) {
   if (signal?.aborted) throw cancelled();
   if (
@@ -701,7 +845,7 @@ export async function openSession({
     (sessionId && !idOK(sessionId))
   )
     throw isolation();
-  let child, verify;
+  let child, verify, dir;
   try {
     const path = await fs.realpath(cwd);
     if (
@@ -712,7 +856,9 @@ export async function openSession({
     )
       throw isolation();
     cwd = path;
-    ({ child, verify } = await start({
+    ({ child, verify, account, dir } = await start({
+      extra,
+      workId,
       cwd,
       account,
       command,
@@ -729,6 +875,7 @@ export async function openSession({
     busy = false,
     active,
     config,
+    contextApplied,
     ready = false,
     caps;
   const matches = (p) =>
@@ -773,7 +920,11 @@ export async function openSession({
         throw isolation();
       if (!active || !matches(p))
         return method === "elicitation/create" ? decline : deny;
-      return active.request(method, p, id, cwd, readOnly);
+      const owner = active;
+      await verify();
+      if (owner !== active)
+        return method === "elicitation/create" ? decline : deny;
+      return owner.request(method, p, id, cwd, readOnly, extra);
     },
     onClose() {
       closed = true;
@@ -783,23 +934,38 @@ export async function openSession({
   const call = (method, params) => rpc.request(method, params, { signal });
   let resume;
   try {
-    const init = await call("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: { elicitation: { form: {} } },
-      clientInfo: { name: "PAtrick", version: "3.1.0" },
-    });
-    if (init?.protocolVersion !== 1 || init.agentInfo?.version !== "1.6.4")
-      throw failure("VERSION", "Antigravity ACP 版本尚未验证");
-    caps = init.agentCapabilities;
+    caps = await initialize(call);
     resume = caps?.sessionCapabilities?.resume
       ? "session/resume"
       : caps?.loadSession === true || caps?.sessionCapabilities?.load
         ? "session/load"
         : undefined;
     if (sessionId && !resume) throw noResume();
+    const marker = (id) => join(dir, "binding-" + digest(id));
+    if (
+      sessionId &&
+      workId &&
+      !(await fs.lstat(marker(sessionId)).then(
+        (s) => s.isFile() && s.nlink === 1,
+        () => false,
+      ))
+    )
+      throw noResume();
+    contextApplied =
+      !sessionId &&
+      valid(developerInstructions) &&
+      caps?._meta?.antigravity?.systemPrompt?.append === true;
+    await verify();
     const opened = await call(sessionId ? resume : "session/new", {
       cwd,
       mcpServers: [],
+      ...(contextApplied
+        ? {
+            _meta: {
+              antigravity: { systemPrompt: { append: developerInstructions } },
+            },
+          }
+        : {}),
       ...(sessionId ? { sessionId } : {}),
     });
     if (
@@ -807,12 +973,26 @@ export async function openSession({
       (sessionId &&
         opened.sessionId != null &&
         opened.sessionId !== sessionId) ||
-      (opened.cwd != null && opened.cwd !== cwd)
+      (opened.cwd != null && opened.cwd !== cwd) ||
+      !sameDirectories(
+        opened.additionalDirectories ??
+          opened._meta?.antigravity?.additionalDirectories ??
+          [],
+        extra,
+      )
     )
       throw noResume();
+    const fresh = !sessionId;
     sessionId = sessionId || opened.sessionId;
     if (!idOK(sessionId)) throw noResume();
-    config = await configure(call, sessionId, opened, model);
+    config = await configure(call, sessionId, opened, model, effort);
+    await verify();
+    if (fresh)
+      await fs
+        .writeFile(marker(sessionId), "", { flag: "wx", mode: 0o600 })
+        .catch((e) => {
+          if (e.code !== "EEXIST") throw isolation();
+        });
     signal?.throwIfAborted();
     if (closed) throw disconnected();
     ready = true;
@@ -825,11 +1005,7 @@ export async function openSession({
     if (closed) throw disconnected();
     if (busy) throw failure("BUSY", "Antigravity 上一轮尚未结束");
     if (signal?.aborted) throw cancelled();
-    const prompt = blocks(
-      text,
-      attachments,
-      caps?.promptCapabilities?.embeddedContext === true,
-    );
+    const prompt = blocks(text, attachments, caps?.promptCapabilities);
     busy = true;
     let timer;
     function cancel() {
@@ -862,6 +1038,11 @@ export async function openSession({
       if (!active) throw e;
       if (closed) throw disconnected();
       if (!(e instanceof ChatError)) rpc.close();
+      if (
+        !active.hasReceipt() &&
+        (e?.sent === false || [-32601, -32602].includes(e?.code))
+      )
+        throw Object.assign(remote(e), { sent: false });
       throw remote(e);
     } finally {
       signal?.removeEventListener("abort", cancel);
@@ -875,14 +1056,95 @@ export async function openSession({
     if (closed) return;
     closed = true;
     try {
-      if (active) rpc.notify("session/cancel", { sessionId });
-      else if (caps?.sessionCapabilities?.close)
+      if (active) {
+        active.stop();
+        rpc.notify("session/cancel", { sessionId });
+      } else if (caps?.sessionCapabilities?.close)
         await rpc.request("session/close", { sessionId }, { timeout: 1500 });
     } catch {
       // A disconnected peer cannot acknowledge session/close.
     } finally {
-      rpc.close();
+      await rpc.close();
     }
   }
-  return { sessionId, canResume: !!resume, send, close };
+  // Concurrent prompt is an optional ACP extension. Bind queued supplements
+  // to the turn captured at submission and never feed their ACK to result().
+  let tail = Promise.resolve();
+  const canSteer =
+    caps?.promptCapabilities?.concurrentPrompt === true ||
+    caps?._meta?.antigravity?.concurrentPrompt === true;
+  function steer({
+    text,
+    attachments = [],
+    signal,
+    expectedTurnId,
+    onWriting,
+    onAccepted,
+  }) {
+    const owner = active,
+      turnId = owner?.current();
+    const guard = () => {
+      signal?.throwIfAborted();
+      if (
+        closed ||
+        !turnId ||
+        active !== owner ||
+        owner.current() !== turnId ||
+        (expectedTurnId != null && expectedTurnId !== turnId)
+      )
+        throw Object.assign(failure("STALE", "Antigravity 当前轮已改变"), {
+          sent: false,
+        });
+    };
+    const job = tail.then(async () => {
+      guard();
+      const prompt = blocks(text, attachments, caps.promptCapabilities);
+      await verify();
+      guard();
+      await onWriting?.();
+      guard();
+      const r = await rpc.request(
+        "session/prompt",
+        { sessionId, prompt },
+        { signal },
+      );
+      if (
+        r?.turnId !== turnId ||
+        (r.sessionId != null && r.sessionId !== sessionId) ||
+        r.stopReason === "cancelled"
+      )
+        throw remote();
+      const receipt = { sessionId, turnId };
+      await onAccepted?.(receipt);
+      return receipt;
+    });
+    tail = job.catch(() => {});
+    return job;
+  }
+  const capabilities = Object.freeze({
+    resume: !!resume,
+    model: true,
+    effort: values(option(config, "thought_level")).length > 0,
+    attachments:
+      caps?.promptCapabilities?.embeddedContext === true ||
+      caps?.promptCapabilities?.image === true,
+    directories: extra.length > 0,
+    permission: true,
+    steer: canSteer,
+    backgroundIsolation: false,
+  });
+  return {
+    sessionId,
+    account,
+    contextApplied,
+    canResume: !!resume,
+    capabilities,
+    attachmentTypes: {
+      images: caps?.promptCapabilities?.image === true,
+      embeddedContext: caps?.promptCapabilities?.embeddedContext === true,
+    },
+    send,
+    close,
+    ...(canSteer ? { steer } : {}),
+  };
 }

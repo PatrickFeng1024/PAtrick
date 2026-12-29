@@ -88,7 +88,7 @@ async function fixture(t) {
         case "initialize":
           return reply({
             codexHome: options.env.CODEX_HOME,
-            userAgent: "patrick/0.180.0 (test)",
+            userAgent: "patrick/" + (f.version ?? "0.180.0") + " (test)",
           });
         case "initialized":
           return;
@@ -101,7 +101,11 @@ async function fixture(t) {
         case "model/list":
           return reply(
             p.cursor
-              ? { data: [{ model: "chat", inputModalities: ["text"] }] }
+              ? {
+                  data: [
+                    { model: "chat", inputModalities: ["text"], ...f.model },
+                  ],
+                }
               : {
                   data: [
                     { model: "hidden", hidden: true },
@@ -173,6 +177,7 @@ async function fixture(t) {
           reply({});
           return f.interrupt?.(p);
         case "turn/steer":
+          if (f.steer) return f.steer({ p, emit, reply, id });
           return reply({ turnId: p.expectedTurnId });
         default:
           throw Error("unexpected request " + method);
@@ -760,3 +765,59 @@ test(
     }
   },
 );
+
+test("V3.2 binds real roots, effort, native images and authorized instructions separately", async (t) => {
+  const f = await fixture(t),
+    other = join(f.root, "extra");
+  await fs.mkdir(other);
+  f.model = {
+    inputModalities: ["text", "image"],
+    supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+  };
+  f.version = "0.109.9";
+  await assert.rejects(f.open(), { code: "VERSION" });
+  f.version = "0.180.0";
+  await assert.rejects(f.open({ effort: "high" }), { code: "MODEL" });
+  const options = {
+    additionalDirectories: [other],
+    effort: "low",
+    developerInstructions: "仅供参考的事实",
+  };
+  f.override = { reasoningEffort: "low" };
+  await assert.rejects(f.open(options), { code: "ISOLATION" });
+  f.override = {
+    runtimeWorkspaceRoots: [f.cwd, other],
+    reasoningEffort: "low",
+  };
+  const session = await f.open(options);
+  assert.equal(session.capabilities.directories, true);
+  assert.equal(session.capabilities.attachments, true);
+  const image = {
+    name: "test.png",
+    mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgEpH7DwABpAE8k4sOtwAAAABJRU5ErkJggg==",
+  };
+  const text = "  原文\r\n中文e\u0301  ";
+  await session.send({
+    text,
+    clientMessageId: "client-42",
+    attachments: [image],
+  });
+  const packet = f.turns[0].p;
+  assert.equal(packet.input[0].text, text);
+  assert.equal(packet.clientUserMessageId, "client-42");
+  assert.equal(packet.effort, "low");
+  assert.deepEqual(packet.input[1], {
+    type: "image",
+    url: "data:image/png;base64," + image.data,
+  });
+  assert.equal(
+    f.calls.filter((c) => c.method === "thread/start").at(-1).params
+      .developerInstructions,
+    options.developerInstructions,
+  );
+  await fs.rename(other, other + "-old");
+  await fs.mkdir(other);
+  await assert.rejects(session.send({ text }), { code: "ISOLATION" });
+  await session.close();
+});
