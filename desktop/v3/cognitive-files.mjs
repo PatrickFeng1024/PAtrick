@@ -15,7 +15,7 @@ import {
   fsyncSync,
 } from "node:fs";
 import { isUtf8 } from "node:buffer";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { hash } from "./journal.mjs";
 import { validScope } from "./cognitive-markdown.mjs";
@@ -68,7 +68,7 @@ export function cognitiveFiles(ctx) {
     check(
       root?.isDirectory() &&
         identity(root) === ids.get("") &&
-        canonical(ctx.dir) === base,
+        (ctx.dir === base || canonical(ctx.dir) === base),
     );
     let path = base,
       prefix = "";
@@ -79,16 +79,19 @@ export function cognitiveFiles(ctx) {
       let s = stat(path);
       if (!s && !create && !ids.has(prefix)) return null;
       if (!s && create && !ids.has(prefix)) {
+        check(canonical(dirname(path)) === dirname(path));
         mkdirSync(path, { mode: 0o700 });
         s = stat(path);
       }
       check(
         s?.isDirectory() &&
-          (!ids.has(prefix) || identity(s) === ids.get(prefix)) &&
-          canonical(path) === path,
+          (!ids.has(prefix) || identity(s) === ids.get(prefix)),
       );
-      ids.set(prefix, identity(s));
+      if (!ids.has(prefix)) ids.set(prefix, identity(s));
     }
+    // Each ancestor was pinned by lstat. Resolve the whole chain once before
+    // returning it, and before any creation in the loop above.
+    check(canonical(path) === path);
     return path;
   }
   function target(rel, create = false) {

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
+  mkdirSync,
+  cpSync,
   rmSync,
   readFileSync,
   writeFileSync,
@@ -15,6 +17,7 @@ import { join } from "node:path";
 import { openJournal } from "../journal.mjs";
 import { installBudget } from "../budget.mjs";
 import { installCognitiveStore } from "../cognitive-store.mjs";
+import { cognitiveFiles } from "../cognitive-files.mjs";
 import { installTwin } from "../twin.mjs";
 
 const start = Date.parse("2026-12-01T00:00:00Z");
@@ -349,4 +352,29 @@ test("permissions or grant change after rename require revalidation during recov
   await f.restart();
   assert.deepEqual(f.s.lookup(q), []);
   assert.equal(f.s.status.pending[0].state, "quarantined");
+});
+
+test("a replacement ancestor cannot redirect a read or create a sibling", async (t) => {
+  const dir = mkdtempSync(join(import.meta.dirname, ".pinned-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fs = cognitiveFiles({ dir, db: {} });
+  const rel = "workspace/cognitive/project/memory/a.md";
+  const parent = join(dir, "workspace/cognitive");
+  mkdirSync(join(parent, "project/memory"), { recursive: true });
+  writeFileSync(join(dir, rel), "original");
+  assert.equal(fs.read(rel).text, "original");
+  renameSync(parent, parent + "-old");
+  cpSync(parent + "-old", parent, { recursive: true });
+  assert.throws(() => fs.read(rel), /COGNITIVE_FILE_CHANGED/);
+  await assert.rejects(
+    fs.replace("workspace/cognitive/other/x.md", "new", null),
+    /COGNITIVE_FILE_CHANGED/,
+  );
+  assert.equal(
+    statSync(join(parent, "other"), { throwIfNoEntry: false }),
+    undefined,
+  );
+  rmSync(parent, { recursive: true });
+  symlinkSync(parent + "-old", parent, "junction");
+  assert.throws(() => fs.read(rel), /COGNITIVE_FILE_CHANGED/);
 });
