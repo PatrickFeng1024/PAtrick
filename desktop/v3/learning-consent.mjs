@@ -59,7 +59,14 @@ export function restrictsProcessing(text) {
     if (!clause) continue;
     if (prior && shortReply.test(clause)) return true;
     prior = false;
-    if (direct.test(clause) || directEn.test(clause) || limited.test(clause))
+    // A rule about what a report or a file can do has an explicit
+    // object. Exclude just that operation from the omitted-object test.
+    // Restrictions on this conversation still see the original clause.
+    const implicit = clause.replace(
+      /(?:报告|报表|文件|文档|附件|草稿|发票|图片)(?:不得|不应|禁止|不能)自动(?:外发|上传|发送|同步)(?=[,.]|$)/gu,
+      " ",
+    );
+    if (direct.test(implicit) || directEn.test(clause) || limited.test(clause))
       return true;
     if (!(own.test(clause) || englishOwn.test(clause))) continue;
     if (local.test(clause) || onDevice.test(clause)) return true;

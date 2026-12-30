@@ -437,7 +437,17 @@ for (const state of ["intent", "confirmed"]) {
       };
       audit.reviewKey = reviewKey(job, job.cursor, audit);
       job.audits.push(audit);
-      assert.ok(hasLearningReceipts(job, job.cursor));
+      const processor = f.ctx.db.get(
+        "episodeBatch:" + job.batchId,
+      ).processorPlan;
+      assert.ok(hasLearningReceipts(job, job.cursor, processor));
+      assert.equal(
+        hasLearningReceipts(job, job.cursor, {
+          ...processor,
+          accountRef: "unrelated",
+        }),
+        false,
+      );
       job.opId = opId;
       job.state = "committing";
       await f.ctx.save("episodeJob:" + job.jobId, job, job.rev);
