@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseExtraction } from "../episode-consolidator.mjs";
 import { hash } from "../journal.mjs";
+import { hasLearningReceipts, reviewKey } from "../learning-receipts.mjs";
 import { fingerprint } from "../learning-access.mjs";
 import { installEpisodeLearning } from "../learning-pipeline.mjs";
 import { privacyRanges } from "../learning-privacy.mjs";
@@ -393,6 +394,9 @@ for (const state of ["intent", "confirmed"]) {
         automatic: true,
         state: "confirmed",
         rev: 1,
+        version: input.baseVersion + 1,
+        kind: input.item.kind,
+        maturity: input.item.maturity,
         opId: input.opId,
         itemId: input.item.itemId,
         scope: input.item.scope,
@@ -423,6 +427,17 @@ for (const state of ["intent", "confirmed"]) {
         state,
       };
       job.candidates.push(c);
+      // Supply an independent synthetic review for this selection, so a
+      // missing stamp cannot hide a failure to recheck the private page.
+      const audit = {
+        ...job.audits.find((a) => a.stage === "verify"),
+        session: fingerprint("fictional-prior"),
+        inputDigest: hash("fictional-review"),
+        outputDigest: hash("fictional-verdict"),
+      };
+      audit.reviewKey = reviewKey(job, job.cursor, audit);
+      job.audits.push(audit);
+      assert.ok(hasLearningReceipts(job, job.cursor));
       job.opId = opId;
       job.state = "committing";
       await f.ctx.save("episodeJob:" + job.jobId, job, job.rev);

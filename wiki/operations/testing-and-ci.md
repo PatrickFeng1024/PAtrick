@@ -3,6 +3,7 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-31
 sources:
+  - desktop/v3/test/v33-view.test.mjs
   - desktop/v3/test/v3313-disjoint.test.mjs
   - desktop/v3/test/v3313-offers.test.mjs
   - desktop/v3/test/v331-receipt-writer.mjs
@@ -263,3 +264,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.13**　在桌面目录运行 `node --test test/v3313-*.test.mjs test/v331-associate.test.mjs`。覆盖单次许可、周期分工、能力描述、混合原话、同页错位和补登记。`npm run test:learning:ui` 核实批次曾经生效的数量与当前可用状态分开显示。两端同结果回放单列，不能代替使用真实处理端的独立运行。
 
 代答比较必须核实原答案、引用来源和权限。已登记、补登记、重启测试分别覆盖无关操作、同名对象、字段重合、版本变化和撤权。
+
+**3.3.13 复测**　核对两个语言版本都标清「本批曾生效」包含仅供参考的条目。跨页检查的旧操作样例要带版本与独立复核证据。在虚构副本中跳过跨页核对时，两种写入状态均须测试失败，确保真实的保护逻辑确实受测。

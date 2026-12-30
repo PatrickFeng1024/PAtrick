@@ -272,7 +272,7 @@ test("separate session, input and proposal counts and legacy reason codes in bot
   assert.match(en, /Processed 10 \/ 13 chats.*3 pending/s);
   assert.match(
     en,
-    /Cases only<\/dt><dd>7.*Emerging<\/dt><dd>4.*Active<\/dt><dd>20.*Unchanged<\/dt><dd>5.*Pending review<\/dt><dd>1/s,
+    /Cases only<\/dt><dd>7.*Emerging<\/dt><dd>4.*Activated in this batch<\/dt><dd>20.*Unchanged<\/dt><dd>5.*Pending review<\/dt><dd>1/s,
   );
   assert.doesNotMatch(en, /\p{Script=Han}/u);
   for (const html of [zh, en]) {
@@ -455,7 +455,10 @@ test("T23c 混合批次沿用所选进度，只用本批回执，分类、补证
     zh,
     /已处理 10 \/ 13 个会话.*已复核 2 · 无需复核 1.*复核记录不完整.*1/s,
   );
-  assert.match(zh, /只统计本批.*未收录也计入.*按条目去重.*仅供参考.*不能代答/s);
+  assert.match(
+    zh,
+    /只统计本批.*未收录也计入.*本批曾生效按条目去重.*包含仅供参考的条目.*不能代答.*当前状态请在「分身」中查看/s,
+  );
   assert.match(zh, /已收录 24 条提议 · 未收录 12 条提议/);
   assert.match(
     zh,
@@ -467,7 +470,7 @@ test("T23c 混合批次沿用所选进度，只用本批回执，分类、补证
   );
   assert.match(
     en,
-    /incomplete review records.*reference-only.*Accepted 24 proposals · Not accepted 12 proposals/s,
+    /incomplete review records.*including reference-only items.*cannot answer on your behalf.*See Twin for current status.*Accepted 24 proposals · Not accepted 12 proposals/s,
   );
   assert.match(
     en,
