@@ -549,6 +549,9 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         await expanded.getByRole("button", { name: /无提议/ }).count(),
         0,
       );
+      await expanded
+        .getByText(/本批曾生效按条目去重.*当前状态请在「分身」中查看/)
+        .waitFor();
       await expanded.getByText("作者未核实 1").waitFor();
       await expanded.getByText("隐私保留 2").waitFor();
       await expanded.getByText("待关联项目", { exact: true }).waitFor();
@@ -1260,6 +1263,12 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await fits();
       await ongoing.press("Enter");
       await pane.getByText("Analyzed inputs without proposals 2").waitFor();
+      await pane
+        .locator("details[name][open]")
+        .getByText(
+          /Count each activated item once.*See Twin for current status/,
+        )
+        .waitFor();
       await pane
         .locator("details[name][open]")
         .getByText(/routine tasks.*current chat.*disable.*Twin/)

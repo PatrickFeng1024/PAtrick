@@ -14,6 +14,7 @@ import {
   timeOf,
   usesAdditive,
   usesAdditionalSubject,
+  usesOfferBoundary,
   usesNumberedItems,
   usesRuleBoundaries,
   usesWitness,
@@ -34,6 +35,7 @@ import {
   interpret,
   locateStatement,
   missingRuleContext,
+  assistanceOffer,
   contextReviewEligible,
   projectReviewEligible,
   witnessEligible,
@@ -859,7 +861,18 @@ export function materialize(job, c, events, question, proofs = []) {
   const raw = slice(text, ...c.quote),
     excerpt = slice(text, ...c.action);
   const ranges = privacyRanges(text);
-  const part = locateStatement(text, c.quote, ranges ?? [], c.projectBasis);
+  const checkOffer =
+    usesOfferBoundary(job.extractorVersion) &&
+    job.scanner === true &&
+    c.scope === "project" &&
+    c.kind === "standard";
+  const part = locateStatement(
+    text,
+    c.quote,
+    ranges ?? [],
+    c.projectBasis,
+    checkOffer && c.perItem && !c.pageRange && !job.recompute,
+  );
   const spec = interpret(part, c, a.at);
   const choosing = c.kind === "choice";
   const kind = ["fact", "preference"].includes(c.kind) ? "memory" : "standard";
@@ -993,6 +1006,8 @@ export function materialize(job, c, events, question, proofs = []) {
     caseReason = "contextUnclear";
   else if (current && !choosing && statementVeto(text, c, additive))
     caseReason = "contextUnclear";
+  else if (checkOffer && assistanceOffer(text, c))
+    caseReason = "contextUnclear";
   else if (spec.once) caseReason = "once";
   else if (recommendation) caseReason = "influence";
   else if (witnessed && c.projectBasis && projectIntentHeld(text, c, part))
@@ -1113,15 +1128,30 @@ export function materialize(job, c, events, question, proofs = []) {
     !job.recompute &&
     !recommendation;
   if (item && !itemReview && !caseReason) caseReason = "contextUnclear";
-  const projectReviewOnly = extraReview || requireWitness || itemReview;
+  // A recovered neighbour is creation-only. It cannot take part in voting,
+  // promotion or changes to an existing rule.
+  const neighbor =
+    part.afterOffer &&
+    !caseReason &&
+    reviewable &&
+    !a.influenced &&
+    !link.influenced &&
+    !recommendation;
+  if (part.afterOffer && !neighbor) caseReason = "contextUnclear";
+  const projectReviewOnly =
+    extraReview || requireWitness || itemReview || neighbor;
   const contextReview = (priorReview && !item) || projectReviewOnly;
-  if (contextReview) caseReason = undefined;
+  if (contextReview && (!part.afterOffer || neighbor)) caseReason = undefined;
   if (
     !caseReason &&
     usesRuleBoundaries(job.extractorVersion) &&
     kind === "standard" &&
     !choosing &&
-    (additive || !projectReviewOnly || defaultRule || language) &&
+    (additive ||
+      part.afterOffer ||
+      !projectReviewOnly ||
+      defaultRule ||
+      language) &&
     missingRuleContext(text, c.quote, itemReview)
   )
     caseReason = "contextUnclear";

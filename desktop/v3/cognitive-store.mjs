@@ -1184,6 +1184,7 @@ export async function createCognitiveStore(ctx, options = {}) {
     refresh,
     has: (id) => heads.has(id),
     scopeOf: (id) => heads.get(id)?.scope,
+    isRestricted: (opId) => restricted(ops.get(opId)),
     isInvalid: (id) => heads.has(id) && log.invalid(heads.get(id)),
     forget: (id, rev) => {
       check(heads.get(id)?.editorRev === rev, conflict);

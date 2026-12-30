@@ -500,11 +500,11 @@ Markdown 原文|Markdown source
 提议|Proposals
 仅作案例|Cases only
 形成中|Emerging
-已生效|Active
+本批曾生效|Activated in this batch
 未变化|Unchanged
 待核实|Pending review
 已复核只统计本批处理完成且有复核回执的会话，未收录也计入。复用的会话不重复计数。|Reviewed counts completed chats with a review receipt in this batch, even if nothing was accepted. Reused chats are excluded.
-已生效按条目去重，含仅供参考的条目，不能与会话数相加。仅供参考的条目不能代答。|Active counts distinct items, including reference-only items. Keep this total separate from chat counts. Reference-only items cannot answer on your behalf.
+本批曾生效按条目去重，不能与会话数相加。仅供参考的条目不能代答。当前状态请在「分身」中查看。|Count each activated item once, separately from chats. Reference-only items cannot answer on your behalf. See Twin for current status.
 一条输入可能产生多条提议。输入和提议分别计数。|One input can yield several proposals. Inputs and proposals are counted separately.
 已收录|Accepted
 条提议 · 未收录|proposals · Not accepted

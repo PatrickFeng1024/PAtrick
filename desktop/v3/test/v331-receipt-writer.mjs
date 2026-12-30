@@ -10,6 +10,7 @@ export const version338 = "episode-3.3.8";
 export const version339 = "episode-3.3.9";
 export const version3310 = "episode-3.3.10";
 export const version3311 = "episode-3.3.11";
+export const version3312 = "episode-3.3.12";
 export const withHorizon = [
   version335,
   version336,
@@ -17,6 +18,7 @@ export const withHorizon = [
   version339,
   version3310,
   version3311,
+  version3312,
 ];
 export const previousVersions = [
   version331,
@@ -57,11 +59,13 @@ export async function receiptWriter(version) {
             .toString()
             .replace(
               "usesAdditive(job.extractorVersion) &&",
-              version === version3311 ? "true &&" : "false &&",
+              [version3311, version3312].includes(version)
+                ? "true &&"
+                : "false &&",
             )
             .replace(
               "usesRuleBoundaries(job.extractorVersion) &&",
-              [version3310, version3311].includes(version)
+              [version3310, version3311, version3312].includes(version)
                 ? "true &&"
                 : "false &&",
             ),
@@ -72,6 +76,13 @@ export async function receiptWriter(version) {
         .replace(
           `export const promptVersion = "${promptVersion}"`,
           `export const promptVersion = "${version}"`,
+        )
+        // Feed the synthetic host the numbered selections used by these
+        // fixtures. Restore the historical statement checks above; the
+        // unmodified reader must still validate each recorded protocol.
+        .replace(
+          "export const usesAdditive = (version) =>",
+          "export const usesAdditive = (version) => version === promptVersion ||",
         );
       return { ...result, source };
     },

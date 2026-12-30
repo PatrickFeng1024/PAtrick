@@ -9,6 +9,59 @@ export class RetiredEvidence extends Error {
 
 export const semanticId = (c) =>
   fingerprint(c.caseId, c.kind, c.quote, c.action);
+export function relatedOnPage(
+  o,
+  count,
+  c,
+  current,
+  targetId,
+  relevant = false,
+  store,
+) {
+  // Select per result, before reading any old text. A project may claim
+  // one reviewed statement without claiming a sibling in the same job.
+  const related = [];
+  for (let i = 0; i < count; i++) {
+    const other = o.candidates[i],
+      result = o.results[i];
+    if (
+      !other ||
+      !result ||
+      result.caseOnly ||
+      (result.opId && store?.isRestricted?.(result.opId)) ||
+      (!result.confirmedUnchanged && (!result.opId || !result.itemId)) ||
+      result.caseId !== other.caseId ||
+      result.reason === "review"
+    )
+      continue;
+    const linked = result.association;
+    if (linked && (linked.opId !== result.opId || result.itemId !== targetId))
+      continue;
+    const project = linked?.projectId ?? o.projectId;
+    const work = "work/" + (o.workId ?? o.sessionKey);
+    const sameScope =
+      other.scope === "project" && project
+        ? current.scope === "project/" + project
+        : other.scope === "global"
+          ? current.scope === "global" || current.scope === work
+          : current.scope === work;
+    if (
+      !sameScope ||
+      !(
+        other.topicHash === c.topicHash ||
+        (other.kind === "choice" && c.kind === "choice") ||
+        (relevant && result.itemId === targetId)
+      )
+    )
+      continue;
+    const key = semanticId(other);
+    if (key === semanticId(c)) continue;
+    related.push({ other, result, key });
+  }
+
+  return related;
+}
+
 export async function compare(
   ctx,
   j,
@@ -38,8 +91,9 @@ export async function compare(
   // A project reference is creation-only. Even a manual draft on this
   // subject must not be sent for comparison or changed by a model.
   if (
-    current.projectReviewOnly &&
-    (prior || lookup.some((row) => row.topic === current.topic))
+    (prior?.opId && store?.isRestricted?.(prior.opId)) ||
+    (current.projectReviewOnly &&
+      (prior || lookup.some((row) => row.topic === current.topic)))
   )
     return { occupied: true };
   requireThat(
@@ -76,46 +130,16 @@ export async function compare(
       ["skipped", "failed"].includes(o.state)
     )
       continue;
-    // Select per result, before reading any old text. A project may claim
-    // one reviewed statement without claiming a sibling in the same job.
-    const related = [];
     const count = o.jobId === j.jobId ? j.cursor : o.results.length;
-    for (let i = 0; i < count; i++) {
-      const other = o.candidates[i],
-        result = o.results[i];
-      if (
-        !other ||
-        !result ||
-        result.caseOnly ||
-        (!result.confirmedUnchanged && (!result.opId || !result.itemId)) ||
-        result.caseId !== other.caseId ||
-        result.reason === "review"
-      )
-        continue;
-      const linked = result.association;
-      if (linked && (linked.opId !== result.opId || result.itemId !== targetId))
-        continue;
-      const project = linked?.projectId ?? o.projectId;
-      const work = "work/" + (o.workId ?? o.sessionKey);
-      const sameScope =
-        other.scope === "project" && project
-          ? current.scope === "project/" + project
-          : other.scope === "global"
-            ? current.scope === "global" || current.scope === work
-            : current.scope === work;
-      if (
-        !sameScope ||
-        !(
-          other.topicHash === c.topicHash ||
-          (other.kind === "choice" && c.kind === "choice") ||
-          (relevant.has(o.jobId) && result.itemId === targetId)
-        )
-      )
-        continue;
-      const key = semanticId(other);
-      if (seen.has(key) || key === semanticId(c)) continue;
-      related.push({ other, result, key });
-    }
+    const related = relatedOnPage(
+      o,
+      count,
+      c,
+      current,
+      targetId,
+      relevant.has(o.jobId),
+      store,
+    ).filter(({ key }) => !seen.has(key));
     if (!related.length) continue;
     // A retired projection is not permission to re-analyse its source.
     if (o.extractorVersion !== j.extractorVersion)

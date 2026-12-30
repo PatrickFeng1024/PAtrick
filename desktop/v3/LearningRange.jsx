@@ -668,7 +668,7 @@ const proposalLabels = {
   proposals: "提议",
   caseOnly: "仅作案例",
   emerging: "形成中",
-  active: "已生效",
+  active: "本批曾生效",
   unchanged: "未变化",
   pending: "待核实",
 };
@@ -772,7 +772,7 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
         已复核只统计本批处理完成且有复核回执的会话，未收录也计入。复用的会话不重复计数。
       </small>
       <small>
-        已生效按条目去重，含仅供参考的条目，不能与会话数相加。仅供参考的条目不能代答。
+        本批曾生效按条目去重，不能与会话数相加。仅供参考的条目不能代答。当前状态请在「分身」中查看。
       </small>
       <small>
         一条输入可能产生多条提议。输入和提议分别计数。

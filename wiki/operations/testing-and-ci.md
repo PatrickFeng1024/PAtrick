@@ -1,8 +1,10 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-30
+updated: 2026-12-31
 sources:
+  - desktop/v3/test/v3313-disjoint.test.mjs
+  - desktop/v3/test/v3313-offers.test.mjs
   - desktop/v3/test/v331-receipt-writer.mjs
   - desktop/v3/episode-consolidator.mjs
   - desktop/v3/learning-access.mjs
@@ -257,3 +259,7 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **旧版本测试**　在桌面目录运行 `node --test test/episode-learning.test.mjs test/v332-cases.test.mjs test/v331-associate.test.mjs`。用测试写入器在首次启动时生成完整的旧协议记录。只覆盖两处版本号得到混版反例，必须保留可见提示且无法检索。
 
 **3.3.12 主干实包**　桌面 1,349、学习界面 17、验收 121、实包 29 项。第十三组 6 个随机会话和 2 个定向会话分开揭晓。另重跑第十一组，标准从 0/3 到 1/3。详见[测试与未验项](../../docs/plans/PAtrick-V3.3/历史学习验收.md)。
+
+**3.3.13**　在桌面目录运行 `node --test test/v3313-*.test.mjs test/v331-associate.test.mjs`。覆盖单次许可、周期分工、能力描述、混合原话、同页错位和补登记。`npm run test:learning:ui` 核实批次曾经生效的数量与当前可用状态分开显示。两端同结果回放单列，不能代替使用真实处理端的独立运行。
+
+代答比较必须核实原答案、引用来源和权限。已登记、补登记、重启测试分别覆盖无关操作、同名对象、字段重合、版本变化和撤权。

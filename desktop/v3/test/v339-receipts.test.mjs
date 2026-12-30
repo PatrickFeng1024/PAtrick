@@ -19,7 +19,7 @@ const models = {
 };
 
 test("T22 编号和补证分别按原协议解释，未知版没有资格", () => {
-  assert.equal(promptVersion, "episode-3.3.12");
+  assert.equal(promptVersion, "episode-3.3.13");
   for (const [version, numbered, witness] of [
     [promptVersion, true, true],
     [previous, true, true],
@@ -28,7 +28,8 @@ test("T22 编号和补证分别按原协议解释，未知版没有资格", () =
     ["episode-3.3.9", true, true],
     ["episode-3.3.10", true, true],
     ["episode-3.3.11", true, true],
-    ["episode-3.3.13", false, false],
+    ["episode-3.3.12", true, true],
+    ["episode-3.3.14", false, false],
     [undefined, false, false],
   ]) {
     assert.equal(usesNumberedItems(version), numbered);

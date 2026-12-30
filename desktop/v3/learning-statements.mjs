@@ -333,7 +333,13 @@ function inspectContext(part, before, after, ranges) {
   return part;
 }
 
-export function locateStatement(text, range, ranges, basis) {
+export function locateStatement(
+  text,
+  range,
+  ranges,
+  basis,
+  separateOffer = false,
+) {
   const buffer = Buffer.from(text);
   const [lo, hi] = range;
   if (
@@ -351,7 +357,8 @@ export function locateStatement(text, range, ranges, basis) {
   )
     return { complete: false, private: true };
   const quote = buffer.subarray(lo, hi).toString();
-  if (basis) return projectPart(buffer, range, ranges, quote, basis);
+  if (basis)
+    return projectPart(buffer, range, ranges, quote, basis, separateOffer);
   const parts = spans(text, ranges);
   const i = parts.findIndex((p) => lo >= p.start && lo < p.end);
   const part = parts[i];
@@ -588,7 +595,7 @@ function namedBehavior(s) {
   });
 }
 
-function projectPart(buffer, [lo, hi], ranges, s, basis) {
+function projectPart(buffer, [lo, hi], ranges, s, basis, separateOffer) {
   const left = buffer.subarray(0, lo).toString();
   const right = buffer.subarray(hi).toString();
   const before = left.trimEnd();
@@ -630,12 +637,20 @@ function projectPart(buffer, [lo, hi], ranges, s, basis) {
       ),
     ...(complex && { needsContext: true }),
   };
-  return inspectContext(
-    part,
-    spans(left, ranges, false),
-    spans(right, ranges, false, hi),
-    ranges,
-  );
+  const previous = spans(left, ranges, false);
+  const subsequent = spans(right, ranges, false, hi);
+  if (
+    separateOffer &&
+    rule &&
+    !ranges.length &&
+    !part.qualified &&
+    part.complete &&
+    independentAfterOffer(previous, subsequent, s)
+  ) {
+    part.afterOffer = true;
+    return part;
+  }
+  return inspectContext(part, previous, subsequent, ranges);
 }
 
 const pureTask =
@@ -672,6 +687,72 @@ function operationOnly(s) {
     !dependency.test(s)
   );
 }
+// A role in a single offer does not establish a recurring duty. Check the
+// sentence around the selected bytes, not just a model-selected clause.
+// This is a veto only. Returning false never supplies positive evidence.
+export function assistanceOffer(text, c) {
+  if (
+    c.kind !== "standard" ||
+    c.scope !== "project" ||
+    !text.includes("我") ||
+    !/(?:可以|随时|尽管)/u.test(text)
+  )
+    return false;
+  const [start, end] = c.quote;
+  const sentence = spans(text, [], false).find(
+    (p) => p.start <= start && end <= p.end,
+  );
+  if (!sentence) return false;
+  return assistanceLine(sentence.text);
+}
+
+function assistanceLine(s) {
+  const line = s.replace(/[。！!；;.]+$/u, "");
+  const parts = line.split(/[，,]/u);
+  if (
+    parts.length !== 2 ||
+    recurring.test(line) ||
+    continuingBehavior.test(line)
+  )
+    return false;
+  const [condition, permission] = parts.map((v) => v.trim());
+  if (
+    !condition ||
+    !/^(?:你|我)?(?:可以|尽管|随时)/u.test(permission) ||
+    /[。！？；;?!\n\r“”「」"]|约定|规定|分工|规矩|职责|惯例|一向|习惯|偏好|规程|流程|负责|照旧|照常|归我|由我|每|系统|工具|插件|编辑器|浏览器|程序|服务端|机器人|助手|应用|界面|页面|功能|按钮|软件|平台|客户端|文案|都|务必|禁止|不得|不需要/u.test(
+      line,
+    )
+  )
+    return false;
+  return (
+    (/需要我(?!们)/u.test(condition) && /我(?!们)/u.test(permission)) ||
+    /^(?:你)?(?:可以|随时|尽管)(?:直接|先|随时|来|主动)?(?:找|叫|问|联系|敲|喊|拉)我(?!们)/u.test(
+      permission,
+    ) ||
+    /我(?:可以)?帮你/u.test(permission)
+  );
+}
+
+// "看看" can close an offer of help. Only remove that ambiguity from
+// the neighbouring context check, never from the text or its evidence.
+function independentAfterOffer(before, after, claim) {
+  if (
+    before.length !== 1 ||
+    after.length ||
+    !/^(?:以后|今后|往后).+(?:都要|必须|一律).+/u.test(claim)
+  )
+    return false;
+  const first = before[0].text;
+  return (
+    /看看。$/u.test(first) &&
+    assistanceLine(first) &&
+    !limitsNext(claim, first.slice(0, -3) + "。", true, false) &&
+    !/仅|限|以下|只|如果|若|例子|比如|例如|假设|至于|参考|前提|一并|适用|[：:]/u.test(
+      first,
+    )
+  );
+}
+
 function instructionFor(text, c) {
   const b = Buffer.from(text);
   const lead = b

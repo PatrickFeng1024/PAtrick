@@ -1,7 +1,7 @@
 ---
 title: "PAtrick 架构全景与阅读指南"
 category: overview
-updated: 2026-12-30
+updated: 2026-12-31
 sources:
   - desktop/v3/test/v3312-postposed.test.mjs
   - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
@@ -251,3 +251,5 @@ flowchart TB
 **3.3.12**　[产品设计 P25](../docs/requirements/PAtrick产品设计-V3.3.md)以明细表与季度汇总表的追加要求说明怎样看原句和纠正漏学。[技术设计 T25](../docs/plans/PAtrick技术设计-V3.3.md)说明如何核对新增对象与字节上限。
 
 **第十三组实测**　[历史学习验收](../docs/plans/PAtrick-V3.3/历史学习验收.md)分开列出追加要求回归命中、定向样本的漏学与误收，以及验证不足的代答效果。
+
+**3.3.13**　[产品设计 P26](../docs/requirements/PAtrick产品设计-V3.3.md)区分一次帮忙和长期约定。[技术设计 T26](../docs/plans/PAtrick技术设计-V3.3.md)按原句限制自动使用，按提议核实复核回执，保留独立要求和人工修改。

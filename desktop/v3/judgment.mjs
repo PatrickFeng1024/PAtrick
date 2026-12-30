@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { confirmedProjectEnding } from "./learning-receipts.mjs";
 import {
   additiveObligation,
   productDefault,
@@ -863,7 +864,36 @@ function independentAddition(r) {
   );
 }
 
-function independentOperation(r, protectedTerms) {
+// A recurring physical operation with one explicit identifier. Never infer
+// independence from an arbitrary noun, a different topic or a search miss.
+const marking =
+  /^(?:以后|今后|往后)([交送收寄留取抽验]样(?:品|件|本)?|[出入]库|[收发验]货|[装封]箱)(?:都要|必须|一律)(?:标[注明记上]?|注明|印上|登记|记录)((?:版(?:本)?|批(?:次)?|箱|编|序列)号|条码)[。！!]?$/u;
+function independentMarking(r, target) {
+  const { list, protectedTerms, context, db, projectId } = target;
+  if (
+    r.referenceOnly !== true ||
+    r.version !== 1 ||
+    r.maturity !== "active" ||
+    !r.enabled ||
+    r.validUntil ||
+    r.scope !== "project/" + projectId ||
+    r.evidenceRefs?.length !== 1 ||
+    r.caseIds?.length !== 1 ||
+    (list && (!list[1] || protectedTerms.length < 2))
+  )
+    return false;
+  const parts = marking.exec(r.trigger);
+  if (!parts || topicFor(r.trigger, "standard") !== r.topic) return false;
+  // Even a partially shared name (e.g. a qualified list or sort field)
+  // leaves the relationship unresolved.
+  const terms = [context, ...protectedTerms].join("\n");
+  if ([...parts[1], ...parts[2]].some((ch) => terms.includes(ch))) return false;
+
+  return confirmedProjectEnding(db, r, projectId);
+}
+
+function independentOperation(r, target) {
+  const { protectedTerms } = target;
   const c = r.conditions;
   return (
     r.origin === "automatic" &&
@@ -875,6 +905,7 @@ function independentOperation(r, protectedTerms) {
     !["unknown", "any"].includes(c.object) &&
     r.trigger === r.action &&
     (independentAddition(r) ||
+      independentMarking(r, target) ||
       ((componentAction.test(r.trigger) ||
         (separateRetention(r.trigger, protectedTerms) &&
           !/(?:所有|之前|之后|若|如果|当|预设|取消|这|该|只|仅|除|全部|必须|不得|不|在|任何|有效期|前提|导出|文档|报告|外部|内部|按)/u.test(
@@ -899,7 +930,7 @@ function independentOperation(r, protectedTerms) {
 const namedList =
   /^(?!(?:所有|全部|相关|其他|同类|各类|当前|默认|这|那|某|该|此))(?:([\p{L}\d_-]{2,30}?)(列表|清单)(?:导出)?|(?:列表|清单)导出)$/u;
 function separateObject(r, target, source, product) {
-  const { writing, list, protectedTerms } = target;
+  const { writing, list } = target;
   if (
     (!writing && !list) ||
     r.conflict ||
@@ -914,7 +945,7 @@ function separateObject(r, target, source, product) {
     /文档|报告|周报|月报|日报|汇报|语言|document|report/iu.test(r.trigger)
   )
     return false;
-  if (independentOperation(r, protectedTerms)) return true;
+  if (independentOperation(r, target)) return true;
   if (
     list &&
     r.conditions?.workType === "writing" &&
@@ -983,7 +1014,25 @@ export function cognitivePolicy(ctx, w, q) {
       if (field) protectedTerms.push(normalize(field));
     }
   }
-  const target = { writing, list, protectedTerms };
+  const target = {
+    writing,
+    list,
+    protectedTerms,
+    db: ctx.db,
+    projectId: w.projectId,
+    context: [
+      w.goal,
+      intent,
+      text,
+      q.detail,
+      ...(q.options ?? []).flatMap((o) => [
+        o.title,
+        o.label,
+        o.description,
+        o.instruction,
+      ]),
+    ].join("\n"),
+  };
   const checks = [];
   for (const r of set.possible) {
     const source = languageSource(r);
@@ -1040,6 +1089,7 @@ export function cognitivePolicy(ctx, w, q) {
         x.digest === r.digest,
     ),
   );
+  if (matched.some((r) => r.referenceOnly)) return { status: "conflict" };
   const answer = matched[0]?.action;
   if (
     !short(answer, 2048) ||

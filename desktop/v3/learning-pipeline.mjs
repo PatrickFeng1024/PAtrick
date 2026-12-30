@@ -1,8 +1,14 @@
+import {
+  hasLearningReceipts,
+  reviewKey,
+  matchesAnswer,
+} from "./learning-receipts.mjs";
 import { postposedClaim } from "./learning-contract.mjs";
 import { learningDeadline } from "./learning-deadline.mjs";
 import {
   compare,
   semanticId,
+  relatedOnPage,
   RetiredEvidence,
 } from "./learning-comparison.mjs";
 import { resolveDirectory } from "./history-study.mjs";
@@ -18,6 +24,7 @@ import {
   publishable,
   noDecision,
   missingRuleContext,
+  assistanceOffer,
 } from "./learning-statements.mjs";
 import {
   learningOptionId,
@@ -65,6 +72,7 @@ import {
   isolatedAnalysis,
   promptVersion,
   usesAdditionalSubject,
+  usesOfferBoundary,
   usesRuleBoundaries,
   usesWitness,
   fail,
@@ -392,16 +400,21 @@ export async function installEpisodeLearning(
   const incompleteRules = new Set();
   ctx.cognitiveRuleRestricted = (opId) => incompleteRules.has(opId);
   function checkLegacyScope(j, events) {
-    if (usesRuleBoundaries(j.extractorVersion)) return;
+    const checkScope = !usesRuleBoundaries(j.extractorVersion);
+    const checkOffer = j.scanner && j.extractorVersion !== promptVersion;
+    if (!checkScope && !checkOffer) return;
     for (const [i, candidate] of j.candidates.entries()) {
-      if (candidate.kind !== "standard") continue;
+      if (candidate.kind !== "standard" || !matchesAnswer(j, candidate))
+        continue;
       const result = j.results[i];
       const id = result?.opId ?? (i === j.cursor && j.opId);
       if (!id || incompleteRules.has(id)) continue;
+      const text = events[candidate.index].text;
+      const offer = checkOffer && assistanceOffer(text, candidate);
+      if (!offer && !checkScope) continue;
       const op = db.get("cognitive:op:" + hash(id));
       if (
         op?.state !== "confirmed" ||
-        op.referenceOnly ||
         op.kind !== "standard" ||
         !op.evidenceRefs.includes(j.jobId) ||
         (result &&
@@ -409,7 +422,11 @@ export async function installEpisodeLearning(
         !op.caseIds?.includes(candidate.caseId)
       )
         continue;
-      if (missingRuleContext(events[candidate.index].text, candidate.quote))
+      // A non-answering reference still participates in project lookup.
+      if (
+        offer ||
+        (!op.referenceOnly && missingRuleContext(text, candidate.quote))
+      )
         incompleteRules.add(id);
     }
   }
@@ -1111,6 +1128,12 @@ export async function installEpisodeLearning(
           inputRefs: [...refs],
           inputDigest: hash(text),
         };
+        if (
+          j.scanner &&
+          j.stage === "verify" &&
+          usesOfferBoundary(j.extractorVersion)
+        )
+          audit.reviewKey = reviewKey(j, j.cursor, audit);
         return {
           result,
           timing: {
@@ -1522,10 +1545,9 @@ export async function installEpisodeLearning(
         return;
       }
       if (
-        current.projectReviewOnly &&
-        (evidence.occupied ||
-          evidence.baseVersion !== 0 ||
-          (!unbound && !j.projectId))
+        evidence.occupied ||
+        (current.projectReviewOnly &&
+          (evidence.baseVersion !== 0 || (!unbound && !j.projectId)))
       ) {
         await finishCandidate({
           caseOnly: true,
@@ -2526,6 +2548,125 @@ export async function installEpisodeLearning(
         )
     );
   }
+  // Sibling jobs supply context, never the scanner write itself. Match a
+  // settled result or the one cursor whose confirmation raced shutdown.
+  function scannerWrite(j, op) {
+    if (!j?.scanner || j.batchId !== op.batchId || j.grantRev !== op.grantRev)
+      return false;
+    // The first work-scoped format has no per-candidate stamp or session
+    // token. Require both stage records, a matching original operation and
+    // the original checked work reference. Never use this for project scope.
+    if (j.extractorVersion === "episode-3.3.0" && workReference(j, op))
+      return (
+        Array.isArray(j.audits) &&
+        ["extract", "verify"].every((stage) =>
+          j.audits.some((a) => a?.stage === stage),
+        )
+      );
+    if (matchesCommit(j, op))
+      return (
+        matchesAnswer(j, j.candidates[j.cursor]) &&
+        hasLearningReceipts(j, j.cursor)
+      );
+    return j.results.some((r, i) => {
+      const c = j.candidates[i];
+      if (
+        !matchesAnswer(j, c) ||
+        !op.caseIds?.includes(c.caseId) ||
+        r.caseId !== c.caseId ||
+        !hasLearningReceipts(j, i)
+      )
+        return false;
+      if (
+        r.association?.opId === op.opId &&
+        j.extractorVersion === promptVersion
+      )
+        return true; // proofFor and associations.verify revalidate the intent.
+      return (
+        !r.caseOnly &&
+        r.opId === op.opId &&
+        r.itemId === op.itemId &&
+        r.version === op.version &&
+        op.opId ===
+          fingerprint(
+            op.itemId,
+            op.baseVersion,
+            op.evidenceRefs,
+            c.caseId,
+            c.action,
+            op.relation,
+          )
+      );
+    });
+  }
+  // One source can contain several distinct decisions. Recover exactly
+  // the earlier items used to compare this proposal. Later siblings and
+  // the current index must never change what the original reviewer saw.
+  function confirmsReference(j, owner, op, events) {
+    const i =
+      j.opId === op.opId
+        ? j.cursor
+        : j.results.findIndex((r) => r.opId === op.opId);
+    const c = j.candidates[i];
+    if (!matchesAnswer(j, c)) return false;
+    const x = materialize(j, c, events);
+    if (x.caseOnly || !x.explicit || x.kind !== op.kind || x.scope !== op.scope)
+      return false;
+    const targetId = targetIdFor(x);
+    const old = [],
+      seen = new Set();
+    for (const { other, key } of relatedOnPage(j, i, c, x, targetId)) {
+      if (seen.has(key)) continue;
+      if (!matchesAnswer(j, other)) return false;
+      const question = j.cases.find((r) => r.caseId === other.caseId)?.question;
+      if (question && question.jobId !== j.jobId) return false;
+      const prev = materialize(
+        j,
+        other,
+        events,
+        question && events[question.index],
+      );
+      if (
+        prev.scope !== x.scope ||
+        prev.kind !== x.kind ||
+        prev.caseOnly ||
+        !safeConclusion(prev)
+      )
+        continue;
+      old.push(wire({ ...prev, ref: "o" + old.length }));
+      seen.add(key);
+    }
+    const pages = verificationPages(
+      { ...wire(x), reviewMode: "compare" },
+      old,
+      targetId,
+      0,
+      inputLimit(owner.processorPlan, "verify"),
+      !old.length &&
+        usesAdditionalSubject(j.extractorVersion) &&
+        x.projectReviewOnly === true &&
+        x.kind === "standard" &&
+        x.requireWitness === true &&
+        postposedClaim(x.quote),
+    );
+    if (
+      !pages.length ||
+      !pages.every((page) => hasLearningReceipts(j, i, hash(page.text)))
+    )
+      return false;
+    const input = contribution(
+      j,
+      owner,
+      x,
+      c,
+      { operation: "support", maturity: "active", caseIds: [c.caseId] },
+      { targetId, baseVersion: 0 },
+      [j],
+    );
+    return (
+      !!input && input.opId === op.opId && fingerprint(input) === op.inputDigest
+    );
+  }
   const previousCheck = ctx.verifyCognitiveContribution;
   ctx.verifyCognitiveContribution = async (op) => {
     const batch = batches.get(op.batchId);
@@ -2546,6 +2687,12 @@ export async function installEpisodeLearning(
       )
         return false;
     }
+    if (
+      confirmed &&
+      batch.scanner &&
+      !op.evidenceRefs.some((id) => scannerWrite(rows.get(id), op))
+    )
+      return false;
     let bound = confirmed;
     for (const id of op.evidenceRefs) {
       const j = rows.get(id);
@@ -2585,7 +2732,18 @@ export async function installEpisodeLearning(
       // A verified sibling cannot authorize a different candidate on this
       // page. Recheck the precise cases cited by a saved receipt or intent.
       const cross = hasScanQuestions(j);
-      if (pending || retired || cross || !verified.has(id)) {
+      const direct =
+        confirmed &&
+        j.scanner &&
+        j.projectId &&
+        op.scope === "project/" + j.projectId &&
+        op.maturity === "active" &&
+        op.relation === "create" &&
+        op.caseIds?.length === 1 &&
+        usesAdditionalSubject(j.extractorVersion) &&
+        !op.baseVersion &&
+        op.evidenceRefs.length === 1;
+      if (pending || retired || cross || direct || !verified.has(id)) {
         const events = await read(
           j,
           confirmed ? owner : batch,
@@ -2593,6 +2751,7 @@ export async function installEpisodeLearning(
           signal,
           { readOnly: retired || (confirmed && cross) || workReference(j, op) },
         );
+        if (direct && !confirmsReference(j, owner, op, events)) return false;
         if (cross) {
           const questions = await scanQuestions(j, (source) => {
             if (!confirmed) checkAccess(source, batch, "verify", signal);

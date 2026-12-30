@@ -11,6 +11,7 @@ import {
   version339,
   version3310,
   version3311,
+  version3312,
   withHorizon,
   previousVersions,
 } from "./v331-receipt-writer.mjs";
@@ -324,7 +325,8 @@ async function persistPrevious(f) {
     version === version338 ||
     version === version339 ||
     version === version3310 ||
-    version === version3311
+    version === version3311 ||
+    version === version3312
   ) {
     for (const { association: a } of j.results)
       if (a) assert.equal(a.proof, signedProof(j, b, a));
@@ -397,7 +399,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
 });
 
 test("T18c 待关联只接受当前协议完整回执，只有补证入口要求严格为真的本机核验", () => {
-  assert.equal(promptVersion, "episode-3.3.12");
+  assert.equal(promptVersion, "episode-3.3.13");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -970,6 +972,7 @@ for (const version of [
   version339,
   version3310,
   version3311,
+  version3312,
 ])
   for (const purpose of ["extract", "verify"]) {
     test("T12 升级不延长原处理授权 " + version + " " + purpose, async (t) => {
@@ -2620,3 +2623,331 @@ test("T25c 已登记项目恢复原版本，拒绝批次、范围或提取复核
     assert.deepEqual(f.calls, ["extract", "verify"]);
   }
 });
+
+const helpOffer = "有样张需要我复核的，可以直接让我核对。";
+for (const linked of [true, false]) {
+  const mode = linked ? "补登记" : "已登记";
+  test("T26a 重复许可不进入持久复核，不关联、不投票 " + mode, async (t) => {
+    const f = await fixture(t, [helpOffer, helpOffer, invoiceRule]);
+    if (!linked) await f.project();
+    selectAllReferences(f);
+    f.verdict = { operation: "create", basis: "projectRule" };
+    await f.scan();
+    if (linked) await f.project();
+    for (let i = 0; i < 2; i++) {
+      if (i) await f.boot();
+      const results = f.job().results;
+      assert.equal(results.length, 3);
+      assert.ok(
+        results
+          .slice(0, 2)
+          .every(
+            (r) =>
+              r.caseOnly &&
+              r.reason === "contextUnclear" &&
+              !r.association &&
+              !r.opId,
+          ),
+      );
+      assert.deepEqual(
+        f.items().map((x) => x.trigger),
+        [invoiceRule],
+      );
+      assert.equal(f.ops().length, 1);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    }
+    await f.revoke();
+    await f.boot();
+    assert.deepEqual(f.items(), []);
+  });
+
+  test(
+    "T26b 邻句的看看不干扰独立的长期要求，收到的上下文仍完整 " + mode,
+    async (t) => {
+      const offer = "有样张需要我复核的，可以直接让我看看。";
+      const duty = "以后交样都要标版号。";
+      const f = await fixture(t, [offer + duty]);
+      if (!linked) await f.project();
+      selectProjectItem(f, 0);
+      const all = f.extract;
+      f.extract = (events) => {
+        const packet = all(events),
+          c = packet.candidates[0];
+        const keys = Object.keys(events[0].units);
+        const cut = keys.findIndex((key) =>
+          events[0].units[key].includes("以后"),
+        );
+        assert.ok(cut > 0);
+        packet.candidates = [
+          { ...c, last: keys[cut - 1] },
+          { ...c, first: keys[cut] },
+        ];
+        return packet;
+      };
+      f.verdict = { basis: "projectRule", operation: "create" };
+      const reviewed = [];
+      f.onReview = (data) => reviewed.push(data);
+      await f.scan();
+      assert.equal(reviewed.length, 1, JSON.stringify(f.job().results));
+      assert.equal(reviewed[0].candidate.quote, duty);
+      assert.ok(JSON.stringify(reviewed[0]).includes(offer));
+      assert.equal(f.job().results[0].caseOnly, true);
+      if (linked) await f.project();
+      await f.boot();
+      const [saved] = f.items();
+      assert.equal(f.ops().length, 1, JSON.stringify(f.job().results));
+      assert.equal(saved.trigger, duty);
+      assert.equal(saved.referenceOnly, true);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    },
+  );
+
+  test(
+    "T26c 两次判别都同意的旧许可暂停使用，保留相邻标准和本人修改 " + mode,
+    async (t) => {
+      const f = await fixture(t, [helpOffer, invoiceRule], version3312);
+      selectAllReferences(f);
+      f.verdict = { operation: "create", basis: "projectRule" };
+      if (!linked) await f.project();
+      await f.scan();
+      if (linked) await f.project();
+      const both = f.items();
+      assert.equal(both.length, 2, JSON.stringify(f.job().results));
+      const held = both.find((x) => x.trigger === helpOffer),
+        keep = both.find((x) => x.trigger === invoiceRule);
+      const prior = f.store.detail(held.itemId),
+        disk = await readFile(join(f.dir, prior.path)),
+        ops = f.ops();
+      await persistPrevious(f);
+      for (let i = 0; i < 2; i++) {
+        await f.boot();
+        assert.deepEqual(f.ops(), ops);
+        const after = f.store.detail(held.itemId);
+        assert.match(after.problem, /暂停使用/u);
+        assert.equal(after.status, "candidate");
+        assert.equal(after.version, prior.version);
+        assert.equal(after.text, prior.text);
+        assert.deepEqual(await readFile(join(f.dir, prior.path)), disk);
+        assert.deepEqual(
+          f.items().map((x) => x.itemId),
+          [keep.itemId],
+        );
+        assert.equal(f.store.isRestricted(held.opId), true);
+        assert.equal(f.store.isRestricted(keep.opId), false);
+        assert.equal(
+          f.store.policyCandidates({ projectId: "p", query: invoiceRule })
+            .complete,
+          true,
+        );
+        assert.ok(
+          !f.store
+            .policyCandidates({ projectId: "p", query: helpOffer })
+            .possible.some((x) => x.itemId === held.itemId),
+        );
+        const grant = {
+          agent: "Codex",
+          accountRef: "synthetic",
+          sessionId: "later",
+          projectId: "p",
+          purpose: "judge",
+          expiry: f.clock + 500,
+        };
+        await assert.rejects(
+          f.store.grant({ ...grant, allowedRefs: [held] }),
+          /授权版本/u,
+        );
+        await f.store.grant({ ...grant, allowedRefs: [keep] });
+        assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+      }
+      const revised = "以后每张样张都要交验收经理复核。";
+      await f.store.commit({
+        item: {
+          ...held,
+          origin: "owner",
+          trigger: revised,
+          action: "交验收经理复核",
+        },
+        baseVersion: held.version,
+        relation: "owner",
+      });
+      await f.boot();
+      assert.equal(f.items().length, 2);
+      assert.equal(
+        f.items().find((x) => x.itemId === held.itemId).trigger,
+        revised,
+      );
+      assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+    },
+  );
+}
+
+test("T26c 缺失回执或提议与已确认操作错位时不能从同页借用", async (t) => {
+  for (const kind of [
+    "no receipts",
+    "missing extract",
+    "missing verify",
+    "wrong action",
+    "wrong version",
+    "wrong position",
+  ]) {
+    const f = await fixture(t, [invoiceRule], version3312);
+    await f.project();
+    selectProjectItem(f, 0);
+    await f.scan();
+    assert.equal(f.items().length, 1);
+    await persistPrevious(f);
+    const j = structuredClone(f.job());
+    if (kind === "no receipts") j.audits = [];
+    if (kind === "missing extract")
+      j.audits = j.audits.filter((x) => x.stage !== "extract");
+    if (kind === "missing verify")
+      j.audits = j.audits.filter((x) => x.stage !== "verify");
+    if (kind === "wrong action") j.candidates[0].action[0] += 3;
+    if (kind === "wrong version") j.results[0].version++;
+    if (kind === "wrong position") j.results[0].caseId = "other";
+    await f.ctx.db.save("episodeJob:" + j.jobId, j, j.rev);
+    await f.boot();
+    assert.equal(f.items().length, 0, kind);
+    assert.deepEqual(f.calls, ["extract", "verify"]);
+  }
+});
+
+for (const version of [version3312, undefined]) {
+  test(
+    "T26d 逐项恢复不能挪用同页另一条的原句、回执和操作 " +
+      (version ?? promptVersion),
+    async (t) => {
+      const other = "库存列表默认按更新时间排序。";
+      for (const change of [
+        "index",
+        "quote",
+        "first",
+        "second",
+        "duplicate",
+        "interrupt",
+        "digest",
+        "audit",
+      ]) {
+        const f = await fixture(t, [invoiceRule, other], version);
+        selectAllReferences(f);
+        f.verdict = { operation: "create", basis: "projectRule" };
+        await f.project();
+        await f.scan();
+        assert.equal(f.items().length, 2, change);
+        if (version) await persistPrevious(f);
+        const j = structuredClone(f.job()),
+          [v1, v2] = j.audits.filter((x) => x.stage === "verify");
+        assert(v1 && v2);
+        if (change === "index")
+          [j.candidates[0].index, j.candidates[1].index] = [1, 0];
+        if (change === "quote") j.candidates[1].quote[0] += 3;
+        if (change === "digest") {
+          const op = f.ops().find((x) => x.opId === j.results[1].opId);
+          await f.ctx.save(
+            "cognitive:op:" + hash(op.opId),
+            { ...op, inputDigest: "a".repeat(64) },
+            op.rev,
+          );
+        }
+        if (change === "audit") v2.inputDigest = "a".repeat(64);
+        if (change === "duplicate") Object.assign(v2, v1);
+        if (change === "first") j.audits = j.audits.filter((x) => x !== v1);
+        if (change === "second" || change === "interrupt")
+          j.audits = j.audits.filter((x) => x !== v2);
+        if (change === "interrupt") {
+          j.state = "committing";
+          j.cursor = 1;
+          j.opId = j.results.pop().opId;
+        }
+        await f.ctx.db.save("episodeJob:" + j.jobId, j, j.rev);
+        await f.boot();
+        assert.deepEqual(
+          f.items().map((x) => x.trigger),
+          change === "index"
+            ? []
+            : change === "first"
+              ? [other]
+              : [invoiceRule],
+          change,
+        );
+        assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+      }
+    },
+  );
+}
+test("T26d 交换临时协作和长期分工的来源时两项都不能借用，不能反向暂停", async (t) => {
+  const f = await fixture(t, [helpOffer, invoiceRule], version3312);
+  selectAllReferences(f);
+  f.verdict = { operation: "create", basis: "projectRule" };
+  await f.project();
+  await f.scan();
+  await persistPrevious(f);
+  const ops = f.ops();
+  const j = structuredClone(f.job());
+  [j.candidates[0].index, j.candidates[1].index] = [1, 0];
+  await f.ctx.db.save("episodeJob:" + j.jobId, j, j.rev);
+  await f.boot();
+  assert.equal(f.items().length, 0);
+  assert(ops.every((op) => !f.store.isRestricted(op.opId)));
+});
+
+for (const version of [version3312, undefined]) {
+  test(
+    "T26e 同一来源中的不同受众在逐项复核后重启仍有效 " +
+      (version ?? promptVersion),
+    async (t) => {
+      const external = "本项目以后外部文档一律用英文。";
+      for (const pair of [
+        [rule, external],
+        [external, rule],
+      ]) {
+        const f = await fixture(t, pair, version);
+        selectAllReferences(f);
+        const comparisons = [];
+        f.onReview = async (data) => {
+          comparisons.push(data.old.map((x) => x.quote));
+          f.verdict = {
+            operation: "create",
+            basis: "projectRule",
+            unrelated: data.old.map((x) => x.ref),
+          };
+        };
+        await f.project();
+        await f.scan();
+        assert.deepEqual(comparisons, [[], [pair[0]]]);
+        const live = f
+          .items()
+          .map((x) => x.trigger)
+          .sort();
+        assert.deepEqual(
+          live,
+          [...pair].sort(),
+          JSON.stringify(f.job().results),
+        );
+        if (version) await persistPrevious(f);
+        for (let i = 0; i < 2; i++) {
+          await f.boot();
+          assert.deepEqual(
+            f
+              .items()
+              .map((x) => x.trigger)
+              .sort(),
+            live,
+          );
+          assert(
+            f.store.policyCandidates({ projectId: "p", query: rule }).complete,
+          );
+          assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+        }
+        const j = structuredClone(f.job());
+        j.audits.pop();
+        await f.ctx.db.save("episodeJob:" + j.jobId, j, j.rev);
+        await f.boot();
+        assert.deepEqual(
+          f.items().map((x) => x.trigger),
+          [pair[0]],
+        );
+      }
+    },
+  );
+}

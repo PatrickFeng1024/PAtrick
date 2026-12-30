@@ -1,4 +1,5 @@
-import { matchesProtocol, usesRuleBoundaries } from "./learning-access.mjs";
+import { usesRuleBoundaries } from "./learning-access.mjs";
+import { receipt } from "./learning-receipts.mjs";
 
 const windowMs = 14 * 86400000;
 export function recentTimings(rows, now) {
@@ -73,19 +74,6 @@ export function estimateLearning({
     extract,
     verify: upper,
   };
-}
-
-// The host appends an audit only after accepting the page response. A
-// dispatch, a pending verdict or a write alone is not a review receipt.
-function receipt(job, audit, stage) {
-  return (
-    audit?.stage === stage &&
-    typeof audit.session === "string" &&
-    audit.session.trim().length > 0 &&
-    (!job.extractorVersion || matchesProtocol(audit, job.extractorVersion)) &&
-    (audit.inputRefs === undefined ||
-      (Array.isArray(audit.inputRefs) && audit.inputRefs.includes(job.jobId)))
-  );
 }
 
 export function hasVerification(job) {
