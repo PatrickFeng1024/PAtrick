@@ -14,6 +14,7 @@ import {
   timeOf,
   promptVersion,
   usesNumberedItems,
+  usesRuleBoundaries,
   usesWitness,
 } from "./learning-access.mjs";
 
@@ -27,6 +28,7 @@ import {
 } from "./learning-privacy.mjs";
 import {
   core,
+  additiveObligation,
   cutsRange,
   interpret,
   locateStatement,
@@ -889,6 +891,12 @@ export function materialize(job, c, events, question, proofs = []) {
   const privateQuote =
     !ranges || part.private || overlaps(ranges, c.quote) || !publishable(raw);
   const quote = privateQuote ? "" : raw;
+  const additive =
+    job.extractorVersion === promptVersion &&
+    c.kind === "standard" &&
+    c.projectBasis === "projectRule" &&
+    c.perItem === true &&
+    !!additiveObligation(quote);
   // A proposed action may be just the object of a prohibition. Keep the
   // entire negative sentence, including its subject, instead of inverting it.
   const defaultRule =
@@ -973,7 +981,7 @@ export function materialize(job, c, events, question, proofs = []) {
     )
   )
     caseReason = "contextUnclear";
-  else if (current && !choosing && statementVeto(text, c))
+  else if (current && !choosing && statementVeto(text, c, additive))
     caseReason = "contextUnclear";
   else if (spec.once) caseReason = "once";
   else if (recommendation) caseReason = "influence";
@@ -1038,10 +1046,11 @@ export function materialize(job, c, events, question, proofs = []) {
     mayReview && c.projectBasis === "projectRule" && c.kind === "standard";
   // A retention parameter always takes the creation-only path, even
   // when spaces make the duration look unlike an expiry to an old parser.
-  if ((windowsRow || retention !== undefined) && !caseReason)
+  if ((additive || windowsRow || retention !== undefined) && !caseReason)
     caseReason = "unverified";
   const unresolved = caseReason === "ambiguous" || caseReason === "unverified";
   const priorReview =
+    !additive &&
     !windowsRow &&
     retention === undefined &&
     contextProtocol &&
@@ -1053,6 +1062,7 @@ export function materialize(job, c, events, question, proofs = []) {
   // The text-wide risk signal may refer to a separate requirement. Never
   // override an event marker, a recommendation on this item, or a question.
   const extraReview =
+    !additive &&
     !windowsRow &&
     retention !== null &&
     currentProtocol &&
@@ -1081,7 +1091,7 @@ export function materialize(job, c, events, question, proofs = []) {
     retention === undefined &&
     ranges?.length === 0 &&
     (reviewable || (c.projectBasis === "projectFact" && c.kind === "fact")) &&
-    witnessEligible(text, c, part, spec, current && reviewable);
+    witnessEligible(text, c, part, spec, current && reviewable, additive);
   // The only difference may be a list marker. Removing it must never
   // turn a project reference into an unqualified product default.
   const item = witnessed && c.projectBasis && inNumberedLine(text, c.quote);
@@ -1098,10 +1108,10 @@ export function materialize(job, c, events, question, proofs = []) {
   if (contextReview) caseReason = undefined;
   if (
     !caseReason &&
-    job.extractorVersion === promptVersion &&
+    usesRuleBoundaries(job.extractorVersion) &&
     kind === "standard" &&
     !choosing &&
-    (!projectReviewOnly || defaultRule || language) &&
+    (additive || !projectReviewOnly || defaultRule || language) &&
     missingRuleContext(text, c.quote, itemReview)
   )
     caseReason = "contextUnclear";
@@ -1246,6 +1256,13 @@ function witnessPair(quote, subject, predicate) {
     )
   )
     return false;
+  if (quote.includes("不只是")) {
+    // A literal but partial quote of the first action proves neither the
+    // second obligation nor its subject. Only keep this boolean in the log.
+    const proof = additiveObligation(quote);
+    if (!proof || subject !== proof.subject || predicate !== proof.predicate)
+      return false;
+  }
   const i = quote.indexOf(subject);
   const j = quote.indexOf(predicate);
   if (

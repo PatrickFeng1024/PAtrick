@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
-import { productDefault, retentionSubject } from "./learning-statements.mjs";
+import {
+  additiveObligation,
+  productDefault,
+  retentionSubject,
+} from "./learning-statements.mjs";
 import { writingObject } from "./cognitive-index.mjs";
-import { ownerInput } from "./experience.mjs";
+import { ownerInput, topicFor } from "./experience.mjs";
 import { matchesGrant } from "./delivery.mjs";
 import { parsed } from "./routing.mjs";
 
@@ -830,6 +834,35 @@ function separateRetention(raw, terms) {
     );
   });
 }
+// A concrete statement about a different operation may be excluded for
+// the two named question types below. A reference to documents or their
+// language, order or a shared audience still has to reach the owner.
+function independentAddition(r) {
+  const s = r.trigger;
+  if (
+    r.referenceOnly !== true ||
+    r.version !== 1 ||
+    !additiveObligation(s) ||
+    topicFor(s, "standard") !== r.topic
+  )
+    return false;
+  if (
+    /[文语译]|撰写|周报|日报|简报|月报|报告|汇报|通报|稿件|对外|内部|外部|输出格式|例外|除外|改为|适用|约定|限制|规则|导出|默认|列表|清单|排序|次序|排列|排在|排到|靠[前后]|置[顶底]|优先|[升降倒正逆]序|依次|按.*排|[它其此这那]|相关|上述|或者|以及|否则|[a-z]/iu.test(
+      s,
+    )
+  )
+    return false;
+  // "该轮" must point back to a literal noun in this sentence, never
+  // to an unstated object of the next question.
+  for (const m of s.matchAll(/该(.)/gu)) {
+    if (/[项条份个]|[栏列]/u.test(m[1]) || !s.slice(0, m.index).includes(m[1]))
+      return false;
+  }
+  return !/该$|[，,]\s*(?:所有|全部|任何|仅)|(?:所有|全部|任何)(?:的|都|均|按|以|要|必须|需)|(?<![\p{Script=Han}]{2})顺序/u.test(
+    s,
+  );
+}
+
 function independentOperation(r, protectedTerms) {
   const c = r.conditions;
   return (
@@ -841,14 +874,15 @@ function independentOperation(r, protectedTerms) {
     c.object === r.topic &&
     !["unknown", "any"].includes(c.object) &&
     r.trigger === r.action &&
-    (componentAction.test(r.trigger) ||
-      (separateRetention(r.trigger, protectedTerms) &&
-        !/(?:所有|之前|之后|若|如果|当|预设|取消|这|该|只|仅|除|全部|必须|不得|不|在|任何|有效期|前提|导出|文档|报告|外部|内部|按)/u.test(
+    (independentAddition(r) ||
+      ((componentAction.test(r.trigger) ||
+        (separateRetention(r.trigger, protectedTerms) &&
+          !/(?:所有|之前|之后|若|如果|当|预设|取消|这|该|只|仅|除|全部|必须|不得|不|在|任何|有效期|前提|导出|文档|报告|外部|内部|按)/u.test(
+            r.trigger,
+          ))) &&
+        !/它|该|其|此|这|那|相关|上述|并|同时|或者|以及|否则|例外|默认|列表|清单|排序|顺序|排列|[升降倒正]序|优先|置顶|语言|语种|翻译/u.test(
           r.trigger,
         ))) &&
-    !/它|该|其|此|这|那|相关|上述|并|同时|或者|以及|否则|例外|默认|列表|清单|排序|顺序|排列|[升降倒正]序|优先|置顶|语言|语种|翻译/u.test(
-      r.trigger,
-    ) &&
     !languageValue.test(r.trigger) &&
     !protectedTerms.some(
       (term) =>

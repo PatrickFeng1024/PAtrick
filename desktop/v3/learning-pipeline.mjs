@@ -63,6 +63,7 @@ import {
   inputLimit,
   isolatedAnalysis,
   promptVersion,
+  usesRuleBoundaries,
   usesWitness,
   fail,
 } from "./learning-access.mjs";
@@ -389,7 +390,7 @@ export async function installEpisodeLearning(
   const incompleteRules = new Set();
   ctx.cognitiveRuleRestricted = (opId) => incompleteRules.has(opId);
   function checkLegacyScope(j, events) {
-    if (j.extractorVersion === promptVersion) return;
+    if (usesRuleBoundaries(j.extractorVersion)) return;
     for (const [i, candidate] of j.candidates.entries()) {
       if (candidate.kind !== "standard") continue;
       const result = j.results[i];

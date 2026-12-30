@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v3311-fixture.mjs
+  - desktop/v3/test/v3311-additive.test.mjs
+  - desktop/v3/test/v3311-policy.test.mjs
+  - desktop/v3/test/fixtures/v3311-additive.json
   - desktop/v3/test/v3310-scope.test.mjs
   - desktop/v3/test/fixtures/v3310-scope.json
   - desktop/v3/test/v3310-metrics.test.mjs
@@ -557,3 +561,5 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 **启动预览**　日志超过 4,096 序号并有可展示的工作标题时，写入线程用一次性消息通道等待主进程处理预览，完成后再读原文件核对，才允许清理和写入。拒绝、断开或 30 秒未确认时保持只读。主进程只回是否完成，不传回异常详情。没有预览的启动不等待。
 
 **3.3.10 从判断到用途**　`learning-statements` 读取原句的两侧，检查未结束的引导、共同标题和后置例外。`episode-consolidator` 在准入末尾执行，不能靠收到完整的复核意见放行。对象与陈述验证完整后缀、唯一性、顺序、句界与遗漏否定。用 `episode-3.3.10` 生成新任务。旧协议可验证已确认的资料，不能发新请求。后台按会话统计真实复核，按条目标识统计生效，分别说明条件、补证、分类或冲突。
+
+**3.3.11 追加要求**　只对本版完整的逐项项目要求识别“不只是……还必须……”。检查同句的两个动作和两侧限定。可定位的主体与完整陈述只作补证核对，不从生成内容写 Markdown。复核一致后只能新增项目参考。使用前区分独立操作与同一主题、字段、例外和反例。3.3.10 已确认的回执按原编号、补证与范围规则只读。

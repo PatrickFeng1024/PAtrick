@@ -35,7 +35,14 @@ const version335 = "episode-3.3.5";
 const version336 = "episode-3.3.6";
 const version338 = "episode-3.3.8";
 const version339 = "episode-3.3.9";
-const withHorizon = [version335, version336, version338, version339];
+const version3310 = "episode-3.3.10";
+const withHorizon = [
+  version335,
+  version336,
+  version338,
+  version339,
+  version3310,
+];
 const previousVersions = [version331, version332, version333, ...withHorizon];
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
@@ -86,7 +93,11 @@ async function receiptWriter(version) {
           ...result,
           source: result.source
             .toString()
-            .replace("job.extractorVersion === promptVersion &&", "false &&"),
+            .replace("job.extractorVersion === promptVersion &&", "false &&")
+            .replace(
+              "usesRuleBoundaries(job.extractorVersion) &&",
+              version === version3310 ? "true &&" : "false &&",
+            ),
         };
       if (url !== access + suffix) return result;
       const source = result.source
@@ -368,7 +379,8 @@ async function persistPrevious(f) {
   if (
     version === version336 ||
     version === version338 ||
-    version === version339
+    version === version339 ||
+    version === version3310
   ) {
     for (const { association: a } of j.results)
       if (a) assert.equal(a.proof, signedProof(j, b, a));
@@ -441,7 +453,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
 });
 
 test("T18c 待关联只接受当前协议完整回执，只有补证入口要求严格为真的本机核验", () => {
-  assert.equal(promptVersion, "episode-3.3.10");
+  assert.equal(promptVersion, "episode-3.3.11");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -1008,7 +1020,7 @@ test("T12 已确认的 3.3.1 只跟随原根目录和原项目，移交不改绑
   assert.deepEqual(f.calls, ["extract", "verify"]);
 });
 
-for (const version of [version331, version338, version339])
+for (const version of [version331, version338, version339, version3310])
   for (const purpose of ["extract", "verify"]) {
     test("T12 升级不延长原处理授权 " + version + " " + purpose, async (t) => {
       const f = await fixture(t, [rule], version);
@@ -2411,3 +2423,94 @@ for (const linked of [true, false])
         assert.deepEqual(f.calls, calls);
       },
     );
+
+const additiveLog = "日志系统不只是记录操作，还得保存快照。";
+const proof24 = {
+  basis: "projectRule",
+  subject: "日志系统",
+  predicate: "不只是记录操作，还得保存快照",
+};
+for (const registered of [true, false])
+  test(
+    "T24c 追加要求只创建一条项目参考，重启与撤权 " +
+      (registered ? "先登记" : "补登记"),
+    async (t) => {
+      const f = await fixture(t, [additiveLog]);
+      if (registered) await f.project();
+      selectProjectItem(f, 0);
+      f.verdict = proof24;
+      await f.scan();
+      if (!registered) {
+        assert.deepEqual(f.ops(), []);
+        const [result] = f.job().results;
+        assert.equal(result.reason, "awaitingProject");
+        assert.equal(result.association.review.witness, true);
+        await f.boot();
+        await f.project();
+      }
+      const ops = f.ops();
+      assert.equal(ops.length, 1);
+      assert.equal(ops[0].relation, "create");
+      assert.equal(ops[0].version, 1);
+      assert.equal(ops[0].referenceOnly, true);
+      assert.deepEqual(ops[0].counterRefs, []);
+      for (let n = 0; n < 2; n++) {
+        await f.boot();
+        await f.project();
+        assert.deepEqual(f.ops(), ops);
+        const [entry] = f.items();
+        assert.equal(entry.trigger, additiveLog);
+        assert.equal(entry.action, additiveLog);
+        assert.equal(entry.referenceOnly, true);
+        assert.equal(entry.scope, "project/p");
+        assert.deepEqual(f.items("q"), []);
+        assert.equal(entry.caseIds.length, 1);
+      }
+      await f.revoke();
+      await f.boot();
+      assert.deepEqual(f.items(), []);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    },
+  );
+test("T24c 只证明第一项时，无论是否已登记项目都不留下可生效的回执", async (t) => {
+  for (const registered of [true, false]) {
+    const f = await fixture(t, [additiveLog]);
+    if (registered) await f.project();
+    selectProjectItem(f, 0);
+    f.verdict = { ...proof24, predicate: "不只是记录操作" };
+    await f.scan();
+    assert.equal(f.job().results[0].association, undefined);
+    assert.equal(f.job().results[0].reason, "witnessMismatch");
+    await f.boot();
+    await f.project();
+    assert.deepEqual(f.ops(), []);
+    assert.deepEqual(f.calls, ["extract", "verify"]);
+  }
+});
+test("T24d 旧协议不能获得新的追加复核资格，3.3.10 的独立补证仍可只读复原", async (t) => {
+  const f = await fixture(t, [additiveLog, "报修单依楼栋归类。"], version3310);
+  selectAllReferences(f);
+  f.verdict = {
+    basis: "projectRule",
+    subject: "报修单",
+    predicate: "依楼栋归类",
+  };
+  await f.scan();
+  await f.project();
+  assert.equal(f.job().results[0].caseOnly, true);
+  assert.equal(f.job().results[1].association.review.witness, true);
+  await persistPrevious(f);
+  const ops = f.ops(),
+    prior = f.job();
+  assert.equal(ops.length, 1);
+  for (let n = 0; n < 2; n++) {
+    await f.boot();
+    await f.project();
+    assert.deepEqual(f.job(), prior);
+    assert.deepEqual(f.ops(), ops);
+    const [kept] = f.items();
+    assert.equal(kept.trigger, "报修单依楼栋归类。");
+    assert.equal(kept.referenceOnly, true);
+  }
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});

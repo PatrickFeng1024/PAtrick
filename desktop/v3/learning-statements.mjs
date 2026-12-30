@@ -762,7 +762,7 @@ function qualificationOutside(b, [from, to], s) {
   }
   return false;
 }
-export function statementVeto(text, c) {
+export function statementVeto(text, c, additive = false) {
   const s = instructionFor(text, c);
   const b = Buffer.from(text);
   const tail = b.subarray(c.quote[1]).toString();
@@ -771,7 +771,8 @@ export function statementVeto(text, c) {
     /需不需要|应不应该|适不适合|([\p{Script=Han}])不\1|要多(?:久|长)|几(?:天|次|秒)合适/u.test(
       s,
     ) ||
-    onHold.test(s) ||
+    (onHold.test(s) &&
+      !(additive && core(s) === core(b.subarray(...c.quote).toString()))) ||
     qualificationOutside(b, c.quote, s) ||
     tentativeTail.test(tail) ||
     collective.test(text) ||
@@ -1524,9 +1525,86 @@ function itemAssertion(s) {
   );
 }
 
+// Read a narrowly scoped additive construction before looking for "只是"
+// or "还得". The return value binds the proof to the spoken subject and
+// the full obligation. It cannot be used as a proposed action or a grant.
+export function additiveObligation(raw) {
+  if (typeof raw !== "string" || !raw.includes("不只是")) return;
+  const s = core(raw);
+  if (
+    s.length > 256 ||
+    !/^[\p{L}\d_，, -]+$/u.test(s) ||
+    /[我你他她旧那试想拟暂]|这[批单轮份]|过去|以前|上个项目|上一个项目|别的项目|别处|据称|据说|传闻|据悉|转述|别家|竞品|友商|别人|其他|第三方|曾经|昨天|举例|比如|希望|计划|考虑|建议|决定|授权|讨论|审批|通过|等|反馈|批准|确认|拍板|未|没|前提|方案|请|麻烦|签[字批名]|才[能可]|[待再]定|同意|商量|评估|过会|弄清|核准|研究|保留意见|作罢|主管|老板|领导|客户|上级|负责人/u.test(
+      s,
+    )
+  )
+    return;
+  const [prefix, tail, duplicate] = s.split("不只是");
+  if (!tail || duplicate !== undefined || reserved(prefix + " " + tail)) return;
+  const [first, second, remainder] = tail.split(/[，,]\s*/u);
+  if (!second || remainder !== undefined || first.trim().length < 2) return;
+  const obligation =
+    /^([\p{L}\d_-]{0,16}?)(?:还必须|还得|还需(?:要)?|还要|也(?:需(?:要)?|要)|必须|需要|应当|应该|都要)(?!先|再|问|找|由|靠|听|看|去|待|让)([\p{L}\d_-]{3,64})$/u.exec(
+      second,
+    );
+  if (!obligation) return;
+  const [, later, action] = obligation;
+  // One named subject. A hold word anywhere except the verb of the
+  // second obligation is still a veto. Do not match across a sentence.
+  if (onHold.test([prefix, first, later, action].join(" "))) return;
+  if (prefix) {
+    const name = prefix.replace(
+      /^(?:以后|往后|今后|从现在起|每(?:次|当)[^，,]{2,22}[，,]\s*)/u,
+      "",
+    );
+    if (
+      later ||
+      !/^[\p{L}\d_-]{1,14}(?:系统|平台|工具|日志|台账|页面|模块|记录表|编辑器|播放器|日历|界面|程序|看板|屏)上?$/u.test(
+        name,
+      ) ||
+      /[的说据]|[引举]例|当时|去年|原有|原来|历史|上代|上一|另一|[某对]方|规定|提出/u.test(
+        name,
+      )
+    )
+      return;
+    return {
+      subject: name.replace(/上$/u, ""),
+      predicate: s.slice(prefix.length),
+    };
+  }
+  if (
+    later.length >= 2 &&
+    !/个别|别的|另一|曾经|之前|上家|别处|原先|原来|某家/u.test(later)
+  )
+    return { subject: later, predicate: second.slice(later.length) };
+}
+
+// Fail closed on free-standing qualifications and unsupported amendments
+// even when a verifier is overly confident about the selected sentence.
+function independentBeside(raw) {
+  const body = core(raw);
+  return (
+    !body ||
+    (/^[\p{L}\d_，, -]{6,96}$/u.test(body) &&
+      !/[我你那这仅只曾待没未]|本人|保留|作罢|叫停|主管|例子|另定|条件|试行|撤|取消|作废|再说|[限做用]一次|拒绝|例外|有限|上[述文]|不|补充|限制|前提/u.test(
+        body,
+      ) &&
+      /^[\p{L}\d_-]{3,24}[，,]\s*(?:也|还)(?:必须|需要|要|得|应当|都要).{3,}/u.test(
+        body,
+      ))
+  );
+}
+
 // Used only for a new, project-local entry. A positive answer permits
 // one ordinary verification, never a write or an inferred restriction.
-export function witnessEligible(text, c, part, spec, listRule = false) {
+export function witnessEligible(
+  text,
+  c,
+  part,
+  spec,
+  listRule = false,
+  additive = false,
+) {
   if (
     !part.complete ||
     part.private ||
@@ -1563,7 +1641,7 @@ export function witnessEligible(text, c, part, spec, listRule = false) {
     pureTask.test(claim) ||
     request.test(claim) ||
     prerequisite.test(claim) ||
-    reserved(claim) ||
+    (reserved(claim) && !additive) ||
     sharedLimit.test(claim) ||
     denial.test(claim) ||
     reported.test(claim) ||
@@ -1583,6 +1661,8 @@ export function witnessEligible(text, c, part, spec, listRule = false) {
     return false;
   const before = b.subarray(0, lo).toString(),
     after = b.subarray(hi).toString();
+  if (additive && (!independentBeside(before) || !independentBeside(after)))
+    return false;
   const openingFact = fact && !part.qualified && !before.trim();
   const commaBoundary = openingFact && /^\s*[,，]/u.test(after);
   if (

@@ -1,4 +1,4 @@
-import { matchesProtocol, promptVersion } from "./learning-access.mjs";
+import { matchesProtocol, usesRuleBoundaries } from "./learning-access.mjs";
 
 const windowMs = 14 * 86400000;
 export function recentTimings(rows, now) {
@@ -125,7 +125,7 @@ export function noReviewNeeded(job) {
         (localDecisions.has(r.reason) ||
           (r.reason === "contextUnclear" &&
             job.requiresVerification === false &&
-            job.extractorVersion === promptVersion)),
+            usesRuleBoundaries(job.extractorVersion))),
     )
   );
 }

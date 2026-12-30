@@ -125,6 +125,9 @@ test("T23c 无提议、本机筛掉、复用和旧回执缺失分开，写入不
     results: [{ ...declined, reason: "contextUnclear" }],
   });
   assert.equal(progress(localContext).noVerification, 1);
+  localContext.extractorVersion = "episode-3.3.10";
+  localContext.audits[0].promptVersion = localContext.extractorVersion;
+  assert.equal(progress(localContext).noVerification, 1);
   localContext.extractorVersion = old.extractorVersion;
   localContext.audits[0].promptVersion = old.extractorVersion;
   assert.equal(progress(localContext).verificationUnknown, 1);
