@@ -1,3 +1,4 @@
+import checksums from "electron/checksums.json" with { type: "json" };
 import { packager } from "@electron/packager";
 import { createReadStream } from "node:fs";
 import { cp, mkdtemp, writeFile, readFile, mkdir, rm } from "node:fs/promises";
@@ -45,7 +46,13 @@ const privacy = {
   NSSpeechRecognitionUsageDescription:
     "仅在本机识别听写内容，识别结果由你确认后发送。",
 };
+// Use the manifest shipped by the lockfile-pinned dependency. @electron/get
+// verifies the ZIP on cache hits too, without fetching a second manifest.
+const archive = `electron-v${devDependencies.electron}-darwin-${process.arch}.zip`;
+if (!/^[0-9a-f]{64}$/u.test(checksums[archive] ?? ""))
+  throw Error("Missing checksum for the pinned Electron archive");
 const [path] = await packager({
+  download: { checksums },
   dir: staging,
   name: "PAtrick",
   appBundleId,

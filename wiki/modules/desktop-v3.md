@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v331-live-trust.test.mjs
   - desktop/v3/learning-association.mjs
   - desktop/v3/test/v331-associate.test.mjs
   - desktop/v3/test/v331-upgrade.test.mjs
@@ -232,6 +233,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**Mac 安装包**　构建时用锁定的 Electron 依赖所附清单验证相同版本与架构的 ZIP，缺少对应摘要即中止。已缓存正确的 ZIP 时无需联网另取清单。首次下载运行时仍需网络。
 
 **3.3.1 项目判断**　项目用途和产品默认行为分别归入项目记忆与标准。普通执行指令只计检查。项目型表达须在两次判读中语义一致。已通过原批次复核、唯一缺项为目录归属时暂存为待关联案例。[补关联](../../desktop/v3/learning-association.mjs)只在本机核实来源、精确根目录身份、现有条目和批次有效性，沿用原贡献日志提交。登记目录不能触发额外模型调用，目录移交不能转移原判断。
 

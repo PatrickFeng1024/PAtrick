@@ -3,6 +3,8 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/pack.mjs
+  - desktop/v3/test/v331-live-trust.test.mjs
   - desktop/v3/test/v331-associate.test.mjs
   - desktop/v3/test/v331-path-privacy.test.mjs
   - desktop/v3/test/v331-upgrade.test.mjs
@@ -75,6 +77,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+**Mac 构建复验**　已安装锁定的依赖且缓存 Electron 运行包时，断网运行桌面端的 `npm run pack:mac`。核对产物 SHA-256、挂载卷、应用签名与 `app.asar`，再对主程序运行实包验收。缺少对应架构的校验值应中止。
 
 **3.3.1 实证**　从 `desktop/v3` 运行 `node --test test/v33*.test.mjs test/episode-learning.test.mjs test/learning-privacy.test.mjs`。检查未核实输入零外发、普通任务误建、请求级代号、项目补关联不重发、同对象代答及授权中断恢复。真实历史按独立批次保留清单、先验判读和原文核对，仓库只保存匿名统计。原始与二次意见有分歧时均保留，缺少本人盲评须注明。
 
