@@ -500,8 +500,18 @@ export async function installEpisodeLearning(
   };
   // A request's plan never upgrades its evidence. Each source belongs to
   // its own batch and, for history, a separately confirmed scanner range.
-  function sourceProtocol(j, owner, version) {
+  function sourceProtocol(j, owner, version, confirmed = false) {
+    const rangePlan =
+      j.scanner && db.get("rangeBatch:" + j.batchId)?.processorPlan;
+    // Only the original 3.3.0 scanner omitted this field. On read-only
+    // recovery require its other version fields to agree, if present.
+    const legacyRange =
+      confirmed &&
+      version === "episode-3.3.0" &&
+      rangePlan &&
+      !Object.hasOwn(rangePlan, "contractVersion");
     return (
+      j.range != null &&
       j.batchId === owner.batchId &&
       !!j.scanner === !!owner.scanner &&
       !!j.live === !!owner.live &&
@@ -513,7 +523,7 @@ export async function installEpisodeLearning(
       j.jobId === fingerprint(owner.batchId, j.signature) &&
       (!j.scanner ||
         matchesProtocol(
-          db.get("rangeBatch:" + j.batchId)?.processorPlan,
+          legacyRange ? { ...rangePlan, contractVersion: version } : rangePlan,
           version,
           "contractVersion",
         ))
@@ -2544,7 +2554,8 @@ export async function installEpisodeLearning(
       // Cached source bytes cannot authorize a write. Check every dependency
       // under the committing batch as well as its own original grant.
       if (!confirmed) checkAccess(j, batch, "verify", signal);
-      else if (!sourceProtocol(j, owner, j.extractorVersion)) return false;
+      else if (!sourceProtocol(j, owner, j.extractorVersion, true))
+        return false;
       if (
         j.directoryBound &&
         !j.projectId &&

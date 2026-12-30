@@ -6,6 +6,7 @@ import {
   setImmediate as nextTurn,
   setTimeout as delay,
 } from "node:timers/promises";
+import { receiptWriter, version332 } from "./v331-receipt-writer.mjs";
 import { openJournal } from "../journal.mjs";
 import { installBudget } from "../budget.mjs";
 import { installCognitiveStore } from "../cognitive-store.mjs";
@@ -91,7 +92,7 @@ function answer(data) {
     agrees: true,
   };
 }
-async function fixture(t, scanner = false) {
+async function fixture(t, scanner = false, originalVersion) {
   const dir = await mkdtemp(join(import.meta.dirname, ".episodes-"));
   const f = { calls: [], data: new Map(), reads: 0, clock: Date.now() };
   // Advancing the queue clock must not rewrite a frozen source timestamp.
@@ -172,6 +173,9 @@ async function fixture(t, scanner = false) {
       await installLearning(ctx);
       await installTranscriptScanner(ctx);
       await ctx.episodeLearning.connectScanner();
+    } else if (originalVersion && !f.service) {
+      const host = await receiptWriter(originalVersion);
+      await host.installEpisodeLearning(ctx);
     } else await installEpisodeLearning(ctx);
     f.service = ctx.episodeLearning;
   };
@@ -849,23 +853,46 @@ test("T11 普通标准被独立复核为项目事实时不得写入或充当旧�
   assert.equal(row.results[0].association, undefined);
 });
 
-test("T14 依赖旧协议的判断挂起，其他独立信息仍可生效，不重发旧依据", async (t) => {
+test("T25c 仅覆盖两处版本号不能将混版记录冒充旧版确认依据", async (t) => {
   const f = await fixture(t);
   await f.run("previous");
+  assert.equal(f.store.list().length, 1);
   const [row] = f.ctx.db.all("episodeJob:");
   const b = f.ctx.db.get("episodeBatch:previous");
-  const version = "episode-3.3.2";
   await f.ctx.db.save(
     "episodeJob:" + row.jobId,
-    { ...row, extractorVersion: version },
+    { ...row, extractorVersion: version332 },
     row.rev,
   );
   await f.ctx.db.save(
     "episodeBatch:previous",
-    { ...b, processorPlan: { ...b.processorPlan, promptVersion: version } },
+    { ...b, processorPlan: { ...b.processorPlan, promptVersion: version332 } },
     b.rev,
   );
+  for (let i = 0; i < 2; i++) {
+    await f.boot();
+    const [stale] = f.store.list();
+    assert.equal(stale.status, "candidate");
+    assert.equal(stale.problem, "来源待复核");
+    assert.deepEqual(f.store.lookup({ scope: "project/p" }), []);
+    assert.deepEqual(
+      f.calls.map((x) => x.stage),
+      ["extract", "verify"],
+    );
+  }
+});
+
+test("T14 依赖旧协议的判断挂起，其他独立信息仍可生效，不重发旧依据", async (t) => {
+  const f = await fixture(t, false, version332);
+  await f.run("previous");
+  const [row] = f.ctx.db.all("episodeJob:");
+  const b = f.ctx.db.get("episodeBatch:previous");
+  assert.equal(row.extractorVersion, version332);
+  assert.equal(b.processorPlan.promptVersion, version332);
+  assert.equal(row.audits.length, 2);
+  assert(row.audits.every((a) => a.promptVersion === version332));
   await f.boot();
+  assert.equal(f.store.lookup({ scope: "project/p" }).length, 1);
   const duty = "我负责车站排班。";
   f.data.set("now", [event("new-rule", text), event("new-duty", duty)]);
   f.answer = (d) => {
@@ -1670,7 +1697,9 @@ test("T19b · 确认重发后登录预检失败，未决页仍须用新摘要确
   f.ctx.analyzeLearning = analyze;
   const retryScope = checkedScope(out, 1);
   assert.notEqual(retryScope, stale);
-  await assert.rejects(f.service.control({ batchId: "s", action: "retryAuth" }));
+  await assert.rejects(
+    f.service.control({ batchId: "s", action: "retryAuth" }),
+  );
   await assert.rejects(
     f.service.control({ ...retry, confirm: true, retryScope: stale }),
   );

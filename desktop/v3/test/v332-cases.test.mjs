@@ -113,6 +113,7 @@ async function fixture(t, sizes, version = promptVersion, jobFields) {
     grant: { grantRev: 1, readRange: batch.grantRefs, processors: [] },
     processorPlan: { ...processorPlan, key: fingerprint(processorPlan) },
   });
+  f.jobIds = [];
   // The journal enumerates the most recently saved job first.
   for (const source of batch.feeds.Codex.toReversed()) {
     const { ordinal, sourceRef, sourceRev, accountRef, end } = source;
@@ -127,10 +128,17 @@ async function fixture(t, sizes, version = promptVersion, jobFields) {
       analyzed: true,
     });
     const anchors = page.events.map(anchorEvent);
-    const jobId = "job" + ordinal;
+    const signature = fingerprint(sourceRef, sourceRev, { end }, version);
+    const jobId = fingerprint(batchId, signature);
+    f.jobIds[ordinal] = jobId;
     await db.save("episodeJob:" + jobId, {
       ...input,
       jobId,
+      signature,
+      audits: [
+        { stage: "extract", promptVersion: version },
+        { stage: "verify", promptVersion: version },
+      ],
       scanner: true,
       sourceRef,
       sourceRev,
@@ -188,7 +196,7 @@ for (const version of ["episode-3.3.0", "episode-3.3.1", promptVersion])
     const active = () =>
       f.ctx.cognitiveSourceActive({
         batchId: f.batchId,
-        evidenceRefs: ["job0"],
+        evidenceRefs: [f.jobIds[0]],
         scope: "work",
       });
     const original = await f.cases();
@@ -296,7 +304,7 @@ test("T12 旧目录例外仍核对作者、目录和原文，不能提交查阅�
 
 test("T12 已知失效来源不再读正文，独立来源仍可核实", async (t) => {
   const f = await fixture(t, [2, 1]);
-  const invalid = f.db.get("episodeJob:job0").sourceRef;
+  const invalid = f.db.get("episodeJob:" + f.jobIds[0]).sourceRef;
   f.ctx.cognitive.sourceInvalid = (ref) => ref === invalid;
   const seq = f.db.seq;
   assert.deepEqual((await f.cases()).rows, [
@@ -351,7 +359,7 @@ test("T12 无有效操作 ID 时不匹配未关联结果，也不借用同条目
   for (const opId of [undefined, null, "", "  ", 1]) {
     const valid = await f.ctx.verifyCognitiveContribution({
       batchId: f.batchId,
-      evidenceRefs: ["job0"],
+      evidenceRefs: [f.jobIds[0]],
       itemId: "item",
       scope: "project/p",
       opId,
@@ -435,11 +443,14 @@ for (const [name, change] of [
   ["授权页被替换", (f) => f.change("rangeGrant:" + f.batchId + ":0", {})],
   ["已读来源检查点改版", (f) => f.change("rangePoint:" + f.batchId + ":0", {})],
   ["学习批次改版", (f) => f.change(f.batchKey, { state: "paused" })],
-  ["已读任务改版", (f) => f.change("episodeJob:job0", { invalid: true })],
+  [
+    "已读任务改版",
+    (f) => f.change("episodeJob:" + f.jobIds[0], { invalid: true }),
+  ],
   [
     "已读来源失效标记变化",
     (f) => {
-      const ref = f.db.get("episodeJob:job0").sourceRef;
+      const ref = f.db.get("episodeJob:" + f.jobIds[0]).sourceRef;
       f.ctx.cognitive.sourceInvalid = (id) => id === ref;
     },
   ],
@@ -454,7 +465,7 @@ for (const [name, change] of [
     (f) =>
       f.db.save(
         "episodeWithdrawn:" +
-          fingerprint(f.db.get("episodeJob:job0").sourceRef),
+          fingerprint(f.db.get("episodeJob:" + f.jobIds[0]).sourceRef),
         { withdrawnAt: f.clock },
       ),
   ],
@@ -471,21 +482,57 @@ for (const [name, change] of [
   });
 }
 
-test("T12 已确认的旧工作参考保留范围，查看不等于项目授权", async t=>{
-  const {hash}=await import("../journal.mjs");
-  const input={itemId:"old-reference",opId:"completed",maturity:"emerging",version:1};
-  const f=await fixture(t,[1],"episode-3.3.0",()=>({results:[input]}));
-  const job = f.db.get("episodeJob:job0");
-  await f.register();
-  const op=await f.db.save("cognitive:op:"+hash(input.opId),{
-    ...input,batchId:f.batchId,grantRev:1,evidenceRefs:[job.jobId],
-    state:"confirmed",inputDigest:fingerprint(input),scope:"work/"+job.sessionKey
-  });
-  assert.equal(f.ctx.cognitiveSourceActive(op),false);
-  assert.equal(await f.ctx.verifyCognitiveContribution(op),true);
-  assert.equal(f.ctx.cognitiveSourceActive(op),true);
-  for (const patch of [{scope:"project/p"},{scope:"work/other"},{state:"intent"},
-    {maturity:"active"},{inputDigest:"changed"},{opId:"other"},{version:2}])
-    assert.equal(f.ctx.cognitiveSourceActive({...op,...patch}),false);
-  assert.deepEqual(f.effects,[]);
-});
+for (const mixed of [false, true])
+  test(
+    "T12 已确认的旧工作参考保留范围，查看不等于项目授权 " +
+      (mixed ? "范围混版" : "原版"),
+    async (t) => {
+      const { hash } = await import("../journal.mjs");
+      const input = {
+        itemId: "old-reference",
+        opId: "completed",
+        maturity: "emerging",
+        version: 1,
+      };
+      const f = await fixture(t, [1], "episode-3.3.0", () => ({
+        results: [input],
+      }));
+      const job = f.db.get("episodeJob:" + f.jobIds[0]);
+      await f.register();
+      const plan = f.db.get(f.rangeKey).processorPlan;
+      assert(!Object.hasOwn(plan, "contractVersion"));
+      if (mixed)
+        await f.change(f.rangeKey, {
+          processorPlan: { ...plan, promptVersion },
+        });
+      const op = await f.db.save("cognitive:op:" + hash(input.opId), {
+        ...input,
+        batchId: f.batchId,
+        grantRev: 1,
+        evidenceRefs: [job.jobId],
+        state: "confirmed",
+        inputDigest: fingerprint(input),
+        scope: "work/" + job.sessionKey,
+      });
+      assert.equal(f.ctx.cognitiveSourceActive(op), false);
+      if (mixed) {
+        assert.equal(await f.ctx.verifyCognitiveContribution(op), false);
+        assert.equal(f.ctx.cognitiveSourceActive(op), false);
+        assert.deepEqual(f.effects, []);
+        return;
+      }
+      assert.equal(await f.ctx.verifyCognitiveContribution(op), true);
+      assert.equal(f.ctx.cognitiveSourceActive(op), true);
+      for (const patch of [
+        { scope: "project/p" },
+        { scope: "work/other" },
+        { state: "intent" },
+        { maturity: "active" },
+        { inputDigest: "changed" },
+        { opId: "other" },
+        { version: 2 },
+      ])
+        assert.equal(f.ctx.cognitiveSourceActive({ ...op, ...patch }), false);
+      assert.deepEqual(f.effects, []);
+    },
+  );

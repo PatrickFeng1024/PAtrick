@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { registerHooks } from "node:module";
+import {
+  receiptWriter,
+  version331,
+  version332,
+  version333,
+  version335,
+  version336,
+  version338,
+  version339,
+  version3310,
+  version3311,
+  withHorizon,
+  previousVersions,
+} from "./v331-receipt-writer.mjs";
 import {
   mkdtemp,
   mkdir,
@@ -32,24 +45,6 @@ import {
   unboundDirectory,
 } from "../learning-association.mjs";
 
-const version331 = "episode-3.3.1";
-const version332 = "episode-3.3.2";
-const version333 = "episode-3.3.3";
-const version335 = "episode-3.3.5";
-const version336 = "episode-3.3.6";
-const version338 = "episode-3.3.8";
-const version339 = "episode-3.3.9";
-const version3310 = "episode-3.3.10";
-const version3311 = "episode-3.3.11";
-const withHorizon = [
-  version335,
-  version336,
-  version338,
-  version339,
-  version3310,
-  version3311,
-];
-const previousVersions = [version331, version332, version333, ...withHorizon];
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
 const product = "定下来，以后列表导出默认按创建时间排序。";
@@ -67,69 +62,6 @@ function kind(text) {
     : text === product || text === invoiceRule
       ? "projectRule"
       : "standard";
-}
-
-// Give the synthetic writer a consistent host version before it derives
-// job IDs, proofs and input digests. Only the version constant changes,
-// only for the first boot. Every restart uses the unmodified reader.
-async function receiptWriter(version) {
-  assert.ok(previousVersions.includes(version));
-  const suffix = "?writer=" + version;
-  const access = new URL("../learning-access.mjs", import.meta.url).href;
-  const hook = registerHooks({
-    resolve(specifier, context, next) {
-      const result = next(specifier, context);
-      if (
-        context.parentURL?.endsWith(suffix) &&
-        [
-          "./learning-access.mjs",
-          "./learning-association.mjs",
-          "./episode-consolidator.mjs",
-        ].includes(specifier)
-      )
-        return { ...result, url: result.url + suffix };
-      return result;
-    },
-    load(url, context, next) {
-      const result = next(url, context);
-      // The synthetic writer uses the current receipt machinery. Restore
-      // the text rules its release actually applied, never patch the reader.
-      if (url.endsWith("/episode-consolidator.mjs" + suffix))
-        return {
-          ...result,
-          source: result.source
-            .toString()
-            .replace(
-              "usesAdditive(job.extractorVersion) &&",
-              version === version3311 ? "true &&" : "false &&",
-            )
-            .replace(
-              "usesRuleBoundaries(job.extractorVersion) &&",
-              [version3310, version3311].includes(version)
-                ? "true &&"
-                : "false &&",
-            ),
-        };
-      if (url !== access + suffix) return result;
-      const source = result.source
-        .toString()
-        .replace(
-          `export const promptVersion = "${promptVersion}"`,
-          `export const promptVersion = "${version}"`,
-        );
-      return { ...result, source };
-    },
-  });
-  try {
-    const pipeline = await import("../learning-pipeline.mjs" + suffix);
-    const scanner = await import("../transcript-scanner.mjs" + suffix);
-    return {
-      installEpisodeLearning: pipeline.installEpisodeLearning,
-      installTranscriptScanner: scanner.installTranscriptScanner,
-    };
-  } finally {
-    hook.deregister();
-  }
 }
 
 // Recreate the full host from a temporary journal on restart. No native
