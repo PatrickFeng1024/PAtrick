@@ -210,7 +210,26 @@ export async function createCognitiveStore(ctx, options = {}) {
       "外部修改无法记录，请检查磁盘",
     );
   }
-  function usable(op, invalid = log.invalid(op)) {
+  const scopeAlert = "原句可能缺少适用条件，已暂停使用";
+  // Follow only the explicit automatic lineage. An independent edit by the
+  // owner has its own authority and does not inherit a retired selection.
+  function restricted(op) {
+    if (
+      !op?.automatic ||
+      op.kind !== "standard" ||
+      !ctx.cognitiveRuleRestricted
+    )
+      return false;
+    const pendingIds = new Set([op.opId]);
+    for (const id of pendingIds) {
+      if (ctx.cognitiveRuleRestricted(id)) return true;
+      const current = id === op.opId ? op : ops.get(id);
+      if (current?.automatic)
+        for (const parent of current.parentOps) pendingIds.add(parent);
+    }
+    return false;
+  }
+  function usable(op, invalid = log.invalid(op), allowRestricted = false) {
     return (
       op &&
       !ctx.db.error &&
@@ -218,6 +237,7 @@ export async function createCognitiveStore(ctx, options = {}) {
       !pending.has(op.itemId) &&
       !dirty.has(op.itemId) &&
       !invalid &&
+      (allowRestricted || !restricted(op)) &&
       (!op.automatic || verified.has(op.opId)) &&
       (!ctx.cognitiveSourceActive ||
         !op.automatic ||
@@ -311,7 +331,8 @@ export async function createCognitiveStore(ctx, options = {}) {
         loc.section.digest !== op.digest
       )
         problem = "外部编辑待核对";
-      else if (!usable(op, invalid)) problem = "来源待复核";
+      else if (!usable(op, invalid, true)) problem = "来源待复核";
+      else if (restricted(op)) problem = scopeAlert;
       if (reliable && (loc || removed) && !invalid)
         noteExternal(op, loc, removed);
       if (loc && catalog.get(id) !== loc) catalog.set(id, loc);
@@ -575,6 +596,7 @@ export async function createCognitiveStore(ctx, options = {}) {
           op.grantRev != null,
         "缺少依据",
       );
+      if (op.state !== "confirmed") check(!restricted(op), scopeAlert);
       const fn = verify ?? ctx.verifyCognitiveContribution;
       check(typeof fn === "function", "来源及授权待复核");
       const result = await fn(structuredClone(op));
@@ -988,7 +1010,8 @@ export async function createCognitiveStore(ctx, options = {}) {
   function policy(q) {
     const rows = current(q);
     const scopes = scopeSet(q);
-    const blocked = [...alerts.keys()].some((id) => {
+    const blocked = [...alerts].some(([id, reason]) => {
+      if (reason === scopeAlert) return false;
       const op = heads.get(id);
       return (
         op?.kind === "standard" && scopes.has(op.scope) && !log.invalid(op)

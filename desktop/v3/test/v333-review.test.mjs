@@ -289,3 +289,52 @@ test("T13 分页提取只能用整条消息复核，超出预算不按最后一�
       );
   }
 });
+
+test("T23 提取编号不改变句界，复核端误判完整也不能扩大适用范围", () => {
+  const rule = "车辆列表默认按返场时间排序。";
+  const raw = rule.slice(0, -1);
+  for (const [owner, quote = rule] of [
+    ["夜班，" + rule],
+    ["等所有返场信息都补齐了，" + rule],
+    ["请先做早班的展示。晚班还是按工号。" + rule],
+    [rule + "有待修车辆要排在前面。"],
+    ["🚢 接驳站：" + rule],
+    ["夜班交接页\n库区编号固定在首列。\n" + rule],
+    ["晚班的专用要求。编号显示在首列。" + rule],
+    ["外场车辆清单\n\n登记号加粗。" + rule],
+    [raw + "，分拨中心除外。", raw],
+    [rule + "\n我指的是园区的自有车辆。"],
+    [rule + "我刚才忘了，临时车要单列。"],
+    [rule + "冷链车改按出库顺序。"],
+    [rule + "团体票不适用。"],
+  ]) {
+    for (const projectId of ["p", null]) {
+      const x = restore(owner, quote, {
+        job: { projectId },
+        candidate: { perItem: true },
+      });
+      assert.equal(x.caseOnly, true, owner);
+      assert.equal(x.explicit, false);
+      assert.equal(x.referenceOnly, false);
+      assert.notEqual(adjudicate(x, [], [review()]).maturity, "active");
+    }
+  }
+  for (const owner of [
+    rule,
+    "仓库新增两个库位。" + rule,
+    "库房的摄像头换好了，" + rule,
+    rule + "大厅的窗台下面有盆花。",
+    "要求：" + rule,
+  ]) {
+    const x = restore(owner, rule, { candidate: { perItem: true } });
+    assert.equal(x.explicit, true, owner);
+    assert.equal(x.quote, rule);
+    assert.equal(x.action, "按返场时间排序");
+    assert.equal(x.conditions.audience, "any");
+  }
+  const owner = "夜班，" + rule;
+  const bounded = restore(owner, owner, { candidate: { perItem: true } });
+  assert.equal(bounded.quote, owner);
+  assert.equal(bounded.conditions.audience, "unknown");
+  assert.equal(bounded.action, owner);
+});

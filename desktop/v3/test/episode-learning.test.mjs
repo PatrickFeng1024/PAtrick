@@ -206,7 +206,12 @@ test("two isolated stages, exact evidence, durable replay, withdrawal and no sil
   assert.ok(!JSON.stringify(f.ctx.db.all("episodeJob:")).includes(text));
   await f.boot();
   assert.equal(f.store.lookup({ projectId: "p" }).length, 1);
-  await f.run("s", { batchId: "again" });
+  const reuse = await f.run("s", { batchId: "again" });
+  assert.deepEqual(
+    [reuse.processed, reuse.verified, reuse.noVerification],
+    [1, 0, 0],
+  );
+  assert.equal(reuse.learningBreakdown.active, 0);
   assert.equal(f.calls.length, 2);
   await f.service.control({ action: "revoke", batchId: "s", confirm: true });
   assert.equal(f.store.lookup({ projectId: "p" }).length, 0);
@@ -225,8 +230,7 @@ test("invalid initialization, local only and expired processor never release con
   );
   assert.equal(f.calls.length, 0);
 });
-test("T6 online feed reaches T5, scanner commits only after both stages", async (t) => {
-  const f = await fixture(t, true);
+async function scanHistory(f) {
   const history = f.ctx.api.historyRange;
   const preview = await history({
     action: "preview",
@@ -242,7 +246,11 @@ test("T6 online feed reaches T5, scanner commits only after both stages", async 
   });
   for (let i = 0; i < 100 && !f.service.has(b.batchId); i++) await delay(10);
   await f.service.idle();
-  const status = await history({ action: "status", batchId: b.batchId });
+  return history({ action: "status", batchId: b.batchId });
+}
+test("T6 online feed reaches T5, scanner commits only after both stages", async (t) => {
+  const f = await fixture(t, true);
+  const status = await scanHistory(f);
   assert.equal(
     status.progress.processed,
     1,
@@ -253,6 +261,32 @@ test("T6 online feed reaches T5, scanner commits only after both stages", async 
     ["extract", "verify"],
   );
   assert.equal(f.store.list().length, 1);
+});
+test("T23c 真实扫描检查点区分无需复核与复核后未写入，重启不重发", async (t) => {
+  for (const declined of [false, true]) {
+    const f = await fixture(t, true);
+    f.answer = (data) => {
+      const result = answer(data);
+      if (!declined) return { ...result, candidates: [] };
+      return data.events ? result : { ...result, operation: "reject" };
+    };
+    const { batchId, progress } = await scanHistory(f);
+    assert.equal(progress.processed, 1);
+    assert.equal(progress.noReview, declined ? 0 : 1);
+    const key = "rangePoint:" + batchId + ":0";
+    const point = f.ctx.db.get(key);
+    assert.equal(point.checked, true);
+    assert.equal(point.state, declined ? "processed" : "no_content");
+    await f.boot();
+    await f.service.idle();
+    const [b] = f.service.snapshot().learningBatches;
+    assert.equal(b.verified, declined ? 1 : 0);
+    assert.equal(b.noVerification, declined ? 0 : 1);
+    assert.equal(b.learningBreakdown.accepted, 0);
+    assert.deepEqual(f.ctx.db.get(key), point);
+    assert.equal(f.calls.length, declined ? 2 : 1);
+    assert.equal(f.store.list().length, 0);
+  }
 });
 test("ETA uses request counts and subtracts active time", () => {
   const now = Date.now();

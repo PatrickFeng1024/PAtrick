@@ -3,6 +3,9 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v3310-scope.test.mjs
+  - desktop/v3/test/fixtures/v3310-scope.json
+  - desktop/v3/test/v3310-metrics.test.mjs
   - desktop/v3/test/startup.test.mjs
   - desktop/v3/test/recovery.test.mjs
   - desktop/v3/test/v339-access.test.mjs
@@ -227,3 +230,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.9 历史学习隐私**　在桌面目录运行 `node --test test/v339-*.test.mjs test/v33-history-to-decision.test.mjs test/learning-privacy.test.mjs test/v331-path-privacy.test.mjs` 与 `npm run test:learning:ui`。覆盖虚构中英文场景、字段组合、跨页关联、提取与复核、确认后中断、旧版回执、撤回与重启。按每条最差值判定，分别报告错放、只留本机和普通需求误拦。虚构题首次揭晓后只能作回归。真实对照先封存样本和评分规则，旧版也受新版的发送前限制。
 
 **启动预览顺序**　在桌面目录运行 `node --test test/startup.test.mjs test/recovery.test.mjs`。核对慢回调期间修改资料，必须保留未引用文件并拒写。异步回调报错时只提示预览未确认，不展示内部异常。
+
+**3.3.10 适用条件与复核**　在桌面目录运行 `node --test test/v3310-*.test.mjs test/v331-associate.test.mjs test/v333-review.test.mjs test/v336-witness.test.mjs test/v33-history-to-decision.test.mjs test/v33-view.test.mjs` 和 `npm run test:learning:ui`。模拟复核误判完整、句末证据、复核后退回、旧协议直接入库与项目补关联。检查同页独立标准授权、原稿不变、两次重启及独立手工修订。线上评价按组别锁定正文摘要、预标注、旧版和待测版回执。只提交去标识计数。

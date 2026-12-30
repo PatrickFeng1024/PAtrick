@@ -448,7 +448,15 @@ Markdown 原文|Markdown source
 未能确认项目或范围|Project or scope unclear
 请指明适用的项目或工作范围。|Specify the project or tasks this applies to.
 复核分类不一致|Classification mismatch
-提取和复核对原话的分类不同。请说明这是项目现状还是长期要求。|Extraction and review classified your words differently. Clarify whether you described current project behavior or set an ongoing requirement.
+提取和复核对原话的分类不同。请说明这是项目现状、长期要求还是本次选择。|Extraction and review classified your words differently. Clarify whether this describes the project today, an ongoing requirement or a one-time choice.
+复核未给出分类|Missing classification in review
+无法核实原话的类别。请在工作对话中说明这是事实还是要求。|The review could not establish a category. Clarify in the task chat whether this is a fact or a requirement.
+原话无法逐字核实|Could not verify the exact wording
+未能在同一句原话中逐字确认对象和陈述。请用完整的一句话说明要求。|The subject and statement could not both be matched exactly in one sentence. Restate the requirement in a complete sentence.
+已有同主题条目|An item on this topic already exists
+这类提议只能新增，不能改写已有内容。请在「分身」中核对原条目。|This type of proposal can only add a new item. Check the existing item in Twin.
+无法确认能否新增条目|Could not confirm that a new item can be added
+请在「分身」中核对相关条目和手动修改。|Check related items and manual edits in Twin.
 适用条件待核实|Conditions need verification
 请在同一条要求里说明适用对象、前提和例外。|State what the requirement applies to, its conditions and any exceptions together.
 旧依据需重新核对|Earlier evidence needs review
@@ -457,6 +465,7 @@ Markdown 原文|Markdown source
 复核未确认|Not confirmed in review
 复核未能从原话中确认这项判断。请补充适用条件和例外。|The review could not confirm this decision from your original words. Specify when it applies and any exceptions.
 原文暂不可核对|Original temporarily unavailable
+未能核实原因|Reason unavailable
 待关联项目|Awaiting project link
 在项目中保存相同工作目录后，PAtrick 只在本机核对归属。|Save the same working folder in a project. PAtrick checks the match on this device only.
 若原授权已过期，请在「设置 → 学习」重新选择范围并授权。|If the original authorization has expired, select the scope again in Settings → Learning and renew authorization.
@@ -476,10 +485,10 @@ Markdown 原文|Markdown source
 需从有效来源核实本人原话及其上下文。|Your original words and context need verification against a valid source.
 与已有内容冲突|Conflicts with existing guidance
 请说明新决定是否替换旧要求，以及适用范围。|Clarify whether the new decision replaces the old one and where it applies.
-与已有内容一致|Matches existing guidance
-无需重复添加。如有变化，请说明新的要求。|No duplicate is needed. If something changed, state the new requirement.
-待复核|Review required
-需核对原话、适用条件和相关证据。|The original statement, conditions and related evidence need review.
+未写入新内容|No new content saved
+如有变化，请在工作对话中说明新的要求。|If anything changed, state the new requirement in the task chat.
+复核未采纳|Declined in review
+请在工作对话中补充原话、适用条件和相关证据。|Add the original wording, conditions and relevant evidence in the task chat.
 证据有限|Limited evidence
 还需可比较的本人决定和对应的验收结果。|Comparable decisions you made and their verified outcomes are needed.
 本人输入|Your inputs
@@ -494,7 +503,12 @@ Markdown 原文|Markdown source
 已生效|Active
 未变化|Unchanged
 待核实|Pending review
+已复核只统计本批处理完成且有复核回执的会话，未收录也计入。复用的会话不重复计数。|Reviewed counts completed chats with a review receipt in this batch, even if nothing was accepted. Reused chats are excluded.
+已生效按条目去重，含仅供参考的条目，不能与会话数相加。仅供参考的条目不能代答。|Active counts distinct items, including reference-only items. Keep this total separate from chat counts. Reference-only items cannot answer on your behalf.
 一条输入可能产生多条提议。输入和提议分别计数。|One input can yield several proposals. Inputs and proposals are counted separately.
+已收录|Accepted
+条提议 · 未收录|proposals · Not accepted
+条提议|proposals
 点击「仅作案例」可在本机查看案例和引用未核验的输入。|Open “Cases only” to read cases and inputs with unverified quotes on this device.
 案例原话|Original case excerpts
 本人原话|Your original words
@@ -511,8 +525,11 @@ Markdown 原文|Markdown source
 学习中|Learning
 截止|As of
 · 已提取|· Extracted
-· 已核对|· Verified
-· 免核对|· No review needed
+已复核|Reviewed
+· 无需复核|· No review needed
+复核记录未核实|Review history unverified
+复核记录不完整的会话|Chats with incomplete review records
+，未计入「已复核」或「无需复核」。|. Excluded from “Reviewed” and “No review needed”.
 跳过|Skipped
 处理受阻，请检查来源和授权|Processing blocked. Check sources and permissions.
 · 可重试时间|· Retry after

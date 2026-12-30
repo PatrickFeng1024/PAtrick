@@ -886,6 +886,11 @@ function projectIntent(s, basis) {
   );
 }
 
+// Only unscoped labels can be omitted. A suffix like “要求” on its
+// own says nothing about the scope or speaker of the preceding words.
+const neutral =
+  /^(?:产品|项目|系统|业务|研发|开发|设计|功能|需求){0,2}(?:描述|说明|要求|需求|规则|规范|约定|概述)\s*[：:]\s*/u;
+
 export function contextReviewEligible(
   text,
   candidate,
@@ -900,10 +905,6 @@ export function contextReviewEligible(
   if (checkList && itemContext(text, lo, hi) === null) return false;
   const left = buffer.subarray(0, lo).toString();
   const right = buffer.subarray(hi).toString();
-  // Only unscoped labels can be omitted. A suffix like “要求” on its
-  // own says nothing about the scope or speaker of the preceding words.
-  const neutral =
-    /^(?:产品|项目|系统|业务|研发|开发|设计|功能|需求){0,2}(?:描述|说明|要求|需求|规则|规范|约定|概述)\s*[：:]\s*/u;
   const body = (s) => s.trim().replace(heading, "").replace(neutral, "");
   const claim = body(part.text);
   const veto = (s) =>
@@ -1680,4 +1681,100 @@ export function witnessEligible(text, c, part, spec, listRule = false) {
       eligibleNeighbor,
     )
   );
+}
+
+// Position proves what was said, not whether the statement stands alone.
+// Inspect both sides. A title or a clarification can outlive a line break.
+const sharedScope =
+  /(?:适用|专[供用为指]|独有|(?<![一二两几多每])只|仅|才(?:照|用|按|换|需|对|能)|前提|限[定于]|特[指例]|照旧|还是按|(?:忘|漏)了|这[样么条话句套]|那一?[份张版]|看这里|\b(?:only|restricted to)\b)/iu;
+const opensScope =
+  /(?:以下|下列|如下|下[面边]|先说|说[定好]?的?是|\b(?:below|following)\b)/iu;
+const narrowsScope =
+  /(?:以上|上述|上[句文面]|前[句文]|(?:^|[\s。；：，:、;！【〔])本[条段页]|这[一几两]?[条项句]|这[个种份]|(?:我|特|只|专)指|[说讲指管]的是|有.{0,3}条件|碰上|遇到|范围|另[按有作行排列算]|不一样|仍按|改按|保留原|沿用原|不在此列|例外|除外|破.{0,2}例|\b(?:above|except|i mean)\b)/iu;
+const terminal = /[。！？!?；;.]$/u;
+
+// Compare the entity being sorted, not a shared UI suffix ("列表").
+function competingOrder(quote, other) {
+  if (
+    !/(?:排序|[升降倒正逆]序)/u.test(quote) ||
+    !/(?:[升降倒正逆顺]序|排[序法列]|重排|怎么排|(?:放|排|提|挪)(?:在|到)?最?[前后]|(?:[按依以]|照(?!片|相))[^。！？\n]{1,32}(?:排|为序)|(?:仍|还|就|才|要)(?:照|按|看|跟|改))/u.test(
+      other,
+    )
+  )
+    return false;
+  const entity = (s) =>
+    productDefault(s)?.object.replace(/(?:清单|列表|明细表|记录表|表格)$/u, "");
+  const a = entity(quote),
+    b = entity(other);
+  return !a || !b || a.includes(b) || b.includes(a) || sharesName(a, b);
+}
+
+function separateClause(quote, lead) {
+  // An event that already happened may end in a comma. A bare shift,
+  // audience or heading cannot be separated this way.
+  return (
+    lead.length >= 6 &&
+    !/^(?:等|待|要是|当|到|假定|在|一旦|若|如果)|(?:以后|之后|之前|为止|再说|再定)/u.test(
+      lead,
+    ) &&
+    (/(?:了[\p{L}\d]{0,4}|过一遍|就好)$/u.test(lead) ||
+      /^(?:[\p{L}\d]{2,16})(?:用|加|补|已经|设置|设为|提供|保留|放在|改成).{2,}$/u.test(
+        lead,
+      )) &&
+    !/(?:中|时|期间|之前|之后|以后|的|则|才|场景|情况|版本)$/u.test(lead) &&
+    !/[这那](?:个|些|部分|边|块|条|种|类|一组)/u.test(lead) &&
+    !constrained(lead) &&
+    !reference.test(lead) &&
+    distinctTopic(quote, lead) &&
+    !lead.includes(core(quote).split("默认")[0])
+  );
+}
+
+export function missingRuleContext(text, [lo, hi], numbered = false) {
+  const b = Buffer.from(text);
+  const marker = numbered ? originalNumber(text, [lo, hi]) : "";
+  const left = b
+    .subarray(0, lo - bytes(marker))
+    .toString()
+    .trimEnd();
+  const right = b.subarray(hi).toString().trimStart();
+  const quote = b.subarray(lo, hi).toString().trimEnd();
+  if (
+    sharedScope.test(left) ||
+    opensScope.test(left) ||
+    sharedScope.test(right) ||
+    narrowsScope.test(right)
+  )
+    return true;
+  // An alternative ordering can be an exception for a subset.
+  if (
+    [left, right].some((s) =>
+      s.split(/[。！？!?；;\r\n]+/u).some((row) => competingOrder(quote, row)),
+    )
+  )
+    return true;
+  for (const line of left.split(/[\r\n]+/u)) {
+    const prefix = line.trim().replace(heading, "").replace(neutral, "");
+    if (!prefix || terminal.test(prefix)) continue;
+    if (!/[，,]$/u.test(prefix)) return true;
+    const lead = prefix
+      .slice(0, -1)
+      .split(/[。！？!?；;]/u)
+      .at(-1)
+      .trim();
+    if (!separateClause(quote, lead)) return true;
+  }
+  if (right && !terminal.test(quote) && !/^[。！？!?；;.]/u.test(right)) {
+    const next = right.replace(/^[，,]\s*/u, "");
+    if (!/^[，,]/u.test(right)) return true;
+    if (question.test(next) && independentQuestion(quote, next)) return false;
+    const additionalRequest =
+      /^(?:另外|还有|顺便)/u.test(next) && distinctTopic(quote, next);
+    return (
+      (!additionalRequest && !separateClause(quote, core(next))) ||
+      constrained(next) ||
+      negative.test(next)
+    );
+  }
+  return false;
 }

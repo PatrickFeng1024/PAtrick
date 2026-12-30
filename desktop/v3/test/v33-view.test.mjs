@@ -59,7 +59,7 @@ const batch = {
   pending: 3,
   located: 13,
   analyzed: 12,
-  verified: 10,
+  verified: 9,
   noVerification: 1,
   failed: 0,
   skipped: 0,
@@ -413,6 +413,88 @@ const historyBatch = {
   progress: batch,
   state: "partial",
 };
+
+test("T23c 混合批次沿用所选进度，只用本批回执，分类、补证、目标和条件分别说明", () => {
+  const state = {
+    historyBatches: [
+      {
+        ...historyBatch,
+        progress: { ...batch, checked: 10, noReview: 8 },
+      },
+    ],
+    learningBatches: [
+      {
+        ...batch,
+        liveWorkId: undefined,
+        total: 5,
+        processed: 4,
+        verified: 2,
+        noVerification: 1,
+        verificationUnknown: 1,
+        reason: "unrecognized",
+        reasonText: "MODEL-EXPLANATION",
+        learningBreakdown: {
+          ...learningBreakdown,
+          accepted: 24,
+          reasons: {
+            typeDisagreement: 1,
+            classificationMissing: 1,
+            witnessMismatch: 2,
+            targetExists: 1,
+            targetUnavailable: 1,
+            contextUnclear: 1,
+            "MODEL-EXPLANATION": 1,
+          },
+        },
+      },
+    ],
+  };
+  const zh = render("history", "zh", state);
+  const en = render("history", "en", state);
+  assert.match(
+    zh,
+    /已处理 10 \/ 13 个会话.*已复核 2 · 无需复核 1.*复核记录不完整.*1/s,
+  );
+  assert.match(zh, /只统计本批.*未收录也计入.*按条目去重.*仅供参考.*不能代答/s);
+  assert.match(zh, /已收录 24 条提议 · 未收录 12 条提议/);
+  assert.match(
+    zh,
+    /复核分类不一致.*复核未给出分类.*原话无法逐字核实.*已有同主题条目.*无法确认能否新增条目.*适用条件待核实/s,
+  );
+  assert.match(
+    en,
+    /Processed 10 \/ 13 chats.*Reviewed 2 · No review needed 1/s,
+  );
+  assert.match(
+    en,
+    /incomplete review records.*reference-only.*Accepted 24 proposals · Not accepted 12 proposals/s,
+  );
+  assert.match(
+    en,
+    /Classification mismatch.*Missing classification.*exact wording.*already exists.*Conditions need verification/s,
+  );
+  assert.doesNotMatch(en, /\p{Script=Han}/u);
+  assert.doesNotMatch(zh + en, /MODEL-|<blockquote/);
+});
+
+test("T23c 旧范围仅有扫描检查点时，不推算已复核或无需复核", () => {
+  const progress = {
+    ...batch,
+    verified: undefined,
+    noVerification: undefined,
+    checked: 10,
+    noReview: 2,
+  };
+  const state = { historyBatches: [{ ...historyBatch, progress }] };
+  const zh = render("history", "zh", state);
+  const en = render("history", "en", state);
+  assert.match(zh, /复核记录未核实/);
+  assert.match(en, /Review history unverified/);
+  assert.doesNotMatch(
+    zh + en,
+    /已复核 10|无需复核 2|Reviewed 10|No review needed 2/,
+  );
+});
 
 test("history protocol and online delivery flags combine without losing scope or revocation", () => {
   const state = {

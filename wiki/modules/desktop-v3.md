@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v3310-scope.test.mjs
+  - desktop/v3/test/fixtures/v3310-scope.json
+  - desktop/v3/test/v3310-metrics.test.mjs
+  - desktop/v3/test/v339-receipts.test.mjs
   - desktop/v3/learning-identifiers.mjs
   - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
   - docs/plans/PAtrick-V3.3/历史学习实施细节.md
@@ -551,3 +555,5 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 **3.3.9 识别和再核对**　`learning-identifiers.mjs` 判断本人拒绝、个人资料标签、表单内容与关系线索，`learning-privacy.mjs` 在当前请求内逐值遮盖并校验回复位置。提取和复核各自检查整组后再编号或分页。扫描跨页问答、标题、选项编号及旧证据也适用。无法安全分离的输入留在本机，其他有依据的内容继续。当前协议为 `episode-3.3.9`，保留 3.3.8 的分类说明。授权、混合协议、旧任务恢复与在途写入见[技术设计](../../docs/plans/PAtrick技术设计-V3.3.md)。
 
 **启动预览**　日志超过 4,096 序号并有可展示的工作标题时，写入线程用一次性消息通道等待主进程处理预览，完成后再读原文件核对，才允许清理和写入。拒绝、断开或 30 秒未确认时保持只读。主进程只回是否完成，不传回异常详情。没有预览的启动不等待。
+
+**3.3.10 从判断到用途**　`learning-statements` 读取原句的两侧，检查未结束的引导、共同标题和后置例外。`episode-consolidator` 在准入末尾执行，不能靠收到完整的复核意见放行。对象与陈述验证完整后缀、唯一性、顺序、句界与遗漏否定。用 `episode-3.3.10` 生成新任务。旧协议可验证已确认的资料，不能发新请求。后台按会话统计真实复核，按条目标识统计生效，分别说明条件、补证、分类或冲突。

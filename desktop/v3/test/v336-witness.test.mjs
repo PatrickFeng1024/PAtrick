@@ -158,3 +158,34 @@ test("T18 允许现状与独立话题，不把试点、提议、撤销、条件�
     assert.equal(evidence(fact, fact, spec), false);
   }
 });
+
+test("T23 只接受原文末尾的单个中文句号，对整段查重且不能遗漏否定和限制", () => {
+  const withStop = { predicate: predicate + "。" };
+  for (const body of [fact, "🧭" + fact]) {
+    const r = verify(body, withStop);
+    assert.equal(r.witness, true);
+    assert.equal(JSON.stringify(r).includes(predicate), false);
+    assert.equal(adjudicate(current, [], [r]).operation, "support");
+  }
+  for (const [text, fields = withStop] of [
+    [fact.slice(0, -1)],
+    [fact + "再核对。"],
+    [fact + "。", { predicate: predicate + "。。" }],
+    [predicate + "，" + fact],
+    [predicate + "，" + fact, {}],
+    [fact + subject, {}],
+    [subject + "不" + predicate + "。"],
+    [subject + "仅在工作日" + predicate + "。"],
+    [subject + "未" + predicate + "。"],
+    [subject + "。" + predicate + "。"],
+    [subject + "\n" + predicate + "。"],
+    ["报修台覆盖三栋楼。", { subject: "报修台覆盖" }],
+  ]) {
+    const row = verify(text, fields);
+    assert.equal(row.witness, false, text);
+    assert.notEqual(
+      adjudicate(current, [], [verify(fact, withStop), row]).maturity,
+      "active",
+    );
+  }
+});

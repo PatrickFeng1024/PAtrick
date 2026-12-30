@@ -1,4 +1,5 @@
 import { fail, fingerprint, requireThat } from "./learning-access.mjs";
+import { noReviewNeeded, writtenItem } from "./learning-metrics.mjs";
 
 // SOURCE can mean that the entire library changed. An unclassified READ
 // error cannot establish that the failure is confined to one transcript.
@@ -186,24 +187,27 @@ export function installLearningScanner(ctx, service) {
       const list = jobs.filter((j) => j.sessionKey === job.sessionKey);
       if (
         list.some(
-          (j) =>
-            j.state === "queued" ||
-            j.state === "sending" ||
-            j.state === "committing",
+          (j) => !["done", "failed", "pending", "skipped"].includes(j.state),
         )
       )
         return;
+      const blocked = ["failed", "pending", "skipped"].find((s) =>
+        list.some((j) => j.state === s),
+      );
       const state =
-        ["failed", "pending", "skipped"].find((s) =>
-          list.some((j) => j.state === s),
-        ) ??
-        (list.some((j) => j.requiresVerification) ? "written" : "no_content");
-      const checked = ["written", "no_content"].includes(state);
+        blocked ??
+        (list.some((j) => j.results?.some(writtenItem))
+          ? "written"
+          : list.every(noReviewNeeded)
+            ? "no_content"
+            : "processed");
+      // checked closes the scanner checkpoint for recovery, including a
+      // review that wrote nothing. Review counts come from the job audits.
       await api().settle({
         ...input(job),
         epoch: batch.epoch,
         state,
-        checked,
+        checked: !blocked,
         analyzed: list.every((j) => j.extracted),
       });
     },

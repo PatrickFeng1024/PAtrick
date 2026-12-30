@@ -33,7 +33,7 @@ function installFixture() {
     processed: 10,
     located: 13,
     analyzed: 11,
-    verified: 10,
+    verified: 9,
     noVerification: 1,
     pending: 3,
     failed: 0,
@@ -56,6 +56,7 @@ function installFixture() {
       privacy: 2,
       noProposal: 2,
       proposals: 16,
+      accepted: 5,
       caseOnly: 8,
       readableCases: 9,
       unverified: 1,
@@ -205,6 +206,18 @@ function installFixture() {
         };
       }
       if (mode === "empty") return { total: 0, next: null, rows: [] };
+      if (mode === "attribution")
+        return {
+          total: 5,
+          next: null,
+          rows: [
+            { text: "A", reason: "witnessMismatch" },
+            { text: "B", reason: "targetExists" },
+            { text: "C", reason: "classificationMissing" },
+            { text: "D", reason: "targetUnavailable" },
+            { text: "HIDDEN-UNKNOWN", reason: "MODEL-EXPLANATION" },
+          ],
+        };
       if (mode === "unavailable" || mode === "notSupported")
         return { total: 1, next: null, rows: [{ reason: mode }] };
       if (mode === "restricted")
@@ -375,6 +388,32 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       ),
     );
   const original = pane.locator("blockquote").first();
+  async function checkAttribution(en) {
+    await next("attribution");
+    await button(en ? "Cases only" : "仅作案例").click();
+    const cases = pane.locator(".range-cases");
+    await cases
+      .getByText(en ? /subject and statement/ : /逐字确认对象和陈述/)
+      .waitFor();
+    await cases
+      .getByText(en ? /Check the existing item/ : /只能新增，不能改写/)
+      .waitFor();
+    await cases
+      .getByText(en ? /a fact or a requirement/ : /事实还是要求/)
+      .waitFor();
+    await cases.getByText(en ? /manual edits/ : /相关条目和手动修改/).waitFor();
+    assert.deepEqual(await cases.locator("blockquote").allTextContents(), [
+      "A",
+      "B",
+      "C",
+      "D",
+    ]);
+    assert.doesNotMatch(await cases.innerText(), /HIDDEN-|MODEL-/);
+    if (en) assert.doesNotMatch(await cases.innerText(), /\p{Script=Han}/u);
+    await fits();
+    await button(en ? "Close cases" : "关闭案例").click();
+    await cleared();
+  }
   const focused = async (locator) =>
     assert.equal(
       await locator.evaluate((el) => el === el.ownerDocument.activeElement),
@@ -501,6 +540,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await history.press("Enter");
       await button("仅作案例").waitFor();
       const expanded = pane.locator("details[name][open]");
+      await expanded.getByText(/已收录 5 条提议 · 未收录 10 条提议/).waitFor();
       await expanded.getByText("已完成分析但无提议的输入 2").waitFor();
       await expanded
         .getByText(/普通任务.*漏学数.*当前对话.*分身.*停用.*编辑/)
@@ -593,6 +633,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await page.keyboard.press("Escape");
       await cleared();
       await focused(button("仅作案例"));
+      await checkAttribution(false);
     },
   );
   await t.test(
@@ -1260,6 +1301,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await cleared();
       await focused(button("Cases only"));
       assert.doesNotMatch(await pane.innerText(), /\p{Script=Han}/u);
+      await checkAttribution(true);
       await next("wait");
       await button("Cases only").click();
       await button("Revoke batch").last().click();

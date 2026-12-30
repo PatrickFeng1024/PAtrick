@@ -12,6 +12,7 @@ import {
   requireThat,
   ref,
   timeOf,
+  promptVersion,
   usesNumberedItems,
   usesWitness,
 } from "./learning-access.mjs";
@@ -29,6 +30,7 @@ import {
   cutsRange,
   interpret,
   locateStatement,
+  missingRuleContext,
   contextReviewEligible,
   projectReviewEligible,
   witnessEligible,
@@ -1094,6 +1096,15 @@ export function materialize(job, c, events, question, proofs = []) {
   const projectReviewOnly = extraReview || requireWitness || itemReview;
   const contextReview = (priorReview && !item) || projectReviewOnly;
   if (contextReview) caseReason = undefined;
+  if (
+    !caseReason &&
+    job.extractorVersion === promptVersion &&
+    kind === "standard" &&
+    !choosing &&
+    (!projectReviewOnly || defaultRule || language) &&
+    missingRuleContext(text, c.quote, itemReview)
+  )
+    caseReason = "contextUnclear";
   const occurrence =
     contextProtocol && !privateQuote ? occurrenceOf(text, c.quote) : undefined;
   // An unassigned archive may retain a local, emerging reference in
@@ -1213,6 +1224,15 @@ export function verificationPages(current, old, targetId, baseVersion, limit) {
 // non-overlapping pair anchored to this particular unmasked, public quote.
 // Keep only the host result, never the model's strings or reported offsets.
 function witnessPair(quote, subject, predicate) {
+  if (typeof quote !== "string" || !quote) return false;
+  // A Chinese full stop can be part of the original predicate. Verify
+  // it at the same position, and still require a unique, safe body.
+  if (
+    typeof predicate === "string" &&
+    predicate.endsWith("。") &&
+    quote.endsWith(predicate)
+  )
+    predicate = predicate.slice(0, -1);
   if (
     ![subject, predicate].every(
       (s) =>
@@ -1227,16 +1247,22 @@ function witnessPair(quote, subject, predicate) {
   )
     return false;
   const i = quote.indexOf(subject);
-  if (i < 0) return false;
-  const j = quote.indexOf(predicate, i + subject.length);
+  const j = quote.indexOf(predicate);
   if (
-    j < 0 ||
-    quote.indexOf(predicate, j + 1) !== -1 ||
-    /[\r\n。！？!?；;]|\.(?=\s)/u.test(quote.slice(i, j + predicate.length))
+    i < 0 ||
+    j < i + subject.length ||
+    quote.indexOf(subject, i + 1) !== -1 ||
+    quote.indexOf(predicate, j + 1) !== -1
   )
     return false;
-  const second = quote.indexOf(subject, i + 1);
-  return second < 0 || second + subject.length > j;
+  // Never bridge an omitted negation, exception or sentence boundary.
+  const gap = quote.slice(i + subject.length, j);
+  return (
+    !/[\r\n。！？!?；;]|\.(?=\s)/u.test(quote.slice(i, j + predicate.length)) &&
+    !/(?:不|未|没|别|无须|禁止|避免|除|仅|限于|如果|只有|\b(?:not|no|never|unless|except|without)\b)/iu.test(
+      gap,
+    )
+  );
 }
 
 export function parseVerification(value, page, native = false, witnessQuote) {

@@ -607,7 +607,23 @@ const caseReasons = {
   scope: ["未能确认项目或范围", "请指明适用的项目或工作范围。"],
   typeDisagreement: [
     "复核分类不一致",
-    "提取和复核对原话的分类不同。请说明这是项目现状还是长期要求。",
+    "提取和复核对原话的分类不同。请说明这是项目现状、长期要求还是本次选择。",
+  ],
+  classificationMissing: [
+    "复核未给出分类",
+    "无法核实原话的类别。请在工作对话中说明这是事实还是要求。",
+  ],
+  witnessMismatch: [
+    "原话无法逐字核实",
+    "未能在同一句原话中逐字确认对象和陈述。请用完整的一句话说明要求。",
+  ],
+  targetExists: [
+    "已有同主题条目",
+    "这类提议只能新增，不能改写已有内容。请在「分身」中核对原条目。",
+  ],
+  targetUnavailable: [
+    "无法确认能否新增条目",
+    "请在「分身」中核对相关条目和手动修改。",
   ],
   contextUnclear: [
     "适用条件待核实",
@@ -622,6 +638,7 @@ const caseReasons = {
     "复核未能从原话中确认这项判断。请补充适用条件和例外。",
   ],
   unavailable: ["原文暂不可核对"],
+  unknownReason: ["未能核实原因"],
   awaitingProject: [
     "待关联项目",
     "在项目中保存相同工作目录后，PAtrick 只在本机核对归属。",
@@ -637,8 +654,8 @@ const caseReasons = {
   ],
   unverified: ["引用未核验", "需从有效来源核实本人原话及其上下文。"],
   conflict: ["与已有内容冲突", "请说明新决定是否替换旧要求，以及适用范围。"],
-  unchanged: ["与已有内容一致", "无需重复添加。如有变化，请说明新的要求。"],
-  review: ["待复核", "需核对原话、适用条件和相关证据。"],
+  unchanged: ["未写入新内容", "如有变化，请在工作对话中说明新的要求。"],
+  review: ["复核未采纳", "请在工作对话中补充原话、适用条件和相关证据。"],
   limited: ["证据有限", "还需可比较的本人决定和对应的验收结果。"],
   protocol: ["学习规则已更新", "请重新选择范围并授权。"],
 };
@@ -721,7 +738,8 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
       // Older hosts may still include restricted rows. Keep their position
       // for paging, but never put their original text in component state.
       const cases = rows.map((row) => {
-        if (row.reason === "unavailable") return { reason: "unavailable" };
+        if (row.reason === "unavailable" || row.reason === "unknownReason")
+          return { reason: "unavailable" };
         if (row.trusted === false || row.reason === "author")
           return { reason: "author" };
         if (
@@ -732,7 +750,7 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
           return { reason: "privacy" };
         return Object.hasOwn(caseReasons, row.reason)
           ? row
-          : { reason: "review" };
+          : { reason: "unavailable" };
       });
       show({ offset, previous, total, next, rows: cases });
     } catch {
@@ -750,7 +768,22 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
         }
       }}
     >
-      <small>一条输入可能产生多条提议。输入和提议分别计数。</small>
+      <small>
+        已复核只统计本批处理完成且有复核回执的会话，未收录也计入。复用的会话不重复计数。
+      </small>
+      <small>
+        已生效按条目去重，含仅供参考的条目，不能与会话数相加。仅供参考的条目不能代答。
+      </small>
+      <small>
+        一条输入可能产生多条提议。输入和提议分别计数。
+        {data.accepted != null && (
+          <>
+            {" "}
+            已收录 {data.accepted} 条提议 · 未收录{" "}
+            {data.caseOnly + data.unchanged} 条提议
+          </>
+        )}
+      </small>
       {data.localOnly > 0 && data.untrusted != null && data.privacy != null && (
         <small className="range-inline">
           <span>作者未核实 {data.untrusted}</span>
@@ -888,8 +921,8 @@ function NoProposal({ count, en }) {
       </strong>{" "}
       <small>
         {en
-          ? "Only inputs with complete receipts count. This includes routine tasks and does not measure missed requirements. Add missing details in the current chat. To correct the scope, disable the rule in Twin before editing it."
-          : "只统计回执完整的输入。普通任务也在其中，这个数字不等于漏学数。发现遗漏，可在当前对话补充“本项目以后……”。范围有误，可在「分身」先停用，再编辑。"}
+          ? "Only inputs with complete receipts count. This includes routine tasks and does not measure missed requirements. Add missing conditions in the current chat. To correct a rule, disable it in Twin → Decision criteria, then review, edit and preview it."
+          : "只统计回执完整的输入。普通任务也在其中，这个数字不等于漏学数。发现遗漏，可在当前对话补充完整条件。已收录的标准有误，可在「分身 → 判断标准」先停用，再核对、编辑和预览。"}
       </small>
     </p>
   );
@@ -1057,8 +1090,14 @@ function Batch({
       <small>
         {!local && (
           <>
-            已定位 {p.located} · 已提取 {p.analyzed} · 已核对{" "}
-            {p.verified ?? p.checked} · 免核对 {p.noVerification ?? p.noReview}{" "}
+            已定位 {p.located} · 已提取 {p.analyzed} ·{" "}
+            {stats?.verified == null || stats?.noVerification == null ? (
+              "复核记录未核实"
+            ) : (
+              <>
+                已复核 {stats.verified} · 无需复核 {stats.noVerification}
+              </>
+            )}{" "}
             ·{" "}
           </>
         )}
@@ -1069,6 +1108,12 @@ function Batch({
           state !== "paused" &&
           estimate(stats?.eta)}
       </small>
+      {!local && stats?.verificationUnknown > 0 && (
+        <small>
+          复核记录不完整的会话 {stats.verificationUnknown}
+          ，未计入「已复核」或「无需复核」。
+        </small>
+      )}
       {!local && !stopped && (state === "running" || timeouts.size > 0) && (
         <small>
           每次提取或复核最多准备 90 秒，含最多 60
@@ -1083,10 +1128,11 @@ function Batch({
       ))}
       {[...notices].map((code) => (
         <p key={code}>
-          {blockers[code] ||
-            labels[code] ||
-            stats?.reasonText ||
-            "处理受阻，请检查来源和授权"}{" "}
+          {Object.hasOwn(blockers, code)
+            ? blockers[code]
+            : Object.hasOwn(labels, code)
+              ? labels[code]
+              : "处理受阻，请检查来源和授权"}{" "}
           {!unknown &&
             !renew &&
             code === reason &&

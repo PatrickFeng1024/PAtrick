@@ -1,3 +1,5 @@
+import { matchesProtocol, promptVersion } from "./learning-access.mjs";
+
 const windowMs = 14 * 86400000;
 export function recentTimings(rows, now) {
   return ["extract", "verify"].flatMap((stage) =>
@@ -73,6 +75,61 @@ export function estimateLearning({
   };
 }
 
+// The host appends an audit only after accepting the page response. A
+// dispatch, a pending verdict or a write alone is not a review receipt.
+function receipt(job, audit, stage) {
+  return (
+    audit?.stage === stage &&
+    typeof audit.session === "string" &&
+    audit.session.trim().length > 0 &&
+    (!job.extractorVersion || matchesProtocol(audit, job.extractorVersion)) &&
+    (audit.inputRefs === undefined ||
+      (Array.isArray(audit.inputRefs) && audit.inputRefs.includes(job.jobId)))
+  );
+}
+
+export function hasVerification(job) {
+  return (
+    Array.isArray(job.audits) &&
+    job.audits.some((audit) => receipt(job, audit, "verify"))
+  );
+}
+
+// One receipt per accepted page. A locally rejected oversize page leaves
+// a short log, so neither an empty proposal list nor the cursor suffices.
+function completeExtraction(job) {
+  if (!Array.isArray(job.pages) || !Array.isArray(job.audits)) return false;
+  const sessions = new Set();
+  for (const audit of job.audits) {
+    if (audit?.stage === "verify") continue;
+    if (!receipt(job, audit, "extract") || sessions.has(audit.session))
+      return false;
+    sessions.add(audit.session);
+  }
+  return sessions.size === job.pages.length;
+}
+
+export function noReviewNeeded(job) {
+  // Older writers also used contextUnclear after a failed review and
+  // cleared requiresVerification. A short audit log cannot disambiguate it.
+  return (
+    job.extracted === true &&
+    !job.requiresVerification &&
+    completeExtraction(job) &&
+    job.audits.every((a) => a.stage === "extract") &&
+    job.candidates?.length === job.results?.length &&
+    job.results?.every(
+      (r) =>
+        r.caseOnly &&
+        !r.association &&
+        (localDecisions.has(r.reason) ||
+          (r.reason === "contextUnclear" &&
+            job.requiresVerification === false &&
+            job.extractorVersion === promptVersion)),
+    )
+  );
+}
+
 export function learningProgress(batch, jobs) {
   const sessions = new Map();
   const outcomes = {
@@ -93,7 +150,9 @@ export function learningProgress(batch, jobs) {
   };
   let located = 0,
     analyzed = 0,
+    verified = 0,
     noVerification = 0,
+    verificationUnknown = 0,
     updatedAt = batch.createdAt;
   for (const j of jobs) {
     if (!sessions.has(j.sessionKey)) sessions.set(j.sessionKey, []);
@@ -129,8 +188,12 @@ export function learningProgress(batch, jobs) {
               ? "processed"
               : "processing";
     outcomes[state]++;
-    if (state === "processed" && list.every((j) => !j.requiresVerification))
-      noVerification++;
+    if (state !== "processed") continue;
+    const fresh = list.filter((j) => !j.invalid && !j.reuse);
+    if (!fresh.length) continue;
+    if (fresh.some(hasVerification)) verified++;
+    else if (fresh.every(noReviewNeeded)) noVerification++;
+    else verificationUnknown++;
   }
   const total = batch.selectedCount;
   outcomes.pending += Math.max(0, total - sessions.size);
@@ -138,8 +201,9 @@ export function learningProgress(batch, jobs) {
     total,
     located,
     analyzed,
-    verified: outcomes.processed,
+    verified,
     noVerification,
+    verificationUnknown,
     ...outcomes,
     input,
     events,
@@ -149,8 +213,50 @@ export function learningProgress(batch, jobs) {
 }
 
 const ownerInput = (anchor) => anchor?.actor === "owner" && !anchor.excluded;
+// Only these local decisions may appear in a summary or accompany a quote.
+// Older or unknown values must never become IPC keys or expose a case.
+const localDecisions = new Set([
+  "once",
+  "scope",
+  "targetExists",
+  "previousProtocol",
+  "author",
+  "influence",
+  "privacy",
+  "fragment",
+  "ambiguous",
+  "independence",
+  "unverified",
+]);
+const localReasons = new Set([
+  ...localDecisions,
+  "contextUnclear",
+  "typeDisagreement",
+  "classificationMissing",
+  "witnessMismatch",
+  "targetUnavailable",
+  "notSupported",
+  "awaitingProject",
+  "conflict",
+  "unchanged",
+  "review",
+  "limited",
+  "protocol",
+]);
 const hiddenReason = (reason) =>
-  ["author", "privacy", "private"].includes(reason);
+  reason === "author" ||
+  reason === "privacy" ||
+  (reason != null && !localReasons.has(reason));
+
+export function writtenItem(result) {
+  return (
+    !result.caseOnly &&
+    typeof result.itemId === "string" &&
+    result.itemId.trim().length > 0 &&
+    (result.operation == null ||
+      ["created", "updated", "merged", "conflict"].includes(result.operation))
+  );
+}
 
 // A rejected quote falls back to the whole input. Never use that path to
 // reveal a private sibling of an otherwise readable, bounded quote.
@@ -198,25 +304,10 @@ function noProposalCount(job, withheld) {
     job.input?.damaged ||
     !Array.isArray(job.pages) ||
     !job.pages.length ||
-    !Array.isArray(job.audits) ||
+    !completeExtraction(job) ||
     !Array.isArray(job.unverified)
   )
     return;
-
-  // The pipeline appends one receipt per accepted page, in order. A local
-  // oversize rejection skips the call, so a short log cannot identify pages.
-  const sessions = new Set();
-  for (const audit of job.audits) {
-    if (audit?.stage !== "extract") continue;
-    if (
-      typeof audit.session !== "string" ||
-      !audit.session ||
-      sessions.has(audit.session)
-    )
-      return;
-    sessions.add(audit.session);
-  }
-  if (sessions.size !== job.pages.length) return;
 
   const validIndex = (i) => Number.isSafeInteger(i) && !!job.anchors[i];
   const proposed = new Set(job.candidates.map((c) => c?.index));
@@ -259,15 +350,16 @@ function noProposalCount(job, withheld) {
   return count;
 }
 
-// The three denominators are intentionally separate. A conversation can have
-// many inputs; a single input can have several decisions or no proposal at all.
+// Several accepted proposals can contribute to the same active item.
 export function learningBreakdown(jobs) {
+  const active = new Set();
   const out = {
     inputs: 0,
     localOnly: 0,
     untrusted: 0,
     privacy: 0,
     proposals: 0,
+    accepted: 0,
     caseOnly: 0,
     readableCases: 0,
     unverified: 0,
@@ -278,6 +370,8 @@ export function learningBreakdown(jobs) {
     reasons: {},
   };
   const add = (key, n = 1) => {
+    if (key === "private") key = "privacy";
+    if (!localReasons.has(key)) key = "unknownReason";
     if (n > 0) out.reasons[key] = (out.reasons[key] ?? 0) + n;
   };
   for (const j of jobs) {
@@ -304,10 +398,16 @@ export function learningBreakdown(jobs) {
         out.caseOnly++;
         if (readable(i)) out.readableCases++;
         add(r.reason ?? "unverified");
-      } else if (r.maturity === "active" && r.itemId) out.active++;
-      else if (r.maturity === "emerging" && r.itemId) {
-        out.emerging++;
-        add(r.reason ?? "independence");
+      } else if (
+        writtenItem(r) &&
+        ["active", "emerging"].includes(r.maturity)
+      ) {
+        out.accepted++;
+        if (r.maturity === "active") active.add(r.itemId);
+        else {
+          out.emerging++;
+          add(r.reason ?? "independence");
+        }
       } else {
         out.unchanged++;
         add(
@@ -316,6 +416,7 @@ export function learningBreakdown(jobs) {
       }
     }
   }
+  out.active = active.size;
   return out;
 }
 

@@ -34,7 +34,8 @@ const version333 = "episode-3.3.3";
 const version335 = "episode-3.3.5";
 const version336 = "episode-3.3.6";
 const version338 = "episode-3.3.8";
-const withHorizon = [version335, version336, version338];
+const version339 = "episode-3.3.9";
+const withHorizon = [version335, version336, version338, version339];
 const previousVersions = [version331, version332, version333, ...withHorizon];
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
@@ -78,6 +79,15 @@ async function receiptWriter(version) {
     },
     load(url, context, next) {
       const result = next(url, context);
+      // The 3.3.9 writer predates the host-side scope guard. The reader
+      // on every restart below is always the actual installed code.
+      if (url.endsWith("/episode-consolidator.mjs" + suffix))
+        return {
+          ...result,
+          source: result.source
+            .toString()
+            .replace("job.extractorVersion === promptVersion &&", "false &&"),
+        };
       if (url !== access + suffix) return result;
       const source = result.source
         .toString()
@@ -355,7 +365,11 @@ async function persistPrevious(f) {
     ),
   );
   assert.equal(j.jobId, fingerprint(j.batchId, j.signature));
-  if (version === version336 || version === version338) {
+  if (
+    version === version336 ||
+    version === version338 ||
+    version === version339
+  ) {
     for (const { association: a } of j.results)
       if (a) assert.equal(a.proof, signedProof(j, b, a));
     return;
@@ -427,7 +441,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
 });
 
 test("T18c 待关联只接受当前协议完整回执，只有补证入口要求严格为真的本机核验", () => {
-  assert.equal(promptVersion, "episode-3.3.9");
+  assert.equal(promptVersion, "episode-3.3.10");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -994,7 +1008,7 @@ test("T12 已确认的 3.3.1 只跟随原根目录和原项目，移交不改绑
   assert.deepEqual(f.calls, ["extract", "verify"]);
 });
 
-for (const version of [version331, version338])
+for (const version of [version331, version338, version339])
   for (const purpose of ["extract", "verify"]) {
     test("T12 升级不延长原处理授权 " + version + " " + purpose, async (t) => {
       const f = await fixture(t, [rule], version);
@@ -1965,7 +1979,7 @@ test("T17 已登记的期限版本不因空格、单位或后来的冲突而变�
   assert.equal(item.version, 1);
   for (const i of [1, 2]) {
     assert.equal(f.job().results[i].caseOnly, true);
-    assert.equal(f.job().results[i].reason, "contextUnclear");
+    assert.equal(f.job().results[i].reason, "targetExists");
   }
   await f.boot();
   assert.deepEqual(f.ops(), ops);
@@ -2247,3 +2261,153 @@ test("T20b 纯操作与未决定的疑问没有复核调用，条目不可生效
     assert.deepEqual(f.items(), []);
   }
 });
+
+// Both the directly assigned project and a later directory association
+// must survive upgrade without inheriting an omitted condition.
+for (const linked of [false, true])
+  test(
+    "T23 同页两项旧标准只停用截断的一项，保留独立项和原件 " +
+      (linked ? "登记目录" : "已登记"),
+    async (t) => {
+      const other = "车辆列表默认按返场时间排序。";
+      const f = await fixture(t, ["夜班，" + other, invoiceRule], version339);
+      if (!linked) await f.project();
+      selectAllReferences(f);
+      const all = f.extract;
+      f.extract = (events) => {
+        const page = all(events);
+        const [first] = page.candidates;
+        first.first = first.last;
+        return page;
+      };
+      f.verdict = { operation: "create", basis: "projectRule" };
+      await f.scan();
+      if (linked) await f.project();
+      const old = f.items();
+      assert.equal(old.length, 2, JSON.stringify(f.job().results));
+      const clipped = old.find((s) => s.trigger === other);
+      const kept = old.find((s) => s.trigger === invoiceRule);
+      assert.equal(clipped.conditions.audience, "any");
+      assert.ok(kept);
+      const original = f.store.detail(clipped.itemId);
+      const disk = await readFile(join(f.dir, original.path));
+      const ops = f.ops(),
+        calls = f.calls.slice();
+      await persistPrevious(f);
+      for (let i = 0; i < 2; i++) {
+        await f.boot();
+        assert.deepEqual(f.calls, calls);
+        assert.deepEqual(f.ops(), ops);
+        const held = f.store.detail(clipped.itemId);
+        assert.match(held.problem, /适用条件/u);
+        assert.equal(held.text, original.text);
+        assert.deepEqual(await readFile(join(f.dir, original.path)), disk);
+        assert.deepEqual(
+          f.items().map((x) => x.itemId),
+          [kept.itemId],
+        );
+        assert.equal(
+          f.store.policyCandidates({ projectId: "p", query: "发票列表" })
+            .complete,
+          true,
+        );
+        const grant = {
+          agent: "Codex",
+          accountRef: "synthetic",
+          sessionId: "later",
+          projectId: "p",
+          purpose: "judge",
+          expiry: f.clock + 500,
+        };
+        await assert.rejects(
+          f.store.grant({ ...grant, allowedRefs: [clipped] }),
+          /授权版本/u,
+        );
+        await f.store.grant({ ...grant, allowedRefs: [kept] });
+      }
+      const revised = "车辆列表默认按登记号排序。";
+      await f.store.commit({
+        item: {
+          ...clipped,
+          origin: "owner",
+          trigger: revised,
+          action: "按登记号排序",
+        },
+        baseVersion: clipped.version,
+        relation: "owner",
+      });
+      await f.boot();
+      assert.equal(
+        f.items().find((x) => x.itemId === clipped.itemId)?.trigger,
+        revised,
+      );
+      assert.equal(f.items().length, 2);
+    },
+  );
+
+for (const linked of [true, false])
+  for (const same of [true, false])
+    test(
+      "T23 旧授权不能绕过倒序例外，不牵连独立的发票列表 " +
+        (linked ? "关联" : "直写") +
+        (same ? "同一对象" : "两个对象"),
+      async (t) => {
+        const rule = "车辆列表默认按返场时间排序。";
+        const f = await fixture(
+          t,
+          [rule + (same ? "白班按登记时间倒序。" : invoiceRule)],
+          version339,
+        );
+        if (!linked) await f.project();
+        selectProjectItem(f, 0);
+        const select = f.extract;
+        f.extract = (events) => {
+          const page = select(events),
+            [both] = page.candidates;
+          page.candidates = [{ ...both, last: both.first }];
+          if (!same) page.candidates.push({ ...both, first: both.last });
+          return page;
+        };
+        f.verdict = { operation: "create", basis: "projectRule" };
+        await f.scan();
+        if (linked) await f.project();
+        const initial = f.items();
+        assert.equal(initial.length, same ? 1 : 2);
+        const q = {
+          projectId: "p",
+          sessionId: "later",
+          accountRef: "synthetic",
+          agent: "Codex",
+          object: "车辆列表",
+          query: "白班车辆列表默认按什么排序",
+          goal: "车辆列表",
+          audience: "internal",
+          workType: "writing",
+        };
+        const granted = { ...q, expiry: f.clock + 800, allowedRefs: initial };
+        const decide = () => {
+          const snapshot = f.store.policyCandidates(q);
+          return f.store.evaluatePolicyForQuestion({
+            ...q,
+            revision: snapshot.revision,
+            checks: initial.map(({ itemId, version, trigger }) => ({
+              itemId,
+              version,
+              result: trigger === rule ? "apply" : "excluded",
+            })),
+          });
+        };
+        await f.store.grant(granted);
+        assert.equal(decide().status, "apply");
+        await persistPrevious(f);
+        const calls = f.calls.slice();
+        for (let i = 0; i < 2; i++) {
+          await f.boot();
+          assert.equal(f.items().length, same ? 0 : 2);
+          assert.equal(decide().status === "apply", !same);
+          if (same) await assert.rejects(f.store.grant(granted), /授权版本/u);
+          else await f.store.grant(granted);
+        }
+        assert.deepEqual(f.calls, calls);
+      },
+    );

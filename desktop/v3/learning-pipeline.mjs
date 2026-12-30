@@ -13,7 +13,11 @@ import {
   targetIdFor,
 } from "./learning-association.mjs";
 import { originalNumber } from "./learning-units.mjs";
-import { publishable, noDecision } from "./learning-statements.mjs";
+import {
+  publishable,
+  noDecision,
+  missingRuleContext,
+} from "./learning-statements.mjs";
 import {
   learningOptionId,
   occurrenceOf,
@@ -30,6 +34,7 @@ import {
 } from "./study-queue.mjs";
 import {
   estimateLearning,
+  hasVerification,
   learningProgress,
   learningBreakdown,
   localCases,
@@ -378,9 +383,37 @@ export async function installEpisodeLearning(
     !j.invalid &&
     !closed(batches.get(j.batchId)) &&
     !retired.has(j.jobId);
+  // A confirmed operation can remain byte-for-byte authentic and still
+  // carry an incomplete rule. Match the exact selection, never its page.
+  // Keep only IDs in memory. Source checks and revocation remain separate.
+  const incompleteRules = new Set();
+  ctx.cognitiveRuleRestricted = (opId) => incompleteRules.has(opId);
+  function checkLegacyScope(j, events) {
+    if (j.extractorVersion === promptVersion) return;
+    for (const [i, candidate] of j.candidates.entries()) {
+      if (candidate.kind !== "standard") continue;
+      const result = j.results[i];
+      const id = result?.opId ?? (i === j.cursor && j.opId);
+      if (!id || incompleteRules.has(id)) continue;
+      const op = db.get("cognitive:op:" + hash(id));
+      if (
+        op?.state !== "confirmed" ||
+        op.referenceOnly ||
+        op.kind !== "standard" ||
+        !op.evidenceRefs.includes(j.jobId) ||
+        (result &&
+          (op.itemId !== result.itemId || op.version !== result.version)) ||
+        !op.caseIds?.includes(candidate.caseId)
+      )
+        continue;
+      if (missingRuleContext(events[candidate.index].text, candidate.quote))
+        incompleteRules.add(id);
+    }
+  }
   // A verified reading is tied to the host's directory claim. Project roots
   // may be edited or become ambiguous without changing the source event.
   function remember(j, events) {
+    checkLegacyScope(j, events);
     verified.set(j.jobId, j.directoryBound ? events[0]?.directory : null);
   }
   // A subsequent version can depend on a statement linked after the
@@ -1420,10 +1453,7 @@ export async function installEpisodeLearning(
           opId: null,
           results: [...j.results, result],
           requiresVerification:
-            cursor < j.candidates.length ||
-            !result.caseOnly ||
-            !!result.association ||
-            j.results.some((r) => !r.caseOnly || r.association),
+            cursor < j.candidates.length || hasVerification(j),
           state:
             cursor < j.candidates.length
               ? "queued"
@@ -1486,7 +1516,10 @@ export async function installEpisodeLearning(
         await finishCandidate({
           caseOnly: true,
           operation: "unchanged",
-          reason: "contextUnclear",
+          reason:
+            evidence.occupied || evidence.baseVersion !== 0
+              ? "targetExists"
+              : "scope",
           caseId: c.caseId,
           dependencies: [...dependencies.keys()],
         });
@@ -1572,19 +1605,30 @@ export async function installEpisodeLearning(
         fail("version");
       const verdict = adjudicate(current, old, verdicts);
       const deps = [...dependencies.values()];
-      const refused = ["typeDisagreement", "contextUnclear"].includes(
-        verdict.reason,
-      );
-      if (
-        refused ||
+      // Attribute a refusal from host checks only. Never retain returned
+      // fragments or explanations, including when only one page failed.
+      let refusal;
+      if (verdict.reason === "typeDisagreement")
+        refusal = verdicts.some((v) => v.basis == null)
+          ? "classificationMissing"
+          : "typeDisagreement";
+      else if (
+        current.requireWitness &&
+        verdicts.some((v) => v.witness !== true)
+      )
+        refusal = "witnessMismatch";
+      else if (verdict.reason === "contextUnclear") refusal = "contextUnclear";
+      else if (
         verdicts.some((v) => v.complete === false) ||
         (current.projectBasis && verdict.operation === "unchanged")
-      ) {
+      )
+        refusal = "notSupported";
+      if (refusal) {
         await finishCandidate({
           caseOnly: true,
           operation: "unchanged",
           caseId: c.caseId,
-          reason: refused ? verdict.reason : "notSupported",
+          reason: refusal,
           dependencies: deps.map((d) => d.jobId),
         });
         return;
@@ -1629,7 +1673,7 @@ export async function installEpisodeLearning(
           await finishCandidate({
             ...result,
             caseOnly: true,
-            reason: "contextUnclear",
+            reason: input ? "targetUnavailable" : "notSupported",
             operation: "unchanged",
           });
           return;
@@ -2171,8 +2215,6 @@ export async function installEpisodeLearning(
         processed: p.processed,
         located: p.located,
         analyzed: p.analyzed,
-        verified: p.checked,
-        noVerification: p.noReview,
         pending: p.pending,
         processing: p.running,
         failed: p.failed,

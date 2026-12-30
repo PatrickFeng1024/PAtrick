@@ -1488,7 +1488,7 @@ export function createTranscriptScanner(ctx) {
     allowed(b, e);
     const old = point(batchId, ordinal);
     requireValue(
-      ["written", "no_content", "failed", "pending", "skipped"].includes(state),
+      complete({ state }) || ["failed", "pending", "skipped"].includes(state),
     );
     requireValue(!complete({ state }) || old?.located);
     await put(
