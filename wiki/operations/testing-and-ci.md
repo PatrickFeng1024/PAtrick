@@ -232,3 +232,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **启动预览顺序**　在桌面目录运行 `node --test test/startup.test.mjs test/recovery.test.mjs`。核对慢回调期间修改资料，必须保留未引用文件并拒写。异步回调报错时只提示预览未确认，不展示内部异常。
 
 **3.3.10 适用条件与复核**　在桌面目录运行 `node --test test/v3310-*.test.mjs test/v331-associate.test.mjs test/v333-review.test.mjs test/v336-witness.test.mjs test/v33-history-to-decision.test.mjs test/v33-view.test.mjs` 和 `npm run test:learning:ui`。模拟复核误判完整、句末证据、复核后退回、旧协议直接入库与项目补关联。检查同页独立标准授权、原稿不变、两次重启及独立手工修订。线上评价按组别锁定正文摘要、预标注、旧版和待测版回执。只提交去标识计数。
+
+**3.3.10 实包与真实回测**　合入后通过桌面 1,290、界面 17、验收 121、实包 29 项。诊断完成 12/13，Antigravity 仅回放 4 份，保留 1 份未确认。随机十一和定向六共 10 个新会话的 17 条提议均未进入生产复核。参见[原句对照与未生效原因](../../docs/plans/PAtrick-V3.3/历史学习验收.md)。
