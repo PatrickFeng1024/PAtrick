@@ -141,6 +141,7 @@ async function setup(t) {
             proc.stdin.once("data", resolve);
             proc.stdin.once("close", resolve);
           });
+        if (call.data) state.afterInput?.();
         for (const event of state.events) send(event);
       } else if (state[cmd] !== null) proc.stdout.write(state[cmd] + "\n");
       proc.stdout.end();
@@ -841,4 +842,60 @@ test("T9 · only isolated pre-init authentication timeouts with zero turns can r
   });
   delayed.resolve("never-sent");
   assert.ok(!s.calls.at(-1).data);
+});
+
+for (const [prepare, response] of [
+  [77255, 18000],
+  [600, 89999],
+  [89999, 89999],
+  [90000, 1],
+  [10000, 90000],
+]) {
+  test(
+    "T19 · learning deadline " +
+      prepare +
+      " ms before and " +
+      response +
+      " ms after the single release",
+    async (t) => {
+      const s = await setup(t);
+      const { account } = await probe({ learning: true });
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      s.waitForInput = true;
+      const openInput = t.mock.fn(async () => {
+        t.mock.timers.tick(prepare);
+        return "authorized";
+      });
+      s.afterInput = () => t.mock.timers.tick(response);
+      const attempt = run({
+        ...s.request,
+        accountRef: account,
+        model,
+        openInput,
+      });
+      if (prepare >= 90000 || response >= 90000)
+        await assert.rejects(attempt, { code: "TIMEOUT" });
+      else await attempt;
+      assert.equal(openInput.mock.callCount(), 1);
+      assert.equal(
+        s.calls.filter((c) => c.data).length,
+        prepare < 90000 ? 1 : 0,
+      );
+    },
+  );
+}
+
+test("T19 · a late preflight must stop even if the timer has not run", async (t) => {
+  let now = 0;
+  const openInput = t.mock.fn(() => "never");
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  s.beforeReply = (cmd) => {
+    if (cmd === "models") now += 60_001;
+  };
+  const execute = () =>
+    run({ ...s.request, model, accountRef: account, openInput });
+  t.mock.method(performance, "now", () => now);
+  await assert.rejects(execute(), { code: "TIMEOUT" });
+  assert.equal(openInput.mock.callCount(), 0);
 });

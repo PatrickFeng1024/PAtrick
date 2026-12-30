@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import {
+  setImmediate as nextTurn,
+  setTimeout as delay,
+} from "node:timers/promises";
 import { openJournal } from "../journal.mjs";
 import { installBudget } from "../budget.mjs";
 import { installCognitiveStore } from "../cognitive-store.mjs";
@@ -22,6 +25,9 @@ import {
 } from "../episode-consolidator.mjs";
 
 const text = "本项目以后内部文档一律用简体中文。";
+const retry = { action: "retry", batchId: "s" };
+const statusOf = (f) =>
+  f.ctx.api.learningTask({ action: "status", batchId: "s" });
 const plan = {
   agent: "Codex",
   accountRef: "owner",
@@ -349,10 +355,16 @@ test("preempt, reject late output and require explicit retry when delivery is am
   await started.promise;
   assert.equal(await f.service.foreground(() => 17), 17);
   end.resolve();
-  assert.equal((await task).reasonCode, "unknown");
+  const status = await task;
+  assert.equal(status.reasonCode, "unknown");
   await assert.rejects(f.service.control({ batchId: "a", action: "retry" }));
   assert.equal(f.store.list().length, 0);
-  await f.service.control({ batchId: "a", action: "retry", confirm: true });
+  await f.service.control({
+    batchId: "a",
+    action: "retry",
+    confirm: true,
+    retryScope: status.retryScope,
+  });
   await f.service.idle();
   assert.equal(f.store.list().length, 1);
 });
@@ -730,12 +742,13 @@ test("T9 · only confirmed retry of the original job clears an unresolved send",
   assert.equal((await f.run()).reasonCode, "unknown");
   await f.boot();
   assert.equal(f.service.deliveryBlocked("s"), true);
+  const { retryScope } = await statusOf(f);
   await assert.rejects(
-    f.service.control({ action: "retry", batchId: "s", confirm: false }),
+    f.service.control({ ...retry, confirm: false, retryScope }),
     { code: "unknown" },
   );
   f.answer = answer;
-  await f.service.control({ action: "retry", batchId: "s", confirm: true });
+  await f.service.control({ ...retry, confirm: true, retryScope });
   await f.service.idle();
   assert.equal(f.service.deliveryBlocked("s"), false);
   assert.equal(f.calls.length, 3);
@@ -1058,6 +1071,7 @@ test("T9 · retrying a login page leaves an unrelated unknown delivery and a blo
     "authTimeout",
     "unknown",
   ]);
+  checkedScope(out, 1);
   f.ctx.analyzeLearning = async () => {
     throw Object.assign(Error(), { code: "QUOTA" });
   };
@@ -1072,6 +1086,594 @@ test("T9 · retrying a login page leaves an unrelated unknown delivery and a blo
     "quota",
     "unknown",
   ]);
+  checkedScope(out, 2, 1);
   assert.equal(f.ctx.db.all("episodeQuota:")[0].blocked, true);
   assert.equal(f.calls.length, 2);
+});
+
+// The writer has committed, but saveJob has not received the new revision.
+// Hold that acknowledgement through the interrupt, never the model response.
+async function interruptWrite(f, matches, interrupt) {
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const save = f.ctx.save;
+  const errors = [];
+  let held = false;
+  f.ctx.save = async (key, row, ...args) => {
+    const saved = await save(key, row, ...args).catch((error) => {
+      errors.push(error.message);
+      throw error;
+    });
+    if (!held && matches(key, row)) {
+      held = true;
+      entered.resolve(true);
+      await resume.promise;
+    }
+    return saved;
+  };
+  const task = f.run();
+  const reached = await Promise.race([entered.promise, task.then(() => false)]);
+  assert.equal(reached, true, "未到达指定写入点");
+  const stop = Promise.resolve().then(interrupt);
+  try {
+    // Let the control queue and abort listeners run while the write is held.
+    await Promise.race([stop, nextTurn()]);
+  } finally {
+    resume.resolve();
+  }
+  await Promise.all([task, stop]);
+  await f.service.idle();
+  assert.deepEqual(errors, []);
+}
+
+const sending = (key, row) =>
+  key.startsWith("episodeJob:") && row.state === "sending";
+
+for (const point of ["episodeSession", "sending"])
+  for (const action of ["foreground", "cancel", "revoke"])
+    test(`T19b · ${point} 写入中 ${action}，旧请求不能放行`, async (t) => {
+      const f = await fixture(t);
+      const analyze = f.ctx.analyzeLearning;
+      const attempts = [];
+      f.ctx.analyzeLearning = (req) => {
+        const result = analyze(req);
+        attempts.push({ signal: req.signal, result });
+        return result;
+      };
+      await interruptWrite(
+        f,
+        point === "episodeSession"
+          ? (key) => key.startsWith("episodeSession:")
+          : sending,
+        () =>
+          action === "foreground"
+            ? f.service.foreground(() => true)
+            : f.service.control({ batchId: "s", action, confirm: true }),
+      );
+      assert.equal(attempts[0].signal.aborted, true);
+      await assert.rejects(attempts[0].result);
+      const resumed = action === "foreground";
+      assert.equal(attempts.length, resumed ? 3 : 1);
+      const state = {
+        foreground: "done",
+        cancel: "cancelled",
+        revoke: "revoked",
+      };
+      const out = await statusOf(f);
+      assert.equal(out.state, state[action]);
+      assert.notEqual(out.reason, "storage");
+      await f.boot();
+      await f.service.idle();
+      assert.equal(f.service.deliveryBlocked("s"), false);
+      assert.deepEqual(
+        f.calls.map((c) => c.stage),
+        resumed ? ["extract", "verify"] : [],
+      );
+      assert.equal(f.store.list().length, resumed ? 1 : 0);
+    });
+
+test("T19b · 重启仅见 sending 意图时不得沿用本进程尚未放行的判断", async (t) => {
+  const f = await fixture(t);
+  await interruptWrite(f, sending, () => f.service.close());
+  assert.equal(f.ctx.db.all("episodeJob:")[0].state, "sending");
+  await f.boot();
+  await f.service.idle();
+  const out = await statusOf(f);
+  assert.equal(out.reasonCode, "unknown");
+  assert.equal(out.issues[0].deliveryUnknown, true);
+  assert.equal(f.service.deliveryBlocked("s"), true);
+  await assert.rejects(
+    f.service.control({ ...retry, retryScope: checkedScope(out, 1) }),
+  );
+  assert.equal(f.calls.length, 0);
+});
+
+test("T19b · sending 落盘时许可到期，未交出输入可在补授权后继续", async (t) => {
+  const f = await fixture(t);
+  const save = f.ctx.save;
+  const expiry = f.clock + 100;
+  f.ctx.save = async (key, row, ...args) => {
+    const saved = await save(key, row, ...args);
+    if (sending(key, row)) f.clock = expiry;
+    return saved;
+  };
+  const out = await f.run("s", { grant: grant(["s"], expiry) });
+  assert.equal(out.reasonCode, "grant");
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.service.deliveryBlocked("s"), false);
+  checkedScope(out, 1, 0);
+  await f.service.supplement("s", grant(["s"], f.clock + 100000, 2));
+  await f.service.idle();
+  assert.equal((await statusOf(f)).processed, 1);
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "verify"],
+  );
+});
+
+for (const stage of ["extract", "verify"]) {
+  test(`T19b · ${stage} 回执落盘时抢占，重启只继续未完成的步骤`, async (t) => {
+    const f = await fixture(t);
+    await interruptWrite(
+      f,
+      (key, row) => {
+        if (
+          !key.startsWith("episodeJob:") ||
+          row.audits.at(-1)?.stage !== stage
+        )
+          return false;
+        f.service.suspend("restart");
+        return true;
+      },
+      () => f.service.foreground(() => true),
+    );
+    const [saved] = f.ctx.db.all("episodeJob:");
+    assert.equal(saved.state, "queued");
+    assert.ok(!saved.session);
+    assert.equal(saved.audits.at(-1).stage, stage);
+    if (stage === "extract") {
+      assert.equal(saved.stage, "verify");
+      assert.equal(saved.candidates.length, 1);
+    } else assert.equal(saved.verdicts.length, 1);
+    await checkSinglePass(f);
+  });
+
+  test(`T19b · ${stage} 耗时统计写入失败不能丢失已接受页`, async (t) => {
+    const f = await fixture(t);
+    const save = f.ctx.save;
+    let checkpoint;
+    f.ctx.save = async (key, row, ...args) => {
+      if (
+        key.startsWith("episodeSpeed:") &&
+        row.rows.some((r) => r.stage === stage)
+      ) {
+        [checkpoint] = f.ctx.db.all("episodeJob:");
+        throw new Error("synthetic timing failure");
+      }
+      return save(key, row, ...args);
+    };
+    await f.run();
+    assert.ok(checkpoint, "未触发统计写入故障");
+    assert.equal(checkpoint.audits.at(-1)?.stage, stage);
+    assert.ok(!checkpoint.session);
+    await checkSinglePass(f);
+  });
+}
+
+async function checkSinglePass(f) {
+  await f.boot();
+  await f.service.idle();
+  const [row] = f.ctx.db.all("episodeJob:");
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "verify"],
+  );
+  assert.deepEqual(
+    row.audits.map((a) => a.stage),
+    ["extract", "verify"],
+  );
+  assert.equal(row.state, "done");
+  assert.equal(f.service.deliveryBlocked("s"), false);
+  assert.equal(f.store.list().length, 1);
+}
+
+function checkedScope(status, count, unknown = count) {
+  assert.equal(status.retryCount, count);
+  assert.equal(status.unknownCount, unknown);
+  assert.equal(typeof status.retryScope, "string");
+  assert.ok(status.retryScope.length > 0);
+  return status.retryScope;
+}
+
+for (const [fault, receipt] of [
+  ["回执账号不符", { accountRef: "other" }],
+  ["回执会话不符", { sessionId: "other" }],
+  ["宿主切换账号"],
+  ["许可到期"],
+])
+  test(`T19b · 交出后${fault}，保留原因和送达锁直到原批次确认`, async (t) => {
+    const f = await fixture(t);
+    const expired = fault === "许可到期";
+    if (receipt) f.receipt = receipt;
+    else
+      f.answer = (data) => {
+        if (expired) f.clock += 100;
+        else f.ctx.quota = { Codex: { account: "other" } };
+        return answer(data);
+      };
+    const first = await f.run("s", { grant: grant(["s"], f.clock + 100) });
+    const reason = expired ? "grant" : "binding";
+    assert.equal(first.issues[0].stage, "extract");
+    assert.equal(first.issues[0].deliveryUnknown, true);
+    assert.equal(first.issues[0].timeoutPhase, undefined);
+    const retryScope = checkedScope(first, 1);
+    f.receipt = undefined;
+    f.ctx.quota = undefined;
+    f.answer = answer;
+    const locked = () => {
+      assert.equal(f.service.deliveryBlocked("s"), true);
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.store.list().length, 0);
+    };
+    locked();
+    await assert.rejects(f.service.control({ ...retry, retryScope }));
+    await assert.rejects(f.ctx.api.learningTask({ ...retry, confirm: true }));
+    await f.service.supplement("s", grant(["s"], f.clock + 100000, 2));
+    await f.service.idle();
+    locked();
+    await f.boot();
+    await f.service.idle();
+    locked();
+    assert.notEqual(checkedScope(await statusOf(f), 1), retryScope);
+    await assert.rejects(
+      f.ctx.api.learningTask({ ...retry, confirm: true, retryScope }),
+    );
+    await f.service.control({ action: "cancel", batchId: "s" });
+    await f.boot();
+    locked();
+    const other = await f.run("s", { batchId: "renew", relearn: true });
+    assert.equal(other.reasonCode, "unknown");
+    await tryBlockedRetry(f, other);
+    locked();
+    assert.equal(first.reasonCode, reason);
+    assert.equal(first.issues[0].reason, reason);
+  });
+
+// The host may refuse immediately or recheck in the worker. In either case
+// the pending dispatch must survive an otherwise correctly scoped retry.
+async function tryBlockedRetry(f, status) {
+  const { batchId, retryScope } = status;
+  try {
+    await f.ctx.api.learningTask({
+      action: "retry",
+      batchId,
+      confirm: true,
+      retryScope,
+    });
+  } catch (error) {
+    assert.ok(["grant", "unknown"].includes(error.code), error.message);
+  }
+  await f.service.idle();
+  assert.equal(f.service.deliveryBlocked("s"), true);
+  assert.equal(f.calls.length, 1);
+}
+
+function lostReceipt() {
+  throw Object.assign(Error("lost"), { code: "DISCONNECTED" });
+}
+
+for (const expiry of ["确认前", "排队中"])
+  test(`T19b · ${expiry}许可到期，重试确认不能留给补授权后使用`, async (t) => {
+    const f = await fixture(t);
+    f.answer = lostReceipt;
+    const first = await f.run("s", { grant: grant(["s"], f.clock + 100) });
+    const retryScope = checkedScope(first, 1);
+    f.answer = answer;
+    if (expiry === "确认前") {
+      f.clock += 100;
+      await tryBlockedRetry(f, first);
+    } else {
+      f.service.suspend("queued");
+      await f.ctx.api.learningTask({ ...retry, confirm: true, retryScope });
+      f.clock += 100;
+      f.service.suspend("");
+      await f.service.idle();
+      const out = await statusOf(f);
+      assert.equal(out.reasonCode, "grant");
+      assert.equal(out.issues[0].deliveryUnknown, true);
+    }
+    await f.service.supplement("s", grant(["s"], f.clock + 100000, 2));
+    await f.service.idle();
+    assert.equal(f.service.deliveryBlocked("s"), true);
+    assert.equal(f.calls.length, 1);
+  });
+
+test("T19b · 普通重试可绑定范围，许可换版后只接受新摘要", async (t) => {
+  const f = await fixture(t);
+  f.init = { model: "other" };
+  const stale = checkedScope(await f.run(), 1, 0);
+  f.init = undefined;
+  await f.service.supplement("s", grant(["s"], f.clock + 100000, 2));
+  await f.service.idle();
+  const retryScope = checkedScope(await statusOf(f), 1, 0);
+  assert.notEqual(retryScope, stale);
+  await assert.rejects(f.ctx.api.learningTask({ ...retry, retryScope: stale }));
+  assert.equal(f.calls.length, 0);
+  await f.ctx.api.learningTask({ ...retry, retryScope });
+  await f.service.idle();
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "verify"],
+  );
+});
+
+for (const change of ["新增", "减少", "等量替换"])
+  test(`T19b · 待补范围${change}后拒绝旧确认，只重发当前范围`, async (t) => {
+    const f = await fixture(t);
+    const ids = ["a", "b"];
+    for (const id of ids) f.data.set(id, [event(id, text + id)]);
+    const before = change === "减少" ? 2 : 1;
+    f.answer = () => {
+      if (f.calls.length === before) f.service.suspend("review");
+      lostReceipt();
+    };
+    const first = await f.run("s", { jobs: ids.map(job), grant: grant(ids) });
+    const stale = checkedScope(first, before);
+    const expected = new Set(ids);
+    if (change !== "新增") {
+      const removed = f.ctx.db
+        .all("episodeJob:")
+        .find((j) => j.reason === "unknown");
+      expected.delete(removed.sourceRef);
+      await f.service.invalidateSource(
+        removed.sourceRef,
+        removed.sourceRev,
+        "source",
+      );
+    }
+    f.service.suspend("");
+    await f.service.idle();
+    const current = checkedScope(await statusOf(f), expected.size);
+    assert.notEqual(current, stale);
+    assert.equal(f.calls.length, 2);
+    f.answer = (data) => ({
+      coverage: data.events.map((e) => e.ref),
+      candidates: [],
+    });
+    await assert.rejects(
+      f.ctx.api.learningTask({ ...retry, confirm: true, retryScope: stale }),
+    );
+    await f.service.idle();
+    assert.equal(f.calls.length, 2);
+    assert.equal((await statusOf(f)).retryScope, current);
+    await f.ctx.api.learningTask({
+      ...retry,
+      confirm: true,
+      retryScope: current,
+    });
+    await f.service.idle();
+    assert.deepEqual(
+      f.calls
+        .slice(2)
+        .map((c) => c.data.events[0].text)
+        .sort(),
+      [...expected].map((id) => text + id).sort(),
+    );
+    assert.equal((await statusOf(f)).processed, expected.size);
+    for (const id of ids)
+      assert.equal(f.service.deliveryBlocked(id), !expected.has(id));
+  });
+
+for (const [stage, phase] of [
+  ["extract", "prepare"],
+  ["verify", "reply"],
+])
+  test(`T19b · ${stage} ${phase} 超时中止回读，同账号后续任务可继续`, async (t) => {
+    const f = await fixture(t);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const analyze = f.ctx.analyzeLearning;
+    const read = f.ctx.rereadLearning;
+    let request, aborted;
+    f.ctx.analyzeLearning = (req) => {
+      request = req;
+      return analyze(req);
+    };
+    f.ctx.rereadLearning = async (j, signal) => {
+      if (
+        j.sourceRef === "s" &&
+        request?.stage === stage &&
+        (phase === "prepare" || f.calls.at(-1)?.stage === stage)
+      ) {
+        t.mock.timers.tick(90000);
+        aborted = signal.aborted;
+        signal.throwIfAborted();
+      }
+      return read(j, signal);
+    };
+    const out = await f.run();
+    assert.equal(aborted, true);
+    assert.equal(out.issues[0].stage, stage);
+    assert.equal(out.issues[0].timeoutPhase, phase);
+    assert.equal(f.service.deliveryBlocked("s"), phase === "reply");
+    assert.equal(f.calls.length, phase === "prepare" ? 0 : 2);
+    assert.equal(f.store.list().length, 0);
+    const next = await f.run("same-account");
+    assert.equal(next.processed, 1);
+    assert.equal(f.calls.length, phase === "prepare" ? 2 : 4);
+  });
+
+test("T19 · slow startup does not take time from extraction or verification", async (t) => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const analyze = f.ctx.analyzeLearning;
+  f.ctx.analyzeLearning = (req) => {
+    t.mock.timers.tick(77_255);
+    return analyze(req);
+  };
+  f.answer = (data, req) => {
+    t.mock.timers.tick(18_000);
+    req.signal.throwIfAborted();
+    return answer(data);
+  };
+  const status = await f.run();
+  assert.equal(status.processed, 1);
+  assert.equal(f.store.list().length, 1);
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "verify"],
+  );
+  await f.boot();
+  await f.service.idle();
+  assert.equal(f.calls.length, 2);
+});
+
+for (const after of [false, true])
+  test(`T19 · stuck provider ${after ? "after" : "before"} handoff cannot send or write late`, async (t) => {
+    const f = await fixture(t);
+    const ready = Promise.withResolvers();
+    const slow = Promise.withResolvers();
+    const analyze = f.ctx.analyzeLearning;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const released = Promise.withResolvers();
+    f.ctx.analyzeLearning = async (req) => {
+      ready.resolve(req);
+      if (!after) await slow.promise;
+      return analyze(req);
+    };
+    if (after)
+      f.answer = async (data) => {
+        released.resolve();
+        await slow.promise;
+        return answer(data);
+      };
+    const job = f.run();
+    const request = await ready.promise;
+    if (after)
+      await Promise.race([
+        released.promise,
+        job.then(() => assert.fail("not released")),
+      ]);
+    t.mock.timers.tick(90_000);
+    const status = await job;
+    assert.equal(request.signal.aborted, true);
+    assert.equal(status.issues[0].timeoutPhase, after ? "reply" : "prepare");
+    assert.equal(status.reasonCode, after ? "unknown" : "transient");
+    assert.equal(f.service.deliveryBlocked("s"), after);
+    slow.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    await f.service.idle();
+    assert.equal(f.store.list().length, 0);
+    assert.equal(f.calls.length, Number(after));
+    assert.equal(
+      (await f.service.control({ action: "status", batchId: "s" })).reasonCode,
+      status.reasonCode,
+    );
+  });
+
+test("T19b · 自动重试在准备和 sending 期间都不进入手动重试范围", async (t) => {
+  const f = await fixture(t);
+  const analyze = f.ctx.analyzeLearning;
+  f.ctx.analyzeLearning = lostReceipt;
+  const first = await f.run();
+  const during = [];
+  f.ctx.analyzeLearning = async (req) => {
+    if (req.stage === "extract") during.push(await statusOf(f));
+    return analyze(req);
+  };
+  f.answer = async (data) => {
+    if (data.events) during.push(await statusOf(f));
+    return answer(data);
+  };
+  const out = await afterBackoff(f, first);
+  assert.deepEqual(
+    during.map((s) => s.retryCount ?? 0),
+    [0, 0],
+  );
+  assert.ok(during.every((s) => !s.retryScope));
+  assert.equal(out.processed, 1);
+  await checkSinglePass(f);
+});
+
+test("T19b · 同源次页不计送达不明，原页确认重发后继续次页", async (t) => {
+  const f = await fixture(t);
+  const pages = [event("a"), event("b", "本项目报告一律用英文。")];
+  f.ctx.rereadLearning = async ({ range }) => [pages[range[0]]];
+  f.answer = lostReceipt;
+  const out = await f.run("s", {
+    jobs: [job("s"), { ...job("s"), range: [1, 2] }],
+  });
+  assert.equal(f.calls.length, 1);
+  const request = { ...retry, retryScope: checkedScope(out, 1) };
+  assert.equal(out.issues.filter((i) => i.reason === "unknown").length, 1);
+  assert.equal(out.issues.filter((i) => i.deliveryUnknown).length, 1);
+  await assert.rejects(f.service.control(request));
+  f.answer = (data) => ({
+    coverage: data.events.map((e) => e.ref),
+    candidates: [],
+  });
+  await f.service.control({ ...request, confirm: true });
+  await f.service.idle();
+  assert.deepEqual(
+    f.calls.map((c) => c.data.events[0].text),
+    [text, text, pages[1].text],
+  );
+  assert.equal((await statusOf(f)).processed, 1);
+});
+
+test("T19b · 确认重发后登录预检失败，未决页仍须用新摘要确认", async (t) => {
+  const f = await fixture(t);
+  f.answer = lostReceipt;
+  const stale = checkedScope(await f.run(), 1);
+  const analyze = f.ctx.analyzeLearning;
+  f.answer = answer;
+  f.ctx.analyzeLearning = async () => {
+    throw loginTimeout();
+  };
+  await f.service.control({ ...retry, confirm: true, retryScope: stale });
+  await f.service.idle();
+  let out = await statusOf(f);
+  for (let i = 0; i < 3 && out.retryAt; i++) out = await afterBackoff(f, out);
+  f.ctx.analyzeLearning = analyze;
+  const retryScope = checkedScope(out, 1);
+  assert.notEqual(retryScope, stale);
+  await assert.rejects(f.service.control({ batchId: "s", action: "retryAuth" }));
+  await assert.rejects(
+    f.service.control({ ...retry, confirm: true, retryScope: stale }),
+  );
+  await assert.rejects(f.service.control({ ...retry, retryScope }));
+  assert.equal(f.calls.length, 1);
+  await f.service.control({ ...retry, confirm: true, retryScope });
+  await f.service.idle();
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "extract", "verify"],
+  );
+  assert.equal((await statusOf(f)).processed, 1);
+  assert.equal(f.service.deliveryBlocked("s"), false);
+});
+
+test("T19b · 暂停后前台抢占，继续时不遗留 sending 或自动重发", async (t) => {
+  const f = await fixture(t);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  f.answer = async (data) => {
+    started.resolve();
+    await reply.promise;
+    return answer(data);
+  };
+  const task = f.run();
+  await Promise.race([
+    started.promise,
+    task.then(() => assert.fail("未交出输入")),
+  ]);
+  await f.service.control({ batchId: "s", action: "pause" });
+  await f.service.foreground(() => true);
+  reply.resolve();
+  await task;
+  await f.service.control({ batchId: "s", action: "resume" });
+  await f.service.idle();
+  assert.notEqual(f.ctx.db.all("episodeJob:")[0].state, "sending");
+  checkedScope(await statusOf(f), 1);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.store.list().length, 0);
 });

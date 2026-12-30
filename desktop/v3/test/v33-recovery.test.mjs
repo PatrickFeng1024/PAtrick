@@ -190,7 +190,11 @@ test("重启后撤回旧批次，第二条送达不明的提议须确认后才�
   const retry = { action: "retry", batchId };
   await assert.rejects(f.service.control(retry), { code: "unknown" });
   assert.equal(sends(), 1);
-  await f.service.control({ ...retry, confirm: true });
+  await f.service.control({
+    ...retry,
+    confirm: true,
+    retryScope: (await f.status(batchId)).retryScope,
+  });
   await f.service.idle();
   assert.equal(sends(), 2);
   assert.equal((await f.status(batchId)).state, "done");

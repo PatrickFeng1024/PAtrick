@@ -1,3 +1,4 @@
+import { learningDeadline } from "./learning-deadline.mjs";
 import {
   compare,
   semanticId,
@@ -84,6 +85,7 @@ const reasonText = {
   format: "分析结果格式有误",
   quota: "等待额度",
   unknown: "送达不明，重试可能重复消耗",
+  otherPage: "同一会话的其他页尚未确认，本次请求未发送",
   transient: "等待重试",
   unavailable: "处理端暂时不可用，请稍后重试",
   authWaiting: "等待重试",
@@ -168,7 +170,7 @@ const errorCode = (err, sent) => {
   )
     return "unknown";
   if (err?.code === "AUTH_TIMEOUT") return sent ? "unknown" : "authTimeout";
-  if (err?.code === "ACCOUNT_CHANGED") return sent ? "unknown" : "binding";
+  if (err?.code === "ACCOUNT_CHANGED") return "binding";
   if (Object.hasOwn(reasonText, err?.code)) return err.code;
   if (["ENOSPC", "CAPACITY_FULL"].includes(err?.code)) return "storage";
   if (err?.message?.includes("VERSION_CONFLICT")) return "version";
@@ -260,6 +262,9 @@ export async function installEpisodeLearning(
     tail = Promise.resolve();
   let insideStore = false;
   const cleanupTasks = new Set();
+  // Local proof for the tiny gap between journal intent and handing off
+  // input. A restarted process cannot assume an old intent was unsent.
+  const notReleased = new WeakSet();
   async function withStore(run) {
     insideStore = true;
     try {
@@ -302,17 +307,19 @@ export async function installEpisodeLearning(
   // No session text, account, path or reusable grant is kept by this lock.
   function pendingDispatch(j) {
     if (j.unresolvedSource) return j.unresolvedSource;
+    if (notReleased.has(j)) return null;
     return j.sourceRef &&
       (j.state === "sending" || (j.session && j.reason === "unknown"))
       ? fingerprint(j.sourceRef)
       : null;
   }
-  function deliveryBlocked(sourceRef, except) {
+  function blockingJob(sourceRef, except) {
     const key = fingerprint(sourceRef);
     for (const j of rows.values())
-      if (j.jobId !== except && pendingDispatch(j) === key) return true;
-    return false;
+      if (j.jobId !== except && pendingDispatch(j) === key) return j;
   }
+  const deliveryBlocked = (sourceRef, except) =>
+    !!blockingJob(sourceRef, except);
   const usable = (j) =>
     !!j &&
     !j.invalid &&
@@ -668,12 +675,31 @@ export async function installEpisodeLearning(
     let j = initial;
     const guard = () => {
       checkAccess(j, b, null, signal);
-      requireThat(!deliveryBlocked(j.sourceRef, j.jobId), "unknown");
+      const lock = blockingJob(j.sourceRef, j.jobId);
+      if (lock)
+        fail(
+          lock.batchId === j.batchId && !pendingDispatch(j)
+            ? "otherPage"
+            : "unknown",
+        );
       if (initial.stage !== "locate") checkAccess(j, b, initial.stage, signal);
     };
+    async function track(writing) {
+      token.writing = writing;
+      try {
+        return await writing;
+      } finally {
+        token.writing = undefined;
+      }
+    }
     const update = async (patch) => {
       guard();
-      j = await saveJob({ ...j, ...patch });
+      await track(
+        saveJob({ ...j, ...patch }).then((saved) => {
+          j = saved;
+          if (patch.state === "sending") notReleased.add(j);
+        }),
+      );
       guard();
     };
     const clean = {
@@ -684,6 +710,8 @@ export async function installEpisodeLearning(
       retryAt: null,
       state: "queued",
       session: null,
+      timeoutPhase: undefined,
+      unresolvedSource: undefined,
     };
     const dependencies = new Map(),
       evidencePages = new Map();
@@ -721,17 +749,39 @@ export async function installEpisodeLearning(
       for (const row of dependencies.values())
         checkAccess(row, b, initial.stage, signal);
     }
-    async function recheck(refs = dependencies.keys()) {
+    async function recheck(refs = dependencies.keys(), callSignal = signal) {
+      callSignal.throwIfAborted();
       checkGrants();
       for (const ref of refs) {
         const row = dependencies.get(ref);
         requireThat(row, "missing");
-        const data = await read(row, b, initial.stage, signal);
+        const data = await read(row, b, initial.stage, callSignal);
         const associated = linked.get(row.jobId);
         if (associated) checkAssociation(row, associated, data);
       }
+      callSignal.throwIfAborted();
       checkGrants();
     }
+
+    // The durable unit is a whole page (evidence, audit and next position).
+    // A failure to update optional estimates must not replay a confirmed page.
+    async function savePage(patch, timing) {
+      await update(patch);
+      if (!timing) return;
+      token.sent = false;
+      const key = timingKey(plan),
+        prev = db.get(key);
+      try {
+        await save(key, {
+          rev: prev?.rev,
+          rows: recentTimings([timing, ...(prev?.rows ?? [])], now()),
+        });
+      } catch {
+        if (db.error) storageError = reasonText.storage;
+      }
+    }
+
+    let timeoutPhase;
     async function call(text, parse, refs = [...dependencies.keys()]) {
       const start = now();
       const quota = db.get(quotaKey(plan));
@@ -740,71 +790,91 @@ export async function installEpisodeLearning(
           code: "quota",
           retryAt: quota.retryAt,
         });
-      const timeout = AbortSignal.timeout(90000);
-      const combined = AbortSignal.any([signal, timeout]);
-      const abort = new Promise((_, reject) =>
-        combined.addEventListener("abort", () => reject(combined.reason), {
-          once: true,
-        }),
-      );
-      const output = await Promise.race([
-        abort,
-        isolatedAnalysis({
-          analyze: ctx.analyzeLearning,
-          plan,
-          stage: j.stage,
-          signal: combined,
-          prompt: text,
-          check: () => recheck(refs),
-          sessionUsed: (id) => {
-            const k = fingerprint(id);
-            if (sessions.has(k) || db.get("episodeSession:" + k)) return true;
-            sessions.add(k);
-            return false;
-          },
-          dispatch: async (id) => {
-            guard();
-            await save("episodeSession:" + fingerprint(id), { internal: true });
-            await update({
-              state: "sending",
-              attempts: j.attempts + 1,
-              session: fingerprint(id),
-            });
-            checkGrants();
-            token.sent = true;
-          },
-        }),
-      ]);
-      const result = parse(output.value);
-      token.sent = false;
-      checkGrants();
-      const ms = Math.max(0, now() - start);
-      const key = timingKey(plan),
-        prev = db.get(key);
-      const timing = {
-        at: now(),
-        ms,
-        band: j.band,
-        stage: j.stage,
-        fragments: j.pages.length,
-      };
-      await save(key, {
-        rev: prev?.rev,
-        rows: recentTimings([timing, ...(prev?.rows ?? [])], now()),
+      timeoutPhase = undefined;
+      token.matched = false;
+      const deadline = learningDeadline(signal, (phase) => {
+        timeoutPhase = phase;
+        return Object.assign(Error("TIMEOUT"), { code: "TIMEOUT" });
       });
-      const audit = {
-        ...output.audit,
-        inputRefs: [...refs],
-        inputDigest: hash(text),
-      };
-      return {
-        result,
-        patch: {
-          ...clean,
-          elapsedMs: j.elapsedMs + ms,
-          audits: [...j.audits, audit],
-        },
-      };
+      const combined = deadline.signal;
+      const cancelled = Promise.withResolvers();
+      const stop = () => cancelled.reject(combined.reason);
+      combined.addEventListener("abort", stop, { once: true });
+      try {
+        deadline.check();
+        const output = await Promise.race([
+          cancelled.promise,
+          isolatedAnalysis({
+            analyze: ctx.analyzeLearning,
+            plan,
+            stage: j.stage,
+            signal: combined,
+            prompt: text,
+            check: () => recheck(refs, combined),
+            sessionUsed: (id) => {
+              const k = fingerprint(id);
+              if (sessions.has(k) || db.get("episodeSession:" + k)) return true;
+              sessions.add(k);
+              return false;
+            },
+            dispatch: async (id) => {
+              deadline.check();
+              guard();
+              await track(
+                save("episodeSession:" + fingerprint(id), { internal: true }),
+              );
+              deadline.check();
+              await update({
+                state: "sending",
+                reason: null,
+                timeoutPhase: undefined,
+                retryAt: null,
+                attempts: j.attempts + 1,
+                session: fingerprint(id),
+              });
+            },
+            onMatched() {
+              token.matched = true;
+            },
+            onRelease() {
+              checkGrants();
+              deadline.release();
+              notReleased.delete(j);
+              token.sent = true;
+            },
+          }),
+        ]);
+        deadline.check();
+        const result = parse(output.value);
+        checkGrants();
+        const ms = Math.max(0, now() - start);
+        const audit = {
+          ...output.audit,
+          inputRefs: [...refs],
+          inputDigest: hash(text),
+        };
+        return {
+          result,
+          timing: {
+            at: now(),
+            ms,
+            band: j.band,
+            stage: j.stage,
+            fragments: j.pages.length,
+          },
+          patch: {
+            ...clean,
+            elapsedMs: j.elapsedMs + ms,
+            audits: [...j.audits, audit],
+          },
+        };
+      } finally {
+        combined.removeEventListener("abort", stop);
+        deadline.close();
+        // Abort wins immediately over a stuck provider. Only wait for journal
+        // writes already in progress, never for another model response.
+        if (token.writing) await token.writing;
+      }
     }
 
     try {
@@ -1024,7 +1094,7 @@ export async function installEpisodeLearning(
           await update({ pages });
           return;
         }
-        const { result, patch } = tooLarge
+        const { result, patch, timing } = tooLarge
           ? {
               result: {
                 candidates: [],
@@ -1056,20 +1126,23 @@ export async function installEpisodeLearning(
             : candidates.length
               ? "queued"
               : "done";
-        await update({
-          ...patch,
-          candidates,
-          unverified: [
-            ...new Set([...(j.unverified ?? []), ...result.unverified]),
-          ],
-          extracted,
-          requiresVerification: !!candidates.length,
-          gap,
-          state,
-          reason: waiting ? (gap ?? "missing") : null,
-          cursor: extracted ? 0 : j.cursor + 1,
-          stage: extracted ? "verify" : "extract",
-        });
+        await savePage(
+          {
+            ...patch,
+            candidates,
+            unverified: [
+              ...new Set([...(j.unverified ?? []), ...result.unverified]),
+            ],
+            extracted,
+            requiresVerification: !!candidates.length,
+            gap,
+            state,
+            reason: waiting ? (gap ?? "missing") : null,
+            cursor: extracted ? 0 : j.cursor + 1,
+            stage: extracted ? "verify" : "extract",
+          },
+          timing,
+        );
         return;
       }
       const c = j.candidates[j.cursor];
@@ -1246,7 +1319,7 @@ export async function installEpisodeLearning(
       while (verdicts.length < group.length) {
         const page = group[verdicts.length];
         const refs = new Set(page.refs.flatMap((ref) => sources.get(ref)));
-        const { patch, result } = await call(
+        const { patch, result, timing } = await call(
           page.text,
           (v) =>
             parseVerification(
@@ -1258,12 +1331,15 @@ export async function installEpisodeLearning(
           refs,
         );
         verdicts = [...verdicts, result];
-        await update({
-          ...patch,
-          groupDigest: digest,
-          verdicts,
-          pageCount: group.length,
-        });
+        await savePage(
+          {
+            ...patch,
+            groupDigest: digest,
+            verdicts,
+            pageCount: group.length,
+          },
+          timing,
+        );
       }
       if (group.length > 1) await recheck();
       // The last response cannot write through an intervening edit or another producer.
@@ -1393,6 +1469,16 @@ export async function installEpisodeLearning(
         return;
       }
       const reason = errorCode(err, token.sent);
+      // An authorization or receipt mismatch is still a possible send. A
+      // confirmed quota refusal, a matched malformed reply, or an explicit
+      // negative transport receipt already has its own retry policy.
+      const unresolved =
+        token.sent &&
+        !err?.notSent &&
+        err?.delivery !== "not_sent" &&
+        reason !== "quota" &&
+        !(reason === "format" && token.matched);
+
       const formatErrors = (j.formatErrors ?? 0) + Number(reason === "format");
       const retry =
         reason === "quota"
@@ -1405,7 +1491,8 @@ export async function installEpisodeLearning(
             ? now() +
               (Math.max(j.attempts, j.failures ?? 0) <= 1 ? 5000 : 30000)
             : 0;
-      const retryAt = retry > now() && Number.isFinite(retry) ? retry : null;
+      const retryAt =
+        !unresolved && retry > now() && Number.isFinite(retry) ? retry : null;
       if (reason === "quota" && plan) {
         const key = quotaKey(plan);
         const old = db.get(key);
@@ -1420,6 +1507,7 @@ export async function installEpisodeLearning(
               "grant",
               "quota",
               "unknown",
+              "otherPage",
               "blocked",
               "missing",
               "binding",
@@ -1429,19 +1517,28 @@ export async function installEpisodeLearning(
             ].includes(reason)
           ? "pending"
           : "failed";
-      await saveJob({
-        ...j,
-        state,
-        reason:
-          retryAt && reason === "authTimeout"
-            ? "authWaiting"
-            : !retryAt && reason === "transient"
-              ? "unavailable"
-              : reason,
-        formatErrors,
-        retryAt,
-        failures: (j.failures ?? 0) + 1,
-      });
+      if (signal.aborted || token.stale) return;
+      await track(
+        saveJob({
+          ...j,
+          state,
+          unresolvedSource: unresolved
+            ? fingerprint(j.sourceRef)
+            : !token.sent
+              ? j.unresolvedSource
+              : undefined,
+          timeoutPhase,
+          reason:
+            retryAt && reason === "authTimeout"
+              ? "authWaiting"
+              : !retryAt && reason === "transient"
+                ? "unavailable"
+                : reason,
+          formatErrors,
+          retryAt,
+          failures: (j.failures ?? 0) + 1,
+        }),
+      );
       if (reason === "source")
         await invalidateSource(j.sourceRef, j.sourceRev, reason);
     }
@@ -1493,7 +1590,7 @@ export async function installEpisodeLearning(
     // Requeue resets every result and resends the page. A later contribution
     // being withdrawn cannot authorize replay of a local project decision.
     if (j.results.some((r) => r.association)) return;
-    const unknown = j.reason === "unknown" || j.state === "sending";
+    const unknown = j.reason === "unknown" || !!pendingDispatch(j);
     return saveJob({
       ...j,
       state: unknown ? "pending" : "queued",
@@ -1508,11 +1605,25 @@ export async function installEpisodeLearning(
       retryAt: null,
     });
   };
+  // The scheduler runs separately from controls. A queued preflight must
+  // not start again while its cancellation or replacement grant is saving.
+  const changing = new Set();
+  async function changeBatch(id, reason, persist) {
+    requireThat(!changing.has(id), "blocked");
+    changing.add(id);
+    try {
+      await halt(id, reason);
+      await persist();
+    } finally {
+      changing.delete(id);
+    }
+  }
   function halt(id, reason) {
     const t = active;
     if (!t || (id && t.batchId !== id)) return;
     t.stale = true;
     t.controller.abort(Error(reason));
+    return t.writing;
   }
   async function invalidateSource(sourceRef, sourceRev, reason) {
     const changed = [...rows.values()].filter(
@@ -1524,7 +1635,7 @@ export async function installEpisodeLearning(
     for (const j of changed) {
       retired.add(j.jobId);
       verified.delete(j.jobId);
-      halt(j.batchId, reason);
+      await halt(j.batchId, reason);
     }
     const target = store();
     if (!changed.length && target?.sourceInvalid?.(sourceRef, sourceRev))
@@ -1596,7 +1707,7 @@ export async function installEpisodeLearning(
     const b = batches.get(id);
     if (b.state === "revoked") return true;
     withheld.add(id);
-    halt(id, "withdraw");
+    await halt(id, "withdraw");
     const pending =
       b.state === "revoking"
         ? b
@@ -1630,7 +1741,53 @@ export async function installEpisodeLearning(
     await saveBatch({ ...pending, grant: null, state: "revoked" });
     return true;
   }
-  async function control({ batchId: id, action, confirm, epoch }) {
+  // Bind the warning to the exact retryable rows shown when it opened.
+  // A fixed count is insufficient: another task can replace one in the list.
+  function retryPlan(b, jobs, onlyAuth = false) {
+    const list = jobs.filter(
+      (j) =>
+        !j.invalid &&
+        j.jobId !== active?.jobId &&
+        j.state !== "sending" &&
+        (onlyAuth
+          ? j.reason === "authTimeout" &&
+            j.state === "failed" &&
+            !j.retryAt &&
+            !pendingDispatch(j)
+          : ![
+              "gap",
+              "missing",
+              "private",
+              "protocol",
+              "otherPage",
+              "authWaiting",
+            ].includes(j.reason) &&
+            (j.reason !== "authTimeout" || !!pendingDispatch(j)) &&
+            (["pending", "failed"].includes(j.state) || j.retryAt)),
+    );
+    const unknownCount = list.filter(
+      (j) => j.reason === "unknown" || pendingDispatch(j),
+    ).length;
+    const retryScope = list.length
+      ? fingerprint(
+          b.batchId,
+          b.rev,
+          b.epoch,
+          b.grant?.grantRev,
+          b.processorPlan,
+          list.map((j) => [
+            j.jobId,
+            j.rev,
+            j.stage,
+            j.reason,
+            j.cursor,
+            j.session,
+          ]),
+        )
+      : undefined;
+    return { list, retryScope, retryCount: list.length, unknownCount };
+  }
+  async function control({ batchId: id, action, confirm, epoch, retryScope }) {
     const b = batches.get(id);
     requireThat(b, "missing");
     if (action === "status") return status(b);
@@ -1647,8 +1804,9 @@ export async function installEpisodeLearning(
     requireThat(!closed(b) && b.state !== "cancelled", "grant");
     if (action === "pause") await saveBatch({ ...b, state: "paused" });
     else if (action === "cancel") {
-      halt(id, "cancel");
-      await saveBatch({ ...b, epoch: b.epoch + 1, state: "cancelled" });
+      await changeBatch(id, "cancel", () =>
+        saveBatch({ ...b, epoch: b.epoch + 1, state: "cancelled" }),
+      );
       for (const j of members(id))
         if (!finished(j))
           await saveJob({
@@ -1661,36 +1819,44 @@ export async function installEpisodeLearning(
       if (action !== "resume") {
         const onlyAuth = action === "retryAuth";
         if (onlyAuth) requireThat(b.state === "running", "grant");
-        const list = members(id).filter((j) =>
-          onlyAuth
-            ? j.reason === "authTimeout" && j.state === "failed" && !j.retryAt
-            : !["authWaiting", "authTimeout"].includes(j.reason) &&
-              (["pending", "failed"].includes(j.state) || j.retryAt),
-        );
+        const {
+          list,
+          retryScope: current,
+          unknownCount,
+        } = retryPlan(b, members(id), onlyAuth);
         if (onlyAuth) requireThat(list.length > 0, "missing");
-        requireThat(
-          confirm === true || !list.some((j) => j.reason === "unknown"),
-          "unknown",
-        );
+        else {
+          if (unknownCount) {
+            requireThat(confirm === true && retryScope === current, "unknown");
+            // Confirmation belongs to this task. It neither authorizes
+            // a different source nor revives an expired processing grant.
+            for (const j of list) {
+              if (!pendingDispatch(j) && j.reason !== "unknown") continue;
+              requireThat(!deliveryBlocked(j.sourceRef, j.jobId), "unknown");
+              checkAccess(j, b, j.stage === "locate" ? null : j.stage);
+            }
+          }
+          if (retryScope !== undefined)
+            requireThat(retryScope === current, "version");
+        }
+        if (!list.length) return true;
         if (b.processorPlan && list.some((j) => j.reason === "quota")) {
           const key = quotaKey(b.processorPlan),
             old = db.get(key);
           if (old) await save(key, { rev: old.rev, blocked: false });
         }
         for (const j of list)
-          if (
-            !j.invalid &&
-            !["gap", "missing", "private", "protocol"].includes(j.reason)
-          )
-            await saveJob({
-              ...j,
-              state: "queued",
-              attempts: 0,
-              failures: 0,
-              formatErrors: 0,
-              retryAt: null,
-              reason: null,
-            });
+          await saveJob({
+            ...j,
+            unresolvedSource: pendingDispatch(j) ?? undefined,
+            timeoutPhase: undefined,
+            state: "queued",
+            attempts: 0,
+            failures: 0,
+            formatErrors: 0,
+            retryAt: null,
+            reason: null,
+          });
         if (onlyAuth) {
           wake();
           return true;
@@ -1711,22 +1877,24 @@ export async function installEpisodeLearning(
         grant.grantRev > b.grant.grantRev,
       "grant",
     );
-    halt(id, "grant");
-    await saveBatch({ ...b, grant, epoch: b.epoch + 1, supplemented: true });
-    for (const j of members(id))
-      if (["blocked", "grant"].includes(j.reason))
-        await saveJob({
-          ...j,
-          state: "queued",
-          reason: null,
-          groupDigest: null,
-          grantRev: grant.grantRev,
-        });
+    await changeBatch(id, "grant", async () => {
+      await saveBatch({ ...b, grant, epoch: b.epoch + 1, supplemented: true });
+      for (const j of members(id))
+        if (["blocked", "grant"].includes(j.reason) || j.state === "sending")
+          await saveJob({
+            ...j,
+            state: pendingDispatch(j) ? "pending" : "queued",
+            reason: pendingDispatch(j) ? "unknown" : null,
+            groupDigest: null,
+            grantRev: grant.grantRev,
+          });
+    });
     wake();
   }
   function status(b) {
     const jobs = members(b.batchId);
     const counts = learningProgress(b, jobs);
+    const { retryScope, retryCount, unknownCount } = retryPlan(b, jobs);
     const breakdown = learningBreakdown(closed(b) ? [] : jobs);
     if (
       b.scanner &&
@@ -1840,6 +2008,7 @@ export async function installEpisodeLearning(
       reason: storageError ? "storage" : (pending?.reason ?? ""),
       reasonText: storageError || reasonText[pending?.reason] || "",
       reasonCode: pending?.reason,
+      ...(retryScope && { retryScope, retryCount, unknownCount }),
       background: inFlight ? 1 : 0,
       rangeKind: b.rangeKind,
       sourceCount: new Set(jobs.map((j) => j.source)).size,
@@ -1850,6 +2019,8 @@ export async function installEpisodeLearning(
           reason: j.reason,
           retryAt: j.retryAt,
           stage: j.stage,
+          ...(pendingDispatch(j) && { deliveryUnknown: true }),
+          ...(j.timeoutPhase && { timeoutPhase: j.timeoutPhase }),
         })),
     };
   }
@@ -1869,8 +2040,13 @@ export async function installEpisodeLearning(
       if (!onlineRequested) break;
       const list = [...rows.values()].filter(
         (j) =>
-          j.state === "queued" &&
+          (j.state === "queued" ||
+            (j.state === "pending" &&
+              j.reason === "otherPage" &&
+              !deliveryBlocked(j.sourceRef, j.jobId))) &&
           usable(j) &&
+          !changing.has(j.batchId) &&
+          !withheld.has(j.batchId) &&
           batches.get(j.batchId).state === "running" &&
           (!j.scanner || scanner.ready),
       );
@@ -1952,7 +2128,7 @@ export async function installEpisodeLearning(
     const settled = Promise.withResolvers();
     front.settled = settled.promise;
     const token = active;
-    if (serial) halt(null, "foreground");
+    const finishing = serial && halt(null, "foreground");
     const timeout = AbortSignal.timeout(8000);
     const signal = AbortSignal.any([front.signal, timeout]);
     try {
@@ -1968,13 +2144,15 @@ export async function installEpisodeLearning(
     } finally {
       try {
         if (token?.stale) {
+          if (finishing) await finishing;
           const j = rows.get(token.jobId);
           if (
             j.state === "sending" &&
             usable(j) &&
-            batches.get(j.batchId).state === "running"
+            ["running", "paused"].includes(batches.get(j.batchId).state)
           ) {
             const unsent =
+              notReleased.has(j) ||
               (await ctx.reconcileLearning?.(j.session)) === "not_sent";
             await saveJob({
               ...j,
@@ -2366,7 +2544,12 @@ export async function installEpisodeLearning(
       if (action === "revoke") requireThat(confirm === true, "grant");
       return ctx.api.historyRange({ action, batchId, confirm });
     }
-    return service.control({ batchId, action, confirm });
+    return service.control({
+      batchId,
+      action,
+      confirm,
+      retryScope: d.retryScope,
+    });
   };
   if (separateView) ctx.views.push(snapshot);
   if (separateView) ctx.dispose.push(service.close);

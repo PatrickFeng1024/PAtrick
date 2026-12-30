@@ -1,3 +1,4 @@
+import { learningDeadline } from "./learning-deadline.mjs";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -282,17 +283,14 @@ async function identify(ctx, signal, mode) {
 }
 
 // Retry only read-only checks. Recheck the version and pin the first proven
-// account even when it was the model listing that failed. Reserve at least
-// 30s of the 90s call for the isolated agent, including its init handshake.
+// account even when it was the model listing that failed. The 60s preflight
+// leaves at least 30s for isolated init and the final release check.
 async function learningCall(parent, signal, accountRef, ready) {
-  const expiry = new AbortController();
-  const bound = signal
-    ? AbortSignal.any([signal, expiry.signal])
-    : expiry.signal;
-  const expire = () =>
-    expiry.abort(error("TIMEOUT", "Antigravity 学习请求超时"));
-  const startup = setTimeout(expire, 60000);
-  const deadline = setTimeout(expire, 90000);
+  const deadline = learningDeadline(signal, () =>
+    error("TIMEOUT", "Antigravity 学习请求超时"),
+  );
+  const bound = deadline.signal;
+  const startup = setTimeout(deadline.expire, 60000);
   const delays = [500, 1500];
   try {
     bound.throwIfAborted();
@@ -327,20 +325,20 @@ async function learningCall(parent, signal, accountRef, ready) {
           });
         }
       }
+      deadline.preflight();
       clearTimeout(startup);
-      bound.throwIfAborted();
-      return ready(ctx, accountRef, models, bound);
+      return ready(ctx, accountRef, models, bound, deadline.release);
     });
-    bound.throwIfAborted();
+    deadline.check();
     return result;
   } catch (e) {
     if (signal?.aborted) throw aborted();
-    expiry.signal.throwIfAborted();
+    bound.throwIfAborted();
     if (e instanceof AdapterError) throw e;
     throw error("ISOLATION", "请检查 agy 安装、默认项目及隔离权限");
   } finally {
     clearTimeout(startup);
-    clearTimeout(deadline);
+    deadline.close();
   }
 }
 
@@ -885,7 +883,7 @@ async function agentTurn({
   onText,
   web,
 }) {
-  async function execute(ctx, account, models, bound) {
+  async function execute(ctx, account, models, bound, release) {
     if (!models.has(model)) throw error("MODEL", "Antigravity 当前没有此模型");
     // init.tools lists the whole CLI registry, including tools omitted from
     // this custom agent. Never grant permissions based on that registry.
@@ -910,7 +908,8 @@ async function agentTurn({
               model,
               isolated: true,
             });
-            bound.throwIfAborted();
+            if (typeof text !== "string" || !text.trim()) throw invalid();
+            release();
             return text;
           }
         : null,

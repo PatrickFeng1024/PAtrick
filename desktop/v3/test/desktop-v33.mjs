@@ -123,6 +123,10 @@ function installFixture() {
     lateReads: 0,
     data,
     nextRead: "ok",
+    async setLive(patch) {
+      data.learningBatches[1] = { ...live, ...patch };
+      await this.update();
+    },
     async update() {
       data.seq++;
       await Promise.all([...handlers].map((h) => h({})));
@@ -356,6 +360,17 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
     .filter({ hasText: /查看进程|View progress/ });
   const history = progress.last();
   const live = progress.first();
+  const liveCard = pane
+    .locator("fieldset.range-batch")
+    .filter({ has: page.getByRole("progressbar"), hasText: "Task a" });
+  const setLive = (patch) =>
+    page.evaluate((patch) => globalThis.fixture.setLive(patch), patch);
+  const retries = () =>
+    page.evaluate(() =>
+      globalThis.fixture.calls.filter((c) =>
+        ["retry", "retryAuth"].includes(c.action),
+      ),
+    );
   const original = pane.locator("blockquote").first();
   const focused = async (locator) =>
     assert.equal(
@@ -736,16 +751,16 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   await t.test(
     "only a delivery warning can authorize another send from the original task",
     async () => {
-      const card = pane
-        .locator("fieldset.range-batch")
-        .filter({ hasText: "Task a" });
+      const card = liveCard;
       for (const reason of ["transient", "unknown"]) {
-        await page.evaluate(async (reason) => {
-          const f = globalThis.fixture;
-          f.data.learningBatches.find((b) => b.batchId === "live").reason =
-            reason;
-          await f.update();
-        }, reason);
+        await setLive({
+          reason,
+          ...(reason === "unknown" && {
+            retryScope: "scope-live",
+            retryCount: 2,
+            unknownCount: 1,
+          }),
+        });
         await card
           .getByText(reason === "unknown" ? /送达不明.*原任务/ : "等待重试")
           .waitFor();
@@ -759,13 +774,12 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         await button("重试待补", card).waitFor();
       }
       assert.deepEqual(
-        await page.evaluate(() =>
-          globalThis.fixture.calls.filter((c) => c.action === "retry"),
-        ),
+        await retries(),
         [false, true].map((confirm) => ({
           batchId: "live",
           action: "retry",
           confirm,
+          ...(confirm && { retryScope: "scope-live" }),
         })),
       );
     },
@@ -773,15 +787,8 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   await t.test(
     "an exhausted pre-login failure has an isolated retry action",
     async () => {
-      const card = pane
-        .locator("fieldset.range-batch")
-        .filter({ hasText: "Task a" });
-      await page.evaluate(async () => {
-        const f = globalThis.fixture;
-        f.data.learningBatches.find((b) => b.batchId === "live").reason =
-          "authTimeout";
-        await f.update();
-      });
+      const card = liveCard;
+      await setLive({ reason: "authTimeout" });
       await card.getByText("登录核验未完成，请检查登录后重试").waitFor();
       assert.equal(await button("重试待补", card).count(), 0);
       await button("重试登录异常页", card).press("Enter");
@@ -794,23 +801,217 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         ),
         [{ batchId: "live", action: "retryAuth", confirm: false }],
       );
-      await page.evaluate(async () => {
-        const f = globalThis.fixture;
-        const row = f.data.learningBatches.find((b) => b.batchId === "live");
-        row.reason = "unknown";
-        row.issues = [{ reason: "authTimeout" }, { reason: "unknown" }];
-        await f.update();
+      await setLive({
+        reason: "unknown",
+        issues: [{ reason: "authTimeout" }, { reason: "unknown" }],
       });
       await card.getByText(/送达不明.*原任务/).waitFor();
       await button("重试登录异常页", card).waitFor();
       await button("重试待补", card).press("Enter");
       await card.getByText(/可能重复消耗额度/).waitFor();
+      await card.getByText(/待补范围未核实/).waitFor();
+      assert.equal(await button("确认重试", card).isDisabled(), true);
       await button("返回", card).press("Enter");
-      await page.evaluate(async () => {
-        const f = globalThis.fixture;
-        delete f.data.learningBatches.find((b) => b.batchId === "live").issues;
-        await f.update();
+      await setLive({
+        reason: "authTimeout",
+        issues: [{ reason: "authTimeout", deliveryUnknown: true }],
       });
+      await button("重试登录异常页", card).waitFor({ state: "detached" });
+      await card.getByText(/送达不明.*原任务/).waitFor();
+    },
+  );
+  await t.test(
+    "T19c · 提取与复核分段等待，交出前后只按明确标记解释超时",
+    async () => {
+      const before = await retries();
+      for (const [stage, progressLabel, name] of [
+        ["extract", "提取中", "提取"],
+        ["verify", "核对中", "复核"],
+      ]) {
+        await setLive({
+          stage,
+          state: "running",
+          elapsedMs: 180001,
+          updatedAt: 1700000180001,
+          eta: { state: "total", lowMs: 61000, highMs: 121000 },
+        });
+        await liveCard.getByText("处理中", { exact: true }).waitFor();
+        await liveCard.getByText("查看进程 · " + progressLabel).waitFor();
+        await liveCard
+          .getByText(
+            /准备 90 秒.*60 秒预检.*授权有效并交出输入后.*再等 90 秒回答.*排队另计/,
+          )
+          .waitFor();
+        assert.match(await liveCard.innerText(), /总计预计还需 2–3 分钟/);
+        assert.doesNotMatch(
+          await liveCard.innerText(),
+          /超时|送达不明|暂时不可用/,
+        );
+
+        await setLive({
+          stage,
+          reason: "unavailable",
+          issues: [{ stage, reason: "unavailable", timeoutPhase: "prepare" }],
+        });
+        await liveCard.getByText(name + "准备超时，本次未交出输入。").waitFor();
+        await liveCard.getByText("查看进程 · 部分未完成").waitFor();
+        await liveCard.getByText(/处理端暂时不可用/).waitFor();
+        assert.doesNotMatch(
+          await liveCard.innerText(),
+          /送达不明|等待回答超时/,
+        );
+
+        await setLive({
+          stage,
+          reason: "unknown",
+          issues: [{ stage, reason: "unknown", timeoutPhase: "reply" }],
+        });
+        await liveCard
+          .getByText(name + "时已交出输入，等待回答超时。")
+          .waitFor();
+        await liveCard.getByText(/送达不明.*不会自动重发/).waitFor();
+        assert.doesNotMatch(
+          await liveCard.innerText(),
+          /准备超时|暂时不可用|已收到|提取中|核对中/,
+        );
+      }
+      await setLive({ reason: "unavailable" });
+      await liveCard.getByText(/处理端暂时不可用/).waitFor();
+      assert.doesNotMatch(await liveCard.innerText(), /超时|交出输入|送达不明/);
+      assert.deepEqual(await retries(), before);
+    },
+  );
+  await t.test(
+    "T19c · 待补增减和等量替换均作废确认，仅重试登录异常不携带重发许可",
+    async () => {
+      const before = (await retries()).length;
+      const pending = (retryScope, retryCount = 2, jobId = "original") => ({
+        retryScope,
+        retryCount,
+        unknownCount: 1,
+        reason: "binding",
+        issues: [
+          { jobId, stage: "verify", reason: "binding", deliveryUnknown: true },
+          ...Array.from({ length: retryCount - 1 }, (_, i) => ({
+            jobId: "pending-" + i,
+            stage: "extract",
+            reason: "unavailable",
+          })),
+          { stage: "extract", reason: "authTimeout" },
+        ],
+      });
+      const open = button("重试待补", liveCard);
+      const confirm = button("确认重试", liveCard);
+      const prompt = liveCard.getByRole("alert");
+      await setLive(pending("scope-a"));
+      await liveCard.getByText("模型或账号回执不符").waitFor();
+      await liveCard.getByText(/送达不明.*原任务/).waitFor();
+      await button("重试登录异常页", liveCard).click();
+      await open.click();
+      await prompt
+        .getByText("Codex · 本批待补任务 2 · 其中送达不明 1")
+        .waitFor();
+      await prompt.getByText(/重新发送.*可能重复消耗额度/).waitFor();
+      assert.doesNotMatch(await liveCard.textContent(), /scope-a/);
+      // Only the host digest changes. No renderer-visible count or reason changes.
+      await setLive(pending("scope-b"));
+      await confirm.waitFor({ state: "detached" });
+      await liveCard
+        .getByRole("status")
+        .filter({ hasText: "待补范围已变" })
+        .waitFor();
+      await setLive({ ...pending("scope-a"), processed: 9 });
+      await liveCard.getByText(/已处理 9 \/ 13/).waitFor();
+      assert.equal(await confirm.count(), 0);
+      for (const next of [
+        pending("scope-c", 3),
+        pending("scope-d", 1),
+        pending("scope-replaced", 1, "replacement"),
+      ]) {
+        await open.click();
+        await confirm.waitFor();
+        await setLive(next);
+        await confirm.waitFor({ state: "detached" });
+      }
+      assert.deepEqual((await retries()).slice(before), [
+        { batchId: "live", action: "retryAuth", confirm: false },
+      ]);
+      await open.click();
+      await prompt
+        .getByText("Codex · 本批待补任务 1 · 其中送达不明 1")
+        .waitFor();
+      await setLive({
+        ...pending("scope-replaced", 1, "replacement"),
+        processed: 11,
+      });
+      await liveCard.getByText(/已处理 11 \/ 13/).waitFor();
+      await confirm.press("Enter");
+      await open.waitFor();
+      await setLive({
+        reason: "unavailable",
+        retryScope: "scope-e",
+        retryCount: 2,
+        unknownCount: 0,
+      });
+      await liveCard.getByText(/处理端暂时不可用/).waitFor();
+      await open.click();
+      assert.doesNotMatch(await prompt.innerText(), /送达不明|重复消耗/);
+      await confirm.press("Enter");
+      await open.waitFor();
+      assert.deepEqual((await retries()).slice(before + 1), [
+        {
+          batchId: "live",
+          action: "retry",
+          confirm: true,
+          retryScope: "scope-replaced",
+        },
+        {
+          batchId: "live",
+          action: "retry",
+          confirm: false,
+          retryScope: "scope-e",
+        },
+      ]);
+    },
+  );
+  await t.test(
+    "T19c · 失去授权或取消后保留送达警告和阻断原因，不能凭摘要恢复",
+    async () => {
+      const before = await retries();
+      const binding = {
+        stage: "verify",
+        reason: "binding",
+        deliveryUnknown: true,
+      };
+      const batch = {
+        retryScope: "scope-grant",
+        retryCount: 1,
+        unknownCount: 1,
+      };
+      await setLive({ ...batch, reason: "binding", issues: [binding] });
+      await liveCard.getByText("模型或账号回执不符").waitFor();
+      await button("重试待补", liveCard).click();
+      await button("确认重试", liveCard).waitFor();
+      await setLive({
+        ...batch,
+        reason: "grant",
+        issues: [{ stage: "verify", reason: "grant", deliveryUnknown: true }],
+      });
+      await liveCard.getByText(/原授权已过期或失效/).waitFor();
+      await liveCard.getByText(/送达不明.*不会自动重发/).waitFor();
+      assert.doesNotMatch(await liveCard.innerText(), /确认重试|重试待补|继续/);
+      await setLive({
+        state: "cancelled",
+        reason: "cancelled",
+        issues: [binding],
+      });
+      await liveCard.getByText(/迟到的回答不会写入.*可能已被处理/).waitFor();
+      await liveCard.getByText("模型或账号回执不符").waitFor();
+      await liveCard.getByText(/送达不明.*原任务/).waitFor();
+      assert.doesNotMatch(await liveCard.innerText(), /超时|重试待补|继续/);
+      assert.deepEqual(await retries(), before);
+      await setLive({ reason: "unknown" });
+      await button("重试待补", liveCard).waitFor();
     },
   );
   await t.test(
@@ -887,6 +1088,49 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await pane
         .getByText(/Learning rules have changed.*renew authorization/)
         .waitFor();
+      await setLive({
+        retryScope: "scope-english",
+        retryCount: 2,
+        unknownCount: 1,
+        reason: "unavailable",
+        issues: [
+          { stage: "extract", reason: "unavailable", timeoutPhase: "prepare" },
+          {
+            stage: "verify",
+            reason: "unknown",
+            timeoutPhase: "reply",
+            deliveryUnknown: true,
+          },
+        ],
+      });
+      await liveCard
+        .getByText(
+          /90 seconds.*60 seconds.*authorized handoff.*another 90 seconds/,
+        )
+        .waitFor();
+      await liveCard
+        .getByText(/Extraction setup timed out before.*handed off/)
+        .waitFor();
+      await liveCard
+        .getByText(/Review timed out waiting for a reply after handoff/)
+        .waitFor();
+      await liveCard.getByText(/Agent unavailable/).waitFor();
+      await liveCard
+        .getByText(/Delivery unknown.*No automatic resend/)
+        .waitFor();
+      await button("Retry pending", liveCard).click();
+      const prompt = liveCard.getByRole("alert");
+      await prompt
+        .getByText(/Codex.*Tasks to retry in this batch 2.*Delivery unknown 1/)
+        .waitFor();
+      await prompt.getByText(/will resend.*may use quota twice/).waitFor();
+      assert.doesNotMatch(
+        await liveCard.innerText(),
+        /\p{Script=Han}|scope-english/u,
+      );
+      await fits();
+      await button("Back", prompt).click();
+      await setLive({ reason: "unknown" });
       await button("View or expand scope").waitFor();
       await button("View or expand scope").press("Enter");
       const scope = page.getByRole("group", {

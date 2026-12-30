@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState, useRef } from "react";
+import { useId, useLayoutEffect, useMemo, useState, useRef } from "react";
 import {
   ArrowRight,
   Check,
@@ -553,7 +553,8 @@ const blockers = {
   missing: "证据不完整",
   binding: "模型或账号回执不符",
   format: "分析结果格式有误",
-  unknown: "送达不明，请在原任务中确认，不能换版重试。",
+  otherPage: "同一会话的其他页尚未确认，本次请求未发送",
+  unknown: "送达不明，不会自动重发。重发须在原任务中确认，不能换版重试。",
   transient: "等待重试",
   unavailable: "处理端暂时不可用，请稍后重试",
   authWaiting: "等待重试",
@@ -569,6 +570,16 @@ const blockers = {
   locator: "无法安全定位",
   failed: "分析未完成",
   gap: "来源存在缺口",
+};
+const timeoutLabels = {
+  extract: {
+    prepare: "提取准备超时，本次未交出输入。",
+    reply: "提取时已交出输入，等待回答超时。",
+  },
+  verify: {
+    prepare: "复核准备超时，本次未交出输入。",
+    reply: "复核时已交出输入，等待回答超时。",
+  },
 };
 function estimate(eta) {
   if (!eta || eta.state === "done") return "";
@@ -894,8 +905,13 @@ function Batch({
   const { batchId, snapshotId, processorPlan: plan } = b;
   const breakdown = stats?.learningBreakdown ?? b.learningBreakdown;
   const p = stats && stats.total === b.selectedCount ? stats : b.progress;
-  const task = (action, confirm = false) =>
-    call("learningTask", { batchId, action, confirm });
+  const task = (action, confirm = false, scope) =>
+    call("learningTask", {
+      batchId,
+      action,
+      confirm,
+      ...(scope && { retryScope: scope }),
+    });
   const control = (action) =>
     run(async () => {
       await history({ batchId, action, confirm: action === "revoke" });
@@ -904,6 +920,8 @@ function Batch({
   const state = ["revoking", "revoked", "paused", "cancelled"].includes(b.state)
     ? b.state
     : (stats?.state ?? b.state);
+  // When idle, stage can name the next queued job.
+  const activeStage = state === "running" ? stats?.stage : undefined;
   const stopped = [
     "revoking",
     "revoked",
@@ -920,7 +938,17 @@ function Batch({
         row?.reasonCode === code ||
         row?.issues?.some((issue) => issue.reason === code),
     ) || breakdown?.reasons?.[code] > 0;
-  const unknown = hasIssue("unknown");
+  const issues = stats?.issues ?? b.issues ?? [];
+  const { retryScope, retryCount, unknownCount } = stats ?? {};
+  const unknown =
+    unknownCount > 0 ||
+    hasIssue("unknown") ||
+    issues.some((issue) => issue.deliveryUnknown);
+  const timeouts = new Set(
+    issues
+      .map(({ stage, timeoutPhase }) => timeoutLabels[stage]?.[timeoutPhase])
+      .filter(Boolean),
+  );
   const grant = hasIssue("grant") || hasIssue("expired");
   const renew = grant || hasIssue("protocol");
   const local = !plan;
@@ -933,19 +961,48 @@ function Batch({
     !stopped &&
     !revoked &&
     state !== "paused" &&
-    p.failed + p.pending > 0;
+    state !== "pausing";
   const authTimeout = hasIssue("authTimeout");
-  const retryAuth = canRetry && authTimeout;
+  const authIssues = issues.filter((issue) => issue.reason === "authTimeout");
+  const hasPending = p.failed + p.pending > 0;
+  const retryAuth =
+    canRetry &&
+    hasPending &&
+    (authIssues.length
+      ? authIssues.some((issue) => !issue.deliveryUnknown)
+      : authTimeout);
   const retryOther =
     canRetry &&
-    (!authTimeout ||
-      unknown ||
-      stats.issues?.some(
-        (issue) => !["authWaiting", "authTimeout"].includes(issue.reason),
-      ));
-  const current =
-    impact?.batchId === batchId &&
-    (!impact.retry || (retryOther && impact.unknown === unknown));
+    (retryCount != null
+      ? retryCount > 0
+      : hasPending &&
+        (!authTimeout ||
+          unknown ||
+          issues.some(
+            (issue) => !["authWaiting", "authTimeout"].includes(issue.reason),
+          )));
+  const agent = stats?.processorPlan?.agent ?? plan?.agent;
+  const resend = unknownCount == null ? unknown : unknownCount > 0;
+  // Pin the exact prompt. A changed scope, even A → B → A, needs a new click.
+  const retry = useMemo(
+    () =>
+      retryOther
+        ? { agent, retryScope, retryCount, unknownCount, resend }
+        : null,
+    [retryOther, agent, retryScope, retryCount, unknownCount, resend],
+  );
+  const sameBatch = impact?.batchId === batchId;
+  const current = sameBatch && (!impact.retry || impact.retry === retry);
+  const missingScope =
+    retry?.resend && !(typeof retryScope === "string" && retryScope.trim());
+  const notices = new Set();
+  if (grant) notices.add("grant");
+  else if (!unknown && renew) notices.add("protocol");
+  else if (!unknown && reason) notices.add(reason);
+  if (hasIssue("binding")) notices.add("binding");
+  if (hasIssue("unavailable")) notices.add("unavailable");
+  if (retryAuth) notices.add("authTimeout");
+  if (unknown) notices.add("unknown");
   const canRead =
     expanded &&
     !pending &&
@@ -1004,28 +1061,31 @@ function Batch({
           state !== "paused" &&
           estimate(stats?.eta)}
       </small>
-      {unknown || renew ? (
-        <p>
-          {unknown
-            ? blockers.unknown
-            : grant
-              ? blockers.grant
-              : blockers.protocol}
+      {!local && !stopped && (state === "running" || timeouts.size > 0) && (
+        <small>
+          每次提取或复核最多准备 90 秒，含最多 60
+          秒预检。授权有效并交出输入后，最多再等 90 秒回答。排队另计。
+        </small>
+      )}
+      {!local && (revoked || state === "cancelled") && (
+        <small>迟到的回答不会写入。已交出的内容可能已被处理。</small>
+      )}
+      {[...timeouts].map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+      {[...notices].map((code) => (
+        <p key={code}>
+          {blockers[code] ||
+            labels[code] ||
+            stats?.reasonText ||
+            "处理受阻，请检查来源和授权"}{" "}
+          {!unknown &&
+            !renew &&
+            code === reason &&
+            stats?.retryAt &&
+            " · 可重试时间 " + date(stats.retryAt)}
         </p>
-      ) : (
-        reason && (
-          <p>
-            {blockers[reason] ||
-              labels[reason] ||
-              stats?.reasonText ||
-              "处理受阻，请检查来源和授权"}{" "}
-            {stats?.retryAt && " · 可重试时间 " + date(stats.retryAt)}
-          </p>
-        )
-      )}
-      {retryAuth && (unknown || reason !== "authTimeout") && (
-        <p>{blockers.authTimeout}</p>
-      )}
+      ))}
       {(breakdown || stats?.input) && (
         <details
           name={progressGroup}
@@ -1034,7 +1094,7 @@ function Batch({
           <summary>
             <ChevronRight className="lr-chevron" size={16} aria-hidden="true" />
             <span>
-              查看进程 · {labels[stats?.stage] ?? labels[state] ?? "等待调度"}
+              查看进程 · {labels[activeStage] ?? labels[state] ?? "等待调度"}
             </span>
           </summary>
           <NoProposal count={breakdown?.noProposal} en={en} />
@@ -1078,23 +1138,37 @@ function Batch({
       )}
       {current ? (
         <div className="range-panel" role="alert">
-          {impact.retry
-            ? unknown
-              ? "发送结果不明的请求也将重新发出，可能重复消耗额度。"
-              : "重试本批待补的会话？"
-            : "将撤销本批许可并重新核对 " +
-              impact.affected +
-              " 条相关资料，保留原会话。已传给智能体的内容无法收回。"}
+          {impact.retry ? (
+            <>
+              {retry.retryCount != null ? (
+                <b>
+                  {retry.agent} · 本批待补任务 {retry.retryCount}
+                  {retry.unknownCount > 0 &&
+                    " · 其中送达不明 " + retry.unknownCount}
+                </b>
+              ) : (
+                "重试本批待补的会话？"
+              )}
+              {retry.resend && (
+                <p>确认后将重新发送送达不明的请求，可能重复消耗额度。</p>
+              )}
+              {missingScope && <p>待补范围未核实，暂不能重发。</p>}
+            </>
+          ) : (
+            "将撤销本批许可并重新核对 " +
+            impact.affected +
+            " 条相关资料，保留原会话。已交出的内容可能已被处理。"
+          )}
           <div className="range-inline">
             <button onClick={() => ask(null)}>返回</button>
             <button
+              disabled={impact.retry && missingScope}
               onClick={() =>
                 impact.retry
                   ? run(async () => {
-                      // A normal retry must not confirm an unseen delivery
-                      // warning if another request just became uncertain.
-                      await task("retry", impact.unknown);
                       ask(null);
+                      if (!missingScope)
+                        await task("retry", retry.resend, retry.retryScope);
                     })
                   : control("revoke")
               }
@@ -1121,10 +1195,11 @@ function Batch({
               重试登录异常页
             </button>
           )}
-          {retryOther && (
-            <button onClick={() => ask({ batchId, retry: true, unknown })}>
-              重试待补
-            </button>
+          {retry && (
+            <button onClick={() => ask({ batchId, retry })}>重试待补</button>
+          )}
+          {retry && sameBatch && impact.retry && (
+            <small role="status">待补范围已变，请重新核对。</small>
           )}
           {open && !revoked && (
             <button onClick={() => open({ snapshotId })}>查看或扩大范围</button>

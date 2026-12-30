@@ -844,7 +844,7 @@ test("learning cancels probes, backoff and pending input, ignoring late releases
   assert.deepEqual(await readdir(f.root), ["copy"]);
 });
 
-test("the total learning deadline includes startup, input release and the only turn", async (t) => {
+test("the only learning turn expires after its own fixed reply window", async (t) => {
   const f = await fixture(t);
   const { account } = await probe({ learning: true });
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -855,7 +855,7 @@ test("the total learning deadline includes startup, input release and the only t
   f.intercept = ({ method }) => {
     if (method === "initialize") t.mock.timers.tick(20000);
     if (method === "turn/start") {
-      t.mock.timers.tick(60000);
+      t.mock.timers.tick(90000);
       return true;
     }
   };
@@ -954,3 +954,60 @@ for (const outcome of ["success", "DISCONNECTED", "CODEX"]) {
     },
   );
 }
+
+for (const [prepare, response] of [
+  [77255, 18000],
+  [600, 89999],
+  [89999, 89999],
+  [90000, 1],
+  [10000, 90000],
+]) {
+  test(
+    "T19 · learning deadline " +
+      prepare +
+      " ms before and " +
+      response +
+      " ms after the single release",
+    async (t) => {
+      const f = await fixture(t);
+      const { account } = await probe({ learning: true });
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const openInput = t.mock.fn(async () => {
+        t.mock.timers.tick(prepare);
+        return "authorized";
+      });
+      f.intercept = ({ method }) => {
+        if (method === "turn/start") t.mock.timers.tick(response);
+      };
+      const attempt = f.run({
+        model: "demo",
+        effort: "low",
+        accountRef: account,
+        openInput,
+      });
+      if (prepare >= 90000 || response >= 90000)
+        await assert.rejects(attempt, { code: "TIMEOUT" });
+      else await attempt;
+      assert.equal(openInput.mock.callCount(), 1);
+      assert.equal(
+        f.calls.filter((m) => m.method === "turn/start").length,
+        prepare < 90000 ? 1 : 0,
+      );
+    },
+  );
+}
+
+test("T19 · a late preflight must stop even if the timer has not run", async (t) => {
+  let now = 0;
+  const openInput = t.mock.fn(() => "never");
+  const f = await fixture(t);
+  const { account } = await probe({ learning: true });
+  f.intercept = ({ method }) => {
+    if (method === "thread/start") now += 60_001;
+  };
+  const execute = () =>
+    f.run({ model: "demo", effort: "low", accountRef: account, openInput });
+  t.mock.method(performance, "now", () => now);
+  await assert.rejects(execute(), { code: "TIMEOUT" });
+  assert.equal(openInput.mock.callCount(), 0);
+});

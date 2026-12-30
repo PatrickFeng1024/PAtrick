@@ -194,6 +194,8 @@ export async function isolatedTransport({
   prompt,
   check,
   dispatch,
+  onRelease,
+  onMatched,
   sessionUsed,
 }) {
   requireThat(typeof analyze === "function", "unsupported");
@@ -240,6 +242,7 @@ export async function isolatedTransport({
         await dispatch(sessionId);
         signal.throwIfAborted();
         requireThat(accepting, "binding");
+        onRelease?.();
         released = true;
         return prompt;
       },
@@ -261,6 +264,7 @@ export async function isolatedTransport({
       (result.effort == null || result.effort === effort),
     "binding",
   );
+  onMatched?.();
   const output = result.text;
   requireThat(typeof output === "string" && Buffer.byteLength(output) <= 8192);
   let value;

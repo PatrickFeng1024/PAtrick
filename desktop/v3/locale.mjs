@@ -410,7 +410,14 @@ Markdown 原文|Markdown source
 证据不完整|Incomplete evidence
 模型或账号回执不符|Model or account confirmation mismatch
 分析结果格式有误|Invalid analysis result
-送达不明，请在原任务中确认，不能换版重试。|Delivery unknown. Check the original task. You can’t retry by switching versions.
+同一会话的其他页尚未确认，本次请求未发送|Another page in this conversation still needs confirmation. This request was not sent.
+送达不明，不会自动重发。重发须在原任务中确认，不能换版重试。|Delivery unknown. No automatic resend. Resending requires confirmation in the original task. You can’t retry by switching versions.
+每次提取或复核最多准备 90 秒，含最多 60 秒预检。授权有效并交出输入后，最多再等 90 秒回答。排队另计。|Setup takes up to 90 seconds per extraction or review, including up to 60 seconds for checks. After authorized handoff, PAtrick waits up to another 90 seconds for a reply. Queue time is separate.
+提取准备超时，本次未交出输入。|Extraction setup timed out before this input was handed off.
+复核准备超时，本次未交出输入。|Review setup timed out before this input was handed off.
+提取时已交出输入，等待回答超时。|Extraction timed out waiting for a reply after handoff.
+复核时已交出输入，等待回答超时。|Review timed out waiting for a reply after handoff.
+迟到的回答不会写入。已交出的内容可能已被处理。|Late replies won’t be saved. Content already handed off may have been processed.
 等待重试|Waiting to retry
 登录核验未完成，请检查登录后重试|Sign-in check incomplete. Check your account and try again.
 重试登录异常页|Retry sign-in checks
@@ -526,10 +533,14 @@ Markdown 原文|Markdown source
 后台分析|Background analysis
 /1 · 已用|/1 · Elapsed
 秒 · 更新于|s · Updated
-发送结果不明的请求也将重新发出，可能重复消耗额度。|Requests with unknown delivery will also be sent again and may use quota twice.
+· 本批待补任务|· Tasks to retry in this batch
+· 其中送达不明|· Delivery unknown
+确认后将重新发送送达不明的请求，可能重复消耗额度。|Confirming will resend requests with unknown delivery and may use quota twice.
+待补范围未核实，暂不能重发。|The retry scope is unverified. Resending is disabled.
+待补范围已变，请重新核对。|The retry scope changed. Review it again.
 重试本批待补的会话？|Retry pending chats in this batch?
 将撤销本批许可并重新核对|Revoke this batch and recheck
-条相关资料，保留原会话。已传给智能体的内容无法收回。|related items. Original chats stay intact. Content already sent to the agent cannot be recalled.
+条相关资料，保留原会话。已交出的内容可能已被处理。|related items. Original chats stay intact. Content already handed off may have been processed.
 确认重试|Confirm retry
 取消剩余|Cancel remaining
 重试待补|Retry pending
@@ -739,6 +750,7 @@ const helpers = {
     "countLabel",
     "labels",
     "blockers",
+    "timeoutLabels",
     "estimate",
     "caseReasons",
     "inputLabels",

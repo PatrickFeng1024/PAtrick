@@ -1,3 +1,4 @@
+import { learningDeadline } from "./learning-deadline.mjs";
 import { windowUsage } from "./chat-flow.mjs";
 // Codex app-server v2, one stdio process and one ephemeral thread per attempt.
 // The caller owns authorizing, materializing and exclusively leasing the copy.
@@ -598,16 +599,12 @@ function probeState(learning) {
 }
 
 // Each retry uses a new process, empty directory, model list and thread.
-// Only a proven account binding survives. The 60s preflight budget leaves
-// time for inference within the same 90s deadline, even after a timeout.
+// Only the proven account binding survives. The 60s preflight shares
+// the preparation window with the release check, never the answer window.
 async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
-  const expiry = new AbortController();
-  const bound = signal
-    ? AbortSignal.any([signal, expiry.signal])
-    : expiry.signal;
-  const expire = () => expiry.abort(timeout());
-  const startup = setTimeout(expire, 60000);
-  const deadline = setTimeout(expire, 90000);
+  const deadline = learningDeadline(signal, timeout);
+  const bound = deadline.signal;
+  const startup = setTimeout(deadline.expire, 60000);
   const delays = [500, 1500];
   function bindAccount(account) {
     if (!account || (accountRef != null && account !== accountRef))
@@ -647,10 +644,12 @@ async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
             current.throwIfAborted();
             // openInput may already register a dispatch before its promise
             // settles. No failure from here on may restart the server.
+            deadline.preflight();
             preparing = false;
             clearTimeout(timer);
             clearTimeout(startup);
             return ready({
+              release: deadline.release,
               rpc,
               state,
               thread,
@@ -661,7 +660,7 @@ async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
           },
           { learning: true },
         );
-        bound.throwIfAborted();
+        deadline.check();
         return result;
       } catch (e) {
         bound.throwIfAborted();
@@ -683,7 +682,7 @@ async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
     throw e instanceof AdapterError ? e : protocol();
   } finally {
     clearTimeout(startup);
-    clearTimeout(deadline);
+    deadline.close();
   }
 }
 
@@ -1137,7 +1136,7 @@ export async function run({
     return learningCall(
       signal,
       { accountRef, model, effort, cwd },
-      async ({ rpc, state, thread, signal: bound }) => {
+      async ({ rpc, state, thread, signal: bound, release }) => {
         const cancelled = Promise.withResolvers();
         const stop = () => cancelled.reject(bound.reason);
         bound.addEventListener("abort", stop, { once: true });
@@ -1158,6 +1157,7 @@ export async function run({
           ]);
           bound.throwIfAborted();
           if (typeof input !== "string" || !input.trim()) throw protocol();
+          release();
           return turn(
             rpc,
             thread,

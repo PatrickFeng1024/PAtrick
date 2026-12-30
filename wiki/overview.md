@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-deadline.mjs
   - desktop/v3/learning-pipeline.mjs
   - docs/plans/PAtrick-V3.3/历史学习验收.md
   - desktop/v3/learning-metrics.mjs
@@ -229,3 +230,5 @@ flowchart TB
 **3.3.5**　按项目逐项核对原句与持续性，将可查看的复杂要求与可自动回答的规则分开。用可验证回执说明有多少输入没有形成提议。产品目标和实测结果分别见产品设计和[历史学习验收](../docs/plans/PAtrick-V3.3/历史学习验收.md)。
 
 **3.3.6**　依据本人原话核实项目事实和要求，在同一句中寻找明确对象与陈述。可回看经核实的行首序号。新补充的标准只供参考，不因编辑或换序获得代答资格。
+
+**3.3.7**　准备和回答分别计时。重复处理前需重新核对原批次的待补范围，已确认的页不因统计失败再次发送。
