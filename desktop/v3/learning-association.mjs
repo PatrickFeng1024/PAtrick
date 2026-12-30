@@ -5,6 +5,7 @@ import {
   fingerprint,
   permits,
   promptVersion,
+  usesWitness,
   requireThat,
 } from "./learning-access.mjs";
 import { adjudicate, materialize } from "./episode-consolidator.mjs";
@@ -22,11 +23,13 @@ const version331 = "episode-3.3.1";
 const version332 = "episode-3.3.2";
 const version333 = "episode-3.3.3";
 const version335 = "episode-3.3.5";
+const version336 = "episode-3.3.6";
 const retiredAssociation = (version) =>
   version === version331 ||
   version === version332 ||
   version === version333 ||
-  version === version335;
+  version === version335 ||
+  version === version336;
 
 // This identifies the scanner's original cwd, without granting permission to
 // associate it. Ancestors only detect overlapping registrations.
@@ -119,12 +122,10 @@ function supportedReview(version, review, basis) {
     review.reviewMode === "semanticOnly" && review.complete === true;
   if (
     Object.hasOwn(review, "witness") &&
-    (version !== promptVersion ||
-      expected === "other" ||
-      review.witness !== true)
+    (!usesWitness(version) || expected === "other" || review.witness !== true)
   )
     return false;
-  const hasHorizon = version === promptVersion || version === version335;
+  const hasHorizon = usesWitness(version) || version === version335;
   if (!hasHorizon && Object.hasOwn(review, "horizon")) return false;
   if (hasHorizon || version === version333)
     return (
@@ -157,11 +158,17 @@ function matchingWitness(x, review) {
     : !x.requireWitness;
 }
 
-// Only 3.3.5 could have confirmed a creation-only per-item rule. Its
+// 3.3.5 and 3.3.6 confirmed creation-only per-item rules. Their
 // horizon and the older full-context interpretation must survive rereading.
 function historicalReview(version, x) {
-  if (version === version335 && x.projectBasis) {
+  if ((version === version335 || version === version336) && x.projectBasis) {
     if (x.requireHorizon !== true) return false;
+    if (version === version336 && x.projectBasis === "projectFact")
+      return (
+        !x.requireRelation &&
+        (!x.projectReviewOnly ||
+          (x.requireWitness === true && x.contextReview === true))
+      );
     if (x.projectBasis === "projectRule")
       return (
         x.requireRelation === true &&

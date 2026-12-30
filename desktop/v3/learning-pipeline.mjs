@@ -56,6 +56,7 @@ import {
   inputLimit,
   isolatedAnalysis,
   promptVersion,
+  usesWitness,
   fail,
 } from "./learning-access.mjs";
 import {
@@ -2405,7 +2406,7 @@ export async function installEpisodeLearning(
           question: x.question,
           options: x.options?.map((o) => o.title),
           quote:
-            job.extractorVersion === promptVersion &&
+            usesWitness(job.extractorVersion) &&
             candidate.perItem &&
             x.quote &&
             !candidate.pageRange &&
@@ -2660,7 +2661,7 @@ function contribution(j, b, x, c, v, { targetId, baseVersion, prior }, deps) {
     relation,
     // Old registrations re-create exactly their original input. Every
     // new creation-only rule keeps its usage restriction after editing.
-    ...(j.extractorVersion === promptVersion &&
+    ...(usesWitness(j.extractorVersion) &&
       x.projectReviewOnly &&
       x.kind === "standard" && { referenceOnly: true }),
     evidenceRefs,

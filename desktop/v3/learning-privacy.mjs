@@ -102,7 +102,10 @@ function ordinaryAddress(type, value) {
   return names.length >= 3 && names.every(ordinaryName);
 }
 
-function wholeSafe(text) {
+function wholeSafe(original) {
+  // A CRLF is one line break for screening. Keep the actual string for
+  // masking, alias checks, numbering and every original byte range.
+  const text = original.replaceAll("\r\n", "\n");
   if (Buffer.byteLength(text) <= 8192) return safe(text, 1);
   // safe() caps individual inputs. Preserve checks across cuts, including
   // unbounded whitespace and English "ignore ... prompt" on a single line.

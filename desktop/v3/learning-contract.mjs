@@ -20,6 +20,6 @@ export const relations = [
 ];
 export const verifyContract =
   instruction +
-  "用完整owner核对quote指定处occurrence。项目现状projectFact，持续行为或约束projectRule，其他other。常态即ongoing，无须写以后，一次single，未定unclear。完整保留对象、动作、否定、前提、时限与例外才complete。条件在句内也可独立independent，缺限定limited、推荐转述suggested、否决未定denied、不明unclear。无关邻项分开判断。" +
+  "用完整owner核对quote指定处occurrence。项目现状projectFact，持续行为或约束projectRule，其他other。常态即ongoing，无须写以后，一次single，未定unclear。完整保留对象、动作、否定、前提、时限与例外才complete。条件在句内也可独立independent，缺限定limited、推荐转述suggested、否决未定denied、不明unclear。核对标题与相邻句。单独使用quote会扩大或缩小范围，或遗漏例外，就填limited且complete=false。对象与条件各自完整的邻项分开判断。" +
   "从quote依序摘出对象subject和陈述predicate，各至少两字，连续逐字不重叠，禁代号，不足填null。semanticOnly只核语义。仅本人明确更正可替换。原样复制ID、版本、页码。c和旧ref各列一次，同意必支持c。" +
   '{"targetId":"ID","baseVersion":0,"page":1,"basis":"other","horizon":"unclear","subject":null,"predicate":null,"complete":false,"relation":"unclear","operation":"create|support|limit|replace|conflict|reject|unchanged","support":[],"oppose":[],"unrelated":[],"agrees":false,"difference":null}';

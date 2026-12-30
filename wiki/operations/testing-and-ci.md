@@ -3,6 +3,10 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v338-family.test.mjs
+  - desktop/v3/test/fixtures/v338-lists.json
+  - desktop/v3/test/v338-items.test.mjs
+  - desktop/v3/test/learning-privacy.test.mjs
   - desktop/v3/test/v337-deadline.test.mjs
   - desktop/v3/test/v33-recovery.test.mjs
   - desktop/v3/test/codex.test.mjs
@@ -204,3 +208,7 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.6 回归**　在桌面目录运行 `node --test test/v336-*.test.mjs test/v33-history-to-decision.test.mjs test/v331-associate.test.mjs`。覆盖行首编号、上下文限制、证据唯一性、旧回执、真实发送路径与重启。对照组与实验组共同封存后再查看标签。只差编号另列，不能修改事前规定的严格评分。
 
 **3.3.7 验收**　在 `desktop/v3` 运行 `node --test test/{v337-deadline,codex,agy,episode-learning,v33-recovery}.test.mjs` 和构建后的 `npm run test:learning:ui`。两端都模拟 77.255 秒准备、18 秒回答以及各自到期的前后边界。覆盖抢占、取消、送达不明、来源读取消、持久化、重试范围变化和双语界面。合成时间只检验截止规则，真实耗时和召回另列。
+
+**3.3.8 清单回归**　在桌面目录运行 `node --test test/{v338-items,learning-privacy,v331-associate,v33-history-to-decision}.test.mjs`。核对顺序、句末符号、换行、共同限制、操作与否决，检查新旧协议只读重建。独立题按题族评分。真实处理端的整份命中、未返回和新建档的用途另计。详见[历史学习验收](../../docs/plans/PAtrick-V3.3/历史学习验收.md)。
+
+**独立题族**　`v338-family.test.mjs` 校验回归集原始摘要，固定旧版成功题号和五种负例的既有复核位置。整组计一票，漏收与误放分开核对。仅虚构数据进入版本库。

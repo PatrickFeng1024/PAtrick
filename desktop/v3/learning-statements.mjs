@@ -1,6 +1,7 @@
 // All positions on the evidence side refer to the original UTF-8 text.
 // In particular, normalizing punctuation must never normalize the source.
 import { safe } from "./experience.mjs";
+import { originalNumber, inNumberedLine } from "./learning-units.mjs";
 import { privacyRanges } from "./learning-privacy.mjs";
 
 const bytes = Buffer.byteLength;
@@ -641,24 +642,155 @@ const pureTask =
   /^(?:(?:先|再|然后|接着|请|请你|麻烦|现在|帮我|给我|你先|顺便|继续|只需|只要|本次|这次|一下|把|将|对此|完成|做一下|做一次|[，,\s])*)(?:测一下|验证|检查|查一下|分析|调研|搜索|对照|查阅|查看|打开|看一下|审阅|对比|总结|帮忙|解释|启动|运行|跑|测试|打包|合并|定位|排查|执行|提交|编译|构建|部署|重试|更新版本|review\b|run\b|test\b|check\b|please\b)/iu;
 const deliberate =
   /(?:选择|采用|采纳|同意|接受|倾向|反对|换成|改用|改[成为]|不(?:再|要|用|同意)|例外|决定|拒绝|而非|优先|[AaBb][、，.]|(?:这次|本次|这份|临时).*(?:用|保持|按|保留|改为|换成|先给))/u;
-export function noDecision(text, c) {
-  const buffer = Buffer.from(text);
-  const s = buffer
-    .subarray(...c.quote)
-    .toString()
-    .trim()
-    .replace(heading, "");
-  // Check the actual imperative even if only its object was selected.
-  // A model-supplied kind or reason cannot create a decision.
-  const lead = buffer
+// Filter an imperative even when the extractor calls it a project fact.
+// A named product behaviour or a deliberate choice needs its own reading.
+const operation =
+  /^(?:请你?|麻烦|帮我|替我|给我|你先|然后|接着|现在|直接|继续|顺便|先|再|把|将|并|去|\s){0,6}(?:清空|清理|复制|删除|备份|关闭|移动|上传|导出|导入|安装|卸载|重启|读取|替换|修复|修改|整理|更新|补充|撰写|优化|新建|恢复|生成|拉取|推送|检出)|^(?:请|帮我|替我)(?:把|将).+(?:清空|清理|删除|备份|导出)$|(?:推送|提交|部署)到(?:远程|服务器|主分支)|^把.+(?:清除|删除|备份|导出)$|^从.+(?:检索|查找|搜索|下载)|^按照.+(?:执行|处理)$|^用完.+(?:还原|恢复)$|(?:执行|清除|提交|尝试)一次$/u;
+// Require both an action form and a bound object or attempt. A date,
+// number of copies or time window can also be a product parameter.
+const briefRequest =
+  /^(?:请|帮我|给我|现在|先|再|顺便|直接|麻烦|\s){0,4}(?:把(?!手|柄|关|控|握)|给[这那]|([\p{Script=Han}])一\1|([看查算读找试测])\2|[\p{L}]{1,3}一下|[\p{L}]{1,2}一[张份段遍][这那本现今昨刚当]|(?:单独.{1,3}|\p{Script=Han}[出掉回走])[^，,。]{0,6}(?:刚|昨|上个|这|那))|^\p{Script=Han}[出掉回走]到.{1,24}那一|^(?:在|用|对|从|给|替)[这那].{1,36}(?:一下|一遍|给我)|^[\p{L}]{1,2}几[\p{Script=Han}].{1,16}(?:出来|给我|过来)$|^.{1,20}(?:给我看|给我发来|给我听)$/u;
+// The first word can name a feature ("导出记录禁止显示姓名").
+// Preserve its prohibition or separate predicate for ordinary review.
+const featureState =
+  /^(?!请|帮|给我|替我|把(?!手|柄)|将|现在|先)[\p{L}\d_-]{3,24}(?:禁止|不得|必须|不应|沿|放在|位于|呈现|隐藏|展示|显示|提供|配有|保存(?:半|\d|[一二三四五六七八九十])|不可|不能|不允许)/u;
+function operationOnly(s) {
+  return (
+    (operation.test(core(s)) || briefRequest.test(core(s))) &&
+    !featureState.test(s) &&
+    !/^把.+(?:作为|用作|当作|当成|定为|设为|选为)/u.test(s) &&
+    !retentionSubject(s) &&
+    !deliberate.test(s) &&
+    !recurring.test(
+      s.replaceAll("默认", "").replace(/往后(?=挪|移|推迟)/u, ""),
+    ) &&
+    !namedBehavior(s) &&
+    !preference.test(s) &&
+    !personalFact.test(s) &&
+    !suggestion.test(s) &&
+    !circumstance.test(s) &&
+    !dependency.test(s)
+  );
+}
+function instructionFor(text, c) {
+  const b = Buffer.from(text);
+  const lead = b
     .subarray(0, c.quote[0])
     .toString()
     .split(/[。！？!?；;，,\n]/u)
     .at(-1);
-  const instruction = (lead + s)
+  const excerpt = b
+    .subarray(...c.quote)
+    .toString()
     .trim()
-    .replace(heading, "")
-    .replace(ordering, "");
+    .replace(heading, "");
+  return (lead + excerpt).trim().replace(heading, "").replace(ordering, "");
+}
+
+// A declaration cannot be manufactured by trimming away a question mark.
+// Apply this even if a later, permissive review would accept the item.
+const collective =
+  /(?:这份|本|整份|该|此|整张|这张)?清单.{0,12}(?:条件|批准|通过|适用|生效|无效|限|等|待|暂|撤|才)|(?:否决|撤[回销]|拒绝|收回|反对|作废|不(?:同意|采纳|执行|接受|学|适用|生效|通过)).{0,8}(?:清单|要求|约定|规则|规定|方案)|(?:本|该|此|这|整|上述|前面|以上|两个|以下|上一)(?:份|项|条|个|些|一|的|一组){0,2}(?:组|条|项|规则|要求|约定|清单|规定|方案|条件|标准).{0,10}(?:只|仅|限|不|无效|才|待|尚|例外|除外|取消|撤|作废)|(?:只|仅)(?:发|提供|展示|开放|给|用于|供).{0,18}(?:用|看|参考|生效|可见)[。.!！\s]*$|有条件才|才成立|(?:判断|选择|练习|考试|测试|示例|模拟)题(?:[：:。.!！\s]|$)/u;
+const tentativeTail =
+  /^[，,、:：。；;！!\s]*(?:这样|上面|上述|这一条|以上|这么做|这样做)?(?:是否可行|能行吗|合理吗|可以吗|行不行|可以不|可行吗|好不好|好吗|是否合适|可以么|如何|对吗|行吗|对不对)(?:[？?。．!\s]|$)/u;
+// A review can't turn an unresolved action into a standing instruction,
+// or detach an otherwise complete sentence from a later exemption.
+// Inspect adjacent original text, never a normalized or truncated copy.
+const onHold =
+  /还(?:在|没|未|需|得|拿不准|悬着)|没(?:有)?定[。！\s]*$|尚无(?:结论|定论)|暂缓|暂不(?:采用|实施|确定|上线|执行|通过)|(?:还没|尚未|未曾|尚待|暂未|仍未|没能)(?:敲定|定下|选定|定案|定好|决定|确定|拍板)|(?:仍|还|正)在(?:考虑|评估|讨论|商议|商讨|研究)|(?:还[要得需]|仍需)等.{0,36}(?:定|再|确认|结论)|待(?:讨论|确定|决定|商定|确认|斟酌|评估|核实|审核|定夺|复议|敲定|研究|批准|评审)|(?:还要|还需|需要|再行|还得)再?(?:商量|商定|讨论|决定|评估|确认)|\b(?:on hold|postponed|undecided|pending approval)\b/iu;
+const exemption =
+  /免[除于]|无需|不必|不受.{0,64}(?:约束|限制)|不(?:予|采用|执行|采纳|再要求|适用|显示|保留|提供)|去掉|只(?:在|给|限|对|按|适用|展示)|仅(?:在|限|用|对|供)|取消|撤[回销]|否决|例外|除外|作废|\b(?:waived|exempt from|does not apply)\b/iu;
+// ICU may tokenize an entire product name as single Han characters.
+// A literal overlap can only withhold a decision, never grant one.
+function overlappingSubject(s, item) {
+  if (sharesName(s, item)) return true;
+  for (const [, pair] of item.matchAll(/(?=(\p{Script=Han}{2}))/gu))
+    if (!filler.has(pair) && s.includes(pair)) return true;
+  return false;
+}
+// Compare the object *before* the exception, not a common predicate
+// such as "显示". An omitted subject or a variant alone cannot prove
+// that the amendment belongs to something else.
+function qualificationOutside(b, [from, to], s) {
+  // An amendment can restate the object far away from its changed
+  // action, as in "公告板 ...，改为 ...". Keep both pieces together.
+  const literal = b.subarray(from, to).toString().trim().replace(ordering, "");
+  const topic = /^[\p{L}\d_-]{3}/u.exec(literal)?.[0];
+  // A shared object in two different predicates alone is insufficient.
+  // A weak polarity cue must qualify the repeated topic, not another
+  // subject mentioned before it. Explicit withdrawals are checked below.
+  function revises(line) {
+    const item = line.trim().replace(ordering, "");
+    const at = item.indexOf(topic);
+    if (at < 0) return false;
+    const after = item.slice(at + topic.length);
+    return (
+      /改[用成为作]|不[再用必]|撤[回销]|别再|转为|仅|只|除外|取消|放弃|掉了|没通过/u.test(
+        after,
+      ) ||
+      ((at === 0 || item[at - 1] === "的") &&
+        /[不未没限改别先撤停删弃替才]/u.test(after))
+    );
+  }
+  for (const side of [b.subarray(0, from), b.subarray(to)]) {
+    const text = side.toString();
+    if (
+      topic &&
+      !/^(?:本项目|该项目|每次|所有|我们|当|如果|以后|默认)/u.test(topic) &&
+      text.split(/[\r\n。；;]/u).some(revises)
+    )
+      return true;
+    if (!onHold.test(text) && !exemption.test(text)) continue;
+    for (const { text: item } of spans(text, [], false)) {
+      const mark = onHold.exec(item) ?? exemption.exec(item);
+      if (!mark) continue;
+      const subject = item.slice(0, mark.index).trim();
+      if (
+        subject.length < 2 ||
+        /^(?:原来?的?|旧|此|上述|当初|之前|刚才|前面|其他|其余|本条)(?:设计|方案|要求|决定|规则|那条|内容|约定)?$|(?:版|款|型号|场景|期间|阶段|状态下)$/u.test(
+          subject,
+        ) ||
+        bareContext.test(subject) ||
+        overlappingSubject(s, subject) ||
+        reference.test(item) ||
+        unresolvedNumber.test(item) ||
+        continuation.test(item) ||
+        !distinctTopic(s, subject)
+      )
+        return true;
+    }
+  }
+  return false;
+}
+export function statementVeto(text, c) {
+  const s = instructionFor(text, c);
+  const b = Buffer.from(text);
+  const tail = b.subarray(c.quote[1]).toString();
+  return (
+    question.test(s) ||
+    /需不需要|应不应该|适不适合|([\p{Script=Han}])不\1|要多(?:久|长)|几(?:天|次|秒)合适/u.test(
+      s,
+    ) ||
+    onHold.test(s) ||
+    qualificationOutside(b, c.quote, s) ||
+    tentativeTail.test(tail) ||
+    collective.test(text) ||
+    /^[\p{Zs}\t]*[？?]/u.test(tail) ||
+    operationOnly(s) ||
+    (pureTask.test(s) && !deliberate.test(s) && !namedBehavior(s)) ||
+    (inNumberedLine(text, c.quote) &&
+      /^(?:我的)?(?:个人)?(?:偏好|要求|职责)[：:。]?$|选择第[一二三四五六七八九十0-9]+项|设(?:置)?为默认$/u.test(
+        core(s),
+      ))
+  );
+}
+
+export function noDecision(text, c) {
+  // A literal option label can look like a command. The decision path
+  // must validate its question, options, version and owner independently.
+  if (c.kind === "choice" && c.questionLinked && c.optionHash) return false;
+  const instruction = instructionFor(text, c);
+  if (operationOnly(instruction)) return true;
   if (
     !c.questionLinked &&
     !c.influenced &&
@@ -686,6 +818,11 @@ export function noDecision(text, c) {
     !["fact", "preference", "standard", "choice"].includes(c.kind)
   )
     return false;
+  const s = Buffer.from(text)
+    .subarray(...c.quote)
+    .toString()
+    .trim()
+    .replace(heading, "");
   return (
     !deliberate.test(s) &&
     !recurring.test(s) &&
@@ -1338,9 +1475,57 @@ export function projectIntentHeld(text, c, part) {
   );
 }
 
+// A neighbour can have a trigger of its own. Require an entire, named
+// main clause on that same row, not just a condition for what follows.
+function independentTrigger(focus, item) {
+  const [trigger, body, ...more] = core(item).split(/[，,]\s*/u);
+  return (
+    !more.length &&
+    !!body &&
+    body.length >= 5 &&
+    /^(?:当|如果|若).{3,}|^.{4,}时$/u.test(trigger) &&
+    !overlappingSubject(focus, item) &&
+    !oneOff.test(item) &&
+    !timeHeading(trigger) &&
+    !continuation.test(body) &&
+    !bareContext.test(body) &&
+    !detached.test(body) &&
+    !dependency.test(body) &&
+    !prerequisite.test(body) &&
+    !pureTask.test(body) &&
+    !operationOnly(body) &&
+    !request.test(body) &&
+    !/^(?:则|会|由|按|要|需要|必须|可|不|请|对|在|将|把|应|才|这|该|其|优先)|(?:如下|前提|之前|期间|以后|后|时|才|则|再做|再定|有效|适用)$/u.test(
+      body,
+    )
+  );
+}
+
+// A boundary inferred from the list needs an affirmative relationship
+// within the line. Look for a topic followed by a relational marker
+// (location, frequency, manner, capability, obligation or condition).
+// Never infer intent just from an action verb, or reuse this as evidence
+// for a previously unsupported fact. Independent review is still required.
+function itemAssertion(s) {
+  if (
+    /^(?:在|给|帮|请|用|把|将|先|再|等到|依照|根据|帮忙)|[这那哪几]|一下|昨[晚天]|刚才|(?<!按|以|取)上个|还[要没得在]|暂|未定|待定|之[前后]再/u.test(
+      s,
+    )
+  )
+    return false;
+  return (
+    namedBehavior(s) ||
+    featureState.test(s) ||
+    completeConditional(s) ||
+    /^[\p{L}\d_-]{2,18}(?:按|沿|随|在|向|把|以|由|给|从|对|为|配有|设有|置于|于|有|是|应|将|可|会|能|要|需|不得|禁止|每|只|均|都|时|必须|自动|允许|支持).{2,}$/u.test(
+      s,
+    )
+  );
+}
+
 // Used only for a new, project-local entry. A positive answer permits
 // one ordinary verification, never a write or an inferred restriction.
-export function witnessEligible(text, c, part, spec) {
+export function witnessEligible(text, c, part, spec, listRule = false) {
   if (
     !part.complete ||
     part.private ||
@@ -1408,6 +1593,18 @@ export function witnessEligible(text, c, part, spec) {
   )
     return false;
   if (itemContext(text, lo, hi, fact) === null) return false;
+  // Reuse the exact reverse mapping. A number near a partial clause,
+  // a second heading, an ambiguous cross-reference or a repeated row
+  // never proves a missing period. This does not apply to facts.
+  const confirmedRow = listRule && !fact && !!originalNumber(text, c.quote);
+  const wholeRow = confirmedRow && itemAssertion(claim);
+  if (
+    confirmedRow &&
+    /(?:^|\n)[ \t]*\d{1,2}[、.）)]\s*(?:等(?:到|待|.{0,32}(?:通过|确认|审批|同意|明确|后再|再做|结束))|待(?:到|定|.{0,32}(?:通过|确认|同意|明确|再做|后再))|未经|经过|只有|必须先|在此之前|前[一二三四五六七八九十\d]+天|依照|根据|若非|除非)/u.test(
+      text,
+    )
+  )
+    return false;
   const left = before
     .trimEnd()
     .replace(/(?:^|\s)(?:\d{1,2}[.、）)]|[-*])$/u, "")
@@ -1415,6 +1612,7 @@ export function witnessEligible(text, c, part, spec) {
   if (
     left &&
     !/[。.!！?？；;]$/u.test(left) &&
+    !wholeRow &&
     !listHeading(left.split(/\r?\n/u).at(-1)) &&
     !(fact && /(?:^|[。\r\n])(?:当前|项目)?现状[：:]$/u.test(left))
   )
@@ -1464,6 +1662,7 @@ export function witnessEligible(text, c, part, spec) {
     )
       return false;
     if (question.test(item)) return independentQuestion(s, item);
+    if (wholeRow && independentTrigger(s, item)) return true;
     return (
       !sharesName(s, item) &&
       /[。！!;；.]$/u.test(item) &&

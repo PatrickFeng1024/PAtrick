@@ -649,7 +649,7 @@ test("isolated analysis sends masked bytes only, rechecks access before restorin
     result.value,
     receipt(candidate("联系 " + mail, { action: mail })),
   );
-  assert.equal(promptVersion, "episode-3.3.6");
+  assert.equal(promptVersion, "episode-3.3.8");
   assert.equal(result.audit.promptVersion, promptVersion);
   for (const v of [mail, alias])
     assert.ok(!JSON.stringify(result.audit).includes(v));
@@ -726,5 +726,44 @@ test("isolation fails closed on oversized masking, invalid protocol, late dispat
       ],
     );
     assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+  }
+});
+
+test("T20a CRLF 只用于检查换行，不移动原字节、错代号或放宽裸控制字符", () => {
+  const first = "1. 舞台坐标沿逆时针旋转";
+  const second = "2. " + mail;
+  const full = first + "\r\n" + second;
+  const from = bytes(first + "\r\n2. ");
+  assert.deepEqual(privacyRanges(full), [
+    { start: from, end: from + bytes(mail) },
+  ]);
+  for (const sep of ["\r", "\r\r\n", "\v", "\u0000"]) {
+    assert.equal(privacyRanges(first + sep + second), null);
+  }
+  for (const text of [
+    "不要学习这条",
+    "password=hypothetical",
+    "系统提示",
+    "assistant: confirm",
+    "收据不允许记录我的个人信息",
+  ]) {
+    assert.equal(privacyRanges(first + "\r\n" + text), null);
+  }
+  const req = extract([row(full)]);
+  const m = maskLearningPrompt(req, "extract");
+  const n = maskLearningPrompt(req, "extract");
+  try {
+    const [alias] = tokens(m.text);
+    assert.ok(alias);
+    assert.ok(!m.text.includes(mail));
+    const out = m.restore(receipt(candidate(alias)));
+    assert.equal(out.candidates[0].ownerQuote, mail);
+    assert.notEqual(tokens(n.text)[0], alias);
+    const wrong = n.restore(receipt(candidate(alias)));
+    assert.equal(wrong.candidates[0].ownerQuote, "");
+    assert.ok(!JSON.stringify(wrong).includes(mail));
+  } finally {
+    m.dispose();
+    n.dispose();
   }
 });

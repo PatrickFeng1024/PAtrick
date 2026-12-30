@@ -1,4 +1,8 @@
-import { inNumberedLine, projectTextRange } from "./learning-units.mjs";
+import {
+  inNumberedLine,
+  projectTextRange,
+  originalNumber,
+} from "./learning-units.mjs";
 import { hash } from "./journal.mjs";
 import { episode, ownerInput, topicFor, meaning } from "./experience.mjs";
 import { choiceLabel, pairRisk, resolveChoice } from "./decisions.mjs";
@@ -8,6 +12,7 @@ import {
   ref,
   timeOf,
   promptVersion,
+  usesWitness,
 } from "./learning-access.mjs";
 
 import {
@@ -26,6 +31,7 @@ import {
   projectReviewEligible,
   witnessEligible,
   projectIntentHeld,
+  statementVeto,
   presentProjectFact,
   retentionSubject,
   productDefault,
@@ -837,7 +843,11 @@ export function materialize(job, c, events, question, proofs = []) {
       ? "project/" + job.projectId
       : "work/" + (job.workId ?? job.sessionKey);
   const current = job.extractorVersion === promptVersion;
-  const currentProtocol = current || job.extractorVersion === "episode-3.3.5";
+  const witnessed = usesWitness(job.extractorVersion);
+  // CRLF used to keep a whole message local. Preserve this limitation on
+  // authority even if its complete, numbered rows can now be screened.
+  const windowsRow = text.includes("\r");
+  const currentProtocol = witnessed || job.extractorVersion === "episode-3.3.5";
   // Rebuild confirmed historical input exactly, including the review of
   // adjacent clauses that first appeared in 3.3.3. Never send an old job.
   const contextProtocol =
@@ -918,9 +928,24 @@ export function materialize(job, c, events, question, proofs = []) {
   )
     caseReason = "privacy";
   else if (c.fragment || !part.complete) caseReason = "fragment";
+  else if (
+    windowsRow &&
+    !(
+      current &&
+      c.projectBasis === "projectRule" &&
+      c.kind === "standard" &&
+      c.perItem &&
+      !c.pageRange &&
+      ranges?.length === 0 &&
+      originalNumber(text, c.quote)
+    )
+  )
+    caseReason = "contextUnclear";
+  else if (current && !choosing && statementVeto(text, c))
+    caseReason = "contextUnclear";
   else if (spec.once) caseReason = "once";
   else if (recommendation) caseReason = "influence";
-  else if (current && c.projectBasis && projectIntentHeld(text, c, part))
+  else if (witnessed && c.projectBasis && projectIntentHeld(text, c, part))
     caseReason = "contextUnclear";
   else if (
     (c.scope === "global" && !global) ||
@@ -981,9 +1006,11 @@ export function materialize(job, c, events, question, proofs = []) {
     mayReview && c.projectBasis === "projectRule" && c.kind === "standard";
   // A retention parameter always takes the creation-only path, even
   // when spaces make the duration look unlike an expiry to an old parser.
-  if (retention !== undefined && !caseReason) caseReason = "unverified";
+  if ((windowsRow || retention !== undefined) && !caseReason)
+    caseReason = "unverified";
   const unresolved = caseReason === "ambiguous" || caseReason === "unverified";
   const priorReview =
+    !windowsRow &&
     retention === undefined &&
     contextProtocol &&
     unresolved &&
@@ -994,6 +1021,7 @@ export function materialize(job, c, events, question, proofs = []) {
   // The text-wide risk signal may refer to a separate requirement. Never
   // override an event marker, a recommendation on this item, or a question.
   const extraReview =
+    !windowsRow &&
     retention !== null &&
     currentProtocol &&
     !priorReview &&
@@ -1008,7 +1036,7 @@ export function materialize(job, c, events, question, proofs = []) {
   // spans before publishing a new project fact or reference. Never allow
   // a held or incomplete item to opt into this path.
   const requireWitness =
-    current &&
+    witnessed &&
     unresolved &&
     !priorReview &&
     !extraReview &&
@@ -1021,10 +1049,10 @@ export function materialize(job, c, events, question, proofs = []) {
     retention === undefined &&
     ranges?.length === 0 &&
     (reviewable || (c.projectBasis === "projectFact" && c.kind === "fact")) &&
-    witnessEligible(text, c, part, spec);
+    witnessEligible(text, c, part, spec, current && reviewable);
   // The only difference may be a list marker. Removing it must never
   // turn a project reference into an unqualified product default.
-  const item = current && c.projectBasis && inNumberedLine(text, c.quote);
+  const item = witnessed && c.projectBasis && inNumberedLine(text, c.quote);
   const itemReview =
     item &&
     c.perItem === true &&

@@ -30,6 +30,7 @@ const version331 = "episode-3.3.1";
 const version332 = "episode-3.3.2";
 const version333 = "episode-3.3.3";
 const version335 = "episode-3.3.5";
+const version336 = "episode-3.3.6";
 const previousVersions = [version331, version332, version333, version335];
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
@@ -293,7 +294,7 @@ function signedProof(j, b, a) {
 
 async function persistPrevious(f) {
   const version = f.originalVersion;
-  assert.ok(previousVersions.includes(version));
+  assert.ok(previousVersions.includes(version) || version === version336);
   const { db } = f.ctx;
   const j = structuredClone(f.job());
   const b = structuredClone(db.get("episodeBatch:" + j.batchId));
@@ -306,6 +307,10 @@ async function persistPrevious(f) {
   for (const audit of j.audits) audit.promptVersion = version;
   for (const { association: a } of j.results) {
     if (!a) continue;
+    if (version === version336) {
+      a.proof = signedProof(j, b, a);
+      continue;
+    }
     const audit = j.audits[a.audit];
     const output = structuredClone(f.reviews.get(audit.outputDigest));
     delete output.subject;
@@ -344,6 +349,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
   for (const extractorVersion of [
     "episode-3.3.0",
     ...previousVersions,
+    version336,
     promptVersion,
   ]) {
     const j = { ...job, extractorVersion };
@@ -373,7 +379,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
 });
 
 test("T18c 待关联只接受当前协议完整回执，只有补证入口要求严格为真的本机核验", () => {
-  assert.equal(promptVersion, "episode-3.3.6");
+  assert.equal(promptVersion, "episode-3.3.8");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -1381,7 +1387,8 @@ function selectProjectItem(f, index, basis = "projectRule") {
           scope: "project",
           duration: "long",
           stance: "affirm",
-          ...((!f.originalVersion || f.originalVersion === version335) && {
+          ...((!f.originalVersion ||
+            [version335, version336].includes(f.originalVersion)) && {
             recommendationSeen: false,
           }),
         },
@@ -1915,4 +1922,61 @@ test("T17 已登记的期限版本不因空格、单位或后来的冲突而变�
   assert.equal(f.items()[0].trigger, texts[0]);
   assert.equal(f.items()[0].maturity, "active");
   assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+for (const [basis, subject, predicate] of [
+  ["projectRule", "报修单", "依楼栋归类"],
+  ["projectFact", "园区报修台", "覆盖三栋楼"],
+]) {
+  test(
+    "T20c 3.3.6 和 3.3.7 已确认的补证保留原摘要、项目与用途 " + basis,
+    async (t) => {
+      const quote = subject + predicate + "。";
+      const f = await fixture(t, [quote], version336);
+      selectProjectItem(f, 0, basis);
+      f.verdict = { basis, subject, predicate };
+      await f.scan();
+      await f.project();
+      const items = f.items(),
+        ops = f.ops();
+      assert.equal(items.length, 1);
+      assert.equal(ops.length, 1);
+      assert.equal(ops[0].referenceOnly === true, basis === "projectRule");
+      await persistPrevious(f);
+      const prior = f.job();
+      assert.equal(prior.results[0].association.review.witness, true);
+      for (let count = 0; count < 2; count++) {
+        await f.boot();
+        await f.project();
+        assert.deepEqual(f.job(), prior);
+        assert.deepEqual(f.ops(), ops);
+        assert.deepEqual(f.items(), items);
+        assert.ok(f.ctx.cognitiveSourceActive(ops[0]));
+      }
+      await f.revoke();
+      await f.boot();
+      assert.deepEqual(f.items(), []);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    },
+  );
+}
+test("T20b 纯操作与未决定的疑问没有复核调用，条目不可生效", async (t) => {
+  for (const [i, s] of [
+    "清空构建目录",
+    "座位图沿舞台方向排列？",
+    "要不要沿舞台方向排列",
+  ].entries()) {
+    const f = await fixture(t, [s]);
+    selectProjectItem(f, 0);
+    f.verdict = {
+      basis: "projectRule",
+      subject: s.slice(0, 2),
+      predicate: s.slice(2),
+    };
+    await f.scan();
+    await f.project();
+    if (i === 0) assert.equal(f.job().candidates.length, 0);
+    assert.deepEqual(f.calls, ["extract"]);
+    assert.deepEqual(f.items(), []);
+  }
 });
