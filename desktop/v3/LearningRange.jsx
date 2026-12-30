@@ -43,12 +43,18 @@ const icons = (sources) =>
     </span>
   ));
 
-export function LearningPrivacy({ history = false }) {
+export function LearningPrivacy({ history = false, work = false }) {
   return (
     <p className="range-privacy">
       <LockKeyhole size={16} aria-hidden="true" />
       <span>
-        后台学习会用临时代号替换可识别的隐私内容，不能安全分开的部分只留本机。你主动发送的工作消息仍按原文交给所选智能体。
+        后台学习会用临时代号遮盖识别出的个人信息，不能安全分开的内容只留本机。仍可能漏识别部分信息，上下文也可能透露你的身份。普通要求也可能被误拦而漏学。
+        {history
+          ? " 如有会话不想外发，请选「仅本机整理」。"
+          : work
+            ? " 不想外发这些片段，请勿授权分析这项工作。"
+            : " 如有会话不想外发，请选「仅在本机整理」。"}
+        {" 你主动发送的工作消息仍按原文交给所选智能体。"}
         {history &&
           " 以后在项目中保存相同工作目录时，只在本机核对归属，不会再次在线分析。"}
       </span>
@@ -555,6 +561,7 @@ const blockers = {
   format: "分析结果格式有误",
   otherPage: "同一会话的其他页尚未确认，本次请求未发送",
   unknown: "送达不明，不会自动重发。重发须在原任务中确认，不能换版重试。",
+  legacyUnknown: "无法确认是否已送达。旧任务不会重发，已确认的结果仍可查看。",
   transient: "等待重试",
   unavailable: "处理端暂时不可用，请稍后重试",
   authWaiting: "等待重试",
@@ -950,7 +957,8 @@ function Batch({
       .filter(Boolean),
   );
   const grant = hasIssue("grant") || hasIssue("expired");
-  const renew = grant || hasIssue("protocol");
+  const oldProtocol = hasIssue("protocol");
+  const renew = grant || oldProtocol;
   const local = !plan;
   const revoked = [b.state, stats?.state].some(
     (s) => s === "revoked" || s === "revoking",
@@ -1002,7 +1010,7 @@ function Batch({
   if (hasIssue("binding")) notices.add("binding");
   if (hasIssue("unavailable")) notices.add("unavailable");
   if (retryAuth) notices.add("authTimeout");
-  if (unknown) notices.add("unknown");
+  if (unknown) notices.add(oldProtocol ? "legacyUnknown" : "unknown");
   const canRead =
     expanded &&
     !pending &&
@@ -1365,7 +1373,7 @@ function Ongoing({ state, call, run, pending }) {
                   未来 24 小时内， {plan.agent}{" "}
                   将收到此工作已有及新增的对话和交付片段。使用所选账号额度，结果保存在本机。
                 </p>
-                <LearningPrivacy />
+                <LearningPrivacy work />
                 <PreviousEvidence plan={plan} change={set} />
                 <button
                   className="lr-primary"

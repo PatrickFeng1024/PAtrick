@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { codexHistorySource, nativeDirectory } from "./history-source.mjs";
 import { agyHistorySource } from "./agy-history.mjs";
-import { promptVersion, requireThat } from "./learning-access.mjs";
+import {
+  matchesProtocol,
+  promptVersion,
+  requireThat,
+} from "./learning-access.mjs";
 import { checkReadOnlyGaps, durableLocator } from "./learning-scanner.mjs";
 import {
   historyProgress,
@@ -796,7 +800,8 @@ const active = (b) =>
 const complete = (p) =>
   ["written", "no_content", "processed"].includes(p?.state);
 const outdated = (b) =>
-  b.processorPlan && b.processorPlan.contractVersion !== promptVersion;
+  b.processorPlan &&
+  !matchesProtocol(b.processorPlan, promptVersion, "contractVersion");
 const usableProof = (p, entry) =>
   p?.proof && p.sourceRev === entry.sourceRev ? p.proof : null;
 
@@ -934,8 +939,7 @@ export function createTranscriptScanner(ctx) {
     }
     for (const b of history) {
       if (b.state === "revoked") continue;
-      const sameProtocol =
-        plan && b.processorPlan?.contractVersion === plan.contractVersion;
+      const sameProtocol = b.processorPlan && !outdated(b);
       const inProgress =
         ["queued", "running", "paused", "partial"].includes(b.state) &&
         (!b.expiry || b.expiry > at);

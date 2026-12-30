@@ -3,6 +3,7 @@ import {
   projectTextRange,
   originalNumber,
 } from "./learning-units.mjs";
+import { dependsOnLabel } from "./learning-identifiers.mjs";
 import { hash } from "./journal.mjs";
 import { episode, ownerInput, topicFor, meaning } from "./experience.mjs";
 import { choiceLabel, pairRisk, resolveChoice } from "./decisions.mjs";
@@ -11,11 +12,12 @@ import {
   requireThat,
   ref,
   timeOf,
-  promptVersion,
+  usesNumberedItems,
   usesWitness,
 } from "./learning-access.mjs";
 
 import {
+  exposedRows,
   learningOptionId,
   privacyRanges,
   maskedPromptBytes,
@@ -328,9 +330,19 @@ export function restoredCases(job, events, previous = []) {
   return [...cases.values()];
 }
 
+export function unmaskedRows(events, context = []) {
+  const fields = (e) => [
+    e.text,
+    ...(e.options ?? []).flatMap((o) => [o?.id, o?.title ?? o?.label]),
+  ];
+  const rows = events.map(fields);
+  for (const q of context) rows[Number(q.ref.slice(1))]?.push(...fields(q));
+  return exposedRows(rows);
+}
 function safeOptions(options = []) {
   return options.every(
-    (o) => learningOptionId(o.id) && privacyRanges(o.title ?? o.label) !== null,
+    (o) =>
+      learningOptionId(o?.id) && privacyRanges(o.title ?? o.label) !== null,
   );
 }
 function wireEvent(e, a, index, start, end) {
@@ -358,12 +370,17 @@ function buildExtraction(events, anchors, page, context) {
   });
 }
 export function extractionPrompt(events, anchors, page, context = []) {
+  const bare = unmaskedRows(events, context);
   for (const { index, start, end } of page) {
     const e = events[index],
       a = anchors[index];
     const ranges = privacyRanges(e.text);
     requireThat(
       !a.excluded &&
+        !bare.has(index) &&
+        ((!start && end === a.length) ||
+          ranges?.length === 0 ||
+          !dependsOnLabel(e.text)) &&
         (a.actor === "assistant" ||
           (a.actor === "owner" &&
             a.trusted &&
@@ -397,6 +414,7 @@ export function splitExtraction(
 ) {
   const pages = [],
     withheld = [];
+  const bare = unmaskedRows(events, context);
   let page = [];
   const measure = (rows) =>
     maskedPromptBytes(buildExtraction(events, anchors, rows, context), true);
@@ -411,7 +429,12 @@ export function splitExtraction(
       continue;
     }
     const ranges = privacyRanges(e.text);
-    if (e.origin === "attachment" || !ranges || !safeOptions(e.options)) {
+    if (
+      bare.has(index) ||
+      e.origin === "attachment" ||
+      !ranges ||
+      !safeOptions(e.options)
+    ) {
       withheld.push(index);
       continue;
     }
@@ -428,12 +451,17 @@ export function splitExtraction(
       page = [];
     }
     const range = { index, start: 0, end: a.length };
-    if (measure([...page, range]) <= limit) {
+    const combined = measure([...page, range]);
+    if (combined <= limit) {
       page.push(range);
       continue;
     }
     const size = measure([range]);
-    if (!Number.isFinite(size)) {
+    if (
+      !Number.isFinite(size) ||
+      !Number.isFinite(combined) ||
+      (size > limit && ranges.length > 0 && dependsOnLabel(e.text))
+    ) {
       withheld.push(index);
       continue;
     }
@@ -575,7 +603,7 @@ export function parseExtraction(value, job, events, page) {
       );
     const numbered =
       selected &&
-      job.extractorVersion === promptVersion &&
+      usesNumberedItems(job.extractorVersion) &&
       ["projectFact", "projectRule"].includes(c.kind) &&
       c.recommendationSeen === false;
     // First validate the exact original selection. A numbering prefix can
@@ -842,7 +870,7 @@ export function materialize(job, c, events, question, proofs = []) {
     : c.scope === "project" && job.projectId
       ? "project/" + job.projectId
       : "work/" + (job.workId ?? job.sessionKey);
-  const current = job.extractorVersion === promptVersion;
+  const current = usesNumberedItems(job.extractorVersion);
   const witnessed = usesWitness(job.extractorVersion);
   // CRLF used to keep a whole message local. Preserve this limitation on
   // authority even if its complete, numbered rows can now be screened.
@@ -878,7 +906,9 @@ export function materialize(job, c, events, question, proofs = []) {
       : defaultRule?.action || language || (c.projectBasis ? quote : excerpt));
   const action = !privateQuote && publishable(selected) ? selected : "";
   const reason =
-    c.reason && !overlaps(ranges, c.reason) ? slice(text, ...c.reason) : null;
+    ranges && c.reason && !overlaps(ranges, c.reason)
+      ? slice(text, ...c.reason)
+      : null;
   const context =
     q && !q.options?.length
       ? (naturalQuestion(q.text)?.title ?? q.text)
@@ -1145,6 +1175,13 @@ export function verificationPages(current, old, targetId, baseVersion, limit) {
   let rows = [];
   const build = (old, page, total) =>
     prompt(verifyContract, { ...data, page, total, old });
+  // Measure the full evidence set first. A privacy refusal across rows
+  // cannot be fixed by splitting them into smaller batches.
+  if (old.length)
+    requireThat(
+      Number.isFinite(maskedPromptBytes(build(old, 1, 1))),
+      "private",
+    );
   for (const row of old) {
     const next = [...rows, row];
     if (

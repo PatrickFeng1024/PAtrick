@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { registerHooks } from "node:module";
 import {
   mkdtemp,
   mkdir,
@@ -17,6 +18,7 @@ import { installCognitiveStore } from "../cognitive-store.mjs";
 import { topicPath } from "../cognitive-files.mjs";
 import { renderItem } from "../cognitive-markdown.mjs";
 import { installEpisodeLearning } from "../learning-pipeline.mjs";
+import { anchorEvent, materialize } from "../episode-consolidator.mjs";
 import { installProjects } from "../projects.mjs";
 import { installTranscriptScanner } from "../transcript-scanner.mjs";
 import { fingerprint, promptVersion } from "../learning-access.mjs";
@@ -31,7 +33,9 @@ const version332 = "episode-3.3.2";
 const version333 = "episode-3.3.3";
 const version335 = "episode-3.3.5";
 const version336 = "episode-3.3.6";
-const previousVersions = [version331, version332, version333, version335];
+const version338 = "episode-3.3.8";
+const withHorizon = [version335, version336, version338];
+const previousVersions = [version331, version332, version333, ...withHorizon];
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
 const product = "定下来，以后列表导出默认按创建时间排序。";
@@ -49,6 +53,51 @@ function kind(text) {
     : text === product || text === invoiceRule
       ? "projectRule"
       : "standard";
+}
+
+// Give the synthetic writer a consistent host version before it derives
+// job IDs, proofs and input digests. Only the version constant changes,
+// only for the first boot. Every restart uses the unmodified reader.
+async function receiptWriter(version) {
+  assert.ok(previousVersions.includes(version));
+  const suffix = "?writer=" + version;
+  const access = new URL("../learning-access.mjs", import.meta.url).href;
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      const result = next(specifier, context);
+      if (
+        context.parentURL?.endsWith(suffix) &&
+        [
+          "./learning-access.mjs",
+          "./learning-association.mjs",
+          "./episode-consolidator.mjs",
+        ].includes(specifier)
+      )
+        return { ...result, url: result.url + suffix };
+      return result;
+    },
+    load(url, context, next) {
+      const result = next(url, context);
+      if (url !== access + suffix) return result;
+      const source = result.source
+        .toString()
+        .replace(
+          `export const promptVersion = "${promptVersion}"`,
+          `export const promptVersion = "${version}"`,
+        );
+      return { ...result, source };
+    },
+  });
+  try {
+    const pipeline = await import("../learning-pipeline.mjs" + suffix);
+    const scanner = await import("../transcript-scanner.mjs" + suffix);
+    return {
+      installEpisodeLearning: pipeline.installEpisodeLearning,
+      installTranscriptScanner: scanner.installTranscriptScanner,
+    };
+  } finally {
+    hook.deregister();
+  }
 }
 
 // Recreate the full host from a temporary journal on restart. No native
@@ -159,6 +208,10 @@ async function fixture(t, texts = [rule], originalVersion) {
   });
   f.boot = async () => {
     await close();
+    const host =
+      originalVersion && !f.store
+        ? await receiptWriter(originalVersion)
+        : { installEpisodeLearning, installTranscriptScanner };
     const db = await openJournal(dir);
     assert.equal(db.error, "");
     const ctx = (f.ctx = {
@@ -169,25 +222,7 @@ async function fixture(t, texts = [rule], originalVersion) {
       api: {},
       now: () => f.clock,
       pick: async () => f.paths,
-      save(key, row, ...args) {
-        // Seed the historical job ID before the host derives case addresses,
-        // evidence references, operation IDs and the committed input digest.
-        if (f.originalVersion && !row.rev && key.startsWith("episodeJob:")) {
-          const signature = fingerprint(
-            row.sourceRef,
-            row.sourceRev,
-            { end: row.range.end, cursor: row.range.cursor },
-            f.originalVersion,
-          );
-          const jobId = fingerprint(row.batchId, signature);
-          return db.save(
-            "episodeJob:" + jobId,
-            { ...row, signature, jobId },
-            ...args,
-          );
-        }
-        return db.save(key, row, ...args);
-      },
+      save: db.save,
       historyAdapters: { Codex: adapter },
       rereadLearning: f.rereadLearning,
       analyzeLearning,
@@ -197,8 +232,8 @@ async function fixture(t, texts = [rule], originalVersion) {
       checkpoint: (...args) => f.checkpoint?.(...args),
     });
     await f.store.ready;
-    f.service = await installEpisodeLearning(ctx);
-    await installTranscriptScanner(ctx);
+    f.service = await host.installEpisodeLearning(ctx);
+    await host.installTranscriptScanner(ctx);
     await f.service.connectScanner();
     await f.service.idle();
   };
@@ -239,6 +274,13 @@ async function fixture(t, texts = [rule], originalVersion) {
   };
   f.job = () =>
     f.ctx.db.all("episodeJob:").find((j) => j.batchId === f.batchId);
+  f.page = ({ batchId, source, ordinal, cursorToken }) =>
+    f.ctx.transcriptScanner.readOnlyRange({
+      batchId,
+      source,
+      ordinal,
+      cursor: cursorToken,
+    });
   f.items = (id = "p") => f.store.lookup({ scope: "project/" + id });
   f.ops = () => f.ctx.db.all("cognitive:op:");
   f.blockDelivery = () =>
@@ -294,23 +336,32 @@ function signedProof(j, b, a) {
 
 async function persistPrevious(f) {
   const version = f.originalVersion;
-  assert.ok(previousVersions.includes(version) || version === version336);
+  assert.ok(previousVersions.includes(version));
   const { db } = f.ctx;
   const j = structuredClone(f.job());
-  const b = structuredClone(db.get("episodeBatch:" + j.batchId));
-  const range = structuredClone(db.get("rangeBatch:" + j.batchId));
-  range.processorPlan.contractVersion = version;
-  b.processorPlan.promptVersion = version;
-  delete b.processorPlan.key;
-  b.processorPlan.key = fingerprint(b.processorPlan);
-  j.extractorVersion = version;
-  for (const audit of j.audits) audit.promptVersion = version;
+  const b = db.get("episodeBatch:" + j.batchId);
+  const range = db.get("rangeBatch:" + j.batchId);
+  assert.equal(range.processorPlan.contractVersion, version);
+  assert.equal(b.processorPlan.promptVersion, version);
+  assert.equal(j.extractorVersion, version);
+  assert.ok(j.audits.every((audit) => audit.promptVersion === version));
+  assert.equal(
+    j.signature,
+    fingerprint(
+      j.sourceRef,
+      j.sourceRev,
+      { end: j.range.end, cursor: j.range.cursor },
+      version,
+    ),
+  );
+  assert.equal(j.jobId, fingerprint(j.batchId, j.signature));
+  if (version === version336 || version === version338) {
+    for (const { association: a } of j.results)
+      if (a) assert.equal(a.proof, signedProof(j, b, a));
+    return;
+  }
   for (const { association: a } of j.results) {
     if (!a) continue;
-    if (version === version336) {
-      a.proof = signedProof(j, b, a);
-      continue;
-    }
     const audit = j.audits[a.audit];
     const output = structuredClone(f.reviews.get(audit.outputDigest));
     delete output.subject;
@@ -337,8 +388,6 @@ async function persistPrevious(f) {
     audit.outputDigest = hash(JSON.stringify(output));
     a.proof = signedProof(j, b, a);
   }
-  await db.save("rangeBatch:" + j.batchId, range, range.rev);
-  await db.save("episodeBatch:" + j.batchId, b, b.rev);
   await db.save("episodeJob:" + j.jobId, j, j.rev);
 }
 
@@ -349,7 +398,6 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
   for (const extractorVersion of [
     "episode-3.3.0",
     ...previousVersions,
-    version336,
     promptVersion,
   ]) {
     const j = { ...job, extractorVersion };
@@ -379,7 +427,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
 });
 
 test("T18c 待关联只接受当前协议完整回执，只有补证入口要求严格为真的本机核验", () => {
-  assert.equal(promptVersion, "episode-3.3.8");
+  assert.equal(promptVersion, "episode-3.3.9");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -657,11 +705,11 @@ async function checkPreviousAccess(t, version) {
     assert.equal(Object.hasOwn(a.review, "witness"), false);
     assert.equal(
       a.review.horizon,
-      version === version335 ? "ongoing" : undefined,
+      withHorizon.includes(version) ? "ongoing" : undefined,
     );
     assert.equal(
       a.review.relation,
-      version === version333 || version === version335
+      version === version333 || withHorizon.includes(version)
         ? "independent"
         : undefined,
     );
@@ -946,29 +994,31 @@ test("T12 已确认的 3.3.1 只跟随原根目录和原项目，移交不改绑
   assert.deepEqual(f.calls, ["extract", "verify"]);
 });
 
-for (const purpose of ["extract", "verify"]) {
-  test("T12 升级不延长 3.3.1 原处理授权 " + purpose, async (t) => {
-    const f = await fixture(t, [rule], version331);
-    await f.scan();
-    await f.project();
-    await persistPrevious(f);
-    const key = "episodeBatch:" + f.batchId;
-    const b = structuredClone(f.ctx.db.get(key));
-    b.grant.processors.find((p) => p.purpose === purpose).expiry = f.clock + 1;
-    const saved = await f.ctx.save(key, b, b.rev);
-    await f.boot();
-    assert.equal(f.items().length, 1);
-    f.clock++;
-    assert.deepEqual(f.items(), []);
-    const reads = f.reads;
-    await f.boot();
-    assert.equal(f.reads, reads);
-    assert.deepEqual(f.items(), []);
-    assert.deepEqual(f.ctx.db.get(key), saved);
-    assert.equal(f.ops().length, 1);
-    assert.deepEqual(f.calls, ["extract", "verify"]);
-  });
-}
+for (const version of [version331, version338])
+  for (const purpose of ["extract", "verify"]) {
+    test("T12 升级不延长原处理授权 " + version + " " + purpose, async (t) => {
+      const f = await fixture(t, [rule], version);
+      await f.scan();
+      await f.project();
+      await persistPrevious(f);
+      const key = "episodeBatch:" + f.batchId;
+      const b = structuredClone(f.ctx.db.get(key));
+      b.grant.processors.find((p) => p.purpose === purpose).expiry =
+        f.clock + 1;
+      const saved = await f.ctx.save(key, b, b.rev);
+      await f.boot();
+      assert.equal(f.items().length, 1);
+      f.clock++;
+      assert.deepEqual(f.items(), []);
+      const reads = f.reads;
+      await f.boot();
+      assert.equal(f.reads, reads);
+      assert.deepEqual(f.items(), []);
+      assert.deepEqual(f.ctx.db.get(key), saved);
+      assert.equal(f.ops().length, 1);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    });
+  }
 
 test("T12 旧关联逐项核对证明与操作，原文或作者变化时只读失败", async (t) => {
   const f = await fixture(t, [fact, product, rule], version331);
@@ -1096,7 +1146,7 @@ async function checkPreviousBlocked(t, version) {
   assert.deepEqual(f.calls, ["extract", "verify"]);
 }
 
-for (const version of [version333, version335])
+for (const version of [version333, ...withHorizon])
   test("T18c 已确认的来源有送达未决时不回读，撤权后不恢复 " + version, (t) =>
     checkPreviousBlocked(t, version),
   );
@@ -1388,7 +1438,7 @@ function selectProjectItem(f, index, basis = "projectRule") {
           duration: "long",
           stance: "affirm",
           ...((!f.originalVersion ||
-            [version335, version336].includes(f.originalVersion)) && {
+            withHorizon.includes(f.originalVersion)) && {
             recommendationSeen: false,
           }),
         },
@@ -1960,6 +2010,223 @@ for (const [basis, subject, predicate] of [
     },
   );
 }
+// Use the host's numbered transport and real journal. The second line has
+// the same bytes in both cases, but CRLF requires an additional witness.
+async function numberedReceipt(t, eol) {
+  const f = await fixture(
+    t,
+    ["1. " + fact + eol + "2. " + invoiceRule],
+    version338,
+  );
+  selectProjectItem(f, 0);
+  const select = f.extract;
+  f.extract = (events) => {
+    const page = select(events);
+    const [both] = page.candidates;
+    page.candidates = [{ ...both, first: both.last }];
+    if (eol === "\n")
+      page.candidates.unshift({
+        ...both,
+        kind: "projectFact",
+        last: both.first,
+      });
+    return page;
+  };
+  f.onReview = ({ candidate }) => {
+    f.verdict = {
+      operation: "create",
+      basis: kind(candidate.quote),
+      ...(eol === "\r\n" && {
+        subject: "发票列表",
+        predicate: "默认按创建日期排序",
+      }),
+    };
+  };
+  await f.scan();
+  await f.project();
+  return f;
+}
+
+for (const [name, eol] of [
+  ["LF", "\n"],
+  ["CRLF", "\r\n"],
+])
+  test(
+    "T22 3.3.8 编号关联两次重启保留原文位置、用途和原回执 " + name,
+    async (t) => {
+      const f = await numberedReceipt(t, eol);
+      const items = f.items();
+      const ops = f.ops();
+      await persistPrevious(f);
+      const j = f.job();
+      const witnessed = eol === "\r\n";
+      assert.equal(items.length, witnessed ? 1 : 2);
+      assert.deepEqual(f.calls, ["extract", ...items.map(() => "verify")]);
+      assert.equal(j.extractorVersion, version338);
+      assert.ok(j.candidates.every((c) => c.perItem === true));
+      assert.deepEqual(
+        j.candidates.map((c) => c.projectBasis),
+        witnessed ? ["projectRule"] : ["projectFact", "projectRule"],
+      );
+      const start = Buffer.byteLength("1. " + fact + eol + "2. ");
+      assert.deepEqual(j.candidates.at(-1).quote, [
+        start,
+        start + Buffer.byteLength(invoiceRule),
+      ]);
+      const { events } = await f.page(j);
+      for (const { association: a } of j.results) {
+        const x = materialize(
+          { ...j, projectId: a.projectId },
+          j.candidates[a.index],
+          events,
+        );
+        assert.equal(x.projectReviewOnly, true);
+        assert.equal(x.requireWitness, witnessed ? true : undefined);
+        assert.equal(a.review.witness, x.requireWitness);
+      }
+      const files = await Promise.all(
+        ops.map((op) => readFile(join(f.dir, op.path))),
+      );
+      f.calls.length = 0;
+      for (let i = 0; i < 2; i++) {
+        await f.boot();
+        assert.deepEqual(f.items(), items);
+        await f.project();
+        assert.deepEqual(f.items(), items);
+        assert.deepEqual(f.job(), j);
+        assert.deepEqual(f.ops(), ops);
+        for (const [index, op] of ops.entries()) {
+          assert.ok(f.ctx.cognitiveSourceActive(op));
+          assert.equal(
+            op.referenceOnly,
+            op.kind === "standard" ? true : undefined,
+          );
+          assert.deepEqual(await readFile(join(f.dir, op.path)), files[index]);
+          const [evidence] = await f.ctx.readItemCases(
+            f.store.detail(op.itemId),
+          );
+          assert.equal(
+            evidence.quote,
+            op.kind === "standard" ? "2. " + invoiceRule : "1. " + fact,
+          );
+        }
+        assert.deepEqual(f.calls, []);
+      }
+      await f.revoke();
+      await f.boot();
+      assert.deepEqual(f.items(), []);
+      assert.deepEqual(f.calls, []);
+    },
+  );
+
+test("T22 3.3.8 回执不能补造或删去补证，操作也不能去掉仅供参考", async (t) => {
+  for (const change of ["add", "remove", "usage"]) {
+    const f = await numberedReceipt(t, change === "add" ? "\n" : "\r\n");
+    await persistPrevious(f);
+    const j = structuredClone(f.job());
+    const b = f.ctx.db.get("episodeBatch:" + f.batchId);
+    if (change === "usage") {
+      const [{ referenceOnly, ...op }] = f.ops();
+      assert.equal(referenceOnly, true);
+      await f.ctx.save("cognitive:op:" + hash(op.opId), op, op.rev);
+    } else {
+      const a = j.results[0].association;
+      if (change === "add") a.review.witness = true;
+      else delete a.review.witness;
+      a.proof = signedProof(j, b, a);
+      await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
+    }
+    const ops = f.ops();
+    f.calls.length = 0;
+    for (let i = 0; i < 2; i++) {
+      await f.boot();
+      assert.deepEqual(
+        f.items().map((x) => x.trigger),
+        change === "add" ? [invoiceRule] : [],
+      );
+      assert.deepEqual(f.ops(), ops);
+      assert.deepEqual(f.calls, []);
+    }
+  }
+});
+
+test("T22 回执、任务、批次和扫描范围的版本须一致，混版不回读", async (t) => {
+  for (const target of ["extract", "job", "signature", "batch", "range"]) {
+    const f = await fixture(t, [fact], version338);
+    await f.scan();
+    await f.project();
+    await persistPrevious(f);
+    const j = f.job();
+    const key =
+      target === "range"
+        ? "rangeBatch:" + j.batchId
+        : target === "batch"
+          ? "episodeBatch:" + j.batchId
+          : "episodeJob:" + j.jobId;
+    const row = structuredClone(f.ctx.db.get(key));
+    if (target === "extract") row.audits[0].promptVersion = promptVersion;
+    if (target === "job") row.contractVersion = promptVersion;
+    if (target === "signature")
+      row.signature = fingerprint(
+        row.sourceRef,
+        row.sourceRev,
+        { end: row.range.end, cursor: row.range.cursor },
+        promptVersion,
+      );
+    if (target === "batch") row.processorPlan.contractVersion = promptVersion;
+    if (target === "range") row.processorPlan.promptVersion = promptVersion;
+    await f.ctx.save(key, row, row.rev);
+    const reads = f.reads;
+    const ops = f.ops();
+    await f.boot();
+    await f.project();
+    await f.boot();
+    assert.equal(f.reads, reads, target);
+    assert.deepEqual(f.items(), []);
+    assert.deepEqual(f.ops(), ops);
+    assert.deepEqual(f.calls, ["extract", "verify"]);
+  }
+});
+
+test("T22 原始位置和证明都匹配的旧回执仍服从当前隐私检查", async (t) => {
+  const f = await fixture(t, [fact, "已完成。"], version338);
+  selectProjectItem(f, 0, "projectFact");
+  await f.scan();
+  await f.project();
+  const items = f.items();
+  assert.equal(items.length, 1);
+  await persistPrevious(f);
+  const ops = f.ops();
+  const b = f.ctx.db.get("episodeBatch:" + f.batchId);
+  // Seed the old scanner's original owner context, including both matching
+  // locators and anchors, so a changed-source rejection cannot pass this test.
+  for (const [suffix, other, allowed] of [
+    ["外面下雨。", "已完成。", true],
+    ["不用把这段写进个人档案。", "已完成。", false],
+    ["外面下雨。", "收件人：仓库管理员。", false],
+  ]) {
+    f.texts = [fact + suffix, other];
+    const j = structuredClone(f.job());
+    const { events } = await f.page(j);
+    j.locators = events.map((e) => e.locator);
+    j.anchors = events.map(anchorEvent);
+    j.eventDigest = fingerprint(j.anchors);
+    const a = j.results[0].association;
+    a.proof = signedProof(j, b, a);
+    const saved = await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
+    for (let i = 0; i < 2; i++) {
+      const reads = f.reads;
+      await f.boot();
+      assert.ok(f.reads > reads);
+      assert.equal(f.items().length, allowed ? 1 : 0);
+      if (allowed) assert.deepEqual(f.items(), items);
+      assert.deepEqual(f.job(), saved);
+      assert.deepEqual(f.ops(), ops);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    }
+  }
+});
+
 test("T20b 纯操作与未决定的疑问没有复核调用，条目不可生效", async (t) => {
   for (const [i, s] of [
     "清空构建目录",

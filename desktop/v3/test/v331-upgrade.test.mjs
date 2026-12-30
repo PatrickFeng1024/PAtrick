@@ -337,6 +337,22 @@ test("协议由宿主固定，同版已完成和进行中的证据换模型、�
   assert.equal((await f.preview()).ranges[0].changed, 1);
 });
 
+test("T22 已保存范围同时标出两个协议时不得重新入队或沿用进度", async (t) => {
+  const f = fixture(t);
+  const { batchId } = await f.confirm(await f.preview());
+  const b = f.batch(batchId);
+  await f.db.save(
+    "rangeBatch:" + batchId,
+    { ...b, processorPlan: { ...b.processorPlan, promptVersion: legacy } },
+    b.rev,
+  );
+  await f.restart();
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.batch(batchId).reasonCode, "protocol");
+  assert.equal((await f.preview()).ranges[0].reused, 0);
+  await assert.rejects(f.call({ action: "resume", batchId }), /重新选择/);
+});
+
 for (const version of [undefined, legacy]) {
   test(`已完成的旧协议 ${version ?? "缺失"} 单列重分析，须重新预览并授权`, async (t) => {
     const f = fixture(t);

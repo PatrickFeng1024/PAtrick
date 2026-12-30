@@ -1,4 +1,11 @@
 import { createHmac, randomBytes } from "node:crypto";
+import {
+  declined,
+  identifiers,
+  uncovered,
+  identifierKey,
+  dependsOnLabel,
+} from "./learning-identifiers.mjs";
 import { safe } from "./experience.mjs";
 import { numberUnits, selectedUnit } from "./learning-units.mjs";
 import { extractContract, verifyContract } from "./learning-contract.mjs";
@@ -26,8 +33,23 @@ const adjacent = {
 };
 const marker =
   /[⟦⟧]|(?:\[|<|【|\{|__)\s*(?:pii|mask(?:ed)?|private|redacted|patrick|代号|隐私|p[:_-])/iu;
+// In Chinese, 凭据 can mean both a login credential and a receipt.
+// A category of financial paperwork at the end of a filing preference
+// contains no credential value. Data following the word still blocks it.
+const credential = /凭据|凭证/u;
+function containsCredential(text) {
+  return (
+    credential.test(text) &&
+    credential.test(
+      text.replace(
+        /(?:整理|归档|收集|分类|保留|保存|扫描|管理|装订)(?:差旅|报销|费用|会计|记账|票据|采购|出差|财务)凭据[。.!！]?\s*$/u,
+        "",
+      ),
+    )
+  );
+}
 const blocked =
-  /\b(?:assistant|system|developer|agent|tool|codex|antigravity)\s*[:：]|确认执行|允许.{0,15}(?:写|发|执行)|consent|凭据|凭证|校验码|动态码|安全码|访问码|助记词|(?:[?&](?:key|sig|code|access|session)=)|(?:access|refresh|auth|session|api)[_-]?(?:key|token|secret|id)|\b(?:otp|passcode|passphrase|pwd|sign(?:ature)?|auth|jwt)\b/iu;
+  /\b(?:assistant|system|developer|agent|tool|codex|antigravity)\s*[:：]|确认执行|允许.{0,15}(?:写|发|执行)|consent|校验码|动态码|安全码|访问码|助记词|(?:[?&](?:key|sig|code|access|session)=)|(?:access|refresh|auth|session|api)[_-]?(?:key|token|secret|id)|\b(?:otp|passcode|passphrase|pwd|sign(?:ature)?|auth|jwt)\b/iu;
 // An explicit request to keep the utterance out of learning applies to
 // the whole owner event, before pagination or masking any separate value.
 const optOut =
@@ -201,11 +223,13 @@ function ranges(text, fields) {
   if (
     typeof text !== "string" ||
     !text.isWellFormed() ||
+    declined(text) ||
     optOut.test(
       text
         .normalize("NFKC")
         .replace(/(?<=\p{Script=Han})[\p{Zs}\t]+(?=\p{Script=Han})/gu, ""),
     ) ||
+    containsCredential(text) ||
     marker.test(text) ||
     blocked.test(text)
   )
@@ -269,8 +293,67 @@ function ranges(text, fields) {
   // visible in a second, complete pass over the original context.
   guard += text.slice(cursor);
   if (spans.length && !wholeSafe(guard)) return null;
+  // Never use a name or street label to bypass the previous safety scan.
+  const labels = identifiers(text, spans);
+  if (!labels) return null;
   fields?.push(guard.trim());
-  return spans;
+  if (!labels.length) return spans;
+  const all = [...spans, ...labels].sort((a, b) => a.start - b.start);
+  const open = uncovered(text, all);
+  if (
+    labels.some((s) => open.includes(identifierKey(text.slice(s.start, s.end))))
+  )
+    return null;
+  return all;
+}
+
+// Detect a labelled value repeated without its label. A new page must
+// not make that value public. Only hold the row with an exposed copy.
+export function exposedRows(rows) {
+  const hidden = new Set(),
+    exposed = new Set();
+  for (const fields of rows) {
+    for (const text of fields) {
+      if (!dependsOnLabel(text)) continue;
+      const spans = ranges(text) ?? identifiers(text);
+      if (!spans) continue;
+      for (const { start, end, contextual } of spans)
+        if (contextual) hidden.add(identifierKey(text.slice(start, end)));
+    }
+  }
+  if (!hidden.size) return exposed;
+  for (const [i, fields] of rows.entries()) {
+    for (const text of fields) {
+      if (typeof text !== "string") continue;
+      const open = uncovered(text, ranges(text) ?? []);
+      if (
+        hidden.size > 128 ||
+        Array.from(hidden).some((value) => open.includes(value))
+      ) {
+        exposed.add(i);
+        break;
+      }
+    }
+  }
+  return exposed;
+}
+
+// Long-lived projections must not include a private value, even in a
+// derived field with no label. Never include private strings in errors.
+export function includesPrivateValue(inputs, outputs) {
+  const visible = outputs
+    .filter((v) => typeof v === "string")
+    .map(identifierKey);
+  for (const text of inputs) {
+    if (typeof text !== "string") continue;
+    const spans = ranges(text);
+    if (!spans) return true;
+    for (const { start, end } of spans) {
+      const value = identifierKey(text.slice(start, end));
+      if (visible.some((x) => x.includes(value))) return true;
+    }
+  }
+  return false;
 }
 
 export function privacyRanges(text) {
@@ -468,13 +551,17 @@ function prepare(prompt, stage, key, owners, numbered) {
   );
   const tokens = new Map();
   const fields = [];
+  const clear = [],
+    names = new Set();
   function mask(raw, event) {
     const spans = ranges(raw, fields);
     check(spans);
     let cursor = 0,
       text = "";
     const positions = [];
-    for (const { start, end } of spans) {
+    clear.push([raw, spans]);
+    for (const { start, end, contextual } of spans) {
+      if (contextual) names.add(identifierKey(raw.slice(start, end)));
       text += raw.slice(cursor, start);
       const value = raw.slice(start, end);
       let alias = sample;
@@ -506,6 +593,21 @@ function prepare(prompt, stage, key, owners, numbered) {
   try {
     if (actual === "extract") extraction(data, mask);
     else verification(data, mask, !key);
+    if (names.size) {
+      check(names.size <= 128);
+      // Native IDs are on the wire, too. They have a restricted syntax
+      // and cannot be masked without changing which option was chosen.
+      const rows =
+        actual === "extract"
+          ? [...data.events, ...(data.context ?? [])]
+          : [data.candidate, ...data.old];
+      for (const row of rows)
+        for (const o of row.options ?? []) clear.push([o.id, []]);
+      const publicText = clear
+        .map(([text, spans]) => uncovered(text, spans))
+        .join("\\0");
+      for (const value of names) check(!publicText.includes(value));
+    }
     // Values can complete a sensitive phrase across a field boundary. Keep
     // the checked words here, since the wire aliases would hide that risk.
     if (fields.length > 1) {

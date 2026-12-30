@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-identifiers.mjs
+  - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
+  - docs/plans/PAtrick-V3.3/历史学习实施细节.md
   - desktop/v3/test/v338-items.test.mjs
   - desktop/v3/learning-deadline.mjs
   - desktop/v3/test/v336-numbering.test.mjs
@@ -544,3 +547,5 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 **3.3.7 等待分析回答**　每次在线提取、复核的准备时限为 90 秒，包含 60 秒预检。核实授权且写下交接意图后，仅在真正放行时开启一次最多 90 秒的回答时间。父信号可提前中止。任务泵与两端各自守住边界，前台及普通工作不变。页结果、审计与推进位置一同写入，耗时样本随后记录。界面区分阶段与待补范围变化。
 
 **3.3.8 编号清单**　只把完整、连续、唯一、无敏感信息的行作为额外边界。先用本人原话否决询问、临时操作、整单限制和同一对象的例外。涉及新增边界时，核对逐字对象和陈述，确认新增参考的限制在关联、编辑和重启后保留。新的提取协议为 3.3.8，3.3.6 与 3.3.7 共用原回执。见[技术设计第 12 节](../../docs/plans/PAtrick技术设计-V3.3.md)。
+
+**3.3.9 识别和再核对**　`learning-identifiers.mjs` 判断本人拒绝、个人资料标签、表单内容与关系线索，`learning-privacy.mjs` 在当前请求内逐值遮盖并校验回复位置。提取和复核各自检查整组后再编号或分页。扫描跨页问答、标题、选项编号及旧证据也适用。无法安全分离的输入留在本机，其他有依据的内容继续。当前协议为 `episode-3.3.9`，保留 3.3.8 的分类说明。授权、混合协议、旧任务恢复与在途写入见[技术设计](../../docs/plans/PAtrick技术设计-V3.3.md)。

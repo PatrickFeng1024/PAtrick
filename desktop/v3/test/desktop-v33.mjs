@@ -344,7 +344,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   const fits = async () => {
     const bad = await page
       .locator(
-        ".lr-scroll, .range-flow, .range-panel, .range-cases, .range-metrics",
+        ".lr-scroll, .range-flow, .range-panel, .range-privacy, .range-cases, .range-metrics",
       )
       .evaluateAll((nodes) =>
         nodes
@@ -355,6 +355,9 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   };
   const pane = page.locator(".lr-pane");
   const group = page.getByRole("group", { name: "从会话历史学习" });
+  const historyPrivacy =
+    /临时代号.*只留本机.*漏识.*上下文.*身份.*普通要求.*误拦.*不想外发.*「仅本机整理」.*主动发送.*按原文.*所选智能体/;
+  const workPrivacy = pane.locator(".range-panel .range-privacy");
   const progress = pane
     .locator("summary")
     .filter({ hasText: /查看进程|View progress/ });
@@ -381,13 +384,18 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   await t.test(
     "existing setup selectors and privacy before online or local access",
     async () => {
-      await group.getByText(/临时代号.*主动发送.*原文/).waitFor();
+      await group.getByText(historyPrivacy).waitFor();
+      await fits();
       await group
         .getByText(/保存相同工作目录.*只在本机核对.*不会再次在线分析/)
         .waitFor();
       assert.equal(await group.locator("input:checked").count(), 0);
       await button("导入文件与旧版来源").click();
-      await pane.getByText(/临时代号.*主动发送/).waitFor();
+      await pane
+        .getByText(
+          /临时代号.*漏识.*上下文.*身份.*「仅在本机整理」.*主动发送.*按原文/,
+        )
+        .waitFor();
       assert.equal(await pane.getByRole("checkbox").count(), 3);
       await button("返回会话范围").click();
       await group.getByRole("checkbox", { name: /Codex/ }).check();
@@ -410,9 +418,14 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await button("返回").click();
       await button("下一步").click();
       await button("允许读取并在本机整理").waitFor();
+      await group
+        .getByRole("radio", { name: /仅本机整理/, checked: true })
+        .waitFor();
+      await group.getByText(historyPrivacy).waitFor();
       await button("查看可用于在线分析的智能体").click();
       await group.getByRole("radio", { name: /Codex/ }).check();
-      await group.getByText(/临时代号.*主动发送/).waitFor();
+      await group.getByText(historyPrivacy).waitFor();
+      await group.getByText(/允许\s*Codex\s*接收/).waitFor();
       await group.getByText(/保存相同工作目录.*只在本机核对/).waitFor();
       await group.getByText(/升级后需重新分析 4.*送达不明，不重发 2/).waitFor();
       await button("返回").click();
@@ -428,7 +441,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await button("稍后再说").click();
       await button("设置").click();
       await button("学习", page.locator(".tabs")).click();
-      await group.getByText(/临时代号.*主动发送/).waitFor();
+      await group.getByText(historyPrivacy).waitFor();
       assert.equal(await progress.count(), 2);
       assert.deepEqual(await readCalls(), []);
     },
@@ -445,6 +458,13 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         pane.getByRole("radio", { name: new RegExp(name) });
       const previous = pane.getByRole("checkbox", { name: /旧证据/ });
       await processor("Codex").check();
+      await pane.getByText(/未来 24 小时内，\s*Codex.*已有及新增/).waitFor();
+      assert.match(
+        await workPrivacy.innerText(),
+        /临时代号.*只留本机.*漏识.*上下文.*身份.*不想外发.*勿授权分析这项工作.*主动发送.*按原文/,
+      );
+      assert.doesNotMatch(await workPrivacy.innerText(), /仅在?本机整理/);
+      await fits();
       assert.equal(await previous.isChecked(), false);
       await pane
         .getByText(/同一处理端、同一账号和相同用途.*原授权仍有效/)
@@ -1038,9 +1058,18 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         await f.update();
       });
       await button("确认重试", card).waitFor({ state: "detached" });
+      await card
+        .getByText(
+          "无法确认是否已送达。旧任务不会重发，已确认的结果仍可查看。",
+          { exact: true },
+        )
+        .waitFor();
       assert.equal(await button("重试待补", card).count(), 0);
       assert.equal(await button("继续", card).count(), 0);
-      assert.doesNotMatch(await card.innerText(), /重新选择范围/);
+      assert.doesNotMatch(
+        await card.innerText(),
+        /重新选择范围|原任务|不会自动重发|重试登录异常页|可重试时间/,
+      );
       assert.equal(
         await page.evaluate(() =>
           globalThis.fixture.calls.some(
@@ -1084,7 +1113,9 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         f.data.settings.language = "en";
         await f.update();
       });
-      await pane.getByText(/temporary aliases.*exactly as written/).waitFor();
+      const privacy =
+        /temporary aliases.*may be missed.*context.*identity.*“Process on this device only”.*exactly as written/;
+      await pane.getByText(privacy).waitFor();
       await pane
         .getByText(/Learning rules have changed.*renew authorization/)
         .waitFor();
@@ -1130,6 +1161,25 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       );
       await fits();
       await button("Back", prompt).click();
+      const before = await retries();
+      await setLive({
+        reasonCode: "protocol",
+        issues: [{ reason: "protocol", deliveryUnknown: true }],
+        retryScope: "scope-english",
+        retryCount: 2,
+        unknownCount: 1,
+      });
+      await liveCard
+        .getByText(
+          /Delivery could not be confirmed.*older task won’t be resent.*still view confirmed results/,
+        )
+        .waitFor();
+      assert.doesNotMatch(
+        await liveCard.innerText(),
+        /original task|automatic resend|renew authorization|retry|Resume|scope-english|\p{Script=Han}/iu,
+      );
+      assert.deepEqual(await retries(), before);
+      await fits();
       await setLive({ reason: "unknown" });
       await button("View or expand scope").waitFor();
       await button("View or expand scope").press("Enter");
@@ -1142,6 +1192,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await button("Next", scope).press("Enter");
       await button("Show agents for online analysis").press("Enter");
       await scope.getByRole("radio", { name: /Codex/ }).press("Space");
+      await scope.getByText(privacy).waitFor();
       await scope
         .getByText(/Reanalysis after upgrade 4.*Delivery unknown, no resend 2/)
         .waitFor();
@@ -1149,6 +1200,24 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await fits();
       await button("Back", scope).click();
       await button("Back", scope).click();
+      const ongoing = pane
+        .locator("summary")
+        .filter({ hasText: "Ongoing learning" });
+      await ongoing.press("Enter");
+      await pane.getByLabel("Choose a task to learn from").selectOption("a");
+      await button("Check processors").click();
+      await pane.getByRole("radio", { name: /Codex/ }).check();
+      await button("Allow analysis of this task").waitFor();
+      assert.match(
+        await workPrivacy.innerText(),
+        /temporary aliases.*may be missed.*context.*identity.*don’t authorize analysis of this task.*exactly as written/,
+      );
+      assert.doesNotMatch(
+        await workPrivacy.innerText(),
+        /Process on this device only|Process locally only|\p{Script=Han}/u,
+      );
+      await fits();
+      await ongoing.press("Enter");
       await pane.getByText("Analyzed inputs without proposals 2").waitFor();
       await pane
         .locator("details[name][open]")
@@ -1223,6 +1292,11 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       assert.equal(await button("Cases only").count(), 0);
       await button("Import files and legacy sources").click();
       await button("Back to chat selection").waitFor();
+      await pane
+        .getByText(
+          /temporary aliases.*“Process locally only”.*exactly as written/,
+        )
+        .waitFor();
       assert.doesNotMatch(await pane.innerText(), /\p{Script=Han}/u);
     },
   );

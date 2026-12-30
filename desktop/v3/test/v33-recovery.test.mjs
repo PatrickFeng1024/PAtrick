@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fingerprint } from "../learning-access.mjs";
+import { fingerprint, promptVersion } from "../learning-access.mjs";
 import { installEpisodeLearning } from "../learning-pipeline.mjs";
 
 const now = Date.UTC(2026, 11, 30);
@@ -139,6 +139,13 @@ async function history(t) {
     locator: { index: 0 },
   };
   f.ctx.transcriptScanner = {
+    readOnlyVersion(job, owner) {
+      const range = f.ctx.db.get("rangeBatch:" + job.batchId);
+      assert.equal(range.epoch, owner.epoch);
+      assert.equal(range.processorPlan.contractVersion, job.extractorVersion);
+      assert.equal(job.sourceRef, entry.sourceRef);
+      return range.rev;
+    },
     readRange: async () => ({ events: [event], done: true, gaps: [] }),
     reread: async () => event,
     checkpoint({ page }) {
@@ -148,13 +155,14 @@ async function history(t) {
   };
   await f.service.connectScanner();
   f.scan = async (batchId) => {
-    await f.ctx.onHistoryBatch({
+    const range = await f.ctx.save("rangeBatch:" + batchId, {
       batchId,
       feeds: { Codex: [entry] },
-      processorPlan: plan,
+      processorPlan: { ...plan, contractVersion: promptVersion },
       expiry,
       epoch: 1,
     });
+    await f.ctx.onHistoryBatch(range);
     await f.service.idle();
     return f.status(batchId);
   };
@@ -305,6 +313,44 @@ test("T11 按本页发送的证据核验，56条旧证据的回读量随证据�
   );
   t.diagnostic("old work reads: " + reads);
   assert.ok(reads >= 4 * count && reads <= 6 * count);
+});
+
+test("T22 第一页落盘后旧证据换代，不能发起不含该证据的第二页复核", async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 8; i++) await f.work("old" + i, [rule], true);
+  const { save, analyzeLearning, db } = f.ctx;
+  const attempts = [];
+  f.ctx.analyzeLearning = (req) => {
+    attempts.push(req.stage);
+    return analyzeLearning(req);
+  };
+  let replaced = false;
+  f.ctx.save = async (key, row, ...args) => {
+    const saved = await save(key, row, ...args);
+    if (!replaced && row.workId === "new" && row.verdicts?.length === 1) {
+      const refs = row.audits.at(-1).inputRefs;
+      const id = refs.find((ref) => ref !== row.jobId);
+      const old = db.get("episodeJob:" + id);
+      const owner = db.get("episodeBatch:" + old.batchId);
+      await save(
+        "episodeBatch:" + old.batchId,
+        {
+          ...owner,
+          grant: { ...owner.grant, grantRev: owner.grant.grantRev + 1 },
+        },
+        owner.rev,
+      );
+      replaced = true;
+    }
+    return saved;
+  };
+  let commits = 0;
+  f.ctx.cognitive = { commit: async () => ({ version: ++commits }) };
+  const status = await f.work("new", [rule], true);
+  assert.ok(replaced);
+  assert.equal(status.reasonCode, "grant");
+  assert.deepEqual(attempts, ["extract", "verify"]);
+  assert.equal(commits, 0);
 });
 
 test("T11 已核实的第一页在第二页返回前被改写，不能沿用第一份复核", async (t) => {

@@ -1519,3 +1519,45 @@ test("T18 · 带动作和相邻邮箱不能解除列表参考限制", async (t) 
       refs[0].action === item,
   );
 });
+
+test("T22 控件规则可进项目，联系人原值和同批拒绝学习的内容不离开本机", async (t) => {
+  const policy = "以后联系人列表默认按创建时间排序。";
+  const contact = "合成丙";
+  const refused = "以后报表固定用横版。";
+  const { ctx, status, requests } = await fixture(
+    t,
+    [
+      refused + "这条别记进记忆。",
+      policy + "收件人姓名：" + contact + "。",
+      "The address book needs an empty state.",
+      "The contact name field should accept hyphens.",
+    ],
+    [
+      [policy, "projectRule", null, "long"],
+      [refused, "projectRule", null, "long"],
+    ],
+    () => ({
+      basis: "projectRule",
+      subject: "联系人列表",
+      predicate: "默认按创建时间排序",
+    }),
+  );
+  const stats = status.learningBreakdown;
+  assert.equal(stats.inputs, 4);
+  assert.equal(stats.privacy, 1, JSON.stringify(stats));
+  assert.equal(stats.active, 1, JSON.stringify(stats));
+  assert.equal(requests.length, 2);
+  for (const req of requests) {
+    assert.ok(!req.includes(contact) && !req.includes(refused));
+    assert.match(req, /⟦P:[\w-]{43}⟧/u);
+  }
+  const entries = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(entries.length, 1);
+  const item = ctx.cognitive.detail(entries[0].itemId);
+  assert.ok(item.text.includes(policy));
+  const examples = await ctx.readItemCases(item);
+  assert.equal(examples[0].quote, policy);
+  for (const out of [entries, item, status, examples]) {
+    assert.doesNotMatch(JSON.stringify(out), /合成丙|横版|⟦P:/u);
+  }
+});

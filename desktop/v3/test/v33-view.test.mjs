@@ -20,7 +20,13 @@ const bundle = await build({
       import {renderToStaticMarkup} from "react-dom/server";
       import {Locale} from "patrick:locale";
       import Learning from "./Learning.jsx";
+      import {LearningPrivacy} from "./LearningRange.jsx";
       const unexpected = () => { throw Error("Unexpected host request") };
+      export function renderPrivacy(language, props) {
+        return renderToStaticMarkup(<Locale value={language==="en"}>
+          <LearningPrivacy {...props}/>
+        </Locale>);
+      }
       export function render(mode, language, state) {
         return renderToStaticMarkup(<Locale value={language==="en"}>
           <Learning mode={mode} state={{settings:{language}, works:[], ...state}} call={unexpected} close={unexpected}/>
@@ -42,7 +48,7 @@ new Function("module", "require", bundle.outputFiles[0].text)(
   mod,
   createRequire(import.meta.url),
 );
-const { render } = mod.exports;
+const { render, renderPrivacy } = mod.exports;
 const batch = {
   batchId: "demo",
   liveWorkId: "demo-work",
@@ -92,7 +98,11 @@ const learningBreakdown = {
 test("first run and settings explain privacy before any authorization", () => {
   for (const mode of ["welcome", "history"]) {
     const zh = render(mode, "zh", {});
-    assert.match(zh, /临时代号.*只留本机.*主动发送.*按原文.*允许统计会话/s);
+    assert.match(
+      zh,
+      /临时代号.*识别出的个人信息.*只留本机.*漏识.*上下文.*身份.*普通要求.*误拦.*不想外发.*「仅本机整理」.*主动发送.*按原文.*所选智能体.*允许统计会话/s,
+    );
+    assert.equal(zh.match(/临时代号/g)?.length, 1);
     assert.match(
       zh,
       /保存相同工作目录.*只在本机核对.*不会再次在线分析.*允许统计会话/s,
@@ -101,13 +111,42 @@ test("first run and settings explain privacy before any authorization", () => {
     const en = render(mode, "en", {});
     assert.match(
       en,
-      /temporary aliases.*stays on this device.*exactly as written.*Allow chat count/s,
+      /temporary aliases.*stays on this device.*may be missed.*context.*identity.*“Process on this device only”.*selected agent exactly as written.*Allow chat count/s,
     );
+    assert.equal(en.match(/temporary aliases/g)?.length, 1);
     assert.doesNotMatch(en, /\p{Script=Han}/u);
     assert.match(
       en,
       /same working folder.*on this device only.*no further online analysis.*Allow chat count/is,
     );
+  }
+});
+
+test("work and legacy consent use only the choices available at that entry point", () => {
+  for (const work of [true, false]) {
+    const zh = renderPrivacy("zh", { work });
+    const en = renderPrivacy("en", { work });
+    assert.match(
+      zh,
+      /临时代号.*只留本机.*漏识.*上下文.*身份.*主动发送.*按原文.*所选智能体/,
+    );
+    assert.match(
+      en,
+      /temporary aliases.*stays on this device.*may be missed.*context.*identity.*selected agent exactly as written/,
+    );
+    assert.doesNotMatch(en, /\p{Script=Han}/u);
+    if (work) {
+      assert.match(zh, /不想外发.*勿授权分析这项工作/);
+      assert.match(en, /don’t authorize analysis of this task/);
+      assert.doesNotMatch(zh, /仅在?本机整理/);
+      assert.doesNotMatch(
+        en,
+        /Process on this device only|Process locally only/,
+      );
+    } else {
+      assert.match(zh, /不想外发.*「仅在本机整理」/);
+      assert.match(en, /“Process locally only”/);
+    }
   }
 });
 
@@ -290,47 +329,123 @@ test("expired authorization directs users to choose a scope again, without retry
   assert.doesNotMatch(en, /Resume|Retry pending|Retry after|\p{Script=Han}/u);
 });
 
-test("unknown delivery takes precedence over protocol changes in either issue order", () => {
-  for (const [reason, other] of [
-    ["protocol", "unknown"],
-    ["unknown", "protocol"],
+test("older tasks with unknown delivery never suggest resending, even with a retry scope", () => {
+  for (const flags of [
+    { reason: "protocol", issues: [{ reason: "unknown" }] },
+    { reason: "unknown", issues: [{ reason: "protocol" }] },
+    { reasonCode: "protocol", unknownCount: 1 },
+    {
+      issues: [
+        { reason: "protocol", deliveryUnknown: true },
+        { reason: "authTimeout" },
+      ],
+    },
   ]) {
     const state = {
       learningBatches: [
         {
           ...batch,
-          reason,
-          issues: [{ reason: other }],
+          ...flags,
+          retryScope: "stale-scope",
+          retryCount: 1,
           retryAt: batch.createdAt,
         },
       ],
     };
     const zh = render("jobs", "zh", state);
     const en = render("jobs", "en", state);
-    assert.match(zh, /送达不明.*原任务.*不能换版重试/);
-    assert.match(en, /Delivery unknown.*original task.*switching versions/i);
-    assert.doesNotMatch(zh, /重新选择范围|重试待补|确认重试|可重试时间|继续/);
+    assert.match(
+      zh,
+      /无法确认是否已送达。旧任务不会重发，已确认的结果仍可查看。/,
+    );
+    assert.match(
+      en,
+      /Delivery could not be confirmed.*older task won’t be resent.*still view confirmed results/,
+    );
+    assert.doesNotMatch(
+      zh,
+      /原任务|不会自动重发|重新选择范围|重试|继续|stale-scope/,
+    );
     assert.doesNotMatch(
       en,
-      /renew authorization|Retry pending|Confirm retry|Retry after|Resume|\p{Script=Han}/u,
+      /original task|automatic resend|renew authorization|retry|Resume|stale-scope|\p{Script=Han}/iu,
     );
   }
+});
+
+test("current tasks can still confirm unknown delivery when only the evidence is older", () => {
+  const state = {
+    learningBatches: [
+      {
+        ...batch,
+        reason: "unknown",
+        unknownCount: 1,
+        retryCount: 1,
+        retryScope: "current-scope",
+        learningBreakdown: {
+          ...learningBreakdown,
+          reasons: { previousProtocol: 1 },
+        },
+      },
+    ],
+  };
+  const zh = render("jobs", "zh", state);
+  const en = render("jobs", "en", state);
+  assert.match(
+    zh,
+    /送达不明.*不会自动重发.*原任务中确认.*不能换版重试.*重试待补/s,
+  );
+  assert.match(
+    en,
+    /Delivery unknown.*No automatic resend.*original task.*switching versions.*Retry pending/s,
+  );
+  assert.doesNotMatch(zh, /旧任务不会重发|current-scope/);
+  assert.doesNotMatch(en, /older task|current-scope|\p{Script=Han}/u);
+});
+
+const historyBatch = {
+  batchId: batch.batchId,
+  sources: ["Codex"],
+  snapshotId: "snapshot",
+  selectedCount: batch.total,
+  cutoff: batch.createdAt,
+  processorPlan: batch.processorPlan,
+  progress: batch,
+  state: "partial",
+};
+
+test("history protocol and online delivery flags combine without losing scope or revocation", () => {
+  const state = {
+    historyBatches: [{ ...historyBatch, reasonCode: "protocol" }],
+    learningBatches: [
+      {
+        ...batch,
+        liveWorkId: undefined,
+        issues: [{ reason: "binding", deliveryUnknown: true }],
+      },
+    ],
+  };
+  const zh = render("history", "zh", state);
+  const en = render("history", "en", state);
+  assert.match(
+    zh,
+    /模型或账号回执不符.*旧任务不会重发.*查看或扩大范围.*撤回本批/s,
+  );
+  assert.match(
+    en,
+    /older task won’t be resent.*View or expand scope.*Revoke batch/s,
+  );
+  assert.doesNotMatch(zh, /原任务|重试|继续|重新选择范围/);
+  assert.doesNotMatch(
+    en,
+    /original task|retry|Resume|renew authorization|\p{Script=Han}/iu,
+  );
 });
 
 test("a new selection blocked by another task's unknown delivery cannot resume or retry", () => {
   const html = render("history", "zh", {
     historyBatches: [
-      {
-        batchId: "new",
-        sources: ["Codex"],
-        snapshotId: "snapshot",
-        selectedCount: batch.total,
-        cutoff: batch.createdAt,
-        processorPlan: batch.processorPlan,
-        progress: batch,
-        state: "partial",
-        reasonCode: "unknown",
-      },
+      { ...historyBatch, batchId: "new", reasonCode: "unknown" },
     ],
   });
   assert.match(html, /送达不明.*原任务.*不能换版重试/);

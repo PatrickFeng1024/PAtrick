@@ -3,12 +3,16 @@ import { hash } from "./journal.mjs";
 import { resolveDirectory } from "./history-study.mjs";
 import {
   fingerprint,
+  matchesProtocol,
   permits,
   promptVersion,
+  usesNumberedItems,
   usesWitness,
   requireThat,
 } from "./learning-access.mjs";
 import { adjudicate, materialize } from "./episode-consolidator.mjs";
+import { dependsOnLabel } from "./learning-identifiers.mjs";
+import { exposedRows } from "./learning-privacy.mjs";
 import { cognitiveFiles, topicPath } from "./cognitive-files.mjs";
 
 export const targetIdFor = (x) =>
@@ -24,12 +28,14 @@ const version332 = "episode-3.3.2";
 const version333 = "episode-3.3.3";
 const version335 = "episode-3.3.5";
 const version336 = "episode-3.3.6";
+const version338 = "episode-3.3.8";
 const retiredAssociation = (version) =>
   version === version331 ||
   version === version332 ||
   version === version333 ||
   version === version335 ||
-  version === version336;
+  version === version336 ||
+  version === version338;
 
 // This identifies the scanner's original cwd, without granting permission to
 // associate it. Ancestors only detect overlapping registrations.
@@ -66,6 +72,15 @@ function exactProject(rootRefs, projects) {
 }
 
 const workScope = (j) => "work/" + (j.workId ?? j.sessionKey);
+
+function associationProtocol(j, b, version) {
+  return (
+    matchesProtocol(j, version, "extractorVersion") &&
+    matchesProtocol(b.processorPlan, version) &&
+    Array.isArray(j.audits) &&
+    j.audits.every((audit) => matchesProtocol(audit, version))
+  );
+}
 
 function proof(j, b, { index, rootRefs, audit, review, subject, direction }) {
   return fingerprint(
@@ -158,16 +173,17 @@ function matchingWitness(x, review) {
     : !x.requireWitness;
 }
 
-// 3.3.5 and 3.3.6 confirmed creation-only per-item rules. Their
-// horizon and the older full-context interpretation must survive rereading.
+// A numbered fact in 3.3.8 can be creation-only solely because of its
+// position. matchingWitness still requires the exact local witness verdict.
 function historicalReview(version, x) {
-  if ((version === version335 || version === version336) && x.projectBasis) {
+  if ((version === version335 || usesWitness(version)) && x.projectBasis) {
     if (x.requireHorizon !== true) return false;
-    if (version === version336 && x.projectBasis === "projectFact")
+    if (usesWitness(version) && x.projectBasis === "projectFact")
       return (
         !x.requireRelation &&
         (!x.projectReviewOnly ||
-          (x.requireWitness === true && x.contextReview === true))
+          (x.contextReview === true &&
+            (usesNumberedItems(version) || x.requireWitness === true)))
       );
     if (x.projectBasis === "projectRule")
       return (
@@ -210,10 +226,8 @@ export function awaitingProject(
   )
     return { ...local, reason: "limited" };
   if (
-    j.extractorVersion !== promptVersion ||
-    b.processorPlan?.promptVersion !== promptVersion ||
+    !associationProtocol(j, b, promptVersion) ||
     audit?.stage !== "verify" ||
-    audit.promptVersion !== promptVersion ||
     j.candidates[j.cursor]?.scope !== "project" ||
     j.candidates[j.cursor].projectBasis !== current.projectBasis ||
     current.scope !== workScope(j) ||
@@ -306,15 +320,27 @@ export function projectAssociations(
   }
   function guard(j, b, a, project, signal, op) {
     const version = j.extractorVersion;
+    requireThat(associationProtocol(j, b, version), "protocol");
     if (version === promptVersion) {
       checkAccess(j, b, "extract", signal);
       checkAccess(j, b, "verify", signal);
     } else {
       const saved = op && operation(a.opId);
+      // The scanner's identity includes its original protocol. Re-labelling
+      // a whole receipt must not make another version's job usable.
+      const signature = fingerprint(
+        j.sourceRef,
+        j.sourceRev,
+        { end: j.range.end, cursor: j.range.cursor },
+        version,
+      );
       requireThat(
         retiredAssociation(version) &&
+          j.signature === signature &&
+          j.jobId === fingerprint(j.batchId, signature) &&
           saved?.state === "confirmed" &&
           saved.rev === op.rev &&
+          saved.referenceOnly === op.referenceOnly &&
           saved.inputDigest === op.inputDigest,
         "protocol",
       );
@@ -332,7 +358,6 @@ export function projectAssociations(
     requireThat(
       candidate?.scope === "project" &&
         audit?.stage === "verify" &&
-        audit.promptVersion === version &&
         supportedReview(version, a.review, candidate.projectBasis) &&
         proof(j, b, a) === a.proof,
       "source",
@@ -353,14 +378,13 @@ export function projectAssociations(
         !j.recompute &&
         !j.projectId &&
         j.grantRev === b.grant.grantRev &&
-        b.processorPlan?.promptVersion === version &&
         b.scanner &&
         b.state === "running" &&
         ((!range && !b.snapshotId) ||
           (range?.epoch === b.epoch &&
             range.snapshotId === b.snapshotId &&
             range.selectionDigest === b.selectionDigest &&
-            range.processorPlan?.contractVersion === version &&
+            matchesProtocol(range.processorPlan, version, "contractVersion") &&
             range.processorPlan.agent === b.processorPlan.agent &&
             range.processorPlan.accountRef === b.processorPlan.accountRef &&
             ["running", "partial", "completed"].includes(range.state) &&
@@ -416,7 +440,7 @@ export function projectAssociations(
   async function prepare(j, b, a, project, signal, op) {
     guard(j, b, a, project, signal, op);
     const c = j.candidates[a.index];
-    const readOnly = retiredAssociation(j.extractorVersion);
+    const readOnly = j.extractorVersion !== promptVersion;
     requireThat(fingerprint(j.anchors) === j.eventDigest, "source");
     const events = await read(j, b, null, signal, { readOnly });
     guard(j, b, a, project, signal, op);
@@ -431,6 +455,18 @@ export function projectAssociations(
             fingerprint(a.rootRefs),
         ),
       "source",
+    );
+    // A retired quote may have been split from its label or repeated a
+    // labelled value from another event on the same scanner page.
+    requireThat(
+      !(c.pageRange && dependsOnLabel(event.text)) &&
+        !exposedRows(
+          events.map((e) => [
+            e.text,
+            ...(e.options ?? []).map((o) => o.title ?? o.label),
+          ]),
+        ).has(c.index),
+      "private",
     );
     const x = materialize({ ...j, projectId: project.id }, c, events);
     requireThat(matchingWitness(x, a.review), "source");
@@ -473,7 +509,10 @@ export function projectAssociations(
     requireThat(
       creationOnly(input) &&
         (!a.opId || a.opId === input.opId) &&
-        (!op || (op.itemId === input.item.itemId && op.inputDigest === digest)),
+        (!op ||
+          (op.itemId === input.item.itemId &&
+            op.referenceOnly === input.referenceOnly &&
+            op.inputDigest === digest)),
       "source",
     );
     // The store checks active() immediately after confirming, before

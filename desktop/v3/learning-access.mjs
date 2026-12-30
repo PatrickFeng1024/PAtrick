@@ -1,17 +1,42 @@
 import { hash } from "./journal.mjs";
 import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.3.8";
-// 3.3.7 changed only the transport. Confirmed records in both versions
-// used the same original text, witness verdict and reference-only flag.
+export const promptVersion = "episode-3.3.9";
+// 3.3.9 changed privacy checks but kept 3.3.8's numbered item boundaries.
+export const usesNumberedItems = (version) =>
+  version === promptVersion || version === "episode-3.3.8";
+// 3.3.7 changed only the transport and kept the 3.3.6 protocol.
 export const usesWitness = (version) =>
-  version === promptVersion || version === "episode-3.3.6";
+  usesNumberedItems(version) || version === "episode-3.3.6";
 export const fingerprint = (...args) => hash(JSON.stringify(args));
 export const fail = (code) => {
   throw Object.assign(Error(code), { code });
 };
 export function requireThat(value, code = "format") {
   if (!value) fail(code);
+}
+// Each record has one required version field. Additional fields, if
+// present, must agree with it even when reading an older receipt.
+const consistentVersions = (record, version) =>
+  [record.promptVersion, record.contractVersion, record.extractorVersion].every(
+    (v) => v === undefined || v === version,
+  );
+export function matchesProtocol(record, version, field = "promptVersion") {
+  return (
+    typeof version === "string" &&
+    version.length > 0 &&
+    record?.[field] === version &&
+    consistentVersions(record, version)
+  );
+}
+function checkPlanVersion(plan) {
+  // New model choices can omit the version. A saved plan is already pinned.
+  requireThat(
+    plan &&
+      consistentVersions(plan, promptVersion) &&
+      (plan.key === undefined || plan.promptVersion === promptVersion),
+    "protocol",
+  );
 }
 export const opaque = (value) =>
   typeof value === "string" &&
@@ -49,13 +74,8 @@ function stageConfig(config) {
 }
 export function freezeLearningPlan(plan) {
   if (plan == null) return null;
+  checkPlanVersion(plan);
   requireThat(Object.hasOwn(defaults, plan.agent), "model");
-  requireThat(
-    [plan.promptVersion, plan.contractVersion].every(
-      (v) => v == null || v === promptVersion,
-    ),
-    "protocol",
-  );
   const { agent, accountRef, extract, verify } = plan;
   const frozen = {
     agent,
@@ -155,7 +175,7 @@ export function permits(grant, job, plan, stage, now) {
     return false;
   if (!stage) return true;
   return (
-    !!plan &&
+    matchesProtocol(plan, job.extractorVersion) &&
     grant.processors.some(
       (p) =>
         p.agent === plan.agent &&
@@ -173,6 +193,7 @@ export function inputLimit(plan, stage) {
 
 export async function isolatedAnalysis(opts) {
   const { prompt, stage, signal } = opts;
+  checkPlanVersion(opts.plan);
   const masked = maskLearningPrompt(
     prompt,
     stage,
@@ -183,6 +204,7 @@ export async function isolatedAnalysis(opts) {
     const receipt = await isolatedTransport({ ...opts, prompt: masked.text });
     await opts.check();
     signal.throwIfAborted();
+    checkPlanVersion(opts.plan);
     return { ...receipt, value: masked.restore(receipt.value) };
   } finally {
     masked.dispose();
@@ -202,6 +224,7 @@ export async function isolatedTransport({
   onMatched,
   sessionUsed,
 }) {
+  checkPlanVersion(plan);
   requireThat(typeof analyze === "function", "unsupported");
   const { agent, accountRef } = plan;
   const { model, effort } = plan[stage];
@@ -242,9 +265,11 @@ export async function isolatedTransport({
         sessionId = init.sessionId;
         await check();
         signal.throwIfAborted();
+        checkPlanVersion(plan);
         requireThat(accepting, "binding");
         await dispatch(sessionId);
         signal.throwIfAborted();
+        checkPlanVersion(plan);
         requireThat(accepting, "binding");
         onRelease?.();
         released = true;

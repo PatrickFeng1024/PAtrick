@@ -649,7 +649,7 @@ test("isolated analysis sends masked bytes only, rechecks access before restorin
     result.value,
     receipt(candidate("联系 " + mail, { action: mail })),
   );
-  assert.equal(promptVersion, "episode-3.3.8");
+  assert.equal(promptVersion, "episode-3.3.9");
   assert.equal(result.audit.promptVersion, promptVersion);
   for (const v of [mail, alias])
     assert.ok(!JSON.stringify(result.audit).includes(v));

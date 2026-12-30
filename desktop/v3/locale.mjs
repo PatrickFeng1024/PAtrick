@@ -328,7 +328,11 @@ Markdown 原文|Markdown source
 · 无法读取|· Unreadable
 · 升级后需重新分析|· Reanalysis after upgrade
 · 送达不明，不重发|· Delivery unknown, no resend
-后台学习会用临时代号替换可识别的隐私内容，不能安全分开的部分只留本机。你主动发送的工作消息仍按原文交给所选智能体。|Background learning replaces identifiable private details with temporary aliases. Content that cannot be safely separated stays on this device. Work messages you send directly go to the selected agent exactly as written.
+后台学习会用临时代号遮盖识别出的个人信息，不能安全分开的内容只留本机。仍可能漏识别部分信息，上下文也可能透露你的身份。普通要求也可能被误拦而漏学。|Background learning masks detected personal information with temporary aliases. Anything that can’t be safely separated stays on this device. Some details may be missed, and context may reveal your identity. Some ordinary requests may also be excluded by mistake.
+如有会话不想外发，请选「仅本机整理」。|If you don’t want to share a chat, choose “Process on this device only”.
+如有会话不想外发，请选「仅在本机整理」。|If you don’t want to share a chat, choose “Process locally only”.
+不想外发这些片段，请勿授权分析这项工作。|If you don’t want to share these excerpts, don’t authorize analysis of this task.
+你主动发送的工作消息仍按原文交给所选智能体。|Work messages you send directly still go to the selected agent exactly as written.
 以后在项目中保存相同工作目录时，只在本机核对归属，不会再次在线分析。|If you later save the same working folder in a project, PAtrick checks the match on this device only. There’s no further online analysis.
 允许复核其他批次的相关旧证据|Allow review of relevant evidence from earlier batches
 默认关闭。仅限同一处理端、同一账号和相同用途，且原授权仍有效的证据。|Off by default. Only evidence still authorized for the same processor, account and purpose is eligible.
@@ -412,6 +416,7 @@ Markdown 原文|Markdown source
 分析结果格式有误|Invalid analysis result
 同一会话的其他页尚未确认，本次请求未发送|Another page in this conversation still needs confirmation. This request was not sent.
 送达不明，不会自动重发。重发须在原任务中确认，不能换版重试。|Delivery unknown. No automatic resend. Resending requires confirmation in the original task. You can’t retry by switching versions.
+无法确认是否已送达。旧任务不会重发，已确认的结果仍可查看。|Delivery could not be confirmed. Requests from this older task won’t be resent. You can still view confirmed results.
 每次提取或复核最多准备 90 秒，含最多 60 秒预检。授权有效并交出输入后，最多再等 90 秒回答。排队另计。|Setup takes up to 90 seconds per extraction or review, including up to 60 seconds for checks. After authorized handoff, PAtrick waits up to another 90 seconds for a reply. Queue time is separate.
 提取准备超时，本次未交出输入。|Extraction setup timed out before this input was handed off.
 复核准备超时，本次未交出输入。|Review setup timed out before this input was handed off.

@@ -51,6 +51,9 @@ const failure = (e) =>
     ? e.message
     : "无法安全读取来源，请检查工具、登录状态和权限";
 const sameAccount = (a, b) => check(a && a === b, "账号已更换，请重新授权");
+// Legacy learning cannot restore request-bound aliases. Check the entire
+// original before a split can separate a refusal or a private value.
+const usableOriginal = (text) => privacyRanges(text)?.length === 0;
 
 const extensions = [".json", ".jsonl", ".md", ".txt"];
 function fileRevision(s) {
@@ -314,6 +317,7 @@ async function extract(ctx, job, rows, signal, verify) {
       !ownerInput(row) ||
       row.isOwner === false ||
       native.has(row.threadId) ||
+      !usableOriginal(row.text) ||
       (!job.files &&
         (!Number.isSafeInteger(row.at) || row.at <= 0 || row.at >= job.cutoff))
     ) {
@@ -418,13 +422,7 @@ async function extract(ctx, job, rows, signal, verify) {
       group.push(inputs.shift());
     }
     if (signal.aborted) signal.throwIfAborted();
-    // Legacy agents have no request-bound quote restoration contract.
-    // Keep any newly classified material local, even on resumed jobs.
-    if (
-      group.some(
-        (r) => !attributable(job, r) || privacyRanges(r.text)?.length !== 0,
-      )
-    ) {
+    if (group.some((r) => !attributable(job, r) || !usableOriginal(r.text))) {
       skipped += group.length;
       continue;
     }
@@ -795,11 +793,17 @@ export async function installLearning(ctx) {
       );
     }
   }
-  // Re-read the frozen locator before any online dispatch. A grant alone
-  // never vouches for a changed turn or a different account.
-  async function studyRow(j, c, signal, pages) {
+  // Re-read the frozen locator before dispatch and publication. Page caches
+  // are local to a single check and never survive a restart.
+  async function historyRow(j, c, signal, pages) {
     signal.throwIfAborted();
-    if (read(j.id)?.rev !== j.rev || index().reviews.has(c.id)) return;
+    if (
+      !c.locator ||
+      j.files ||
+      read(j.id)?.rev !== j.rev ||
+      index().reviews.has(c.id)
+    )
+      return;
     const key = digest(c.threadId, c.locator);
     let data = pages.get(key);
     if (!data) {
@@ -825,7 +829,10 @@ export async function installLearning(ctx) {
         throw Error("来源暂时不可用");
       pages.set(key, data);
     }
-    const row = anchored(data.rows, c);
+    return anchored(data.rows, c);
+  }
+  async function studyRow(j, c, signal, pages) {
+    const row = await historyRow(j, c, signal, pages);
     if (!row || (row.ownerVerified === false && j.source === "Codex")) return;
     if (j.source === "Antigravity") {
       if (!row.localOwnerEligible) return;
@@ -871,7 +878,7 @@ export async function installLearning(ctx) {
           sent: (j.sent || 0) + sent,
           returned: (j.returned || 0) + returned,
         });
-        await settle(saved, signal);
+        await settle(saved, signal, { pages: after });
         await previews.sweep(jobs());
       });
     if (!batch.length) {
@@ -910,7 +917,7 @@ export async function installLearning(ctx) {
           missed++;
           continue;
         }
-        if (!attributable(j, row) || privacyRanges(row.text)?.length !== 0) {
+        if (!attributable(j, row) || !usableOriginal(row.text)) {
           missed++;
           continue;
         }
@@ -1000,7 +1007,7 @@ export async function installLearning(ctx) {
         : {}),
     });
   }
-  async function settle(j, signal) {
+  async function settle(j, signal, { pages = new Map(), liveRow } = {}) {
     if (
       !j.autoApply ||
       !ctx.applyLearning ||
@@ -1012,14 +1019,9 @@ export async function installLearning(ctx) {
       if (!c.pending) continue;
       signal?.throwIfAborted();
       const text = previews.get(c);
-      const spec = c.declared
-        ? declared(j, c)
-        : c.studyKind
-          ? historySpec(text, c.studyKind)
-          : statements(text).find((s) => s.text === text && s.kind === c.kind);
       const updated = { ...c, pending: false };
       candidates[i] = updated;
-      if (!spec || digest(text) !== c.hash) {
+      if (!usableOriginal(text) || digest(text) !== c.hash) {
         updated.gap = "missing_evidence";
         continue;
       }
@@ -1027,9 +1029,33 @@ export async function installLearning(ctx) {
         const verify = () => {
           signal?.throwIfAborted();
           checkSource(j, c);
+          if (current(j)) {
+            const work = db.get("work:" + j.workId);
+            const source = work
+              ? workRow(work, c)
+              : liveRow && anchored([liveRow], c);
+            check(source?.text === text, "原文不可复核");
+          }
           if (c.declared) check(declared(j, c), "原题已发生变化");
         };
         verify();
+        if (!current(j)) {
+          const reread = c.studyKind ? studyRow : historyRow;
+          const row = await reread(partitionJob(j), c, signal, pages);
+          check(row?.text === text, "原文不可复核");
+          verify();
+        }
+        const spec = c.declared
+          ? declared(j, c)
+          : c.studyKind
+            ? historySpec(text, c.studyKind)
+            : statements(text).find(
+                (s) => s.text === text && s.kind === c.kind,
+              );
+        if (!spec) {
+          updated.gap = "missing_evidence";
+          continue;
+        }
         const result = await ctx.applyLearning(
           {
             ...spec,
@@ -1377,6 +1403,7 @@ export async function installLearning(ctx) {
       )
         return;
       if (work && (await episodes.observeWork(work))) return;
+      if (!usableOriginal(data.text)) return;
       const id = digest("work", projectId, workId, data.id);
       if (read(id)) return;
       const answer = work?.decisions?.find((d) => d.id === data.id);
@@ -1523,7 +1550,7 @@ export async function installLearning(ctx) {
           j.candidates.push(c);
         }
         const saved = await save(j);
-        await settle(saved);
+        await settle(saved, undefined, { liveRow: work ? undefined : row });
         if (decision || type === "receipt") await investigate(saved);
       } finally {
         live--;
@@ -1558,7 +1585,15 @@ export async function installLearning(ctx) {
       revision: c.episode.questionRev,
       lineage: work.lineage ?? work.id,
     });
-    if (!selected || digest(context) !== digest(c.episode)) return;
+    if (
+      !selected ||
+      digest(context) !== digest(c.episode) ||
+      !usableOriginal(q.answer) ||
+      !usableOriginal(q.title) ||
+      !q.options.every((option) => usableOriginal(option.title)) ||
+      (Array.isArray(q.constraints) && !q.constraints.every(usableOriginal))
+    )
+      return;
     return { q, selected };
   }
   // Only a committed, versioned project decision can state a new default.
@@ -1584,7 +1619,7 @@ export async function installLearning(ctx) {
       "适用条件：" + q.constraints.join("、"),
       "本人选择：" + selected,
     ].join("\n");
-    if (!safe(text)) return;
+    if (!safe(text) || !usableOriginal(text)) return;
     const kind = /(?:如果|当.+时|遇到|时[，, ]*默认|规则|标准|一律)/.test(
       q.title,
     )
@@ -1658,7 +1693,9 @@ export async function installLearning(ctx) {
       const c = x.candidates[0];
       const study = studyFor(x, c);
       if (c.declared || !study.supported) continue;
-      const { q, selected } = decisionFor(x, c);
+      const decision = decisionFor(x, c);
+      if (!decision) continue;
+      const { q, selected } = decision;
       const text =
         "条件：" +
         q.constraints.join("、") +
@@ -1666,7 +1703,7 @@ export async function installLearning(ctx) {
         q.title +
         "\n选择：" +
         selected;
-      if (!safe(text)) continue;
+      if (!safe(text) || !usableOriginal(text)) continue;
       for (const { job } of study.support) {
         const item = job.candidates[0];
         if (item.review) continue;
@@ -1883,11 +1920,14 @@ export async function installLearning(ctx) {
       "原文不可复核，请重新陈述",
     );
     check(
-      safe(text, j.type === "receipt" ? 1 : 3),
+      safe(text, j.type === "receipt" ? 1 : 3) && usableOriginal(text),
       "内容为空、过长或可能包含敏感信息",
     );
     const edited = restated || original !== text;
-    if (!edited && !current(j)) {
+    if (
+      !edited &&
+      (!current(j) || db.get("work:" + j.workId) || c.messageHash !== c.hash)
+    ) {
       check(
         await refresh(j, c).catch(() => null),
         "原文不可复核，请重新授权或重新陈述",
@@ -1898,7 +1938,9 @@ export async function installLearning(ctx) {
       check(
         x &&
           x.status !== "revoked" &&
-          x.candidates[0].review?.state !== "excluded",
+          x.candidates[0].review?.state !== "excluded" &&
+          (!x.candidates[0].episode?.selectedRef ||
+            decisionFor(x, x.candidates[0])),
         "关联案例已失效",
       );
       const receipts = jobs().filter(
@@ -1963,7 +2005,7 @@ export async function installLearning(ctx) {
         r.itemId === c.itemId &&
         digest(r.text) === (c.messageHash ?? c.hash),
     );
-    if (!row) return;
+    if (!row || !usableOriginal(row.text)) return;
     const bytes = Buffer.from(row.text).subarray(c.start, c.end);
     const text = new TextDecoder("utf-8", {
       fatal: true,
@@ -1984,6 +2026,22 @@ export async function installLearning(ctx) {
       return exact;
     }
   }
+  function workRow(w, c) {
+    const msg = w.messages?.find((m) => m.by === "你" && m.id === c.itemId);
+    const q = w.decisions?.find(
+      (q) => q.id === c.itemId && ["desktop", "feishu"].includes(q.channel),
+    );
+    const text =
+      msg?.text ??
+      q?.answer ??
+      w.requestReceipts?.find(
+        (r) => r.id === c.itemId && r.kind === "question" && !r.cancelled,
+      )?.text ??
+      (c.itemId === w.id + "-goal" ? w.goal : undefined);
+    return typeof text === "string"
+      ? anchored([{ ...c, text, pair: workPair(w, msg) }], c)
+      : undefined;
+  }
   async function refresh(j, c) {
     check(
       c &&
@@ -2001,17 +2059,7 @@ export async function installLearning(ctx) {
         w.blindGroup != null
       )
         return;
-      const msg = w.messages?.find((m) => m.by === "你" && m.id === c.itemId);
-      const q = w.decisions?.find(
-        (q) => q.id === c.itemId && ["desktop", "feishu"].includes(q.channel),
-      );
-      const text =
-        msg?.text ??
-        q?.answer ??
-        (c.itemId === w.id + "-goal" ? w.goal : undefined);
-      return typeof text === "string"
-        ? anchored([{ ...c, text, pair: workPair(w, msg) }], c)
-        : undefined;
+      return workRow(w, c);
     }
     j = partitionJob(j);
     if (j.files) {

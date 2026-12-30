@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
+  - docs/plans/PAtrick-V3.3/历史学习实施细节.md
   - desktop/v3/learning-deadline.mjs
   - desktop/v3/learning-pipeline.mjs
   - docs/plans/PAtrick-V3.3/历史学习验收.md
@@ -234,3 +236,5 @@ flowchart TB
 **3.3.7**　准备和回答分别计时。重复处理前需重新核对原批次的待补范围，已确认的页不因统计失败再次发送。
 
 **3.3.8**　连续编号清单少写句号时，完整项目要求可以分开复核。新补证只供本项目参考，疑问、暂缓、撤回或受共同条件限制的内容不能拆成日常规则。
+
+**3.3.9**　从本人原话学到可核实的判断，尽量留下同段中可以安全分离的要求。后台学习按请求临时遮盖资料，明确拒绝或无法分开时只留本机。直接工作消息保留原文。查看[产品场景](../docs/requirements/PAtrick-V3.3/历史学习场景与验收.md)、[实施细节](../docs/plans/PAtrick-V3.3/历史学习实施细节.md)和[实测结果](../docs/plans/PAtrick-V3.3/历史学习验收.md)。
