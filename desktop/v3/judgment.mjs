@@ -290,7 +290,8 @@ function declared(query, w, at) {
 }
 export function installJudgment(ctx, snapshot) {
   const now = () => ctx.now?.() ?? Date.now();
-  const rulesFor = (w) => ctx.rulesFor?.(w) ?? [];
+  const rulesFor = (w) =>
+    (ctx.rulesFor?.(w) ?? []).filter((x) => !x.referenceOnly);
   const facts = (w, event) =>
     declared(
       snapshot(
@@ -356,7 +357,7 @@ export function installJudgment(ctx, snapshot) {
       binding: fingerprint(w, all),
       at: now(),
     };
-    if (w.independent && x.previous) {
+    if (w.independent && x.previous && !x.previous.referenceOnly) {
       const baseline = { ...x, ...x.previous };
       const prior = await review(ctx, w, event, [baseline], input, options);
       if (!prior || prior.issue) return;
@@ -680,6 +681,8 @@ export function lowRisk(work, q, answer = "") {
 // renderer can supply the selected rule, an effect or an automatic answer.
 export function evaluatePolicyForQuestion(ctx, work, q) {
   const advice = ctx.advise?.(work, q);
+  if (advice?.refs?.some((ref) => ref.referenceOnly))
+    return { status: "conflict" };
   if (!advice?.refs?.length)
     return {
       status: q.matchIssue === "conflict" ? "conflict" : "none",
@@ -955,6 +958,9 @@ export function cognitivePolicy(ctx, w, q) {
       checks.push({ itemId: r.itemId, version: r.version, result: "excluded" });
       continue;
     }
+    // A relevant reference must leave the question with the owner, even
+    // when the literal trigger and an available option both match.
+    if (r.referenceOnly) return { status: "conflict" };
     const exact =
       product !== undefined
         ? productQuestion(product, text)

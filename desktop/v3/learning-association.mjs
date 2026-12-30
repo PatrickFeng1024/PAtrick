@@ -21,8 +21,12 @@ export const targetIdFor = (x) =>
 const version331 = "episode-3.3.1";
 const version332 = "episode-3.3.2";
 const version333 = "episode-3.3.3";
+const version335 = "episode-3.3.5";
 const retiredAssociation = (version) =>
-  version === version331 || version === version332 || version === version333;
+  version === version331 ||
+  version === version332 ||
+  version === version333 ||
+  version === version335;
 
 // This identifies the scanner's original cwd, without granting permission to
 // associate it. Ancestors only detect overlapping registrations.
@@ -84,8 +88,8 @@ function proof(j, b, { index, rootRefs, audit, review, subject, direction }) {
     review,
     subject,
     direction,
-    // 3.3.2 added the work scope. The original review carries relation
-    // from 3.3.3 and horizon from 3.3.5. Never normalize a receipt.
+    // 3.3.2 added the work scope. Keep the original review, including
+    // relation (3.3.3), horizon (3.3.5) and any local witness (3.3.6).
     ...(j.extractorVersion === version331 ? [] : [workScope(j)]),
   );
 }
@@ -102,6 +106,8 @@ function supportedReview(version, review, basis) {
     review.oppose.length !== 0 ||
     !Array.isArray(review.unrelated) ||
     review.unrelated.length !== 0 ||
+    Object.hasOwn(review, "subject") ||
+    Object.hasOwn(review, "predicate") ||
     (review.difference !== null &&
       (typeof review.difference !== "string" ||
         !/^[a-f0-9]{64}$/.test(review.difference)))
@@ -111,9 +117,16 @@ function supportedReview(version, review, basis) {
   if (!["projectFact", "projectRule", "other"].includes(expected)) return false;
   const complete =
     review.reviewMode === "semanticOnly" && review.complete === true;
-  if (version !== promptVersion && Object.hasOwn(review, "horizon"))
+  if (
+    Object.hasOwn(review, "witness") &&
+    (version !== promptVersion ||
+      expected === "other" ||
+      review.witness !== true)
+  )
     return false;
-  if (version === promptVersion || version === version333)
+  const hasHorizon = version === promptVersion || version === version335;
+  if (!hasHorizon && Object.hasOwn(review, "horizon")) return false;
+  if (hasHorizon || version === version333)
     return (
       complete &&
       review.relation === "independent" &&
@@ -136,10 +149,26 @@ function supportedReview(version, review, basis) {
         !Object.hasOwn(review, "complete");
 }
 
-// Only 3.3.3 could have confirmed a rule using the full owner context.
-// A historical receipt cannot authorize the new per-item interpretation.
+// The receipt cannot opt itself into the witness path. Check the local
+// classification both before saving it and after rereading the source.
+function matchingWitness(x, review) {
+  return Object.hasOwn(review, "witness")
+    ? x.requireWitness === true && x.projectReviewOnly === true
+    : !x.requireWitness;
+}
+
+// Only 3.3.5 could have confirmed a creation-only per-item rule. Its
+// horizon and the older full-context interpretation must survive rereading.
 function historicalReview(version, x) {
-  if (x.requireHorizon || x.projectReviewOnly) return false;
+  if (version === version335 && x.projectBasis) {
+    if (x.requireHorizon !== true) return false;
+    if (x.projectBasis === "projectRule")
+      return (
+        x.requireRelation === true &&
+        (!x.projectReviewOnly || x.contextReview === true)
+      );
+  } else if (x.requireHorizon) return false;
+  if (x.projectReviewOnly) return false;
   if (version === version333 && x.projectBasis === "projectRule")
     return x.requireRelation === true;
   return !x.requireRelation && !x.contextReview;
@@ -186,13 +215,14 @@ export function awaitingProject(
     !Array.isArray(verdicts) ||
     verdicts.length !== 1 ||
     !supportedReview(promptVersion, verdicts[0], current.projectBasis) ||
+    !matchingWitness(current, verdicts[0]) ||
     j.gap ||
     j.recompute ||
     result.dependencies.length !== 1 ||
     result.dependencies[0] !== j.jobId
   )
     return local;
-  // parseVerification returns only enums, local refs and a difference hash.
+  // parseVerification keeps only local flags, enums, refs and a difference hash.
   // Keep the original review, never the quote, path or a work write grant.
   const association = {
     index: j.cursor,
@@ -226,9 +256,9 @@ export function projectAssociations(
   let files;
   const operation = (id) => db.get("cognitive:op:" + hash(id));
   const projectFor = (a) => exactProject(a.rootRefs, db.all("project:"));
-  // remember() covers a whole scanner page. Only the individual confirmed
-  // operation that passed the read-only check may use that page's directory.
-  const verifiedLegacy = new WeakMap();
+  // remember() covers a whole scanner page. Only an individually checked
+  // proof may activate its own confirmed input, even on the same page.
+  const verifiedInputs = new WeakMap();
 
   // The current protocol may recover an intent. For retired versions both the
   // operation and the corresponding result must already be final.
@@ -351,8 +381,9 @@ export function projectAssociations(
     const a = associationFor(j, op);
     if (
       !a ||
-      (retiredAssociation(j.extractorVersion) &&
-        verifiedLegacy.get(a) !== op.inputDigest) ||
+      op.state !== "confirmed" ||
+      !op.inputDigest ||
+      verifiedInputs.get(j)?.get(a.proof) !== op.inputDigest ||
       fingerprint(originalDirectory(j, directory)) !== fingerprint(a.rootRefs)
     )
       return false;
@@ -395,11 +426,14 @@ export function projectAssociations(
       "source",
     );
     const x = materialize({ ...j, projectId: project.id }, c, events);
+    requireThat(matchingWitness(x, a.review), "source");
     // Reconstruct the confirmed input from its recorded outcome. A retired
     // receipt cannot answer a new context review or authorize a new verdict.
     const verdict = readOnly
       ? {
-          operation: a.review.operation,
+          // A "create" review also produced a support verdict for a
+          // confirmed creation. Keep the signed review itself unchanged.
+          operation: x.projectReviewOnly ? "support" : a.review.operation,
           maturity: op.maturity,
           caseIds: op.caseIds,
         }
@@ -428,14 +462,19 @@ export function projectAssociations(
       { targetId: targetIdFor(x), baseVersion: 0 },
       [j],
     );
+    const digest = fingerprint(input);
     requireThat(
       creationOnly(input) &&
         (!a.opId || a.opId === input.opId) &&
-        (!op ||
-          (op.itemId === input.item.itemId &&
-            op.inputDigest === fingerprint(input))),
+        (!op || (op.itemId === input.item.itemId && op.inputDigest === digest)),
       "source",
     );
+    // The store checks active() immediately after confirming, before
+    // commit() returns. Pin the verified input, never activate an intent.
+    if (a.opId) {
+      if (!verifiedInputs.has(j)) verifiedInputs.set(j, new Map());
+      verifiedInputs.get(j).set(a.proof, digest);
+    }
     remember(j, events);
     return input;
   }
@@ -485,8 +524,7 @@ export function projectAssociations(
   async function verify(j, b, op) {
     const a = associationFor(j, op);
     if (!a || op.evidenceRefs.length !== 1) return false;
-    const legacy = retiredAssociation(j.extractorVersion);
-    if (legacy) verifiedLegacy.delete(a);
+    verifiedInputs.get(j)?.delete(a.proof);
     const project = projectFor(a);
     if (!project || project.id !== a.projectId) return false;
     const input = await prepare(
@@ -497,10 +535,6 @@ export function projectAssociations(
       AbortSignal.timeout(15000),
       op,
     );
-    if (legacy) {
-      verifiedLegacy.set(a, op.inputDigest);
-      return true;
-    }
     return (
       op.state === "confirmed" ||
       (a.projectRev === project.rev && vacant(input))
@@ -516,8 +550,11 @@ export function projectAssociations(
       guard(j, b, a, project, signal);
       const results = [...j.results];
       results[index] = patch;
+      // The journal clones every result, including verified siblings.
+      const checked = verifiedInputs.get(j);
       j = await saveJob({ ...j, results });
       guard(j, b, a, project, signal);
+      if (checked) verifiedInputs.set(j, checked);
     };
     const input = await prepare(j, b, a, project, signal);
     const { opId, item } = input;

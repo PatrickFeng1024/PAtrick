@@ -416,3 +416,81 @@ test("T17 编号列表前单独结束的其他对象建议与共享限定分开�
     }
   }
 });
+
+test("T18 独立判读不能弥补明确的例外、转述、待选方案或缺少的序号对象", () => {
+  const defaultRule = "运费单必须列明退回地址。";
+  for (const [claim, owner] of [
+    [
+      defaultRule,
+      "我只是复述一下供应商的要求。" + defaultRule + "我还没表态。",
+    ],
+    [defaultRule, "目前有两种写法。" + defaultRule + "我还没选。"],
+    [defaultRule, "修改草稿。" + defaultRule + "等确认后再拍板。"],
+    [defaultRule, defaultRule + "这行我还没核过。"],
+    [defaultRule, defaultRule + "我记不清最后定了哪版。"],
+    [defaultRule, "这两条都只管样品，其余另议。" + defaultRule],
+    ["这批订单就走陆运。"],
+    ["这趟破例，五人就发车。"],
+    ["以后结算页只显示那一种货币。"],
+    ["以后包装单按前一种方式打印。"],
+  ]) {
+    const x = restore(owner ?? claim, claim);
+    assert.ok(x.caseOnly, owner ?? claim);
+    assert.ok(!x.requireWitness && !x.projectReviewOnly, claim);
+  }
+});
+
+test("T18 不能补证本人禁止学习、未决定、权限声明及带空格或全角的编号更正", () => {
+  const claim = "园区报修台覆盖三栋楼。";
+  const c = { kind: "fact", projectBasis: "projectFact" };
+  for (const sentence of [
+    "禁止学习。",
+    "请不要从这里学习。",
+    "结论未决。",
+    "不准学习。",
+    "Do not learn this.",
+  ]) {
+    const x = restore(claim + sentence, claim, { candidate: c });
+    assert.ok(x.caseOnly && !x.requireWitness, sentence);
+  }
+  for (const sentence of [
+    "我不允许助手读取项目目录。",
+    "我授权助手删除工作区的文件。",
+    "我不同意智能体查看个人文件。",
+  ]) {
+    for (const candidate of [c, {}])
+      assert.ok(restore(sentence, sentence, { candidate }).caseOnly, sentence);
+  }
+  for (const seq of ["第1项", "第 1 项", "第　１ 项", "第 一 条", "第\t1 条"]) {
+    const text = "1、" + claim + "\n2、" + seq + "改为覆盖两栋楼。";
+    for (const quote of ["1、" + claim, claim])
+      assert.ok(restore(text, quote, { candidate: c }).caseOnly, seq);
+  }
+});
+test("T18 是否分离列表编号不改变只可新增参考的用途", () => {
+  for (const neighbor of ["联系值班员。", "联系demo@example.invalid。"]) {
+    const statement = "报修单按楼栋分组。";
+    const text = "1、" + statement + "\n2、" + neighbor;
+    for (const quote of ["1、" + statement, statement]) {
+      for (const perItem of [true, false]) {
+        const x = restore(text, quote, { candidate: { perItem } });
+        assert.ok(
+          x.caseOnly || (x.projectReviewOnly && x.contextReview),
+          [quote, neighbor, perItem].join(" "),
+        );
+      }
+    }
+  }
+});
+test("T18 现状标题下的独立事实允许补证，目标不允许", () => {
+  const claim = "园区报修台覆盖三栋楼。";
+  const candidate = { kind: "fact", projectBasis: "projectFact" };
+  for (const title of ["现状：", "项目现状：", "验收目标：", "明年规划："]) {
+    const x = restore(
+      title + "\n1、" + claim + "\n2、收费台设在南门。",
+      claim,
+      { candidate },
+    );
+    assert.equal(!!x.requireWitness, title.endsWith("现状："), title);
+  }
+});

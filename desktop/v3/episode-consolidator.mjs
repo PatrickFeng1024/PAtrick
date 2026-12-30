@@ -1,3 +1,4 @@
+import { inNumberedLine, projectTextRange } from "./learning-units.mjs";
 import { hash } from "./journal.mjs";
 import { episode, ownerInput, topicFor, meaning } from "./experience.mjs";
 import { choiceLabel, pairRisk, resolveChoice } from "./decisions.mjs";
@@ -23,6 +24,8 @@ import {
   locateStatement,
   contextReviewEligible,
   projectReviewEligible,
+  witnessEligible,
+  projectIntentHeld,
   presentProjectFact,
   retentionSubject,
   productDefault,
@@ -564,8 +567,22 @@ export function parseExtraction(value, job, events, page) {
           !cutsRange(ranges, selected[1]) &&
           slice(text, ...selected) === c.ownerQuote,
       );
+    const numbered =
+      selected &&
+      job.extractorVersion === promptVersion &&
+      ["projectFact", "projectRule"].includes(c.kind) &&
+      c.recommendationSeen === false;
+    // First validate the exact original selection. A numbering prefix can
+    // be outside the claim, but never remove data from a partial message.
     const quote =
-      selected ?? excerpt(text, c.ownerQuote, ranges, start, end, true);
+      numbered &&
+      !start &&
+      end === bytes(text) &&
+      !ranges.length &&
+      c.action == null &&
+      c.reason == null
+        ? projectTextRange(text, selected)
+        : (selected ?? excerpt(text, c.ownerQuote, ranges, start, end, true));
     const action =
       c.action == null
         ? quote
@@ -608,9 +625,7 @@ export function parseExtraction(value, job, events, page) {
       ...(projectBasis && { projectBasis }),
       // A statement found by searching the text cannot opt into a wider
       // review. Only exact, host-resolved units with a per-item answer can.
-      ...(projectBasis === "projectRule" &&
-        selected &&
-        c.recommendationSeen === false && { perItem: true }),
+      ...(numbered && { perItem: true }),
       scope: c.scope,
       stance: c.stance,
       duration: c.duration,
@@ -821,7 +836,8 @@ export function materialize(job, c, events, question, proofs = []) {
     : c.scope === "project" && job.projectId
       ? "project/" + job.projectId
       : "work/" + (job.workId ?? job.sessionKey);
-  const currentProtocol = job.extractorVersion === promptVersion;
+  const current = job.extractorVersion === promptVersion;
+  const currentProtocol = current || job.extractorVersion === "episode-3.3.5";
   // Rebuild confirmed historical input exactly, including the review of
   // adjacent clauses that first appeared in 3.3.3. Never send an old job.
   const contextProtocol =
@@ -904,6 +920,8 @@ export function materialize(job, c, events, question, proofs = []) {
   else if (c.fragment || !part.complete) caseReason = "fragment";
   else if (spec.once) caseReason = "once";
   else if (recommendation) caseReason = "influence";
+  else if (current && c.projectBasis && projectIntentHeld(text, c, part))
+    caseReason = "contextUnclear";
   else if (
     (c.scope === "global" && !global) ||
     (scope.startsWith("work/") && !job.workId && !job.sessionKey) ||
@@ -945,9 +963,7 @@ export function materialize(job, c, events, question, proofs = []) {
   // Only a full, single owner event may resolve a possible neighbouring
   // constraint. The verifier still has to confirm every page. Never apply
   // this new interpretation to a proof created with a retired contract.
-  const reviewable =
-    c.projectBasis === "projectRule" &&
-    c.kind === "standard" &&
+  const mayReview =
     c.scope === "project" &&
     c.duration === "long" &&
     c.stance === "affirm" &&
@@ -961,6 +977,8 @@ export function materialize(job, c, events, question, proofs = []) {
     !!link &&
     !link.question &&
     !privateQuote;
+  const reviewable =
+    mayReview && c.projectBasis === "projectRule" && c.kind === "standard";
   // A retention parameter always takes the creation-only path, even
   // when spaces make the duration look unlike an expiry to an old parser.
   if (retention !== undefined && !caseReason) caseReason = "unverified";
@@ -975,7 +993,7 @@ export function materialize(job, c, events, question, proofs = []) {
     contextReviewEligible(text, c, part, spec, currentProtocol);
   // The text-wide risk signal may refer to a separate requirement. Never
   // override an event marker, a recommendation on this item, or a question.
-  const projectReviewOnly =
+  const extraReview =
     retention !== null &&
     currentProtocol &&
     !priorReview &&
@@ -986,7 +1004,37 @@ export function materialize(job, c, events, question, proofs = []) {
     !job.recompute &&
     (!link.influenced || a.influenced) &&
     projectReviewEligible(text, c, part, spec);
-  const contextReview = priorReview || projectReviewOnly;
+  // A lexical miss is not a veto. Demand an independent pair of literal
+  // spans before publishing a new project fact or reference. Never allow
+  // a held or incomplete item to opt into this path.
+  const requireWitness =
+    current &&
+    unresolved &&
+    !priorReview &&
+    !extraReview &&
+    mayReview &&
+    c.perItem === true &&
+    !job.recompute &&
+    !a.influenced &&
+    !link.influenced &&
+    !recommendation &&
+    retention === undefined &&
+    ranges?.length === 0 &&
+    (reviewable || (c.projectBasis === "projectFact" && c.kind === "fact")) &&
+    witnessEligible(text, c, part, spec);
+  // The only difference may be a list marker. Removing it must never
+  // turn a project reference into an unqualified product default.
+  const item = current && c.projectBasis && inNumberedLine(text, c.quote);
+  const itemReview =
+    item &&
+    c.perItem === true &&
+    (!caseReason || priorReview) &&
+    mayReview &&
+    !job.recompute &&
+    !recommendation;
+  if (item && !itemReview && !caseReason) caseReason = "contextUnclear";
+  const projectReviewOnly = extraReview || requireWitness || itemReview;
+  const contextReview = (priorReview && !item) || projectReviewOnly;
   if (contextReview) caseReason = undefined;
   const occurrence =
     contextProtocol && !privateQuote ? occurrenceOf(text, c.quote) : undefined;
@@ -1009,6 +1057,7 @@ export function materialize(job, c, events, question, proofs = []) {
       c.projectBasis === "projectRule" && { requireRelation: true }),
     ...(currentProtocol && c.projectBasis && { requireHorizon: true }),
     ...(projectReviewOnly && { projectReviewOnly: true }),
+    ...(requireWitness && { requireWitness: true }),
     ...(occurrence && { occurrence }),
     owner:
       // Extraction may be paged. A live verification must see the whole
@@ -1095,7 +1144,37 @@ export function verificationPages(current, old, targetId, baseVersion, limit) {
     };
   });
 }
-export function parseVerification(value, page, native = false) {
+// The response contains no trusted locations. Require exactly one ordered,
+// non-overlapping pair anchored to this particular unmasked, public quote.
+// Keep only the host result, never the model's strings or reported offsets.
+function witnessPair(quote, subject, predicate) {
+  if (
+    ![subject, predicate].every(
+      (s) =>
+        typeof s === "string" &&
+        s.length <= 256 &&
+        s === s.trim() &&
+        s.isWellFormed() &&
+        (s.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 2 &&
+        !/[\r\n。！？!?；;⟦⟧]/u.test(s) &&
+        publishable(s),
+    )
+  )
+    return false;
+  const i = quote.indexOf(subject);
+  if (i < 0) return false;
+  const j = quote.indexOf(predicate, i + subject.length);
+  if (
+    j < 0 ||
+    quote.indexOf(predicate, j + 1) !== -1 ||
+    /[\r\n。！？!?；;]|\.(?=\s)/u.test(quote.slice(i, j + predicate.length))
+  )
+    return false;
+  const second = quote.indexOf(subject, i + 1);
+  return second < 0 || second + subject.length > j;
+}
+
+export function parseVerification(value, page, native = false, witnessQuote) {
   shape(value, [
     "targetId",
     "baseVersion",
@@ -1108,6 +1187,8 @@ export function parseVerification(value, page, native = false) {
     "basis",
     "relation",
     "horizon",
+    "subject",
+    "predicate",
     "complete",
     "difference",
   ]);
@@ -1163,6 +1244,9 @@ export function parseVerification(value, page, native = false) {
     ...((native || value.basis) && { basis: value.basis ?? null }),
     ...((native || value.relation) && { relation: value.relation ?? null }),
     ...((native || value.horizon) && { horizon: value.horizon ?? null }),
+    ...(witnessQuote !== undefined && {
+      witness: witnessPair(witnessQuote, value.subject, value.predicate),
+    }),
     ...(page.reviewMode && { reviewMode: page.reviewMode }),
     ...(native || value.complete !== undefined
       ? { complete: value.complete === true }
@@ -1218,6 +1302,7 @@ export function adjudicate(current, others, verdicts) {
   if (
     verdicts.some(
       (v) =>
+        (current.requireWitness && v.witness !== true) ||
         (current.requireHorizon &&
           (v.horizon !== "ongoing" ||
             v.relation !== "independent" ||

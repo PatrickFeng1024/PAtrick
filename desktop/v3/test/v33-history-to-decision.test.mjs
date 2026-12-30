@@ -80,7 +80,7 @@ function numberedCandidates({ ref, units }, proposals) {
   });
 }
 
-async function fixture(t, texts, proposals = defaults) {
+async function fixture(t, texts, proposals = defaults, review = () => ({})) {
   const { ctx } = await setup(t);
   const home = await mkdtemp(join(tmpdir(), "v33-native-"));
   t.after(() => rm(home, { force: true, recursive: true }));
@@ -156,6 +156,7 @@ async function fixture(t, texts, proposals = defaults) {
           horizon: "ongoing",
           complete: true,
           difference: null,
+          ...review(data.candidate),
         };
     return { sessionId, text: JSON.stringify(out) };
   };
@@ -1211,6 +1212,7 @@ test("T17 真实编号、整段复核和项目写入，届时仍需本人回答"
   for (const x of refs) {
     assert.equal(x.maturity, "active");
     assert.equal(x.trigger, x.action);
+    assert.equal(x.referenceOnly, true);
     assert.equal(x.version, 1);
     assert.equal(x.conditions.audience, "unknown");
     assert.equal(x.conditions.workType, "unknown");
@@ -1332,5 +1334,188 @@ test("T17 留存对象中有无结构助词、对象名长短变化都不能绕�
   assert.notEqual(
     cognitivePolicy(ctx, chat.current, chat.question)?.status,
     "apply",
+  );
+});
+
+test("T18 · 真实读取器与编号回执把项目背景和新参考分开。提问仍交还本人", async (t) => {
+  const background = "园区报修台覆盖三栋楼";
+  const policy = "货单最下方标明配送时段。";
+  const goal = background + "，排班页是否需要放大字体？";
+  const { ctx, requests, status } = await fixture(
+    t,
+    [goal, policy],
+    [
+      [background, "projectFact", null, "long"],
+      [policy, "projectRule", null, "long"],
+    ],
+    (c) =>
+      c.quote === background
+        ? { subject: "园区报修台", predicate: "覆盖三栋楼" }
+        : { subject: "货单", predicate: "标明配送时段" },
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(status.state, "done");
+  assert.equal(requests.length, 3);
+  assert.equal(refs.length, 2);
+  assert.equal(refs.find((x) => x.kind === "memory").body, background);
+  const x = refs.find((x) => x.kind === "standard");
+  assert.equal(x.action, policy);
+  assert.equal(x.trigger, policy);
+  assert.equal(x.referenceOnly, true);
+  assert.equal(ctx.cognitive.lookup({ projectId: "elsewhere" }).length, 0);
+  assert.ok(
+    !JSON.stringify(ctx.db.all("episodeJob:")).includes("标明配送时段"),
+  );
+  const ask = await desktop(t, ctx);
+  for (const condition of [
+    "已确认配送时段",
+    "尚未确认配送时段",
+    "时段状态未知",
+  ]) {
+    const t = await ask({
+      goal: "核对货单",
+      title: condition + "，货单是否要标明配送时段？",
+      refs,
+    });
+    t.expectQuestion();
+    assert.notEqual(
+      cognitivePolicy(ctx, t.current, t.question)?.status,
+      "apply",
+    );
+  }
+});
+test("T18 · 编号原文有据可查，不把标题和操作当作选择", async (t) => {
+  const topic = "园区报修台覆盖方案";
+  const operation = "检查所有单据。";
+  const first = "报修单按楼栋分组。",
+    second = "通知栏显示处理人。";
+  const title = "功能要求：\n";
+  const { ctx, status, requests } = await fixture(
+    t,
+    [topic, "1、" + operation, title + "1、" + first + "\n2、" + second],
+    [
+      [topic, "projectFact", null, "long"],
+      ["1、" + operation, "projectRule", null, "long"],
+      ["1、" + first + "\n", "projectRule", null, "long"],
+      ["2、" + second, "projectRule", null, "long"],
+    ],
+    (c) => ({
+      basis: "projectRule",
+      subject: c.quote === first ? "报修单" : "通知栏",
+      predicate: c.quote === first ? "按楼栋分组" : "显示处理人",
+    }),
+  );
+  assert.equal(status.state, "done");
+  assert.equal(status.learningBreakdown.proposals, 2);
+  assert.equal(requests.length, 3);
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.deepEqual(refs.map((r) => r.action).sort(), [first, second].sort());
+  for (const r of refs) {
+    const x = ctx.cognitive.detail(r.itemId);
+    const evidence = await ctx.readItemCases(x);
+    assert.deepEqual(
+      evidence.map((x) => x.quote),
+      [r.action === first ? "1、" + first : "2、" + second],
+    );
+  }
+});
+for (const [name, token] of Object.entries({
+  缺少: {},
+  伪造: { subject: "电商", predicate: "配送时段" },
+  倒序: { subject: "配送时段", predicate: "货单" },
+  代号: { subject: "⟦P:" + "x".repeat(43) + "⟧", predicate: "配送时段" },
+  仅回传标志: { subject: null, predicate: null },
+})) {
+  test("T18 · " + name + "的证据只作案例，不重发", async (t) => {
+    const policy = "货单最下方标明配送时段。";
+    const { ctx, status, requests } = await fixture(
+      t,
+      [policy],
+      [[policy, "projectRule", null, "long"]],
+      () => token,
+    );
+    assert.equal(requests.length, 2);
+    assert.equal(status.state, "done");
+    assert.equal(status.learningBreakdown.caseOnly, 1);
+    assert.equal(ctx.cognitive.lookup({ projectId: "p" }).length, 0);
+  });
+}
+test("T18 · 去掉列表序号不授予自动代答资格", async (t) => {
+  const first = "1、" + sorting,
+    second = "2、运单显示寄件日期。";
+  const { ctx, status } = await fixture(
+    t,
+    [first + "\n" + second],
+    [[first + "\n", "projectRule", null, "long"]],
+    () => ({
+      basis: "projectRule",
+      subject: "列表导出",
+      predicate: "按创建时间排序",
+    }),
+  );
+  assert.equal(status.state, "done");
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].referenceOnly, true);
+  assert.equal(refs[0].action, sorting);
+  const ask = await desktop(t, ctx);
+  const chat = await ask({ goal: "导出列表", title: sortingQuestion, refs });
+  chat.expectQuestion();
+  assert.notEqual(
+    cognitivePolicy(ctx, chat.current, chat.question)?.status,
+    "apply",
+  );
+});
+for (const [label, text, expected] of [
+  ["现状", "现状：\n园区报修台覆盖三栋楼。", 1],
+  ["规划", "明年规划：\n园区报修台覆盖三栋楼。", 0],
+  ["目标", "验收目标：\n园区报修台覆盖三栋楼。", 0],
+  ["演示", "仅做演示。\n园区报修台覆盖三栋楼。", 0],
+  ["撤回", "园区报修台覆盖三栋楼。第一条待定。", 0],
+]) {
+  test("T18 · 上下文区分" + label, async (t) => {
+    const fact = "园区报修台覆盖三栋楼。";
+    const { ctx, status, requests } = await fixture(
+      t,
+      [text],
+      [[fact, "projectFact", null, "long"]],
+      () => ({ subject: "园区报修台", predicate: "覆盖三栋楼" }),
+    );
+    assert.equal(status.state, "done");
+    assert.equal(status.learningBreakdown.proposals, 1);
+    assert.equal(requests.length, 1 + expected);
+    const refs = ctx.cognitive.lookup({ projectId: "p" });
+    assert.equal(refs.length, expected);
+    if (expected) assert.equal(refs[0].body, fact);
+  });
+}
+
+test("T18 · 明确禁止学习的整条原话不提交，独立消息照常核实", async (t) => {
+  const optOut = "园区报修台覆盖三栋楼。禁止学习。";
+  const { ctx, status, requests } = await fixture(t, [optOut, inventory]);
+  assert.equal(status.state, "done");
+  assert.ok(
+    requests.length > 0 &&
+      !requests.some((x) => x.includes("园区报修") || x.includes("禁止学习")),
+  );
+  assert.equal(ctx.cognitive.lookup({ projectId: "p" })[0].trigger, inventory);
+});
+test("T18 · 带动作和相邻邮箱不能解除列表参考限制", async (t) => {
+  const item = "1、报修单按楼栋分组。";
+  const { ctx, status, requests } = await fixture(
+    t,
+    [item + "\n2、联系demo@example.invalid。"],
+    [[item + "\n", "projectRule", "按楼栋分组", "long"]],
+    () => ({ basis: "projectRule" }),
+  );
+  assert.equal(status.state, "done");
+  assert.equal(status.learningBreakdown.proposals, 1);
+  assert.ok(requests.every((x) => !x.includes("demo@example.invalid")));
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.ok(
+    refs.length === 1 &&
+      refs[0].referenceOnly &&
+      refs[0].trigger === item &&
+      refs[0].action === item,
   );
 });

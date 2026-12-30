@@ -54,6 +54,7 @@ const makeRow = (x, op) => ({
   seq: op.seq,
   digest: op.digest,
   origin: op.automatic ? "automatic" : "owner",
+  ...(op.referenceOnly && { referenceOnly: true }),
   grantRev: op.grantRev,
   evidenceRefs: op.evidenceRefs,
   counterRefs: op.counterRefs,
@@ -656,6 +657,7 @@ export async function createCognitiveStore(ctx, options = {}) {
   function response(op) {
     return {
       ...log.summary(op),
+      ...(op.referenceOnly && { referenceOnly: true }),
       id: op.itemId,
       rev: op.editorRev ?? op.version,
       digest: op.digest,
@@ -753,6 +755,17 @@ export async function createCognitiveStore(ctx, options = {}) {
         : (old?.editorRev ?? baseVersion) + 1;
     check(Number.isSafeInteger(editorRev) && editorRev > 0, conflict);
     let x = normalizedItem(input, previous, nextVersion);
+    // A witness may only create a project standard. Edits and dependent
+    // revisions retain its restriction independently of the Markdown.
+    if (input.referenceOnly === true)
+      check(
+        !old && x.kind === "standard" && x.scope.startsWith("project/"),
+        conflict,
+      );
+    const referenceOnly =
+      input.referenceOnly === true ||
+      (old?.referenceOnly &&
+        (!deps.automatic || deps.parentOps.includes(old.opId)));
     if (previous) {
       check(x.kind === previous.kind, conflict);
       if (
@@ -817,6 +830,7 @@ export async function createCognitiveStore(ctx, options = {}) {
       legacy: input.migration === true || old?.legacy === true,
       scope: x.scope,
       kind: x.kind,
+      ...(referenceOnly && { referenceOnly: true }),
       enabled: x.enabled,
       maturity: x.maturity,
       path,

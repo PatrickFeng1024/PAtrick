@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v336-numbering.test.mjs
+  - desktop/v3/test/v336-reference.test.mjs
+  - desktop/v3/test/v336-witness.test.mjs
   - desktop/v3/test/v335-metrics.test.mjs
   - desktop/v3/test/v335-project.test.mjs
   - docs/plans/PAtrick-V3.3/历史学习验收.md
@@ -533,3 +536,5 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 **3.3.5 项目学习**　提取端逐项选择连续原句，复核端检查完整上下文与持续性。相邻建议不替代当前对象的意愿。项目事实需要现状依据。新收录的复杂要求仅供参考，冲突时不改已有版本。分身标明用途，学习进程汇总获完整回执但无提议的输入。原会话可接手保存时长短问。
 
 **3.3.5 复查**　留存参数按业务对象与属性核对冲突，原句不变。检索时不能因结构助词差异排除同一对象。独立建议和编号共用前提分别核对。
+
+**3.3.6 取证**　提取端按原输入中的连续编号定位。仅在列表可确定且无隐私代号时分离行首序号。本机核实额外复核需要的两个不重叠片段，只保存配对是否成立。新补证和分离序号所得的标准只可新增，写入操作记录其用途。在分身查看原句、编辑和重建索引后均保留限制。详情见[技术设计第 10 节](../../docs/plans/PAtrick技术设计-V3.3.md)。

@@ -28,6 +28,10 @@ const marker =
   /[⟦⟧]|(?:\[|<|【|\{|__)\s*(?:pii|mask(?:ed)?|private|redacted|patrick|代号|隐私|p[:_-])/iu;
 const blocked =
   /\b(?:assistant|system|developer|agent|tool|codex|antigravity)\s*[:：]|确认执行|允许.{0,15}(?:写|发|执行)|consent|凭据|凭证|校验码|动态码|安全码|访问码|助记词|(?:[?&](?:key|sig|code|access|session)=)|(?:access|refresh|auth|session|api)[_-]?(?:key|token|secret|id)|\b(?:otp|passcode|passphrase|pwd|sign(?:ature)?|auth|jwt)\b/iu;
+// An explicit request to keep the utterance out of learning applies to
+// the whole owner event, before pagination or masking any separate value.
+const optOut =
+  /(?:禁止|不准|不许|不要|不得|不允许|别|勿|不用于|不供|不再)(?:(?:从|用|拿|把|对|将)[^，。！？\r\n]{0,24})?(?:进行|用来|用于|继续|自动)?(?:学习|记住|记入记忆|录入记忆|存入记忆|写入记忆|加入记忆)|别记(?:这|住)|\b(?:do not|don't|never)\s+(?:learn|memorize|remember)\b/iu;
 const unresolved =
   /[@＠]|:\/\/|(?:^|[^a-z])(?:~\/|[a-z]:[\\/]|\\\\|\/[\p{L}\d_.-]+\/)|\b(?:\d{1,3}\.){3}\d{1,3}\b/iu;
 const longRun = /[a-z0-9+/_=-]{32,}/iu;
@@ -194,6 +198,11 @@ function ranges(text, fields) {
   if (
     typeof text !== "string" ||
     !text.isWellFormed() ||
+    optOut.test(
+      text
+        .normalize("NFKC")
+        .replace(/(?<=\p{Script=Han})[\p{Zs}\t]+(?=\p{Script=Han})/gu, ""),
+    ) ||
     marker.test(text) ||
     blocked.test(text)
   )

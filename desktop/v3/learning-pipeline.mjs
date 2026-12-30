@@ -11,6 +11,7 @@ import {
   projectAssociations,
   targetIdFor,
 } from "./learning-association.mjs";
+import { originalNumber } from "./learning-units.mjs";
 import { publishable, noDecision } from "./learning-statements.mjs";
 import {
   learningOptionId,
@@ -1248,7 +1249,12 @@ export async function installEpisodeLearning(
         const { patch, result } = await call(
           page.text,
           (v) =>
-            parseVerification(v, page, ctx.analyzeLearning?.numbered === true),
+            parseVerification(
+              v,
+              page,
+              ctx.analyzeLearning?.numbered === true,
+              current.requireWitness ? current.quote : undefined,
+            ),
           refs,
         );
         verdicts = [...verdicts, result];
@@ -2220,7 +2226,15 @@ export async function installEpisodeLearning(
           source: job.source,
           question: x.question,
           options: x.options?.map((o) => o.title),
-          quote: x.quote,
+          quote:
+            job.extractorVersion === promptVersion &&
+            candidate.perItem &&
+            x.quote &&
+            !candidate.pageRange &&
+            privacyRanges(events[candidate.index].text)?.length === 0
+              ? originalNumber(events[candidate.index].text, candidate.quote) +
+                x.quote
+              : x.quote,
           action: x.action,
           correction: x.correction,
           influenced: x.recommendation,
@@ -2461,6 +2475,11 @@ function contribution(j, b, x, c, v, { targetId, baseVersion, prior }, deps) {
     item,
     opId,
     relation,
+    // Old registrations re-create exactly their original input. Every
+    // new creation-only rule keeps its usage restriction after editing.
+    ...(j.extractorVersion === promptVersion &&
+      x.projectReviewOnly &&
+      x.kind === "standard" && { referenceOnly: true }),
     evidenceRefs,
     baseVersion,
     caseIds,

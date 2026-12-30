@@ -58,12 +58,13 @@ function status(x, { judgmentMode: mode, language } = {}) {
     if (
       x.status === "active" &&
       x.cognitive &&
-      x.automatic &&
       x.scope?.startsWith("project/") &&
-      x.trigger &&
-      x.trigger === x.action &&
-      x.conditions?.audience === "unknown" &&
-      x.conditions.workType === "unknown"
+      (x.referenceOnly ||
+        (x.automatic &&
+          x.trigger &&
+          x.trigger === x.action &&
+          x.conditions?.audience === "unknown" &&
+          x.conditions.workType === "unknown"))
     )
       return language === "en" ? "Saved · Reference only" : "已收录 · 仅供参考";
     if (mode === "blind") return "独立作答";

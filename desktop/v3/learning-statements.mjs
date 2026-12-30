@@ -655,7 +655,18 @@ export function noDecision(text, c) {
     .toString()
     .split(/[。！？!?；;，,\n]/u)
     .at(-1);
-  const instruction = (lead + s).trim().replace(heading, "");
+  const instruction = (lead + s)
+    .trim()
+    .replace(heading, "")
+    .replace(ordering, "");
+  if (
+    !c.questionLinked &&
+    !c.influenced &&
+    !c.optionHash &&
+    standaloneHeading(instruction) &&
+    !c.reason
+  )
+    return true;
   if (
     (pureTask.test(instruction) || addition.test(instruction)) &&
     !deliberate.test(instruction) &&
@@ -956,12 +967,16 @@ export function contextReviewEligible(
 // Keep the raw, open-ended reading of confirmed proofs from older
 // protocols. A new project fact must describe an existing state. An
 // implementation plan or a title is not evidence of that state.
+function intendedProjectFact(quote) {
+  const claim = core(quote).replace(heading, "").replace(ordering, "");
+  return /(?:计划(?:在|将|做|把|于|使用|推出|采用)|我(?:们)?想|想要|想在|想通过|打算|希望|准备|拟(?:在|用|做|增加|采用)|预计|要(?:在|做|用|把|增加|完成)|将(?:要|会|在|于|使用|采用)|需要(?:在|做|用|把|增加|完成)|^需(?:要)?|^要|^(?:wish|plan)|\b(?:want|planning|hope|would like) to\b)/iu.test(
+    claim,
+  );
+}
 export function presentProjectFact(quote) {
   const claim = core(quote).replace(heading, "").replace(ordering, "");
   return (
-    !/(?:计划(?:在|将|做|把|于|使用|推出|采用)|我(?:们)?想|想要|想在|想通过|打算|希望|准备|拟(?:在|用|做|增加|采用)|预计|要(?:在|做|用|把|增加|完成)|将(?:要|会|在|于|使用|采用)|需要(?:在|做|用|把|增加|完成)|^需(?:要)?|^要|^(?:wish|plan)|\b(?:want|planning|hope|would like) to\b)/iu.test(
-      claim,
-    ) &&
+    !intendedProjectFact(quote) &&
     /(?:是|用于|面向|服务于|定位|负责|采用|使用|基于|运行|属于|已有|支持|包含|包括|由|在用|设在|设有|现有|现在|目前|当前|默认|主要|提供|分为|构成|组成|搭建|部署|叫作|名为|名称为|为.{1,24}(?:系统|工具|项目|平台|产品)|\b(?:is|are|uses|provides|supports|targets)\b)/iu.test(
       claim,
     )
@@ -1039,7 +1054,7 @@ function listHeading(raw) {
 // Independent enumerated siblings need not all use the same modality.
 // Keep common headings and the complete current item under strict checks.
 // A withdrawal, shared limit, or reference across items still wins.
-function itemContext(text, at, end) {
+function itemContext(text, at, end, fact = false) {
   const items = [];
   let previous = 0,
     offset = 0;
@@ -1059,7 +1074,11 @@ function itemContext(text, at, end) {
   // Keep an independent, punctuated suggestion in the review context;
   // no other free-form line can be discarded as a list introduction.
   const prefix = head.trim().split(/\r?\n/u);
-  if (listHeading(prefix.at(-1))) prefix.pop();
+  if (
+    listHeading(prefix.at(-1)) ||
+    (fact && /^(?:当前|项目)?现状[：:]$/u.test(prefix.at(-1)))
+  )
+    prefix.pop();
   if (prefix.length > 1) return null;
   const lead = prefix[0]?.trim() ?? "";
   if (
@@ -1258,5 +1277,208 @@ export function projectReviewEligible(text, candidate, part, spec) {
     (!sibling?.lead || context({ text: sibling.lead })) &&
     spans(sibling?.before ?? left, [], false).every(context) &&
     spans(sibling?.after ?? right, [], false, hi).every(context)
+  );
+}
+
+// A heading alone does not assert an existing state or an ongoing policy.
+// Exclude only short, standalone labels, never an answer or a prohibition.
+function standaloneHeading(raw) {
+  const s = core(raw).replace(/[：:]$/u, "");
+  return (
+    /^[\p{L}\d_-]{2,24}(?:方案|概述|简介|需求清单|展示页面|设计稿|效果图|说明文档|示意图|需求说明|功能介绍|实施计划|功能列表|使用手册)$/u.test(
+      s,
+    ) &&
+    !/(?:采用|支持|使用|生成|[为是]|已经|已于|目前|不|没有|选择|决定|按|所有|统一|沿用|提供|分为|优先|默认|必须|一律|(?:方案|计划)[A-C])/u.test(
+      s,
+    )
+  );
+}
+
+// A proposed design can describe the same thing as a present-tense fact.
+// Do not let a short action phrase or the presence of a familiar verb
+// override an explicit plan, common restriction or withdrawal.
+const proposed =
+  /(?:明年规划|未来规划|规划中|实施计划|建设目标|验收目标|设想|预期目标|愿景|规划如下|仅做演示|只是例子|尚未决定|还没定|稍后再定|先不决定|尚未确定|(?:稍后|以后|后续|回头|之后|日后)?再(?:决定|定夺|确定|确认|考虑|作决定|做决定|讨论|定)|待核实|试行期间|计划[：:]|规划[：:])/u;
+const unresolvedNumber =
+  /(?:第[一二三四五六七八九十0-9]+[条项点个]|前[两一三]条|[上下]一?[条项点]|后者|前者|如上|同上|这[一几两]条|整组|这几项).{0,16}(?:撤|改|待|暂|除外|没|未|再|不|仅|例外|限定|照|相同|作废|取消|试|限)/u;
+// A reference to an unselected alternative cannot stand alone. These are
+// explicit limits, not unresolved evidence that a second opinion can repair.
+const deferredDecision =
+  /(?:还没|没有|尚未|未曾)(?:正式)?(?:表态|选定|选好|选过|选[。！\s]|核过|核实|核对|定稿)|记不清.{0,12}(?:哪[种条个版项]|最终|最后)|(?:之后|再|才)(?:拍板|做决定|作决定)|(?:这几|这两|这三|以上|下列|以下).{0,6}(?:只管|只针对|仅针对|仅适用)/u;
+const singleOrUnresolved =
+  /破例|^(?:这|本)(?:趟|批|单|回|一次)(?!位|据)|(?:那|这|前|后)一(?:种|条|版|项)|(?:按|用|留|照|选|采用)(?:上|下)一(?:种|条|版|项)/u;
+export function projectIntentHeld(text, c, part) {
+  const claim = core(part.text ?? "").replace(ordering, "");
+  if (
+    standaloneHeading(claim) ||
+    proposed.test(claim) ||
+    /(?:结论|方案|此事|事项|决定|结果|选择)?未决|(?:禁止|不允许|不准|不要|不得|别)(?:自动)?学习|(?:不?允许|不?授权|不?同意)(?:你|助手|智能体|代理|Agent|PAtrick|Codex|Antigravity).{0,18}(?:访问|删除|读|写|改|看|保存|发|执行|运行|操作)/iu.test(
+      text,
+    ) ||
+    unresolvedNumber.test(text.normalize("NFKC").replace(/[\t\p{Zs}]/gu, "")) ||
+    deferredDecision.test(text) ||
+    singleOrUnresolved.test(claim) ||
+    /(?:^|[。\n；;])\s*(?:以上|这些|这条|本条|后续|之后|以后|之后再|稍后|回头|日后)?\s*(?:先不定|待讨论|待核实|再(?:作|做)?(?:决定|定夺|确认|考虑|讨论|定)|仅做演示|只是例子)\s*(?:[，,。！\n；;：:]|$)/u.test(
+      text,
+    )
+  )
+    return true;
+  if (c.projectBasis === "projectFact" && intendedProjectFact(claim))
+    return true;
+  if (
+    c.projectBasis === "projectFact" &&
+    /希望|计划|拟定|预计|打算|将要|将会|未来|想要|准备|考虑|验收要求|规划|目标是/u.test(
+      claim,
+    )
+  )
+    return true;
+  const prefix = Buffer.from(text).subarray(0, c.quote[0]).toString();
+  return /(?:^|[。\n；])\s*(?:以下(?:为|是)?|仅|作为|用作)?(?:未来|明年|本期|产品|项目|下阶段|功能|验收|建设|年度)?(?:规划|计划|设想|目标|愿景|演示|草案|示例|待办)(?:如下)?\s*[：:，,。\n]/u.test(
+    prefix,
+  );
+}
+
+// Used only for a new, project-local entry. A positive answer permits
+// one ordinary verification, never a write or an inferred restriction.
+export function witnessEligible(text, c, part, spec) {
+  if (
+    !part.complete ||
+    part.private ||
+    spec.once ||
+    spec.validUntil != null ||
+    spec.suggested ||
+    spec.global ||
+    spec.correction
+  )
+    return false;
+  const b = Buffer.from(text),
+    [lo, hi] = c.quote;
+  const s = part.text,
+    claim = core(s).replace(ordering, "");
+  if (
+    s !== b.subarray(lo, hi).toString() ||
+    !publishable(s) ||
+    claim.length < 5 ||
+    claim.length > 256 ||
+    /[。！？!?；;\n\r“”「」：:]/u.test(claim) ||
+    /^(?:我[打想要先]|请|帮|给我|你|先|打开|点击|新增|创建|执行|试|考虑|采用|同意|建议|撤回|从未|检查|确认|批[准复]|授权|设想|举例|好像|据说|如果说)/u.test(
+      claim,
+    ) ||
+    /(?:授权|凭据|批准|审批|未决|取决于|允许我|打算|计划|希望|示例|尚未|同意|采纳|听说|曾经|暂用|批准后|之前的|上次|这一次)/u.test(
+      claim,
+    ) ||
+    bareContext.test(claim) ||
+    reference.test(claim) ||
+    continuation.test(claim) ||
+    detached.test(claim) ||
+    personalFact.test(claim) ||
+    preference.test(claim) ||
+    question.test(claim) ||
+    pureTask.test(claim) ||
+    request.test(claim) ||
+    prerequisite.test(claim) ||
+    reserved(claim) ||
+    sharedLimit.test(claim) ||
+    denial.test(claim) ||
+    reported.test(claim) ||
+    suggestion.test(claim) ||
+    crossProject.test(claim) ||
+    projectIntentHeld(text, c, part)
+  )
+    return false;
+  const fact = c.projectBasis === "projectFact";
+  if (
+    fact &&
+    (!spec.explicit ||
+      /^(?:必须|需要|要求|想|要|将|应|可否|拟)|以后|必须|一律|每次|应该|需[要在]|不得|应当/u.test(
+        claim,
+      ))
+  )
+    return false;
+  const before = b.subarray(0, lo).toString(),
+    after = b.subarray(hi).toString();
+  const openingFact = fact && !part.qualified && !before.trim();
+  const commaBoundary = openingFact && /^\s*[,，]/u.test(after);
+  if (
+    after.trim() &&
+    !commaBoundary &&
+    !/[。.!！；;]\s*$/u.test(s) &&
+    !/^\s*[。.!！；;]/u.test(after) &&
+    !/^[ \t]*[\r\n]/u.test(after)
+  )
+    return false;
+  if (itemContext(text, lo, hi, fact) === null) return false;
+  const left = before
+    .trimEnd()
+    .replace(/(?:^|\s)(?:\d{1,2}[.、）)]|[-*])$/u, "")
+    .trimEnd();
+  if (
+    left &&
+    !/[。.!！?？；;]$/u.test(left) &&
+    !listHeading(left.split(/\r?\n/u).at(-1)) &&
+    !(fact && /(?:^|[。\r\n])(?:当前|项目)?现状[：:]$/u.test(left))
+  )
+    return false;
+
+  // A deadline in another complete, named instruction is evidence about
+  // that instruction. A header, shared limit or unresolved reference stays
+  // a veto. All neighbours, even separate ones, reach the same verifier.
+  const eligibleNeighbor = ({ text: line }) => {
+    const item = line.trim().replace(ordering, "");
+    if (!item || listHeading(item) || /^(?:当前|项目)?现状[：:]$/u.test(item))
+      return true;
+    if (
+      continuation.test(item) ||
+      bareContext.test(core(item)) ||
+      reported.test(item) ||
+      sharedLimit.test(item) ||
+      reserved(item) ||
+      prerequisite.test(item) ||
+      proposed.test(item) ||
+      crossProject.test(item) ||
+      /(?:撤回|待定|前提|例外|除外|仅在|仅限|试行|试用|暂不|演示|尚未|未定|不适用|只限|只在|不同意|截止|过期|条件是|为止|全部|以上|前述|同上|未经|不再|另议|第[一二三四五六七八九十0-9]+[条项点]|[：:]$)/u.test(
+        item,
+      )
+    )
+      return false;
+    if (openingFact && question.test(item)) return true;
+    if (
+      !denial.test(item) &&
+      !oneOff.test(item) &&
+      !suggestion.test(item) &&
+      !timeHeading(core(item)) &&
+      !dependency.test(item) &&
+      !circumstance.test(item) &&
+      !question.test(item) &&
+      !reference.test(item) &&
+      !provisional.test(item)
+    )
+      return true;
+    // Require a complete independent sentence with a different concrete
+    // subject. A dangling "this week" or a bare recommendation never fits.
+    if (
+      denial.test(item) ||
+      suggestion.test(item) ||
+      reference.test(item) ||
+      provisional.test(item)
+    )
+      return false;
+    if (question.test(item)) return independentQuestion(s, item);
+    return (
+      !sharesName(s, item) &&
+      /[。！!;；.]$/u.test(item) &&
+      /[\p{L}\d]{2,18}(?:显示|提醒|要求|保存|排序|隐藏|列出|提交|导出|处理|检查|核对|只讲|同步|放在|放到|放中间|改用|写成|亮起|展示|使用|生成|提供|采用|需要|发布|发送|计算)/u.test(
+        item,
+      ) &&
+      !/以下|上述|本组|本项目|本次|这几|这些|下面|只用|只限|仅|都|全部|适用/u.test(
+        item,
+      )
+    );
+  };
+  return (
+    spans(before, [], false).every(eligibleNeighbor) &&
+    spans(commaBoundary ? after.trimStart().slice(1) : after, [], false).every(
+      eligibleNeighbor,
+    )
   );
 }

@@ -75,6 +75,8 @@ const schemas = {
     basis: enumeration("projectFact", "projectRule", "other"),
     relation: enumeration(...relations),
     horizon: enumeration(...horizons),
+    subject: nullable,
+    predicate: nullable,
     difference: nullable,
   }),
 };

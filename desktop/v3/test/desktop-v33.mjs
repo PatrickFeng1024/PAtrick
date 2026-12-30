@@ -1018,6 +1018,14 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         [{ blocked: "项目已覆盖" }, "项目已覆盖"],
         [{ conflict: true }, "与已有内容冲突"],
         [{ automatic: false }, active],
+        [
+          {
+            referenceOnly: true,
+            automatic: false,
+            conditions: { audience: "any", workType: "any" },
+          },
+          reference,
+        ],
         [{ scope: "work/w", projectId: null }, active],
         [{ scope: "global", global: true, projectId: null }, active],
         [{ action: "显示上次上报时间" }, active],
@@ -1062,7 +1070,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         ["原稿冲突", "项目已覆盖", "与已有内容冲突"],
       );
       await filter.selectOption("active");
-      assert.equal(await rows.getByText(reference).count(), 1);
+      assert.equal(await rows.getByText(reference).count(), 2);
       assert.equal(await rows.getByText("与已有内容冲突").count(), 0);
       await filter.selectOption("all");
       const scope = page.getByLabel("范围", { exact: true });

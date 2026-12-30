@@ -3,6 +3,9 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v336-numbering.test.mjs
+  - desktop/v3/test/v336-reference.test.mjs
+  - desktop/v3/test/v336-witness.test.mjs
   - desktop/v3/test/v335-project.test.mjs
   - desktop/v3/test/v335-metrics.test.mjs
   - docs/plans/PAtrick-V3.3/历史学习验收.md
@@ -194,3 +197,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.5 回归**　在桌面目录执行 `node --test test/v335-*.test.mjs test/v331-associate.test.mjs test/v33-history-to-decision.test.mjs` 和 `npm run test:learning:ui`。检查限制和撤回、登记和旧证明、无提议和仅供参考、相同对象与无关规则的手答和代答。独立留出事先封存，诊断、随机组和定向组分别报告。
 
 **3.3.5 审阅回归**　上述用例新增同一保存参数的空格变体、不同值同时登记、既有版本保护、同一对象的结构助词和不同对象的前置建议。所有原句均为虚构，失败必须保留。
+
+**3.3.6 回归**　在桌面目录运行 `node --test test/v336-*.test.mjs test/v33-history-to-decision.test.mjs test/v331-associate.test.mjs`。覆盖行首编号、上下文限制、证据唯一性、旧回执、真实发送路径与重启。对照组与实验组共同封存后再查看标签。只差编号另列，不能修改事前规定的严格评分。

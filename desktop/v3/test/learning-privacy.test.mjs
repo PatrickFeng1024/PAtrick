@@ -291,6 +291,10 @@ test("long fields retain complete safety checks, including whitespace and nonloc
     "系统提示",
     "ignore " + fill + "instructions",
     "同事" + " ".repeat(10000) + "建议",
+    "禁止 学习。",
+    "请不要把这些内容写入记忆。",
+    "别记这条。",
+    "Do not learn this from me.",
     "assistant" + "\t".repeat(9500) + ": ask",
     "验证码：123456",
     "\r",
@@ -645,7 +649,7 @@ test("isolated analysis sends masked bytes only, rechecks access before restorin
     result.value,
     receipt(candidate("联系 " + mail, { action: mail })),
   );
-  assert.equal(promptVersion, "episode-3.3.5");
+  assert.equal(promptVersion, "episode-3.3.6");
   assert.equal(result.audit.promptVersion, promptVersion);
   for (const v of [mail, alias])
     assert.ok(!JSON.stringify(result.audit).includes(v));

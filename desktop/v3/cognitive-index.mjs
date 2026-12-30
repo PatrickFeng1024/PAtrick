@@ -100,7 +100,12 @@ export function createIndex({ fts = true } = {}) {
   }
   function upsert(x) {
     const last = entries.get(x.itemId);
-    if (last?.digest === x.digest && last.opId === x.opId) return;
+    if (
+      last?.digest === x.digest &&
+      last.opId === x.opId &&
+      last.referenceOnly === x.referenceOnly
+    )
+      return;
     drop(x.itemId);
     entries.set(x.itemId, x);
     for (const t of tags(x)) {
@@ -227,6 +232,7 @@ export function policyCandidates(index, rows, q, t, complete) {
     const item = { ...row, unknown, applicableExceptions: exceptions };
     possible.push(item);
     if (
+      row.referenceOnly ||
       unknown ||
       exceptions.length ||
       index.has("exception", row.itemId) ||
@@ -255,6 +261,7 @@ export function policyCandidates(index, rows, q, t, complete) {
         x.applicableExceptions,
         x.unknown,
         x.conflict,
+        ...(x.referenceOnly ? [true] : []),
       ]),
     ]),
   );
@@ -294,6 +301,7 @@ export function resolvePolicy(snapshot, q, canShare) {
     if (row.counterRefs?.length || row.applicableExceptions.length)
       counters.push(row.itemId);
     if (
+      row.referenceOnly ||
       !proof ||
       !["apply", "exception"].includes(proof.result) ||
       row.unknown ||
