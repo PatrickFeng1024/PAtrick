@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-31
 sources:
+  - docs/plans/PAtrick-V3.3/3.3.14-拒绝保护与原文核对.md
   - desktop/v3/learning-consent.mjs
   - desktop/v3/test/v3312-postposed.test.mjs
   - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
@@ -258,3 +259,5 @@ flowchart TB
 **3.3.13 实测**　[原文核对与改进试验](../docs/plans/PAtrick-V3.3/3.3.13-原文核对与改进试验.md)记录 13 个诊断会话、7 个新留出及 8 个旧会话的回归。旧的协作许可不再作长期标准，新留出仍有工作范围误判。个人选择与交付证据不足，未验实际代答准确率。
 
 **3.3.14**　[产品设计 P29](../docs/requirements/PAtrick产品设计-V3.3.md)说明拒绝、主动发送和停止学习的区别。[技术设计 T29](../docs/plans/PAtrick技术设计-V3.3.md)在替换隐私值前识别整条输入的限制，进程页回看旧案例时再次检查。自然语言可能漏识。不愿交出整段内容时请选仅本机整理。
+
+**3.3.14 历史学习**　[本轮真实核对](../docs/plans/PAtrick-V3.3/3.3.14-拒绝保护与原文核对.md)在 13 个诊断会话中完成 12 个，记忆 1/1、标准 0/3。另 3 个真实留出完成，唯一的预标标准适用范围有分歧，未生效。隐私回归挡住已知拒绝，普通请求仍有误拦。两端判断虚构例外关系的成绩不代表实际工作能正确代答。
