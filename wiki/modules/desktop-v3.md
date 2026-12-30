@@ -1,8 +1,21 @@
 ---
 title: "V3 桌面客户端"
 category: modules
-updated: 2026-12-29
+updated: 2026-12-30
 sources:
+  - docs/requirements/PAtrick产品设计-V3.3.md
+  - docs/plans/PAtrick技术设计-V3.3.md
+  - desktop/v3/learning-contract.mjs
+  - desktop/v3/learning-privacy.mjs
+  - desktop/v3/learning-statements.mjs
+  - desktop/v3/test/history-native.test.mjs
+  - desktop/v3/test/learning-privacy.test.mjs
+  - desktop/v3/test/desktop-v33.mjs
+  - desktop/v3/test/v33-history-to-decision.test.mjs
+  - desktop/v3/test/v33-judgments.test.mjs
+  - desktop/v3/test/v33-proof.test.mjs
+  - desktop/v3/test/v33-source.test.mjs
+  - desktop/v3/test/v33-view.test.mjs
   - docs/plans/PAtrick-V3.2/实施与验收.md
   - desktop/v3/LearningRange.jsx
   - desktop/v3/cognitive-upgrade.mjs
@@ -215,6 +228,12 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**V3.3 历史学习**　[产品流程](../../docs/requirements/PAtrick产品设计-V3.3.md)和[实现边界](../../docs/plans/PAtrick技术设计-V3.3.md)覆盖当前与归档。读取来源元数据后，由本机将目录身份与项目匹配。仅本人、有明确范围及持续意图的完整语句才可形成生效判断。推断还须满足跨工作独立性、条件、方向及对应交付证据。以决定为单位校验回执，未关联的整体验收不计入。
+
+后台提取与复核用[同一隐私模块](../../desktop/v3/learning-privacy.mjs)处理，临时代号逐请求更换，复核页进度不依赖随机代号。设置中的输入、提议和会话分别计数。`learningTask({action: "cases", batchId, offset})` 每次最多按原授权回读 8 条本地案例。操作不传任意定位符，撤回后不能再次读取。工作学习引用早前证据须额外选择并验证既有许可。
+
+在 `desktop/v3` 运行 `npm test` 及 `npm run test:learning:ui` 检查合成样本和界面。真实对照需另行授权和独立资料目录，不将原话、代号或定位符纳入仓库。
 
 **V3.2 · 原生对话与个人判断**
 

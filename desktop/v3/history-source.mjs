@@ -1,6 +1,7 @@
 // This client has no write, load or resume path. Only the host supplies the
 // grant, checkpoints and native locators. Never forward RPC errors or stderr.
 import { choiceLabel, resolveChoice, pairRisk } from "./decisions.mjs";
+import { analysisPrompt } from "./transcript.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { delimiter, isAbsolute, join } from "node:path";
@@ -259,6 +260,22 @@ export async function identity(client) {
 }
 
 const sourceKinds = ["cli", "vscode", "appServer"];
+// Both native adapters use local absolute paths only. Do not normalize an
+// ambiguous hint into a different project or forward it to durable storage.
+export function nativeDirectory(path) {
+  if (
+    typeof path !== "string" ||
+    !path.isWellFormed() ||
+    Buffer.byteLength(path) > 4096 ||
+    !isAbsolute(path) ||
+    path === "/" ||
+    path.includes("//") ||
+    /[\\\p{Cc}]|\/\.{1,2}(?:\/|$)/u.test(path)
+  )
+    return;
+  return path.replace(/\/$/, "");
+}
+
 function interactive(t) {
   return (
     sourceKinds.includes(t.source) &&
@@ -948,12 +965,11 @@ async function readPage(request, job, owner, binding) {
       const current = await readTurns(request, job, owner, state, checkpoint);
       // Visibility alone is insufficient for generated app-server input or
       // legacy imports. Keep these local until the host binds their author.
-      const { cwd } = selected;
-      const hasDirectory =
-        opaque(cwd) &&
-        cwd.isWellFormed() &&
-        isAbsolute(cwd) &&
-        !/\p{Cc}|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/u.test(cwd);
+      const cwd = nativeDirectory(selected.cwd);
+      if (current.rows.some((row) => analysisPrompt(row.text))) {
+        result.skipped += current.rows.length;
+        return result;
+      }
       for (const row of current.rows) {
         if (
           selected.source === "appServer" ||
@@ -962,7 +978,7 @@ async function readPage(request, job, owner, binding) {
           row.ownerVerified = false;
         // Only the account-filtered listing can supply this host hint. Keep
         // it out of spreads, serialization, evidence and saved checkpoints.
-        if (hasDirectory) Object.defineProperty(row, "cwd", { value: cwd });
+        if (cwd) Object.defineProperty(row, "cwd", { value: cwd });
       }
       // A gap repair may encounter the same message again. Skip only the
       // committed bytes for this source/account. A changed text must reach
@@ -1113,21 +1129,30 @@ function ms(value) {
   return time <= 8640000000000000 ? time : null;
 }
 
-async function stateMetadata(root) {
+async function stateMetadata(root, lookup) {
   const file = join(root, "state_5.sqlite");
   const stat = await nodeStat(file);
   if (!stat) return;
   const check = async () => {
     for (const side of ["-wal", "-journal", "-shm"]) {
       const s = await nodeStat(file + side);
-      if (s?.size && side !== "-shm") throw changed();
+      if (s?.size && side === "-journal") throw changed();
     }
     const now = await nodeStat(file);
-    if (!now || localStamp(now) !== localStamp(stat)) throw changed();
+    // Check identity, not mtime. A checkpoint may update the main file
+    // without replacing the database under our read transaction.
+    if (
+      !now ||
+      now.dev !== stat.dev ||
+      now.ino !== stat.ino ||
+      now.birthtimeNs !== stat.birthtimeNs
+    )
+      throw changed();
   };
   await check();
   const url = pathToFileURL(file);
-  url.search = "?immutable=1&mode=ro";
+  // immutable=1 ignores committed WAL frames. Let SQLite pin a snapshot.
+  url.search = "?mode=ro";
   const db = new DatabaseSync(url.href, {
     readOnly: true,
     allowExtension: false,
@@ -1154,15 +1179,19 @@ async function stateMetadata(root) {
     // an archive operation that also touched this clock.
     const query = db.prepare(`SELECT id, archived, source,
       ${field("agent_role")} agentRole, ${field("originator")} originator,
+      ${field("agent_nickname")} agentNickname, ${field("parent_thread_id")} parentThreadId,
+      ${field("forked_from_id")} forkedFromId, ${field("attached_to_thread_id")} attachedToThreadId,
+      ${field("ephemeral")} ephemeral,
       ${field("archived_at")} archivedAt,
       coalesce(${field("last_activity_at")},${field("updated_at_ms")},${field("updated_at")}) activity
-      FROM threads`);
-    for (const r of query.iterate()) {
+      FROM threads${lookup ? " WHERE id=?" : ""}`);
+    for (const r of query.iterate(...(lookup ? [lookup] : []))) {
       if (!validId(r.id) || ![0, 1].includes(r.archived) || threads.has(r.id))
         throw protocol("state");
       const at = ms(r.activity);
       threads.set(r.id, {
         excluded: !interactive(r),
+        nativeSource: r.source,
         archived: !!r.archived,
         at:
           r.archivedAt &&
@@ -1246,6 +1275,7 @@ async function catalog(root, signal, isInternal) {
           accountRef,
           archived,
           at: meta?.at ?? null,
+          nativeSource: meta?.nativeSource,
           sourceRev: localStamp(file),
           end: Number(file.size),
           compressed: !!match[3],
@@ -1337,6 +1367,14 @@ export function codexHistorySource({
           "Codex 资料库已变化",
         );
       let path = paths.get(entry.sourceRev);
+      if (entry.nativeSource) {
+        // The rollout inode alone cannot vouch for the current source after
+        // an index change (e.g. reclassified as a fork or internal session).
+        const state = await stateMetadata(root, entry.id);
+        const meta = state?.threads.get(entry.id);
+        if (!meta || meta.excluded || meta.nativeSource !== entry.nativeSource)
+          throw changed();
+      }
       const current = path && (await nodeStat(path));
       if (!current || localStamp(current) !== entry.sourceRev) {
         const page = await list({ signal });
@@ -1377,9 +1415,21 @@ export function codexHistorySource({
         const input = blocks(handle, start, entry.end, signal);
         const scan = (stream) =>
           scanJsonl(stream, {
+            // Avoid repeatedly decoding or hashing a large native session.
+            // Keep the row cap and original page layout for legacy pins.
+            ...((entry.compressed || !entry.archived) && entry.nativeSource
+              ? { maxBytes: 12 * 1024 * 1024 }
+              : {}),
             ...options,
             start,
+            // A seek skips the session header. Supply a separate bounded
+            // prefix from the same checked descriptor for this read only.
+            header:
+              start && entry.nativeSource
+                ? blocks(handle, 0, start, signal)
+                : null,
             expectedId: entry.id,
+            expectedSource: entry.nativeSource,
             compressed: entry.compressed,
           });
         let result;
@@ -1398,18 +1448,44 @@ export function codexHistorySource({
             decoder.destroy();
             producerError = await producer;
           }
-          if (producerError && !result.next) throw producerError;
+          if (producerError && !result.next && !result.internal)
+            throw producerError;
         } else result = await scan(input);
-        if (!result.next && result.gaps.every((g) => g.code === "TAIL"))
-          result.proof = {
-            end: entry.end,
-            digest: await prefixHash(handle, entry.end, signal),
-          };
-        const after = await nodeStat(path);
+        // A live JSONL can grow while other sessions take their turn.
+        // Pin the authorized byte range on the first successful read;
+        // only a revalidated prefix may be reopened after an append.
         if (
-          !after ||
-          localStamp(after) !== localStamp(stat) ||
-          localStamp(await handle.stat({ bigint: true })) !== localStamp(stat)
+          result.gaps.every((g) => g.code === "TAIL") &&
+          (!result.next || (!entry.archived && !entry.compressed))
+        )
+          result.proof =
+            proof?.end === entry.end
+              ? proof
+              : {
+                  end: entry.end,
+                  digest: await prefixHash(handle, entry.end, signal),
+                };
+        const after = await nodeStat(path);
+        if (!after) throw changed();
+        if (localStamp(after) !== localStamp(stat)) {
+          // An active client can append during the read itself. Accept only
+          // growth of this exact file, with a previously pinned prefix.
+          if (
+            entry.archived ||
+            entry.compressed ||
+            proof?.end !== entry.end ||
+            stat.ino !== after.ino ||
+            stat.dev !== after.dev ||
+            after.size <= stat.size ||
+            (await prefixHash(handle, entry.end, signal)) !== proof.digest
+          )
+            throw changed();
+          const stable = await nodeStat(path);
+          if (!stable || localStamp(stable) !== localStamp(after))
+            throw changed();
+        }
+        if (
+          localStamp(await handle.stat({ bigint: true })) !== localStamp(after)
         )
           throw changed();
         return result;

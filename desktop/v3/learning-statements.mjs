@@ -1,0 +1,278 @@
+// All positions on the evidence side refer to the original UTF-8 text.
+// In particular, normalizing punctuation must never normalize the source.
+import { safe } from "./experience.mjs";
+import { privacyRanges } from "./learning-privacy.mjs";
+
+const bytes = Buffer.byteLength;
+export const publishable = (s) =>
+  typeof s === "string" &&
+  !/[\r\n]/u.test(s) &&
+  safe(s, 1) &&
+  privacyRanges(s)?.length === 0;
+
+export const overlaps = (ranges, [lo, hi]) =>
+  ranges == null || ranges.some(({ start, end }) => start < hi && end > lo);
+export const cutsRange = (ranges, at) =>
+  ranges.some(({ start, end }) => start < at && at < end);
+
+const finalMarks = /[。.!！；;？?\s]+$/u;
+export const core = (s) => s.trimStart().replace(finalMarks, "");
+
+// Commas are not sentence boundaries in general. Split only before an
+// independently identifiable subject/intent, never after a bare qualifier.
+const startOfIntent =
+  /^(?:我(?:的)?(?:负责|是|在|偏好|更?喜欢|习惯|倾向|常用|以后|今后|希望|通常|职责|规则|要求|判断标准)|习惯|偏好|用的是|本项目|这个项目|该项目|所有项目|跨项目|以后|今后|往后|默认|每次|长期|更正|纠正|请记住|这次|本次|这回|今天|上次|另外|还有|联系人|联系(?:方式|我)|邮箱|电话|地址|网址|链接|路径|邮件地址|能否|请问|是否|I (?:am|prefer|usually)|from now on|always|contact|email)/iu;
+const dependency =
+  /(?:除非|除外|例外|除了|以外|之外|只要|只在|仅在|仅当|只限|仅限|只对|仅对|只适用|仅适用|限于|前提|否则|但|不过|然而|除去|如果|假如|要是|即使|即便|哪怕|若|当.+时|才(?:能|可|用|允许|采用)|情况下|不适用|不包括|不包含|另议|另行|条件是|针对|只有|一旦|除.*外|[，,](?:\s*)(?:对外|外部|内部|客户|其[他它](?:项目|情况|场景|客户)|另有|仅|限|而|反之)|(?:交付|发布|评审|发送|上线)时[，,]|(?:情况下|的话)[，,]|\b(?:unless|except|only if|only for|provided that|if|otherwise|but)\b)/iu;
+const denial =
+  /(?:不同意|不赞同|不希望|不愿意|不接受|不认可|不支持|不采纳|不确定|拒绝|否决|并非|不是|不代表|不算|没(?:有)?同意|没(?:有)?说|别记|不要记|禁止记|不(?:要|能|准|许|必|得|可|用|再)?(?:把.*)?(?:学[习会]|记住|记录|保存|收录|当成|存为)|忘记|撤销|作废|取消|当我没说|收回|说错了|不对|未定|待定|待确认|没(?:有)?(?:想好|决定|确定)|不一定|也许|可能|大概|再议|试试看|试试|看看|举例|例如|假设|假如|就好了|原话|转述|转发|(?:不|没|非)\s*(?:是|能|得|要|可|会)?\s*不|\b(?:what if|maybe|disagree|do not remember|don't remember)\b)/iu;
+const continuation =
+  /^(?:但|而是|只有|只限|仅限|仅在|只在|仅对|只对|仅此|限于|前提|否则|这只是|以上|上述|此条|这条|刚才|刚刚|前面|前一句|也不|不(?:要|能|行|适用|一定|是|对)|别|我(?:并)?不(?:同意|接受|认可|赞同|支持|确定)|并非|并不|除|例外|条件|特别是|注意[：:]|截止|截至|有效期|到期|暂时|不过|其实|更准确地说|不算|不代表|作废|收回|取消|撤销|忘记|unless\b|except\b|but\b|only\b)/iu;
+const question =
+  /[?？]|是否|能否|要不要|能不能|可以吗|可不可以|可否|是不是|怎么|如何|为什么|哪个|哪些|哪种|要不然|不如|请问|[吗么呢嘛](?:[。！\s]|$)|^(?:what|why|how|can|could|would|should)\b/iu;
+const bareContext =
+  /^(?:更正|纠正|修正|本项目|这个项目|该项目|所有项目|以后|今后|默认|我希望|我的要求|这次|仅此一次|本次|今天|本周|本月|这周|临时|暂时|这份|仅限本次|在.+(?:中|里)|[^，,。]{1,24}(?:(?<!小)时|之前|之后|期间|情况下|的话))$/u;
+const oneOff =
+  /(?:本次|这次|这一次|此次|这回|这一轮|仅此|仅这|只这|这份|这篇|本轮|当前任务|这一个|立即|马上|赶紧|这项任务|这张|本篇|先临时|临时|暂时|暂定|现在先|先按|下次再说|就这|这次例外|this time|for now|just once|one.off)/iu;
+const recurring =
+  /(?:以后|今后|往后|从今(?:天)?起|从现在起|默认|一律|始终|长期|每次|每(?:份|篇|天|周|月|年|次|个版本)|总是|通常|固定(?:用|为|使用|采用)|一直|惯例(?:是|为|[：:])|(?:约定|规范|规则|验收标准|验收门槛)(?:是|为|[：:])|我的(?:规则|判断标准)|请?记住|全局(?:通用|都|规则)|所有项目|跨项目|\b(?:always|from now on|default|every time|as a rule)\b)/iu;
+const project =
+  /(?:本|这(?:个)?|当前|该|我们(?:的)?)项目|项目(?:的?(?:文档|报告|周报|内部|对外)|内|里|中|约定|惯例|规范|规则)|(?:this|current) project\b/iu;
+const crossProject =
+  /(?:所有|全部|每个|各个|跨)(?:的)?项目|全局(?:都|通用|默认|适用|规则|偏好|[，：])|\b(?:all|across|every) projects?\b/iu;
+const preference =
+  /(?:我(?:的)?(?:更?喜欢|偏好|习惯|倾向|常用|通常|一直|不喜欢|不习惯)|^(?:习惯|偏好)|\bI (?:prefer|usually|like)\b)/iu;
+const personalFact =
+  /我(?:是|(?:在[^，,。]{0,32})?负责|的(?:职责|职位|岗位|职业|工作|母语|身份|团队|角色)|常用|使用的是|用的是|常驻|主要做)|^用的是|\bI (?:am|work|use)\b/iu;
+const request =
+  /(?:^(?:请(?!以后|今后|记住)|把|将|用|按|打开|生成|导出|设置|查看|给出|修改|改动|检查|修复|更新|切换|整理|恢复).{0,12}默认(?:值|方案|设置|配置|参数|选项|模式|模板|语言)|帮我|替我|给我(?:一|个)|请(?:你|您)?(?:先|帮|把|将|给|写|做|分析|调研|检查|生成|输出|整理)|我希望(?:你|您|能|得到|收到|有一份)(?!以后|今后|往后|每次|一直)|调研一下|一下吧|这(?:份|个任务|段)|给出选项|帮忙|先帮|试一下|请先|\bplease (?:write|create|give|make)\b)/iu;
+const negative =
+  /(?:禁止|禁用|而非|改掉|取代|代替|不(?:再|能|准|许|要|可|得|用|允许|使用|选|采用|写|发|做|放|加|保留|喜欢|习惯)|从不|绝不|别用|勿用|杜绝|避免|\b(?:never|don't|do not|must not)\b)/iu;
+const correction =
+  /(?:更正|纠正|改为|改成|改用|改回|不再|修正|取代|instead of|correction)/iu;
+
+function spans(text, ranges) {
+  const parts = [];
+  let from = 0,
+    offset = 0,
+    last = 0,
+    boundary = 0;
+  function push(end) {
+    const raw = text.slice(from, end);
+    const part = raw.trim().replace(/^(?:\d{1,2}[.、）)]|[-*] )\s*(?=\S)/u, "");
+    if (part) {
+      const prefix = raw.slice(0, raw.indexOf(part));
+      const start = boundary + bytes(prefix);
+      parts.push({ text: part, start, end: start + bytes(part) });
+    }
+    boundary += bytes(raw);
+    from = end;
+  }
+  for (const m of text.matchAll(/[。！？!?；;，,\n]+|\.(?=\s|$)/gu)) {
+    const end = m.index + m[0].length;
+    offset += bytes(text.slice(last, end));
+    last = end;
+    if (cutsRange(ranges, offset)) continue;
+    const left = text.slice(from, m.index).trim();
+    if (/^[，,]+$/u.test(m[0])) {
+      const right = text.slice(end, end + 80).trimStart();
+      if (
+        !startOfIntent.test(right) ||
+        bareContext.test(left) ||
+        dependency.test(left) ||
+        denial.test(left) ||
+        /建议|推荐|按你|听你|同意|别记|只限|截至|之前|之内|[：:]\s*$/u.test(
+          left,
+        ) ||
+        /^(?:当|在|对|只有|由于|为了|请|如果|只要)/u.test(left)
+      )
+        continue;
+      push(m.index);
+      boundary += bytes(m[0]);
+      from = end;
+    } else if (!(m[0] === "." && /^\d{1,2}$/u.test(left))) push(end);
+  }
+  push(text.length);
+  return parts;
+}
+
+// Inspect both sides even for a quote on the very first/last page. A later
+// veto or an introductory condition still belongs to the preceding decision.
+export function locateStatement(text, range, ranges) {
+  const parts = spans(text, ranges);
+  const i = parts.findIndex((p) => range[0] >= p.start && range[0] < p.end);
+  const part = parts[i];
+  if (!part) return { complete: false, private: overlaps(ranges, range) };
+  const before = parts[i - 1]?.text ?? "";
+  const after = parts[i + 1]?.text ?? "";
+  const s = part.text;
+  const quote = Buffer.from(text)
+    .subarray(...range)
+    .toString("utf8");
+  const complete =
+    range[0] === part.start && range[1] <= part.end && core(s) === core(quote);
+  const head =
+    /[：:]$/u.test(before) ||
+    bareContext.test(core(before)) ||
+    /^(?:如果|假如|若|只有|除非|只在|仅当|当.+时|以下|本次仅|仅限|前提|条件|针对)/u.test(
+      before,
+    );
+  const tail =
+    continuation.test(after) ||
+    /除非|除外|例外|不适用|不代表|别记|不要记|不同意|作废|仅限|仅此一次|这不是|这并非|不要当|不是真的/u.test(
+      after,
+    );
+  return {
+    complete,
+    text: s,
+    private:
+      overlaps(ranges, [part.start, part.end]) ||
+      (head && overlaps(ranges, [parts[i - 1].start, part.start])) ||
+      (tail && overlaps(ranges, [part.end, parts[i + 1].end])),
+    qualified:
+      head ||
+      tail ||
+      dependency.test(s) ||
+      /[：:]$/u.test(s) ||
+      parts
+        .slice(0, i)
+        .some(
+          (p) =>
+            /以下|下列|这些/u.test(p.text) &&
+            (oneOff.test(p.text) ||
+              dependency.test(p.text) ||
+              denial.test(p.text)),
+        ),
+  };
+}
+
+function expiry(s, at) {
+  const date =
+    /(?:截至|截止到?|到|有效期至|至)?\s*(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?(?:之前|前|为止|止|期间)?/u.exec(
+      s,
+    );
+  if (
+    date &&
+    /截止|截至|有效期至|到[ ]*\d{4}|之前|前|为止|止|期间/u.test(date[0])
+  ) {
+    const iso = [
+      date[1],
+      date[2].padStart(2, "0"),
+      date[3].padStart(2, "0"),
+    ].join("-");
+    const end = Date.parse(iso);
+    return Number.isFinite(end) && new Date(end).toISOString().startsWith(iso)
+      ? end
+      : NaN;
+  }
+  // Relative intervals are measured from the utterance, never from replay.
+  if (
+    /(?:本周|这周|本月|这个月|今天|今日)/u.test(s) &&
+    !/从(?:今天|今日)起/u.test(s)
+  ) {
+    const d = new Date(at);
+    d.setHours(0, 0, 0, 0);
+    if (/本周|这周/u.test(s))
+      d.setDate(d.getDate() + 7 - ((d.getDay() + 6) % 7));
+    else if (/本月|这个月/u.test(s)) d.setMonth(d.getMonth() + 1, 1);
+    else d.setDate(d.getDate() + 1);
+    return d.getTime();
+  }
+  if (
+    date ||
+    /期间|截止|截至|到期|试点|试行|[0-9一二三四五六七八九十]+月|下周|下月|这段时间|最近|暂用|近期|目前|短期|这几天|本季度|今年|明年|明天|今晚|上周|昨天|到.+为止|未来.{0,8}[天周月年]|(?:until|today|tomorrow|this week|next week)/iu.test(
+      s,
+    )
+  )
+    return NaN;
+  return null;
+}
+
+export function qualified(text) {
+  return dependency.test(text) || denial.test(text) || oneOff.test(text);
+}
+
+export function interpret(part, candidate, at) {
+  const s = part.text ?? "";
+  const end = expiry(s, at);
+  const timed =
+    Number.isFinite(end) && end > at && candidate.duration === "limited";
+  const once =
+    oneOff.test(s) ||
+    candidate.duration === "once" ||
+    ((end !== null || candidate.duration === "limited") && !timed);
+  const global =
+    crossProject.test(s) &&
+    !/(?:不|非|并非|不适用|不包括|除外).{0,8}(?:全部|所有|每个|全局|跨项目)/u.test(
+      s,
+    );
+  const suggested =
+    /(?:按|听|依|照|采纳|接受|同意|采用|就用|赞同).{0,8}(?:推荐|建议|你说|你的|你选)|推荐的|你建议|你推荐|as (?:you )?(?:recommended|suggested)/iu.test(
+      s,
+    );
+  const uncertain =
+    !part.complete ||
+    bareContext.test(core(s)) ||
+    part.qualified ||
+    question.test(s) ||
+    denial.test(s) ||
+    /^(?:同意|不同意|好的?|可以|没问题|行|是的?|嗯|收到|ok|yes|no)[。！!.]*$/iu.test(
+      s,
+    ) ||
+    /(?:都这样|按上次|和之前一样|照旧|就这样|照此|就按这个|同上|按原来|按这个来|以后再说|以后再定|以后再议|我建议)/u.test(
+      s,
+    );
+  const durable =
+    recurring.test(s) ||
+    (project.test(s) &&
+      /(?:都(?:用|要|写|使用|采用|遵循)|统一|固定|始终|一律|通用|标准是|惯用|约定|惯例|规定|默认|必须(?:用|使用|采用|遵循))/u.test(
+        s,
+      ));
+  // A dated deliverable still is a single task. A bounded convention
+  // needs a recurring object and a verifiable way of handling it.
+  const boundedRule =
+    timed &&
+    /(?:文档|报告|周报|月报|日报|汇报|回复|记录|说明).{0,16}(?:用|采用|保持|先写|先列|统一|遵循|不得|禁止)/u.test(
+      s,
+    );
+  const isCorrection = correction.test(s);
+  const habit = preference.test(s);
+  const fact =
+    personalFact.test(s) || (timed && /我在|我(?:目前)?住|我驻/u.test(s));
+  const choice = candidate.kind === "choice";
+  const command =
+    /^(?:请|帮我|把|将|先|给我|检查|修复|生成|提取|设置|调整|更新|修改|整理|输出|使用默认|按默认|用默认)/u.test(
+      s,
+    ) && !/以后|今后|往后|从现在起|每次|一律|长期|始终|记住/u.test(s);
+  const explicitIntent =
+    candidate.kind === "fact"
+      ? fact
+      : candidate.kind === "preference"
+        ? habit || durable
+        : candidate.kind === "correction"
+          ? isCorrection && (durable || /更正|纠正|修正/u.test(s))
+          : candidate.kind === "standard" &&
+            !habit &&
+            !fact &&
+            (durable || boundedRule);
+  return {
+    once,
+    global,
+    suggested,
+    uncertain,
+    project:
+      /本项目|这(?:个)?项目|当前项目|该项目|我们(?:的)?项目|(?:this|current) project\b/iu.test(
+        s,
+      ),
+    negative: negative.test(s),
+    validUntil: timed ? end : null,
+    correction: isCorrection,
+    explicit:
+      !choice &&
+      explicitIntent &&
+      !command &&
+      !request.test(s) &&
+      (candidate.duration === "long" || timed) &&
+      core(s).length >= 3,
+  };
+}

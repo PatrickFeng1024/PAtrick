@@ -309,6 +309,237 @@ Markdown 原文|Markdown source
 将移除该条目和所有旧版，并阻止同源重放。原工作、已发消息、外部副本及旧备份仍保留。|This removes all versions and prevents reimport from the same source. Original tasks, sent messages, external copies and old backups remain.
 确认忘记所有版本|Forget all versions
 工作中学习|Learning from work
+选择来源|Choose sources
+预览范围|Preview scope
+选择处理方式|Choose processing
+提取|Extraction
+提取模型|Extraction model
+提取强度|Extraction effort
+独立核对|Independent review
+独立核对模型|Review model
+独立核对强度|Review effort
+全部|All
+个|chats
+最近|Last
+· 实际|· Available
+已处理|Processed
+· 已变更|· Changed
+· 新增|· New
+· 无法读取|· Unreadable
+后台学习会用临时代号替换可识别的隐私内容，不能安全分开的部分只留本机。你主动发送的工作消息仍按原文交给所选智能体。|Background learning replaces identifiable private details with temporary aliases. Content that cannot be safely separated stays on this device. Work messages you send directly go to the selected agent exactly as written.
+允许复核其他批次的相关旧证据|Allow review of relevant evidence from earlier batches
+默认关闭。仅限同一处理端、同一账号和相同用途，且原授权仍有效的证据。|Off by default. Only evidence still authorized for the same processor, account and purpose is eligible.
+操作未完成，请重新统计|Action incomplete. Count conversations again.
+已开始后台学习|Background learning started
+已开始本机整理，未开启在线分析|Local processing started. Online analysis is off.
+从会话历史学习|Learn from chat history
+从过去的对话里记住你的偏好，学会你如何取舍。你可以在分身里查看原话、修改或撤回。|PAtrick learns your preferences and decisions from past conversations. In Twin, you can check your original words, make changes or revoke access.
+本机 · 当前与归档会话|On this device · Current and archived chats
+请检查登录和版本|Check sign-in and version
+统计时核验来源|Source verified when counting
+授权智能体后，新工作默认允许用公开关键词联网调研，并按生效的判断标准自动代答。可在「设置 → 编排」关闭。|After you authorize an agent, new tasks allow public keyword searches and automatic replies using active rules. Turn these off in Settings → Orchestration.
+授权 Agent 后，新工作默认允许用公开关键词联网调研，并按生效的判断标准自动代答。可在「设置 → 编排」关闭。|After you authorize an agent, new tasks allow public keyword searches and automatic replies using active rules. Turn these off in Settings → Orchestration.
+只读本机 CLI 和桌面端当前及归档索引。未核实归属的内容仅供本机核对。|Read only current and archived indexes from the local CLI and desktop app. Content with unverified authorship stays on this device for review.
+仅整理点击授权前完成的轮次。默认在本机处理，仅读取已就绪的来源，不接管会话或修改原件。可暂停或撤回，中间摘录最多保留 24 小时。|Only turns completed before authorization are processed. Processing is local by default and uses ready sources only. Original chats remain unchanged. Pause or revoke at any time. Temporary excerpts are kept for up to 24 hours.
+仅核对身份与读取能力…|Checking identity and read access only…
+· 取消勾选后可重试，此次不会读取。|· Uncheck to retry. This source will be skipped.
+确认此电脑上所选本机索引中的用户发言来自我本人。共享设备请勿勾选。|I wrote the user messages in the selected local indexes on this device. Leave unchecked on a shared device.
+无目录的历史|History without a folder
+无目录历史的归属|Scope for history without a folder
+保留候选，不跨项目引用|Keep candidates within their original scope
+只在确认本批缺少目录的历史属于同一项目时指定。已有目录的记录仍按原目录匹配。|Select a project only if every chat without a folder in this batch belongs to it. Other chats still use their original folders.
+只统计会话信息，不读正文。开始整理后，名单保存在本机，方便扩大范围，可随时清除。|Counting uses chat metadata only. When processing starts, the list is saved locally so you can expand the scope. Clear it at any time.
+先从多少个会话开始？|How many chats should PAtrick start with?
+刷新到最新|Refresh
+前 · 合并去重后|· Unique chats through this date
+个会话，已含归档|chats including archives
+只统计到可核对的会话。部分来源不可读，请检查账号、目录及客户端版本后重试。|Only verified chats are counted. Some sources are unreadable. Check the account, folders and app version before trying again.
+个会话没有可靠日期，只在全部范围中出现。|chats lack reliable dates and are included only if you choose all chats.
+其中归档|· Archived
+没有可核对的会话，请换来源或稍后重试。|No verifiable chats. Choose a different source or try again later.
+尚无本机速度记录时，开始后先测算。前 5 个样本用于估算提取耗时。|If local timings are unavailable, the first five samples will be used to estimate extraction time.
+谁来处理这些会话？|Who should process these chats?
+个会话 · 含归档|chats · Archived
+重新授权本次范围内已撤回的会话，从原始记录重新学习|Authorize previously revoked chats in this selection and learn from the originals again
+仅本机整理|Process on this device only
+读取正文，建立定位。暂不提取记忆和判断标准。|Index chat content locally without extracting memories or decision criteria.
+查看可用于在线分析的智能体|Show agents for online analysis
+暂无支持隔离分析的账号。请检查登录和版本，或先在本机整理。|No account supports isolated analysis. Check sign-in and version, or process locally first.
+在线提取和核对 · 使用此账号的额度|Online extraction and review · Uses this account’s quota
+接收|to receive excerpts from
+所选会话的必要问答片段，可能包含私人或项目资料。会消耗额度，结果以 Markdown 保存在本机。本次不授权以后分享或读取新增历史。|chats. Necessary questions and answers may include personal or project details. This uses quota and saves results locally as Markdown. Future sharing and new chats require separate permission.
+返回|Back
+稍后再说|Later
+导入文件与旧版来源|Import files and legacy sources
+返回会话范围|Back to chat selection
+从过往对话开始|Start with past conversations
+从你以前的选择中找回偏好和取舍。能核实作者、范围和依据的记忆与判断标准会自动生效。旧指令不会执行。|Recover preferences and decisions from past choices. Memories and rules take effect when authorship, scope and evidence are verified. Old instructions will not run.
+在设置的学习页中选择来源，或从当前工作开始。|Choose sources in Settings → Learning or start from the current task.
+正在核对…|Checking…
+允许统计会话|Allow chat count
+下一步|Next
+允许所选智能体分析并开始|Allow the selected agent to analyze and start
+允许读取并在本机整理|Allow reading and process locally
+本机工作|Local task
+处理中|Processing
+等待恢复|Waiting to resume
+正在暂停|Pausing
+定位中|Indexing
+待在线分析|Awaiting online analysis
+等待前台工作完成|Waiting for foreground work
+正在撤回|Revoking
+部分未完成|Partially complete
+已定位 · 待在线分析|Indexed · Awaiting online analysis
+待补|Pending
+提取中|Extracting
+核对中|Verifying
+等待额度|Waiting for quota
+等待联网|Waiting for a connection
+发送结果未知|Delivery unknown
+需重新授权|Renew authorization
+来源已改变|Source changed
+等待可用空间|Waiting for disk space
+待补授权|Authorization needed
+学习规则已更新，请重新选择范围并授权|Learning rules have changed. Select the scope again and renew authorization.
+学习规则已更新|Learning rules have changed
+请重新选择范围并授权。|Select the scope again and renew authorization.
+来源变化或无法复核|Source changed or cannot be verified
+证据不完整|Incomplete evidence
+模型或账号回执不符|Model or account confirmation mismatch
+分析结果格式有误|Invalid analysis result
+送达不明，重试可能重复消耗|Delivery unknown. Retrying may use quota twice.
+等待重试|Waiting to retry
+处理端不支持隔离分析|The processor does not support isolated analysis
+保存失败，请检查磁盘|Save failed. Check disk space.
+片段超出可核对范围|Excerpt too large to verify
+条目版本变化|Item version changed
+仅在本机保留|Kept on this device
+已撤回，需单独重新分析|Revoked. A separate analysis is required.
+手动修改待核对|Manual edits need review
+等待旧例授权|Awaiting access to earlier cases
+无法安全定位|Cannot safely locate the source
+分析未完成|Analysis incomplete
+来源存在缺口|Gap in source material
+计时已暂停|Timer paused
+正在测算 · 样本充足后显示预计耗时|Measuring · Estimates appear after enough samples
+总计|Total
+预计还需| · Estimated time remaining
+分钟|min
+仅限本次|This time only
+若以后也适用，请说明长期要求和范围。|If this should apply again, state the ongoing requirement and its scope.
+未能确认项目或范围|Project or scope unclear
+请指明适用的项目或工作范围。|Specify the project or tasks this applies to.
+未能确认本人表达|Authorship unverified
+请用自己的话重新说明决定。|Restate the decision in your own words.
+受推荐影响|Influenced by a recommendation
+还需你在没有推荐影响时做出的独立选择。|An independent choice without a recommendation is needed.
+涉及隐私|Private information
+仅在本机保留。可另行说明不含隐私的独立要求。|Kept on this device. You can state a separate requirement without private details.
+上下文不完整|Incomplete context
+还需完整的问题、选项和回答。|The full question, options and answer are needed.
+选择或指向不明确|Unclear choice or reference
+请说明选择了哪个选项，以及适用条件。|Identify the option you chose and when it applies.
+缺少独立证据|Insufficient independent evidence
+需在至少两项独立工作中做出一致选择，并有对应交付通过验收。|Matching choices in at least two independent tasks and a verified delivery tied to the choice are needed.
+引用未核验|Unverified quote
+需从有效来源核实本人原话及其上下文。|Your original words and context need verification against a valid source.
+与已有内容冲突|Conflicts with existing guidance
+请说明新决定是否替换旧要求，以及适用范围。|Clarify whether the new decision replaces the old one and where it applies.
+与已有内容一致|Matches existing guidance
+无需重复添加。如有变化，请说明新的要求。|No duplicate is needed. If something changed, state the new requirement.
+待复核|Review required
+需核对原话、适用条件和相关证据。|The original statement, conditions and related evidence need review.
+证据有限|Limited evidence
+还需可比较的本人决定和对应的验收结果。|Comparable decisions you made and their verified outcomes are needed.
+本人输入|Your inputs
+仅本机保留|Local only
+引用未核验的输入|Inputs with unverified quotes
+提议|Proposals
+仅作案例|Cases only
+形成中|Emerging
+已生效|Active
+未变化|Unchanged
+待核实|Pending review
+一条输入可能产生多条提议。输入和提议分别计数。|One input can yield several proposals. Inputs and proposals are counted separately.
+点击「仅作案例」可在本机查看案例和引用未核验的输入。|Open “Cases only” to read cases and inputs with unverified quotes on this device.
+案例原话|Original case excerpts
+本人原话|Your original words
+关闭案例|Close cases
+正在本机核对原话…|Checking original wording on this device…
+无法读取案例，请检查来源和授权后重新打开。|Cannot read cases. Check the source and permissions, then reopen.
+暂无可查看的案例。|No cases available to view.
+上一页|Previous page
+下一页|Next page
+未生效原因|Why items are not active
+已定位|Indexed
+个会话|chats
+个待补|pending
+学习中|Learning
+截止|As of
+· 已提取|· Extracted
+· 已核对|· Verified
+· 免核对|· No review needed
+跳过|Skipped
+处理受阻，请检查来源和授权|Processing blocked. Check sources and permissions.
+· 可重试时间|· Retry after
+查看进程 ·|View progress ·
+事件与写入明细|Event and write details
+原始事件|Raw events
+等待调度|Waiting
+输入|Inputs
+· 别名|· Aliases
+· 唯一事件|· Unique events
+· 未授权|· Unauthorized
+· 损坏|· Damaged
+· 仅本机保留|· Local only
+· 仅作案例|· Cases only
+已审阅|Reviewed
+· 待处理|· Queued
+· 待补|· Pending
+新增|New
+· 更新|· Updated
+· 合并|· Merged
+· 冲突|· Conflicts
+· 无变化|· Unchanged
+后台分析|Background analysis
+/1 · 已用|/1 · Elapsed
+秒 · 更新于|s · Updated
+发送结果不明的请求也将重新发出，可能重复消耗额度。|Requests with unknown delivery will also be sent again and may use quota twice.
+将撤销本批许可并重新核对|Revoke this batch and recheck
+条相关资料，保留原会话。已传给智能体的内容无法收回。|related items. Original chats stay intact. Content already sent to the agent cannot be recalled.
+确认重试|Confirm retry
+取消剩余|Cancel remaining
+重试待补|Retry pending
+查看或扩大范围|View or expand scope
+清除扩展名单|Clear saved list
+持续学习 ·|Ongoing learning ·
+项工作|tasks
+每项工作单独授权。停止后不再添加任务，已加入的批次可在下方取消或撤回。|Authorize each task separately. Stopping prevents new additions. You can cancel or revoke existing batches below.
+· 至|· Until
+停止新增|Stop adding
+选择要学习的工作|Choose a task to learn from
+工作|Task
+检查处理端|Check processors
+暂无可用的隔离分析模型|No model for isolated analysis is available
+未来 24 小时内，|For the next 24 hours,
+将收到此工作已有及新增的对话和交付片段。使用所选账号额度，结果保存在本机。|will receive excerpts of existing and new conversations and deliveries for this task. This uses the selected account’s quota. Results stay on this device.
+允许分析这项工作|Allow analysis of this task
+新增外部历史 ·|New external history ·
+仅本机|Local only
+未开启|Off
+自|Since
+· 已定位|· Indexed
+个会话修订 · 新增|chat revisions · Added
+条事件 · 跳过|events · Skipped
+立即检查|Check now
+暂停读取|Pause reading
+继续读取|Resume reading
+停止读取|Stop reading
+每 5 分钟仅在本机定位新增内容，不发送给在线模型。无法核对账号或起点时会跳过。|Index new content locally every five minutes without sending it to online models. Skip sources whose account or starting point cannot be verified.
+允许统计并预览起点|Allow counting and preview starting point
+· 排除已有|· Excludes
+个会话 ·|existing chats ·
+从此起点开始 · 仅本机|Start here · Local only
 手动导入|Manual import
 现有会话|Current conversations
 归档会话|Archived conversations
@@ -477,6 +708,19 @@ const helpers = {
     "status",
   ],
   "Learning.jsx": ["names", "parts", "types", "labels", "clock", "scopeName"],
+  "LearningRange.jsx": [
+    "date",
+    "steps",
+    "modelLabels",
+    "rangeTitle",
+    "countLabel",
+    "labels",
+    "blockers",
+    "estimate",
+    "caseReasons",
+    "inputLabels",
+    "proposalLabels",
+  ],
   "Feishu.jsx": ["links", "choices"],
 };
 const runtime = `
@@ -524,7 +768,11 @@ export async function localizeJSX(source, file) {
   if (!Object.hasOwn(helpers, name)) return source;
   const { program } = await parsers.babel.parse(source, {});
   const nodes = program.body.map((n) =>
-    n.type === "ExportDefaultDeclaration" ? n.declaration : n,
+    n.type === "ExportDefaultDeclaration" ||
+    (n.type === "ExportNamedDeclaration" &&
+      n.declaration?.type === "FunctionDeclaration")
+      ? n.declaration
+      : n,
   );
   const declarations = nodes.filter((n) =>
     helpers[name].includes(n.id?.name ?? n.declarations?.[0]?.id?.name),
@@ -708,7 +956,9 @@ export async function localizeJSX(source, file) {
         n.type === "CallExpression" &&
         ((n.callee.object?.name === "window" &&
           ["alert", "confirm"].includes(n.callee.property?.name)) ||
-          ["setError", "report"].includes(n.callee.name))
+          ["setError", "report"].includes(n.callee.name) ||
+          (name === "LearningRange.jsx" &&
+            ["say", "warn"].includes(n.callee.name)))
       )
         display(n.arguments[0]);
     });
@@ -789,7 +1039,7 @@ export function localePlugin() {
         resolveDir: build.initialOptions.absWorkingDir ?? process.cwd(),
       }));
       build.onLoad(
-        { filter: /[\\/](ui|Twin|Feishu|Learning)\.jsx$/ },
+        { filter: /[\\/](ui|Twin|Feishu|Learning|LearningRange)\.jsx$/ },
         async ({ path }) => {
           if (path.includes("node_modules")) return;
           return {

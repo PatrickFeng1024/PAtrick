@@ -1,7 +1,8 @@
-import { useState, useRef } from "react";
+import { useId, useState, useRef } from "react";
 import {
   ArrowRight,
   Check,
+  ChevronRight,
   LockKeyhole,
   Laptop,
   RefreshCw,
@@ -10,7 +11,12 @@ import { AgentIcon } from "./AgentIcon.jsx";
 import "./learning-range.css";
 
 const agents = ["Codex", "Antigravity"];
-const date = (value) => new Date(value).toLocaleString();
+const date = (value) => new Date(value).toLocaleString("zh-CN");
+const steps = ["选择来源", "预览范围", "选择处理方式"];
+const modelLabels = {
+  extract: ["提取", "提取模型", "提取强度"],
+  verify: ["独立核对", "独立核对模型", "独立核对强度"],
+};
 const rangeTitle = (r) =>
   r.rangeKind === "all"
     ? "全部 " + r.count + " 个"
@@ -35,6 +41,35 @@ const icons = (sources) =>
     </span>
   ));
 
+export function LearningPrivacy() {
+  return (
+    <p className="range-privacy">
+      <LockKeyhole size={16} aria-hidden="true" />
+      <span>
+        后台学习会用临时代号替换可识别的隐私内容，不能安全分开的部分只留本机。你主动发送的工作消息仍按原文交给所选智能体。
+      </span>
+    </p>
+  );
+}
+
+function PreviousEvidence({ plan, change }) {
+  return (
+    <label className="lr-choice">
+      <input
+        type="checkbox"
+        checked={plan.allowPrevious === true}
+        onChange={(e) => change({ ...plan, allowPrevious: e.target.checked })}
+      />
+      <span>
+        允许复核其他批次的相关旧证据
+        <small>
+          默认关闭。仅限同一处理端、同一账号和相同用途，且原授权仍有效的证据。
+        </small>
+      </span>
+    </label>
+  );
+}
+
 function Models({ plan, providers, change }) {
   const models = providers.find((row) => row.agent === plan.agent).models;
   return (
@@ -42,12 +77,12 @@ function Models({ plan, providers, change }) {
       {["extract", "verify"].map((stage) => {
         const field = stage + "Model";
         const efforts = models.find((m) => m.model === plan[field])?.efforts;
-        const name = stage === "extract" ? "提取" : "独立核对";
+        const [name, modelLabel, effortLabel] = modelLabels[stage];
         return (
           <div key={stage} className="lr-line">
             <strong>{name}</strong>
             <select
-              aria-label={name + "模型"}
+              aria-label={modelLabel}
               value={plan[field]}
               onChange={(e) => {
                 const model = models.find((m) => m.model === e.target.value);
@@ -64,7 +99,7 @@ function Models({ plan, providers, change }) {
             </select>
             {efforts?.length > 0 && (
               <select
-                aria-label={name + "强度"}
+                aria-label={effortLabel}
                 value={plan.effort[stage]}
                 onChange={(e) =>
                   change({
@@ -81,14 +116,7 @@ function Models({ plan, providers, change }) {
           </div>
         );
       })}
-      <label>
-        <input
-          type="checkbox"
-          checked={!!plan.allowPrevious}
-          onChange={(e) => change({ ...plan, allowPrevious: e.target.checked })}
-        />{" "}
-        同时核对先前已授权给此账号的相关片段
-      </label>
+      <PreviousEvidence plan={plan} change={change} />
     </div>
   );
 }
@@ -177,7 +205,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
     select(null);
     go(1);
   }
-  const stage = ["选择来源", "预览范围", "选择处理方式"];
+  const progressGroup = useId();
   return (
     <>
       {legacy && (
@@ -188,7 +216,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
           aria-label="从会话历史学习"
         >
           <div className="range-steps">
-            {stage.map((s, i) => (
+            {steps.map((s, i) => (
               <span key={s} aria-current={i + 1 === step ? "step" : undefined}>
                 {i + 1 < step ? <Check size={14} /> : "0" + (i + 1)}　{s}
               </span>
@@ -200,6 +228,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
               <p>
                 从过去的对话里记住你的偏好，学会你如何取舍。你可以在分身里查看原话、修改或撤回。
               </p>
+              <LearningPrivacy />
               <div className="range-grid">
                 {agents.map((a) => (
                   <label className="range-option" key={a}>
@@ -241,7 +270,6 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
                 </small>
               )}
               <div className="range-note">
-                <LockKeyhole size={16} />{" "}
                 只统计会话信息，不读正文。开始整理后，名单保存在本机，方便扩大范围，可随时清除。
               </div>
             </>
@@ -298,6 +326,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
           {step === 3 && range && (
             <>
               <h1>谁来处理这些会话？</h1>
+              <LearningPrivacy />
               <div className="range-inline">
                 {icons(sources)}　{range.count} 个会话 · 含归档 {range.archived}
               </div>
@@ -349,7 +378,9 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
                       type="radio"
                       name="processor"
                       checked={plan?.agent === row.agent}
-                      onChange={() => configure(row.plan)}
+                      onChange={() =>
+                        configure({ ...row.plan, allowPrevious: false })
+                      }
                     />
                     <AgentIcon agent={row.agent} size={22} decorative />
                     <span>
@@ -365,7 +396,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
                 <>
                   <Models {...{ plan, providers, change: configure }} />
                   <p>
-                    允许 {plan.agent} 接收{sources.join(" 与 ")}{" "}
+                    允许 {plan.agent} 接收 {sources.join(" / ")}{" "}
                     所选会话的必要问答片段，可能包含私人或项目资料。会消耗额度，结果以
                     Markdown 保存在本机。本次不授权以后分享或读取新增历史。
                   </p>
@@ -433,18 +464,27 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
         (state.learningBatches ?? [])
           .filter((b) => b.liveWorkId)
           .map((stats) => {
-            const work = state.works.find((w) => w.id === stats.liveWorkId);
+            const work = state.works?.find((w) => w.id === stats.liveWorkId);
             const b = {
               ...stats,
               cutoff: stats.createdAt,
               selectedCount: stats.total,
               sources: work?.agent ? [work.agent] : [],
-              title: work?.goal ?? "本机工作",
+              title: work?.goal,
             };
             return (
               <Batch
-                key={stats.id}
-                {...{ b, stats, call, run, pending, ask, impact }}
+                key={stats.batchId}
+                {...{
+                  b,
+                  stats,
+                  call,
+                  run,
+                  pending,
+                  ask,
+                  impact,
+                  progressGroup,
+                }}
                 history={(d) => call("learningTask", d)}
               />
             );
@@ -462,6 +502,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
               pending,
               ask,
               impact,
+              progressGroup,
               open: legacy && open,
             }}
           />
@@ -474,6 +515,10 @@ const labels = {
   queued: "排队中",
   running: "处理中",
   waiting: "等待恢复",
+  pausing: "正在暂停",
+  locate: "定位中",
+  local: "待在线分析",
+  foreground: "等待前台工作完成",
   paused: "已暂停",
   cancelled: "已取消",
   revoked: "已撤回",
@@ -494,6 +539,27 @@ const labels = {
   busy: "等待前台工作完成",
   storage: "等待可用空间",
 };
+const blockers = {
+  protocol: "学习规则已更新，请重新选择范围并授权",
+  grant: "待补授权",
+  source: "来源变化或无法复核",
+  missing: "证据不完整",
+  binding: "模型或账号回执不符",
+  format: "分析结果格式有误",
+  unknown: "送达不明，重试可能重复消耗",
+  transient: "等待重试",
+  unsupported: "处理端不支持隔离分析",
+  storage: "保存失败，请检查磁盘",
+  oversize: "片段超出可核对范围",
+  version: "条目版本变化",
+  private: "仅在本机保留",
+  withdrawn: "已撤回，需单独重新分析",
+  edited: "手动修改待核对",
+  blocked: "等待旧例授权",
+  locator: "无法安全定位",
+  failed: "分析未完成",
+  gap: "来源存在缺口",
+};
 function estimate(eta) {
   if (!eta || eta.state === "done") return "";
   if (eta.state === "waiting") return labels[eta.reason] ?? "计时已暂停";
@@ -508,8 +574,215 @@ function estimate(eta) {
     " 分钟"
   );
 }
-function Batch({ b, stats, history, call, run, pending, ask, impact, open }) {
+const caseReasons = {
+  once: ["仅限本次", "若以后也适用，请说明长期要求和范围。"],
+  scope: ["未能确认项目或范围", "请指明适用的项目或工作范围。"],
+  author: ["未能确认本人表达", "请用自己的话重新说明决定。"],
+  influence: ["受推荐影响", "还需你在没有推荐影响时做出的独立选择。"],
+  privacy: ["涉及隐私", "仅在本机保留。可另行说明不含隐私的独立要求。"],
+  fragment: ["上下文不完整", "还需完整的问题、选项和回答。"],
+  ambiguous: ["选择或指向不明确", "请说明选择了哪个选项，以及适用条件。"],
+  independence: [
+    "缺少独立证据",
+    "需在至少两项独立工作中做出一致选择，并有对应交付通过验收。",
+  ],
+  unverified: ["引用未核验", "需从有效来源核实本人原话及其上下文。"],
+  conflict: ["与已有内容冲突", "请说明新决定是否替换旧要求，以及适用范围。"],
+  unchanged: ["与已有内容一致", "无需重复添加。如有变化，请说明新的要求。"],
+  review: ["待复核", "需核对原话、适用条件和相关证据。"],
+  limited: ["证据有限", "还需可比较的本人决定和对应的验收结果。"],
+  protocol: ["学习规则已更新", "请重新选择范围并授权。"],
+};
+const inputLabels = {
+  inputs: "本人输入",
+  localOnly: "仅本机保留",
+  unverified: "引用未核验的输入",
+};
+const proposalLabels = {
+  proposals: "提议",
+  caseOnly: "仅作案例",
+  emerging: "形成中",
+  active: "已生效",
+  unchanged: "未变化",
+  pending: "待核实",
+};
+
+function Breakdown({ data, batchId, canRead }) {
+  const [page, show] = useState(null);
+  const trigger = useRef(null);
+  const panelId = useId();
+  const reasons = Object.entries(caseReasons).filter(
+    ([code]) => data.reasons?.[code] > 0,
+  );
+  const close = () => {
+    show(null);
+    trigger.current?.focus();
+  };
+  async function read(offset, previous = []) {
+    // Keep only page positions. A late response cannot replace a newer read.
+    const request = { offset, previous, loading: true };
+    show(request);
+    const finish = (result) =>
+      show((current) =>
+        current === request ? { offset, previous, ...result } : current,
+      );
+    try {
+      // This read must not refresh the app snapshot or put IPC errors in its global notice.
+      const { total, next, rows } = await globalThis.patrick.learningTask({
+        action: "cases",
+        batchId,
+        offset,
+      });
+      if (
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        (next !== null &&
+          (!Number.isSafeInteger(next) || next <= offset || next >= total)) ||
+        !Array.isArray(rows) ||
+        rows.some(
+          (row) =>
+            typeof row?.text !== "string" || typeof row.reason !== "string",
+        )
+      )
+        return finish({ error: true });
+      finish({ total, next, rows });
+    } catch {
+      finish({ error: true });
+    }
+  }
+  return (
+    <div
+      className="range-breakdown"
+      onKeyDown={(e) => {
+        if (page && e.key === "Escape") {
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <small>一条输入可能产生多条提议。输入和提议分别计数。</small>
+      {[inputLabels, proposalLabels].map((group) => (
+        <dl key={Object.keys(group)[0]} className="range-metrics">
+          {Object.entries(group).map(([field, label]) => (
+            <div key={field}>
+              <dt>
+                {field === "caseOnly" && canRead ? (
+                  <button
+                    ref={trigger}
+                    aria-expanded={!!page}
+                    aria-controls={page ? panelId : undefined}
+                    onClick={() => (page ? close() : read(0))}
+                  >
+                    {label}
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                ) : (
+                  label
+                )}
+              </dt>
+              <dd>{data[field]}</dd>
+            </div>
+          ))}
+        </dl>
+      ))}
+      {canRead && (
+        <small>点击「仅作案例」可在本机查看案例和引用未核验的输入。</small>
+      )}
+      {page && (
+        <div
+          className="range-cases"
+          key={page.offset}
+          id={panelId}
+          role="region"
+          aria-label="案例原话"
+        >
+          <div className="lr-line">
+            <strong>本人原话</strong>
+            <button autoFocus onClick={close}>
+              关闭案例
+            </button>
+          </div>
+          {page.loading ? (
+            <p role="status">正在本机核对原话…</p>
+          ) : page.error ? (
+            <p role="alert">无法读取案例，请检查来源和授权后重新打开。</p>
+          ) : !page.rows.length ? (
+            <p role="status">暂无可查看的案例。</p>
+          ) : (
+            <>
+              <small role="status">
+                {page.offset + 1}–{page.offset + page.rows.length} /{" "}
+                {page.total}
+              </small>
+              {page.rows.map(({ text, reason, at }, index) => {
+                const [why, hint] = Object.hasOwn(caseReasons, reason)
+                  ? caseReasons[reason]
+                  : caseReasons.review;
+                return (
+                  <div key={index} className="range-case">
+                    <div className="lr-line">
+                      <b>{why}</b>
+                      <small>{at ? date(at) : "时间未知"}</small>
+                    </div>
+                    <blockquote dir="auto">{text}</blockquote>
+                    <small>{hint}</small>
+                  </div>
+                );
+              })}
+              <div className="range-inline">
+                <button
+                  disabled={!page.previous.length}
+                  onClick={() =>
+                    read(page.previous.at(-1), page.previous.slice(0, -1))
+                  }
+                >
+                  上一页
+                </button>
+                <button
+                  disabled={page.next === null}
+                  onClick={() =>
+                    read(page.next, [...page.previous, page.offset])
+                  }
+                >
+                  下一页
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {!!reasons.length && (
+        <div>
+          <b>未生效原因</b>
+          <dl className="range-reasons">
+            {reasons.map(([code, [why]]) => (
+              <div key={code}>
+                <dt>{why}</dt>
+                <dd>{data.reasons[code]}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Batch({
+  b,
+  stats,
+  history,
+  call,
+  run,
+  pending,
+  ask,
+  impact,
+  open,
+  progressGroup,
+}) {
+  const [expanded, expand] = useState(false);
   const { batchId, snapshotId, processorPlan: plan } = b;
+  const breakdown = stats?.learningBreakdown ?? b.learningBreakdown;
   const p = stats && stats.total === b.selectedCount ? stats : b.progress;
   const task = (action, confirm = false) =>
     call("learningTask", { batchId, action, confirm });
@@ -518,23 +791,44 @@ function Batch({ b, stats, history, call, run, pending, ask, impact, open }) {
       await history({ batchId, action, confirm: action === "revoke" });
       ask(null);
     });
-  const state = ["revoked", "paused", "cancelled"].includes(b.state)
+  const state = ["revoking", "revoked", "paused", "cancelled"].includes(b.state)
     ? b.state
     : (stats?.state ?? b.state);
   const stopped = [
+    "revoking",
     "revoked",
     "cancelled",
     "located",
     "completed",
     "done",
   ].includes(state);
-  const current = impact?.batchId === batchId;
+  const reason = stats?.reason || stats?.reasonCode || b.reason || b.reasonCode;
+  const protocol =
+    reason === "protocol" ||
+    stats?.issues?.some((issue) => issue.reason === "protocol") ||
+    breakdown?.reasons?.protocol > 0;
+  const current = impact?.batchId === batchId && !(impact.retry && protocol);
   const local = !plan;
+  const revoked = [b.state, stats?.state].some(
+    (s) => s === "revoked" || s === "revoking",
+  );
+  const canRead =
+    expanded &&
+    !pending &&
+    !current &&
+    !revoked &&
+    ![b.state, stats?.state].includes("cancelled") &&
+    (breakdown?.caseOnly > 0 || breakdown?.unverified > 0);
   return (
     <fieldset className="range-flow range-batch" disabled={pending}>
       <div className="lr-line">
         <div className="range-inline">
-          {icons(b.sources)} · {b.selectedCount} 个会话
+          {icons(b.sources)}
+          <b>
+            {local ? "已定位" : "已处理"} {local ? p.located : p.processed} /{" "}
+            {b.selectedCount} 个会话
+          </b>
+          <span>{p.pending} 个待补</span>
         </div>
         <strong>{labels[state] ?? "学习中"}</strong>
       </div>
@@ -550,58 +844,73 @@ function Batch({ b, stats, history, call, run, pending, ask, impact, open }) {
           </>
         )}
       </small>
-      {b.title && <small>{b.title.slice(0, 100)}</small>}
+      {(b.liveWorkId || b.title) && (
+        <small>{b.title?.slice(0, 100) || "本机工作"}</small>
+      )}
       <progress
         max={b.selectedCount || 1}
         value={local ? p.located : p.processed}
         aria-label={local ? "已定位" : "已处理"}
       />
-      <div className="range-inline">
-        <b>已定位 {p.located}</b>
+      <small>
         {!local && (
           <>
-            {" "}
-            · 已提取 {p.analyzed} · 已核对 {p.verified ?? p.checked} · 免核对{" "}
-            {p.noVerification ?? p.noReview} · 已处理 {p.processed}
+            已定位 {p.located} · 已提取 {p.analyzed} · 已核对{" "}
+            {p.verified ?? p.checked} · 免核对 {p.noVerification ?? p.noReview}{" "}
+            ·{" "}
           </>
         )}
-      </div>
-      <small>
-        待补 {p.pending}　失败 {p.failed}　跳过 {p.skipped}　
-        {!stopped && state !== "paused" && estimate(stats?.eta)}
+        失败 {p.failed}　跳过 {p.skipped}　
+        {!protocol && !stopped && state !== "paused" && estimate(stats?.eta)}
       </small>
-      {stats?.reason && (
-        <p>
-          {stats.reasonText ||
-            labels[stats.reason] ||
-            "处理受阻，请检查来源和授权"}{" "}
-          {stats.retryAt && " · " + date(stats.retryAt) + " 后重试"}
-        </p>
+      {protocol ? (
+        <p>{blockers.protocol}</p>
+      ) : (
+        reason && (
+          <p>
+            {blockers[reason] ||
+              labels[reason] ||
+              stats?.reasonText ||
+              "处理受阻，请检查来源和授权"}{" "}
+            {stats?.retryAt && " · 可重试时间 " + date(stats.retryAt)}
+          </p>
+        )
       )}
-      {stats?.input && (
-        <details>
+      {(breakdown || stats?.input) && (
+        <details
+          name={progressGroup}
+          onToggle={(e) => expand(e.currentTarget.open)}
+        >
           <summary>
-            查看进程 · {labels[stats.stage] ?? labels[state] ?? "等待调度"}
+            <ChevronRight className="lr-chevron" size={16} aria-hidden="true" />
+            <span>
+              查看进程 · {labels[stats?.stage] ?? labels[state] ?? "等待调度"}
+            </span>
           </summary>
-          <p>
-            输入 {stats.input.raw} · 别名 {stats.input.aliases} · 唯一事件{" "}
-            {stats.input.unique} · 未授权 {stats.input.unauthorized} · 损坏{" "}
-            {stats.input.damaged}
-          </p>
-          <p>
-            已审阅 {stats.events.reviewed} · 待处理 {stats.events.queued} · 待补{" "}
-            {stats.events.pending} · 失败 {stats.events.failed}
-          </p>
-          <p>
-            新增 {stats.candidates.created} · 更新 {stats.candidates.updated} ·
-            合并 {stats.candidates.merged} · 冲突 {stats.candidates.conflict} ·
-            无变化 {stats.candidates.unchanged}
-          </p>
-          <small>
-            后台分析 {stats.background ?? 0}/1 · 已用{" "}
-            {Math.ceil(stats.elapsedMs / 1000)} 秒 · 更新于{" "}
-            {date(stats.updatedAt)}
-          </small>
+          {breakdown && (
+            <Breakdown
+              key={[b.epoch, b.rev, stats?.rev, canRead].join("/")}
+              data={breakdown}
+              batchId={batchId}
+              canRead={canRead}
+            />
+          )}
+          {stats?.input &&
+            (breakdown ? (
+              <details className="range-events">
+                <summary>事件与写入明细</summary>
+                <EventCounts stats={stats} />
+              </details>
+            ) : (
+              <EventCounts stats={stats} legacy />
+            ))}
+          {stats?.elapsedMs != null && (
+            <small>
+              后台分析 {stats.background ?? 0}/1 · 已用{" "}
+              {Math.ceil(stats.elapsedMs / 1000)} 秒 · 更新于{" "}
+              {date(stats.updatedAt)}
+            </small>
+          )}
         </details>
       )}
       {current ? (
@@ -630,6 +939,7 @@ function Batch({ b, stats, history, call, run, pending, ask, impact, open }) {
       ) : (
         <div className="range-inline">
           {!stopped &&
+            !protocol &&
             (["paused", "waiting", "partial"].includes(b.state) ? (
               <button onClick={() => control("resume")}>继续</button>
             ) : (
@@ -639,16 +949,18 @@ function Batch({ b, stats, history, call, run, pending, ask, impact, open }) {
             <button onClick={() => control("cancel")}>取消剩余</button>
           )}
           {stats &&
+            !protocol &&
             p.failed + p.pending > 0 &&
-            !["revoked", "cancelled", "paused"].includes(state) && (
+            !revoked &&
+            !["cancelled", "paused"].includes(state) && (
               <button onClick={() => ask({ batchId, retry: true })}>
                 重试待补
               </button>
             )}
-          {open && state !== "revoked" && (
+          {open && !revoked && (
             <button onClick={() => open({ snapshotId })}>查看或扩大范围</button>
           )}
-          {state !== "revoked" && (
+          {!revoked && (
             <button
               onClick={() =>
                 run(async () =>
@@ -675,6 +987,38 @@ function Batch({ b, stats, history, call, run, pending, ask, impact, open }) {
         </div>
       )}
     </fieldset>
+  );
+}
+
+function EventCounts({ stats, legacy }) {
+  const { input, events, candidates } = stats;
+  return (
+    <>
+      <p>
+        {legacy ? "输入" : "原始事件"} {input.raw} · 别名 {input.aliases} ·
+        唯一事件 {input.unique} · 未授权 {input.unauthorized} · 损坏{" "}
+        {input.damaged}
+        {legacy && (
+          <>
+            {" "}
+            · 仅本机保留 {stats.localOnly ?? 0} · 仅作案例 {stats.caseOnly ?? 0}
+          </>
+        )}
+      </p>
+      {events && (
+        <p>
+          已审阅 {events.reviewed} · 待处理 {events.queued} · 待补{" "}
+          {events.pending} · 失败 {events.failed}
+        </p>
+      )}
+      {candidates && (
+        <p>
+          新增 {candidates.created} · 更新 {candidates.updated} · 合并{" "}
+          {candidates.merged} · 冲突 {candidates.conflict} · 无变化{" "}
+          {candidates.unchanged}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -762,7 +1106,9 @@ function Ongoing({ state, call, run, pending }) {
                       type="radio"
                       name="work-processor"
                       checked={plan?.agent === row.agent}
-                      onChange={() => set(row.plan)}
+                      onChange={() =>
+                        set({ ...row.plan, allowPrevious: false })
+                      }
                     />
                     {icons([row.agent])} · {row.plan.accountRef.slice(0, 6)}…　
                     {row.plan.extractModel} → {row.plan.verifyModel}
@@ -772,9 +1118,11 @@ function Ongoing({ state, call, run, pending }) {
             {plan && work && (
               <>
                 <p>
-                  未来 24 小时内，{plan.agent}{" "}
-                  将收到此工作已有及新增的对话和交付片段。使用所选账号额度，结果保存在本机。不会读取其他工作。
+                  未来 24 小时内， {plan.agent}{" "}
+                  将收到此工作已有及新增的对话和交付片段。使用所选账号额度，结果保存在本机。
                 </p>
+                <LearningPrivacy />
+                <PreviousEvidence plan={plan} change={set} />
                 <button
                   className="lr-primary"
                   onClick={() =>

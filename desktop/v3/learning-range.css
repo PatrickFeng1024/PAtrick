@@ -17,6 +17,23 @@
   color: #bcc4cd;
   margin: 0;
 }
+.lr-pane .range-privacy {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--lr-card);
+  font-size: 14px;
+}
+.lr-pane .range-privacy svg {
+  margin-top: 3px;
+  color: var(--lr-accent);
+}
+.lr-consent .range-privacy {
+  margin-top: 14px;
+}
 .range-flow .range-steps,
 .range-inline,
 .range-agent,
@@ -90,7 +107,105 @@
   padding: 20px;
   border-radius: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+.lr-pane .range-batch summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0;
+}
+.range-batch summary svg {
+  flex: none;
+}
+.lr-pane .range-events summary {
+  display: list-item;
+  list-style: revert;
+  font-size: 14px;
+  color: var(--lr-muted);
+}
+.lr-pane .range-batch label {
+  margin: 0;
+}
+.range-batch .range-panel {
+  margin-top: 12px;
+  background: var(--lr-card);
+}
+.range-breakdown,
+.range-cases {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.range-metrics,
+.range-reasons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+}
+.range-metrics > div {
+  background: var(--lr-card);
+  padding: 8px 14px 12px;
+}
+.range-metrics dt {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  color: #c3cad2;
+}
+.range-metrics dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.lr-pane .range-metrics button {
+  padding: 0;
+  background: transparent;
+  color: var(--lr-accent);
+  border: 0;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.range-metrics button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.range-reasons {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  column-gap: 22px;
+  margin-top: 4px;
+  font-size: 14px;
+}
+.range-reasons > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--lr-line);
+  color: #c3cad2;
+}
+.range-reasons dd {
+  color: #eef1f5;
+  margin: 0 0 0 10px;
+}
+.range-cases {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--lr-card);
+}
+.range-case + .range-case {
+  padding-top: 12px;
+  border-top: 1px solid var(--lr-line);
+}
+.lr-pane .range-case blockquote {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .range-batch progress {
   width: 100%;
@@ -101,10 +216,34 @@
   max-width: 100%;
 }
 @container (max-width:540px) {
+  .lr-pane fieldset.range-batch,
+  .range-flow .range-panel,
+  .range-cases {
+    padding: 12px;
+  }
+  .range-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .range-metrics > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 10px;
+  }
+  .range-metrics dd {
+    font-size: 16px;
+  }
   .lr-pane .range-flow .range-option {
     flex-wrap: wrap;
   }
   .range-flow .range-option > small {
     flex-basis: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lr-pane .range-flow :is(.range-option, button, select) {
+    transition: none;
+    transform: none;
   }
 }

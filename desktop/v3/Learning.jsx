@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import "./learning.css";
-import { LearningRange } from "./LearningRange.jsx";
+import { LearningPrivacy, LearningRange } from "./LearningRange.jsx";
 import { StartupIcon } from "./Brand.jsx";
 
 const names = {
@@ -141,6 +141,7 @@ function Consent({ run, pending, welcome, close, call, projects = [], en }) {
         <p>
           从你以前的选择中找回偏好和取舍。能核实作者、范围和依据的记忆与判断标准会自动生效。旧指令不会执行。
         </p>
+        <LearningPrivacy />
       </div>
       {welcome && (
         <p>
@@ -283,8 +284,8 @@ function Consent({ run, pending, welcome, close, call, projects = [], en }) {
             <>
               <small>
                 {en
-                  ? "Only verified excerpts of your own messages go to the selected service. Each batch contains up to 6 excerpts and 8 KiB. Manual imports stay local."
-                  : "仅将已核实的本人原句发给所选处理方，在线提取偏好和判断标准。每批最多 6 条、8 KiB，不含手动文件。"}
+                  ? "Only verified excerpts of your messages go to the selected service after privacy checks and masking. Each batch contains up to 6 excerpts and 8 KiB. Manual imports stay local."
+                  : "本人片段经核实和隐私处理后，才会发给所选处理方，在线提取偏好和判断标准。每批最多 6 条、8 KiB，不含手动文件。"}
               </small>
               <label className="lr-choice">
                 <input
@@ -296,7 +297,7 @@ function Consent({ run, pending, welcome, close, call, projects = [], en }) {
                 <span>
                   {en
                     ? "Send all eligible excerpts in batches"
-                    : "允许分批发送全部符合条件的本人原句"}
+                    : "允许分批发送全部符合条件的本人片段"}
                   <small>
                     {en
                       ? "If unchecked, each source sends up to 24 excerpts per partition (current or archived), then pauses for your consent."

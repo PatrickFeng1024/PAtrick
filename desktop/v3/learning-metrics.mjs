@@ -116,15 +116,18 @@ export function learningProgress(batch, jobs) {
     const has = (...states) => list.some((j) => states.includes(j.state));
     if (list.every((j) => j.located)) located++;
     if (list.every((j) => j.extracted)) analyzed++;
-    const state = has("failed")
-      ? "failed"
-      : has("pending", "local")
-        ? "pending"
-        : has("skipped")
-          ? "skipped"
-          : list.every((j) => j.state === "done")
-            ? "processed"
-            : "processing";
+    // A partial page must not make the remaining pages appear stopped.
+    const state = has("queued", "sending", "committing")
+      ? "processing"
+      : has("failed")
+        ? "failed"
+        : has("pending", "local")
+          ? "pending"
+          : has("skipped")
+            ? "skipped"
+            : list.every((j) => j.state === "done")
+              ? "processed"
+              : "processing";
     outcomes[state]++;
     if (state === "processed" && list.every((j) => !j.requiresVerification))
       noVerification++;
@@ -143,4 +146,76 @@ export function learningProgress(batch, jobs) {
     candidates,
     updatedAt,
   };
+}
+
+// The three denominators are intentionally separate. A conversation can have
+// many inputs; a single input can have several decisions or no proposal at all.
+export function learningBreakdown(jobs) {
+  const out = {
+    inputs: 0,
+    localOnly: 0,
+    proposals: 0,
+    caseOnly: 0,
+    unverified: 0,
+    active: 0,
+    emerging: 0,
+    unchanged: 0,
+    pending: 0,
+    reasons: {},
+  };
+  const add = (key, n = 1) => {
+    if (n > 0) out.reasons[key] = (out.reasons[key] ?? 0) + n;
+  };
+  for (const j of jobs) {
+    if (j.invalid || j.reuse) continue;
+    const owner = (i) =>
+      j.anchors[i]?.actor === "owner" && !j.anchors[i].excluded;
+    const local = (j.withheld ?? []).filter(owner).length;
+    const bad = (j.unverified ?? []).filter(owner).length;
+    out.inputs += j.anchors.filter((_, i) => owner(i)).length;
+    out.localOnly += local;
+    out.unverified += bad;
+    out.proposals += j.candidates.length;
+    out.pending += Math.max(0, j.candidates.length - j.results.length);
+    add("privacy", local);
+    add("unverified", bad);
+    for (const r of j.results) {
+      if (r.caseOnly) {
+        out.caseOnly++;
+        add(r.reason ?? "unverified");
+      } else if (r.maturity === "active" && r.itemId) out.active++;
+      else if (r.maturity === "emerging" && r.itemId) {
+        out.emerging++;
+        add(r.reason ?? "independence");
+      } else {
+        out.unchanged++;
+        add(
+          r.reason ?? (r.operation === "conflict" ? "conflict" : "unchanged"),
+        );
+      }
+    }
+  }
+  return out;
+}
+
+// Only host-owned addresses. IPC clients may select a batch and a page, never
+// an event id or a source locator. Resolve author, revision and grant on read.
+export function* localCases(jobs) {
+  for (const job of jobs) {
+    if (job.invalid || job.reuse) continue;
+    for (const [i, result] of job.results.entries()) {
+      const c = job.candidates[i];
+      if (c && result.caseOnly && job.anchors[c.index]?.actor === "owner")
+        yield {
+          job,
+          index: c.index,
+          reason: result.reason ?? "unverified",
+          quote: c.quote,
+        };
+    }
+    for (const index of job.unverified ?? []) {
+      if (job.anchors[index]?.actor === "owner" && !job.anchors[index].excluded)
+        yield { job, index, reason: "unverified" };
+    }
+  }
 }

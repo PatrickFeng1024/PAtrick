@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { writingObject } from "./cognitive-index.mjs";
 import { matchesGrant } from "./delivery.mjs";
 import { parsed } from "./routing.mjs";
 
@@ -636,6 +637,26 @@ export function evaluatePolicyForQuestion(ctx, work, q) {
   };
 }
 
+// An exact, complete language rule can answer a phrased language question.
+// Reject any extra modifier (exceptions, quoted text, narrower sub-types).
+// A topical search hit alone is never sufficient evidence for a reply.
+function explicitLanguage(rule, question) {
+  if (
+    rule.origin !== "automatic" ||
+    !["document", "report"].includes(rule.conditions?.object)
+  )
+    return false;
+  const source =
+    /^(?:(?:这个|该|本)项目|所有项目|以后|今后|默认|从今起|的|[，, ])*(内部|外部|对外|自用)(文档|报告|周报|月报|日报)(?:以后|今后|都|默认|一律|统一|必须|应当|使用|采用|写成|用|以|[，, ])+(简体中文|繁体中文|中文|英文|双语)(?:撰写|编写)?[。！! ]*$/u.exec(
+      rule.trigger,
+    );
+  if (!source || source[3] !== rule.action) return false;
+  const target =
+    /^(?:请问|本次|这次|本项目|这个项目|[，, ])*(内部|外部|对外|自用)(文档|报告|周报|月报|日报)(?:应该|应|要|使用|采用|用|的|是什么|是|选|哪种|什么|选择|写作|撰写|[，, ])*语言[？?。 ]*$/u.exec(
+      question,
+    );
+  return !!target && source[1] === target[1] && source[2] === target[2];
+}
 // T5 deliberately returns *all* possible rules. A literal trigger is a
 // positive proof, while unrelated words are never proof of exclusion.
 export function cognitivePolicy(ctx, w, q) {
@@ -650,6 +671,7 @@ export function cognitivePolicy(ctx, w, q) {
     ["self", /自用|本人使用/iu],
   ].filter(([, pattern]) => pattern.test(text));
   const conditions = {
+    object: writingObject(text),
     audience: audience.length === 1 ? audience[0][0] : "unknown",
     workType: /报告|文档|写作|周报|文案|report|document/iu.test(text)
       ? "writing"
@@ -672,6 +694,7 @@ export function cognitivePolicy(ctx, w, q) {
   const checks = [];
   for (const r of set.possible) {
     const exact =
+      explicitLanguage(r, text) ||
       r.trigger === text ||
       r.topic === text ||
       (r.trigger?.length >= 3 &&

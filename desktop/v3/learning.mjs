@@ -23,6 +23,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { privacyRanges } from "./learning-privacy.mjs";
 import { agyGrants, agyPage } from "./agy-history.mjs";
 import {
   safe,
@@ -397,6 +398,12 @@ async function extract(ctx, job, rows, signal, verify) {
       group.push(inputs.shift());
     }
     if (signal.aborted) signal.throwIfAborted();
+    // Legacy agents have no request-bound quote restoration contract.
+    // Keep any newly classified material local, even on resumed jobs.
+    if (group.some((r) => privacyRanges(r.text)?.length !== 0)) {
+      skipped += group.length;
+      continue;
+    }
     if (ctx.busy?.() || !ctx.reason || ctx.quota?.[job.agent]?.blocked) {
       fallback = true;
       skipped += group.length;
@@ -879,6 +886,10 @@ export async function installLearning(ctx) {
           missed++;
           continue;
         }
+        if (privacyRanges(row.text)?.length !== 0) {
+          missed++;
+          continue;
+        }
         texts.push(row.text);
         refs.push(c);
       }
@@ -1341,7 +1352,7 @@ export async function installLearning(ctx) {
             work.blindGroup != null))
       )
         return;
-      if (work && await episodes.observeWork(work)) return;
+      if (work && (await episodes.observeWork(work))) return;
       const id = digest("work", projectId, workId, data.id);
       if (read(id)) return;
       const answer = work?.decisions?.find((d) => d.id === data.id);

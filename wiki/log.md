@@ -588,3 +588,7 @@
 ## [2026-12-29] commit-sync | V3.2 T8.4 实施与验收记录
 - **Commit Scope**　desktop/v3 的实施与验收记录与相关回归。
 - **Wiki Updates**　modules/desktop-v3 更新实现边界与源文件索引。[验收结果](../docs/plans/PAtrick-V3.2/实施与验收.md)按任务标明代码、合成回放、真实模型与本机容量对照，保留未验清单。
+
+## [2026-12-30] commit-sync | V3.3 历史学习与判断复用
+- **Commit Scope**　桌面 V3.3 的产品和技术设计、来源核验、请求脱敏、独立语义、决定回执、批次解释与合成回放。
+- **Wiki Updates**　同步全景、桌面模块、信任边界、测试说明与 AGENTS.md 的学习授权规则。

@@ -7,6 +7,7 @@ import * as fs from "node:fs/promises";
 import { constants as flags } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { acceptanceCriteria, ownerInput } from "./experience.mjs";
 import {
   basename,
   dirname,
@@ -850,6 +851,198 @@ export async function deliver(snapshot, approvedDigest) {
   } finally {
     writing = false;
   }
+}
+
+// A native answer may have been learned before its delivery existed. Keep the
+// binding on the committed decision, separate from the immutable answer event.
+function decisionSeal(w, d, delivery, proof) {
+  return fingerprint([
+    w.id,
+    d.id,
+    d.revision,
+    d.title,
+    d.answerId,
+    d.answeredAt,
+    d.selectedOptionId,
+    d.answer,
+    delivery.generation,
+    delivery.messageId,
+    delivery.artifactDigest,
+    proof,
+  ]);
+}
+
+function deliveredChoice(w, d) {
+  if (
+    !w.native ||
+    w.uncertain ||
+    w.revoked ||
+    w.authorized === false ||
+    w.dispatch !== "settled" ||
+    d.dispatch !== "settled" ||
+    d.kind !== "question" ||
+    d.requiresApproval ||
+    d.private ||
+    d.complex ||
+    !ownerInput(d) ||
+    !["desktop", "feishu"].includes(d.channel) ||
+    !nonempty(d.id) ||
+    !Number.isSafeInteger(d.revision) ||
+    d.revision < 1 ||
+    !nonempty(d.answerId) ||
+    !nonempty(d.selectedOptionId) ||
+    w.decisions.filter((x) => x.id === d.id).length !== 1
+  )
+    return false;
+  const option = d.options?.[d.choiceIndex];
+  if (
+    option?.id !== d.selectedOptionId ||
+    (option.title ?? option.label) !== d.answer ||
+    option.disabled ||
+    option.available === false ||
+    option.feasible === false
+  )
+    return false;
+  const answer = w.messages.find((m) => m.id === d.answerId);
+  if (
+    answer?.questionId !== d.id ||
+    answer.channel !== d.channel ||
+    answer.automatic ||
+    answer.text !== (option.instruction ?? option.label ?? option.title)
+  )
+    return false;
+  if (d.returnMode === "followUp")
+    return d.generation + 1 === w.generation && w.messages.at(-2) === answer;
+  return (
+    d.returnMode === "rpc" &&
+    d.generation === w.generation &&
+    w.requestReceipts?.some(
+      (r) =>
+        r.id === d.id &&
+        r.revision === d.revision &&
+        r.generation === d.generation &&
+        r.dispatch === "settled" &&
+        r.channel === d.channel &&
+        r.optionId === option.id &&
+        !r.cancelled,
+    )
+  );
+}
+
+// Only the owner's explicit checklist already present at answer time is
+// comparable work context. Its presence alone never associates a receipt.
+export function decisionCriteria(w, d) {
+  const end = w.messages?.findIndex((m) => m.id === d.answerId) ?? -1;
+  if (end < 1) return [];
+  const prior = w.messages.slice(0, end);
+  const criteria = acceptanceCriteria(prior);
+  return criteria.every((c) => {
+    const m = prior.find((m) => m.id === c.messageId);
+    return (
+      nonempty(m?.id) &&
+      ownerInput(m) &&
+      !m.internal &&
+      m.origin !== "patrick_internal" &&
+      !m.pasted &&
+      !m.textElements?.length
+    );
+  })
+    ? criteria
+    : [];
+}
+
+// Rebuild from the same accepted result at commit and replay. A question or
+// message cannot supply a criterion, verification flag, or receipt handle.
+function checkedCriterion(w, d, delivery, criterionId) {
+  if (delivery.acceptedBy === "owner")
+    return {
+      criterionId,
+      proofRef: delivery.messageId,
+      verifiedAt: delivery.acceptedAt,
+      result: "passed",
+    };
+  const proof = delivery.outcomes.find((o) => o.criterionId === criterionId);
+  if (
+    proof?.source !== "tool" ||
+    !nonempty(proof.proofRef) ||
+    proof.proofRef.startsWith("literal:")
+  )
+    return;
+  const saved = delivery.criteria.find((c) => c.id === criterionId);
+  if (
+    decisionCriteria(w, d).some(
+      (c) =>
+        c.id === criterionId &&
+        c.text === proof.criterion &&
+        c.text === saved?.text &&
+        c.messageId === saved.messageId,
+    )
+  )
+    return proof;
+}
+
+// Owner bindings come only from a built-in card check. Tool bindings must
+// identify the very receipt used by deliveryEvidence, without conflicting
+// claims on the same condition or run.
+export function bindDecisionDelivery(w, delivery, receipts) {
+  const owner = delivery.acceptedBy === "owner";
+  const claims = owner
+    ? receipts
+    : receipts.filter(
+        (r) =>
+          r?.source === "tool" &&
+          r.verified === true &&
+          r.artifactDigest === delivery.artifactDigest,
+      );
+  return w.decisions?.map((d) => {
+    const matches = claims.filter(
+      (r) => r.decisionId === d.id && r.decisionRev === d.revision,
+    );
+    if (matches.length !== 1 || !deliveredChoice(w, d)) return d;
+    const [r] = matches;
+    const proof = checkedCriterion(w, d, delivery, r.criterionId);
+    if (
+      !proof ||
+      !Number.isFinite(proof.verifiedAt) ||
+      !(proof.verifiedAt >= d.answeredAt)
+    )
+      return d;
+    if (
+      !owner &&
+      (r.proofRef !== proof.proofRef ||
+        r.verifiedAt !== proof.verifiedAt ||
+        r.passed !== (proof.result === "passed") ||
+        claims.some(
+          (other) =>
+            other !== r &&
+            (other.criterionId === r.criterionId ||
+              other.proofRef === r.proofRef),
+        ))
+    )
+      return d;
+    return {
+      ...d,
+      artifactDigest: delivery.artifactDigest,
+      deliveryBinding: {
+        criterionId: r.criterionId,
+        seal: decisionSeal(w, d, delivery, proof),
+      },
+    };
+  });
+}
+
+// Called only after outcome(work) has checked the current artifact and verdict.
+export function decisionReceipt(w, d) {
+  const { deliveryBinding: binding } = d;
+  if (
+    !binding ||
+    d.artifactDigest !== w.delivery.artifactDigest ||
+    !deliveredChoice(w, d)
+  )
+    return;
+  const proof = checkedCriterion(w, d, w.delivery, binding.criterionId);
+  if (proof && decisionSeal(w, d, w.delivery, proof) === binding.seal)
+    return proof;
 }
 
 // Pure T07 decisions. The host freezes criteria, calls evidenceChecklist once,

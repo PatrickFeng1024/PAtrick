@@ -57,13 +57,24 @@ async function setup(t, extra = {}) {
     onHistoryBatch: async () => {},
     ...extra,
   };
-  const scanner = await installTranscriptScanner(ctx);
+  let scanner = await installTranscriptScanner(ctx);
   t.after(async () => {
     await scanner.close();
     await db.close();
     await rm(dir, { recursive: true, force: true });
   });
-  return { scanner, ctx, call: ctx.api.historyRange, dir, db };
+  return {
+    scanner,
+    ctx,
+    call: ctx.api.historyRange,
+    dir,
+    db,
+    async restart() {
+      await scanner.close();
+      scanner = await installTranscriptScanner(ctx);
+      return scanner;
+    },
+  };
 }
 function confirmation(
   view,
@@ -436,7 +447,7 @@ test("live origins, work identity and mutually exclusive settlement", () => {
 });
 
 test("zstd resumes in decoded coordinates, recovers durable locators, and avoids implicit reimport", async (t) => {
-  const { ctx, dir, scanner, call } = await setup(t);
+  const { restart, dir, scanner, call } = await setup(t);
   const folder = join(dir, ".codex", "archived_sessions");
   await mkdir(folder, { recursive: true });
   const body =
@@ -456,9 +467,7 @@ test("zstd resumes in decoded coordinates, recovers durable locators, and avoids
   assert.equal(first.events.length, 256);
   assert.ok(first.next.value.offset > result.feeds.Codex[0].end);
   await scanner.checkpoint({ ...input, page: first });
-  await scanner.close();
-  const restored = await installTranscriptScanner(ctx);
-  t.after(() => restored.close());
+  const restored = await restart();
   const point = await restored.checkpoint(input);
   const next = await restored.readRange({ ...input, cursor: point.next });
   assert.equal(next.events.length, 44);
@@ -523,5 +532,119 @@ test("a broken prior prefix is invalidated before a newly authorized full scan",
   assert.deepEqual(
     (await scanner.readRange(third.input)).events.map((e) => e.text),
     ["重写", "跨页", "第三句话"],
+  );
+});
+
+test("a live append between pages keeps the authorized prefix, rejects a rewrite and never imports the suffix", async (t) => {
+  const { dir, scanner, call } = await setup(t);
+  const folder = join(dir, ".codex", "sessions");
+  await mkdir(folder, { recursive: true });
+  const path = join(folder, "rollout-2024-02-01T12-00-00-active.jsonl");
+  const raw =
+    meta("active") +
+    Array.from({ length: 300 }, (_, i) => user("event " + i)).join("");
+  await writeFile(path, raw);
+  const view = await call({
+    action: "preview",
+    sources: ["Codex"],
+    processorPlan: plan,
+  });
+  const result = await call(confirmation(view));
+  const input = { batchId: result.batchId, source: "Codex", ordinal: 0 };
+  const first = await scanner.readRange(input);
+  assert.equal(first.events.length, 256);
+  await scanner.checkpoint({ ...input, page: first });
+  await appendFile(path, user("not authorized"));
+  const rest = await scanner.readRange({ ...input, cursor: first.next });
+  assert.deepEqual(rest.gaps, []);
+  assert.equal(rest.events.length, 44);
+  assert.equal(rest.events.at(-1).text, "event 299");
+  await writeFile(
+    path,
+    raw.replace("event 3", "alter 3") + user("not authorized"),
+  );
+  const invalid = await scanner.readRange({ ...input, cursor: first.next });
+  assert.equal(invalid.events.length, 0);
+  assert.equal(invalid.gaps[0].code, "CHANGED");
+});
+
+test("both history sources exclude registered analysis sessions before preview and again on reread", async (t) => {
+  const hidden = new Set(["Codex:session-0", "Antigravity:session-0"]);
+  const read = [];
+  const adapters = Object.fromEntries(
+    ["Codex", "Antigravity"].map((agent) => [
+      agent,
+      {
+        list: async () => ({
+          sessions: [
+            entry(0),
+            entry(1),
+            entry(2, { origin: "patrick_internal" }),
+            entry(3, { originator: "patrick_history" }),
+          ],
+        }),
+        readRange: async (e) => {
+          read.push(agent + ":" + e.id);
+          return {
+            rows: [{ text: "本机原话", actor: "user", index: 0, at: 1 }],
+          };
+        },
+      },
+    ]),
+  );
+  const { call, scanner, db } = await setup(t, {
+    historyAdapters: adapters,
+    isInternalSession: (source, id) => hidden.has(source + ":" + id),
+  });
+  const view = await call({
+    action: "preview",
+    sources: Object.keys(adapters),
+    processorPlan: plan,
+  });
+  assert.equal(view.ranges[0].count, 2);
+  assert.deepEqual(read, []);
+  const { batchId, feeds } = await call(confirmation(view));
+  for (const source of Object.keys(adapters)) {
+    const input = { source, batchId, ordinal: feeds[source][0].ordinal };
+    const page = await scanner.readRange(input);
+    const { locator } = page.events[0];
+    hidden.add(source + ":session-1");
+    await assert.rejects(scanner.reread({ batchId, locator }));
+    await assert.rejects(scanner.checkpoint({ ...input, page }));
+  }
+  assert.equal(read.length, 2);
+  assert.doesNotMatch(
+    JSON.stringify([...db.records.values()]),
+    /session-[023]|本机原话/,
+  );
+});
+
+test("source extensions cannot persist raw directories in a cursor, resume, proof or event locator", async (t) => {
+  const adapter = source(items(1));
+  const { call, scanner, db } = await setup(t, {
+    historyAdapters: { Codex: adapter },
+  });
+  const view = await call({
+    action: "preview",
+    sources: ["Codex"],
+    processorPlan: plan,
+  });
+  const { batchId } = await call(confirmation(view));
+  for (const extra of [
+    { next: { cwd: "private-dir" } },
+    { next: { ["/private-dir"]: true } },
+    { resume: { header: { workspacePath: "private-dir" } } },
+    { proof: { hint: "file:///private-dir" } },
+    { rows: [{ text: "正文", index: 0, start: "/private-dir" }] },
+  ]) {
+    adapter.readRange = async () => ({ rows: [], ...extra });
+    await assert.rejects(
+      scanner.readRange({ batchId, source: "Codex", ordinal: 0 }),
+      { code: "locator" },
+    );
+  }
+  assert.doesNotMatch(
+    JSON.stringify([...db.records.values()]),
+    /private-dir|正文/,
   );
 });

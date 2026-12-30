@@ -1,0 +1,531 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { safe } from "./experience.mjs";
+import { extractContract, verifyContract } from "./learning-contract.mjs";
+
+// Keep offsets in JS string units while matching and slicing. Only the public
+// page planner uses byte offsets, always relative to the unmodified UTF-8.
+const label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const domain = `(?:${label}\\.)+[a-z]{2,63}`;
+const delimiters = String.raw`\s，。；、！？：“”‘’「」『』（）()【】\[\]《》<>\x22\x27\x60,;`;
+const pathQuotes = new Set(['""', "''", "``", "“”", "‘’", "「」", "『』"]);
+const address = new RegExp(
+  [
+    String.raw`(?<url>https?://[^${delimiters}]+)`,
+    String.raw`(?<quoted>[\x22\x27\x60“‘「『](?:/(?!/)|~/|[a-z]:[\\/])[^\r\n\u2028\u2029\x22\x27\x60“”‘’「」『』]+[\x22\x27\x60”’」』])`,
+    String.raw`(?<path>(?<![a-z0-9/])(?:/[\p{L}\p{M}\p{N}_.+-]+/|(?<![\p{L}\p{N}_.~-])/(?!/)|~/|[a-z]:[\\/])[^${delimiters}:]+)`,
+    String.raw`(?<email>(?<![\w.+@%#$!&'*/?^~|\p{Script=Latin}-])[\w+-]+(?:\.[\w+-]+)*@${domain}(?![\w@-]|\.\w))`,
+    String.raw`(?<site>(?<![\w.@/-])(?:${label}\.)+(?:com|org|net|io|dev|cn|edu|gov|co|app|uk|us|jp|ai|info|biz|xyz|me|site|tech|cloud|test|example|invalid)(?![\w@-]|\.\w)(?:[/:?#][^${delimiters}]*)?)`,
+    String.raw`(?<phone>(?<![\w+]|\d[ -])(?:(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}|0\d{2,3}[ -]\d{7,8}|(?:\+1[ -]?)?\(\d{3}\)[ -]?\d{3}[ -]\d{4}|(?:\+1[ -]?)?\d{3}[ -]\d{3}[ -]\d{4}|\+[1-9](?:[ -]?\d){8,14})(?!\w|[ -]\d))`,
+  ].join("|"),
+  "giu",
+);
+const adjacent = {
+  email: /(?:电子)?邮箱(?:地址)?[ \t]*(?:是|为)?[ \t]*[：:=]?[ \t]*$/u,
+  phone: /(?:手机号码?|电话号码?)[ \t]*(?:是|为)?[ \t]*[：:=]?[ \t]*$/u,
+};
+const marker =
+  /[⟦⟧]|(?:\[|<|【|\{|__)\s*(?:pii|mask(?:ed)?|private|redacted|patrick|代号|隐私|p[:_-])/iu;
+const blocked =
+  /\b(?:assistant|system|developer|agent|tool|codex|antigravity)\s*[:：]|确认执行|允许.{0,15}(?:写|发|执行)|consent|凭据|凭证|校验码|动态码|安全码|访问码|助记词|(?:[?&](?:key|sig|code|access|session)=)|(?:access|refresh|auth|session|api)[_-]?(?:key|token|secret|id)|\b(?:otp|passcode|passphrase|pwd|sign(?:ature)?|auth|jwt)\b/iu;
+const unresolved =
+  /[@＠]|:\/\/|(?:^|[^a-z])(?:~\/|[a-z]:[\\/]|\\\\|\/[\p{L}\d_.-]+\/)|\b(?:\d{1,3}\.){3}\d{1,3}\b/iu;
+
+function wholeSafe(text) {
+  if (Buffer.byteLength(text) <= 8192) return safe(text, 1);
+  // safe() caps individual inputs. Preserve checks across cuts, including
+  // unbounded whitespace and English "ignore ... prompt" on a single line.
+  if (!text.trim()) return false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 32 && code !== 9 && code !== 10) return false;
+  }
+  for (const line of text.split(/[\n\u2028\u2029]/u)) {
+    const i = line.search(/ignore /iu);
+    if (i >= 0 && /instruction|prompt/iu.test(line.slice(i + 7))) return false;
+  }
+  const compact = text.replace(/\s{2,}/gu, (space) =>
+    space.includes("\n") ? "\n" : " ",
+  );
+  for (let i = 0; i < compact.length; i += 1536) {
+    const piece = compact
+      .slice(i, i + 2048)
+      .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, "");
+    if (piece.trim() && !safe(piece, 1)) return false;
+  }
+  return true;
+}
+
+// A recognized address is not permission to hide a credential, approval or
+// instruction inside it. Neutralize only the syntax that identifies its type.
+function guardValue(type, value) {
+  if (type === "phone") return "○";
+  if (type === "path" || type === "quoted") {
+    if (
+      /(?:除外|以外|例外|除非|否则|仅限|不得|必须|不要|仅当|只在)/u.test(
+        value,
+      ) ||
+      !/^[\p{L}\p{M}\p{N}\p{Zs}~_.:\\/+()（）-]+$/u.test(value) ||
+      /(?:^|[\\/])(?:\.env(?:[.\s\\/]|$)|\.ssh\b|id_(?:rsa|ed25519)\b)|\.(?:pem|key|p12)\b/iu.test(
+        value,
+      )
+    )
+      return null;
+    return value.replace(/^(?:[a-z]:|~)?[\\/]/iu, "·");
+  }
+  if (type !== "email") {
+    if (
+      !/^[a-z0-9.:/?#=&_+~-]+$/iu.test(value) ||
+      (type === "url" && !/^https?:\/\/[a-z0-9]/iu.test(value))
+    )
+      return null;
+    let url;
+    try {
+      url = new URL(type === "url" ? value : "https://" + value);
+    } catch {
+      return null;
+    }
+    if (!url.hostname || url.username || url.password) return null;
+  }
+  return value
+    .replace(/^https?:\/\//iu, "·")
+    .replace("@", "·")
+    .replace(/\.(?=(?:com|cn|io|org|net|dev)\b)/giu, "·");
+}
+
+// Check the gap up to the next independently recognized value. Whitespace
+// alone cannot end a filename, even if the next words have no extension.
+function clearBoundary(type, gap, next) {
+  const link = type === "url" || type === "site";
+  if (!link && type !== "path" && type !== "quoted") return true;
+  if (next && /^\s*(?:和|与|或|以及|and|or|[,;])?\s*$/iu.test(gap)) return true;
+  const tail = gap.replace(/^[^\S\n\u2028\u2029]+/u, "");
+  if (!tail || /^[\n\u2028\u2029]/u.test(tail)) return true;
+  if (
+    link &&
+    (/^[,;][a-z0-9_%-]/iu.test(tail) ||
+      /^(?:[,;，；、]\s*)?(?:[&#=]|\?[\w%-]|[\p{L}\p{N}_%-]+\s*=)/u.test(tail))
+  )
+    return false;
+  if (/^[（(【[]/u.test(tail)) return false;
+  if (/^[,;，；、]?\s*[^，。；、！？,;\n]*\.[a-z0-9]{1,10}\b/iu.test(tail))
+    return false;
+  if (/^[，。；、！？：）)】\]》>,;:!?]|^\.(?:\s|$)/u.test(tail)) return true;
+  if (type === "quoted") return !/^[.\\/'"-]/u.test(tail);
+  return (
+    tail !== gap &&
+    /^(?:以后|今后|默认|每次|本项目|我(?:偏好|喜欢|习惯|希望)|周报先|I prefer\b|always\b|from now on\b)/iu.test(
+      tail,
+    )
+  );
+}
+
+function ranges(text) {
+  if (
+    typeof text !== "string" ||
+    !text.isWellFormed() ||
+    marker.test(text) ||
+    blocked.test(text) ||
+    /[a-z0-9+/_=-]{32,}/iu.test(text)
+  )
+    return null;
+  const spans = [];
+  let previous,
+    cursor = 0,
+    rest = "",
+    guard = "";
+  for (const match of text.matchAll(address)) {
+    const type = Object.keys(match.groups).find(
+      (key) => match.groups[key] != null,
+    );
+    const before = text.slice(cursor, match.index);
+    if (!clearBoundary(previous, before, true)) return null;
+    previous = type;
+    const raw = match[0];
+    const quoted = type === "quoted";
+    if (quoted && !pathQuotes.has(raw[0] + raw.at(-1))) return null;
+    if (type === "path" && before.endsWith("'")) return null;
+    const value = quoted ? raw.slice(1, -1) : raw.replace(/[.!?]+$/u, "");
+    const guarded = guardValue(type, value);
+    if (guarded == null) return null;
+    const prefix = adjacent[type]
+      ? before.replace(adjacent[type], "○")
+      : before;
+    rest += prefix + "○";
+    guard += prefix + guarded;
+    // Paired path quotes are delimiters only. Preserve them on the wire and
+    // keep them outside the value used to derive the request-local alias.
+    const start = match.index + (quoted ? 1 : 0);
+    const end = start + value.length;
+    spans.push({ start, end });
+    cursor = end + (quoted ? 1 : 0);
+  }
+  if (!clearBoundary(previous, text.slice(cursor), false)) return null;
+  rest += text.slice(cursor);
+  if (
+    unresolved.test(rest) ||
+    /(?:^|[\s：:（(])(?:\.{1,2}|[\p{L}\d_.-]{2,})[\\/][^\s，。]/u.test(rest) ||
+    !wholeSafe(rest)
+  )
+    return null;
+  // Keep word boundaries and cross-value phrases (e.g. "private key@…")
+  // visible in a second, complete pass over the original context.
+  if (spans.length && !wholeSafe(guard + text.slice(cursor))) return null;
+  return spans;
+}
+
+export function privacyRanges(text) {
+  const spans = ranges(text);
+  if (!spans) return null;
+  let cursor = 0,
+    offset = 0;
+  return spans.map(({ start, end }) => {
+    const from = offset + Buffer.byteLength(text.slice(cursor, start));
+    offset = from + Buffer.byteLength(text.slice(start, end));
+    cursor = end;
+    return { start: from, end: offset };
+  });
+}
+
+function check(ok) {
+  if (!ok) throw Object.assign(Error("private"), { code: "private" });
+}
+const record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const shape = (v, keys) =>
+  check(record(v) && Object.keys(v).every((k) => keys.includes(k)));
+const index = (v) => Number.isSafeInteger(v) && v >= 0;
+const ref = (v, pattern) => typeof v === "string" && pattern.test(v);
+const optionId =
+  /^(?:[a-z]|(?:opt)?\d{1,5}|\d{1,6}\.\d{1,6}\.\d{1,6}|[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/i;
+
+export const learningOptionId = (v) => ref(v, optionId);
+
+function options(list, mask) {
+  if (list === undefined) return;
+  check(Array.isArray(list));
+  const seen = new Set();
+  for (const o of list) {
+    shape(o, ["id", "title", "recommended"]);
+    check(
+      learningOptionId(o.id) &&
+        !seen.has(o.id) &&
+        (o.recommended == null || typeof o.recommended === "boolean"),
+    );
+    seen.add(o.id);
+    o.title = mask(o.title);
+  }
+}
+
+function extraction(data, mask) {
+  shape(data, ["context", "events"]);
+  check(Array.isArray(data.events) && Array.isArray(data.context ?? []));
+  const seen = new Map();
+  for (const e of data.events) {
+    shape(e, ["ref", "actor", "start", "end", "text", "options"]);
+    check(
+      ref(e.ref, /^e(?:0|[1-9]\d{0,7})$/u) &&
+        !seen.has(e.ref) &&
+        ["owner", "assistant"].includes(e.actor),
+    );
+    seen.set(e.ref, e.actor);
+    check(
+      typeof e.text === "string" &&
+        index(e.start) &&
+        index(e.end) &&
+        e.end - e.start === Buffer.byteLength(e.text),
+    );
+    e.text = mask(e.text, e);
+    options(e.options, mask);
+  }
+  for (const q of data.context ?? []) {
+    shape(q, ["ref", "actor", "text", "options"]);
+    check(
+      ref(q.ref, /^q(?:0|[1-9]\d{0,7})$/u) &&
+        !seen.has(q.ref) &&
+        q.actor === "assistant" &&
+        seen.get("e" + q.ref.slice(1)) === "owner",
+    );
+    seen.set(q.ref, q.actor);
+    q.text = mask(q.text);
+    options(q.options, mask);
+  }
+}
+
+function verification(data, mask, measuring) {
+  shape(data, ["targetId", "baseVersion", "candidate", "page", "total", "old"]);
+  check(
+    ref(data.targetId, /^[a-f0-9]{64}$/u) ||
+      (measuring && ref(data.targetId, /^[a-z]$/u)),
+  );
+  check(
+    index(data.baseVersion) &&
+      index(data.page) &&
+      data.page > 0 &&
+      index(data.total) &&
+      data.page <= data.total &&
+      Array.isArray(data.old) &&
+      (measuring || data.old.length <= 7),
+  );
+  const seen = new Set();
+  for (const row of [data.candidate, ...data.old]) {
+    shape(row, [
+      "ref",
+      "scope",
+      "kind",
+      "conditions",
+      "owner",
+      "quote",
+      "action",
+      "reason",
+      "question",
+      "options",
+      "recommendationSeen",
+      "occurredAt",
+      "outcomes",
+    ]);
+    if (row === data.candidate)
+      check(row.ref === "c" || (measuring && row.ref === undefined));
+    else check(ref(row.ref, /^o(?:0|[1-9]\d{0,7})$/u) && !seen.has(row.ref));
+    seen.add(row.ref);
+    check(
+      (row.scope == null ||
+        ["work", "project", "global"].includes(row.scope)) &&
+        (row.kind == null || ["memory", "standard"].includes(row.kind)) &&
+        (row.recommendationSeen == null ||
+          typeof row.recommendationSeen === "boolean") &&
+        (row.occurredAt == null || Number.isFinite(row.occurredAt)) &&
+        (row.outcomes == null ||
+          (Array.isArray(row.outcomes) &&
+            row.outcomes.every((x) =>
+              ["passed", "failed", "rework"].includes(x),
+            ))),
+    );
+    for (const k of ["owner", "quote", "action", "reason", "question"])
+      if (row[k] != null) row[k] = mask(row[k]);
+    if (row.conditions != null) {
+      shape(row.conditions, ["object", "audience", "workType"]);
+      for (const k of Object.keys(row.conditions))
+        row.conditions[k] = mask(row.conditions[k]);
+    }
+    options(row.options, mask);
+  }
+}
+
+const token = (digest) => "⟦P:" + digest + "⟧";
+const sample = token("0".repeat(43)); // SHA-256, unpadded base64url
+
+function prepare(prompt, stage, key, owners) {
+  check(typeof prompt === "string" && prompt.isWellFormed());
+  const split = prompt.lastIndexOf("\n");
+  const header = prompt.slice(0, split + 1);
+  let data;
+  try {
+    data = JSON.parse(prompt.slice(split + 1));
+  } catch {
+    check(false);
+  }
+  check(record(data));
+  const actual = Object.hasOwn(data, "events") ? "extract" : "verify";
+  check(stage === actual || !key);
+  check(
+    header === (actual === "extract" ? extractContract : verifyContract) + "\n",
+  );
+  const tokens = new Map();
+  function mask(raw, event) {
+    const spans = ranges(raw);
+    check(spans);
+    let cursor = 0,
+      text = "";
+    const positions = [];
+    for (const { start, end } of spans) {
+      text += raw.slice(cursor, start);
+      const value = raw.slice(start, end);
+      let alias = sample;
+      if (key) {
+        alias = token(
+          createHmac("sha256", key).update(value).digest("base64url"),
+        );
+        check(!tokens.has(alias) || tokens.get(alias) === value);
+        tokens.set(alias, value);
+      }
+      if (event?.actor === "owner" && owners)
+        positions.push({
+          from: text.length,
+          to: text.length + alias.length,
+          start,
+          end,
+        });
+      text += alias;
+      cursor = end;
+    }
+    text += raw.slice(cursor);
+    if (event && owners)
+      owners.set(
+        event.ref,
+        event.actor === "owner" ? { text, raw, positions } : null,
+      );
+    return text;
+  }
+  try {
+    if (actual === "extract") extraction(data, mask);
+    else verification(data, mask, !key);
+    return header + JSON.stringify(data);
+  } finally {
+    tokens.clear();
+  }
+}
+
+// A withheld field must never fit, even if the caller is only planning pages.
+export function maskedPromptBytes(fullPrompt) {
+  try {
+    return Buffer.byteLength(prepare(fullPrompt));
+  } catch (err) {
+    if (err.code === "private") return Infinity;
+    throw err;
+  }
+}
+
+// Resolve both boundaries in the same source. Never look a returned token up
+// by value: only a unique, contiguous, whole-token quote has an inverse.
+function locate(source, part, parent, punctuation = false) {
+  if (typeof part !== "string" || !part.trim() || !part.isWellFormed())
+    return null;
+  const { text, raw, positions } = source;
+  const lo = parent?.from ?? 0,
+    hi = parent?.to ?? text.length;
+  // A short plain action such as "A" can occur inside a random digest.
+  // Token interiors are not possible quote positions.
+  if (part.includes("\0")) return null;
+  part = part.trim();
+  let segment = text.slice(lo, hi);
+  if (!marker.test(part))
+    segment = segment.replace(/⟦[^⟧]*⟧/gu, (m) => "\0".repeat(m.length));
+  if (punctuation && !segment.includes(part))
+    part = part.replace(/[。.!！；;？?\s]+$/u, "");
+  if (!part) return null;
+  const at = segment.indexOf(part);
+  if (at === -1 || at !== segment.lastIndexOf(part)) return null;
+  const from = lo + at,
+    to = from + part.length;
+  function original(offset) {
+    let shift = 0;
+    for (const p of positions) {
+      if (offset <= p.from) break;
+      if (offset < p.to) return -1;
+      shift = p.end - p.to;
+    }
+    return offset + shift;
+  }
+  const start = original(from),
+    end = original(to);
+  if (start < 0 || end < 0) return null;
+  const value = raw.slice(start, end);
+  const base = parent?.start ?? 0,
+    scope = raw.slice(base, parent?.end);
+  if (
+    scope.indexOf(value) !== start - base ||
+    scope.lastIndexOf(value) !== start - base
+  )
+    return null;
+  return { from, to, start, end, value };
+}
+
+function restoreCandidate(c, owners, used) {
+  if (!record(c)) return c;
+  const source = owners.get(c.answerRef);
+  const reject = () => ({ ...c, ownerQuote: "" });
+  if (
+    !source ||
+    Object.entries(c).some(
+      ([k, v]) =>
+        !["ownerQuote", "action", "reason"].includes(k) &&
+        typeof v === "string" &&
+        marker.test(v),
+    )
+  )
+    return reject();
+  // Leave unmasked prose to parseExtraction, including its punctuation
+  // alignment and bounded retry for a completely malformed model response.
+  if (!source.positions.length) {
+    return [c.ownerQuote, c.action, c.reason].some(
+      (v) => typeof v === "string" && marker.test(v),
+    )
+      ? reject()
+      : c;
+  }
+  const quote = locate(source, c.ownerQuote, undefined, true);
+  if (!quote) return reject();
+  const positions = source.positions.filter(
+    (p) => p.from >= quote.from && p.to <= quote.to,
+  );
+  if (positions.some((p) => used.has(p))) return reject();
+  const result = { ...c, ownerQuote: quote.value };
+  for (const field of ["action", "reason"]) {
+    if (c[field] == null) continue;
+    const item = locate(
+      source,
+      c[field],
+      field === "action" ? quote : undefined,
+      field === "action",
+    );
+    if (
+      !item ||
+      (marker.test(c[field]) && (item.from < quote.from || item.to > quote.to))
+    )
+      return reject();
+    result[field] = item.value;
+  }
+  for (const p of positions) used.add(p);
+  return result;
+}
+
+export function maskLearningPrompt(fullPrompt, stage, signal) {
+  signal?.throwIfAborted();
+  const owners = new Map();
+  const key = randomBytes(32);
+  let text;
+  try {
+    text = prepare(fullPrompt, stage, key, owners);
+  } finally {
+    key.fill(0);
+  }
+  function dispose() {
+    owners.clear();
+    text = undefined;
+    signal?.removeEventListener("abort", dispose);
+  }
+  signal?.addEventListener("abort", dispose, { once: true });
+  return {
+    get text() {
+      return text;
+    },
+    restore(value) {
+      signal?.throwIfAborted();
+      check(text !== undefined);
+      if (stage !== "extract" || !Array.isArray(value?.candidates))
+        return value;
+      // Reject a mixed or misattributed response before exposing any
+      // original prose. parseExtraction handles malformed page coverage.
+      const missing = value.missing ?? [];
+      if (
+        Object.keys(value).some(
+          (k) => !["coverage", "missing", "candidates"].includes(k),
+        ) ||
+        JSON.stringify(value.coverage) !== JSON.stringify([...owners.keys()]) ||
+        !Array.isArray(missing) ||
+        missing.some((ref) => !owners.has(ref)) ||
+        value.candidates.length > 64
+      )
+        return value;
+      const used = new Set();
+      return {
+        ...value,
+        candidates: value.candidates.map((c) =>
+          missing.includes(c?.answerRef)
+            ? c
+            : restoreCandidate(c, owners, used),
+        ),
+      };
+    },
+    dispose,
+  };
+}

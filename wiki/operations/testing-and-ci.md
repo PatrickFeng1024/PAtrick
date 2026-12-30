@@ -1,8 +1,12 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-27
+updated: 2026-12-30
 sources:
+  - desktop/v3/test/desktop-v33.mjs
+  - desktop/v3/test/v33-history-to-decision.test.mjs
+  - desktop/v3/test/desktop-v32.mjs
+  - desktop/v3/package.json
   - tests/integration/T21-recovery.test.ts
   - deploy/runtime/upgrade-research.ts
   - tests/support/pilot-rehearsal.ts
@@ -66,6 +70,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+**V3.3 桌面学习**　在 `desktop/v3` 执行 `npm run build`、`npm test`、`npm run test:acceptance`，另用 `npm run test:learning:ui` 验证合成快照的中英文控件。Mac 临时签名打包后，设置 `APP_BIN` 指向应用的 `Contents/MacOS/PAtrick`，执行 `npm run smoke` 及 `npm run test:acceptance:app`。[原生格式合成回放](../../desktop/v3/test/v33-history-to-decision.test.mjs)覆盖目录、学习、问答授权、原话回读、撤回。真实留出集的统计单独报告。
 
 T21 恢复测试先等待观察器开始读回，再触发受控的中止信号。从中止开始检查原有的 25 ms 响应界限，避免把前置鉴权和数据库准备计入读回。测试同时校验生产代码传入的策略期限。
 

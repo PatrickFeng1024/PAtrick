@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fingerprint } from "../learning-access.mjs";
+import { installEpisodeLearning } from "../learning-pipeline.mjs";
+
+const now = Date.UTC(2026, 11, 30);
+const expiry = now + 86400000;
+const rule = "本项目以后内部文档一律用简体中文。";
+const order = "本项目以后内部周报一律先写结论。";
+const plan = {
+  agent: "Codex",
+  accountRef: "fixture",
+  extract: { model: "light" },
+  verify: { model: "deep" },
+};
+
+// Only the journal survives a restart. Every installation gets fresh hooks,
+// queues and evidence caches. Record sends after openInput releases content.
+async function fixture(t, scope = "project") {
+  const records = new Map();
+  const db = {
+    get: (key) => records.get(key),
+    all: (prefix) =>
+      [...records]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, row]) => row)
+        .reverse(),
+  };
+  async function save(key, value, expected = 0) {
+    assert.equal(db.get(key)?.rev ?? 0, expected, key);
+    const row = structuredClone({ ...value, rev: expected + 1 });
+    records.delete(key);
+    records.set(key, row);
+    return row;
+  }
+  const f = { calls: [] };
+  let sequence = 0;
+  async function analyzeLearning(req) {
+    const sessionId = "fixture-" + ++sequence;
+    const prompt = await req.openInput({ ...req, sessionId, isolated: true });
+    const data = JSON.parse(prompt.split("\n").at(-1));
+    f.calls.push(data);
+    if (f.disconnect && data.candidate?.quote === f.disconnect) {
+      f.disconnect = null;
+      throw Error("connection lost after dispatch");
+    }
+    const result = data.events
+      ? {
+          coverage: data.events.map((e) => e.ref),
+          missing: [],
+          candidates: data.events
+            .filter((e) => e.actor === "owner")
+            .map((e) => ({
+              answerRef: e.ref,
+              ownerQuote: e.text,
+              kind: "standard",
+              stance: "affirm",
+              duration: "long",
+              scope,
+            })),
+        }
+      : {
+          targetId: data.targetId,
+          baseVersion: data.baseVersion,
+          page: data.page,
+          operation: f.ctx.cognitive ? "support" : "unchanged",
+          support: ["c", ...data.old.map((e) => e.ref)],
+          oppose: [],
+          unrelated: [],
+          agrees: true,
+        };
+    return { sessionId, text: JSON.stringify(result) };
+  }
+  f.boot = async () => {
+    await f.service?.close();
+    f.ctx = { db, save, api: {}, now: () => now, analyzeLearning };
+    f.service = await installEpisodeLearning(f.ctx, { separateView: false });
+    await f.service.idle();
+  };
+  t.after(() => f.service?.close());
+  await f.boot();
+  f.status = (batchId) => f.service.control({ batchId, action: "status" });
+  f.work = async (id, texts, allowPrevious = false) => {
+    const readRange = ["work:" + id];
+    const work = await save(readRange[0], {
+      id,
+      projectId: "p",
+      agent: "Codex",
+      messages: texts.map((text, i) => ({
+        id: id + "-" + i,
+        by: "你",
+        text,
+        at: now - 1000 + i,
+      })),
+    });
+    await f.service.observeWork(work, {
+      processorPlan: { ...plan, allowPrevious },
+      grant: {
+        grantRev: 1,
+        expiry,
+        readRange,
+        processors: ["extract", "verify"].map((purpose) => ({
+          purpose,
+          agent: plan.agent,
+          accountRef: plan.accountRef,
+          allowedRefs: readRange,
+          expiry,
+        })),
+      },
+    });
+    await f.service.idle();
+    return f.service
+      .snapshot()
+      .learningBatches.find((b) => b.liveWorkId === id);
+  };
+  return f;
+}
+
+// Model the scanner's directory claim without opening any real directories.
+async function history(t) {
+  const f = await fixture(t);
+  const root = "/synthetic/one";
+  const project = { id: "p", roots: [root], ids: { [root]: "1:2" } };
+  await f.ctx.save("project:p", project);
+  const entry = { sourceRef: "source", sourceRev: "r1", ordinal: 0, end: 1 };
+  const event = {
+    sourceRef: entry.sourceRef,
+    sourceRev: entry.sourceRev,
+    eventId: "message",
+    actor: "user",
+    origin: "owner",
+    text: rule,
+    at: now - 1000,
+    directory: {
+      scope: "directory",
+      rootRefs: [fingerprint(root, project.ids[root])],
+    },
+    locator: { index: 0 },
+  };
+  f.ctx.transcriptScanner = {
+    readRange: async () => ({ events: [event], done: true, gaps: [] }),
+    reread: async () => event,
+    checkpoint({ page }) {
+      if (page && f.stopAfterLocate) f.service.suspend("checkpoint");
+    },
+    settle() {},
+  };
+  await f.service.connectScanner();
+  f.scan = async (batchId) => {
+    await f.ctx.onHistoryBatch({
+      batchId,
+      feeds: { Codex: [entry] },
+      processorPlan: plan,
+      expiry,
+      epoch: 1,
+    });
+    await f.service.idle();
+    return f.status(batchId);
+  };
+  return f;
+}
+
+test("重启后撤回旧批次，第二条送达不明的提议须确认后才能重发", async (t) => {
+  const f = await fixture(t);
+  const first = await f.work("first", [rule]);
+  assert.equal(first.state, "done");
+  f.disconnect = order;
+  const { batchId, reasonCode } = await f.work("next", [rule, order], true);
+  assert.equal(reasonCode, "unknown");
+  assert.ok(
+    f.calls.some((d) => d.candidate?.quote === rule && d.old.length === 1),
+  );
+  const sends = () =>
+    f.calls.filter((d) => d.candidate?.quote === order).length;
+  assert.equal(sends(), 1);
+
+  await f.boot();
+  assert.equal((await f.status(batchId)).reasonCode, "unknown");
+  assert.equal(sends(), 1);
+  await f.service.control({
+    action: "revoke",
+    batchId: first.batchId,
+    confirm: true,
+  });
+  await f.service.idle();
+  assert.equal((await f.status(first.batchId)).state, "revoked");
+  assert.equal(sends(), 1, "撤回旧批次不代表同意重发");
+  assert.equal((await f.status(batchId)).reasonCode, "unknown");
+  const retry = { action: "retry", batchId };
+  await assert.rejects(f.service.control(retry), { code: "unknown" });
+  assert.equal(sends(), 1);
+  await f.service.control({ ...retry, confirm: true });
+  await f.service.idle();
+  assert.equal(sends(), 2);
+  assert.equal((await f.status(batchId)).state, "done");
+});
+
+test("项目 ID 不变但根目录改绑后，已核验的旧目录证据立即停止参与召回", async (t) => {
+  const f = await history(t);
+  let op;
+  f.ctx.cognitive = {
+    async commit(input, check) {
+      await check();
+      op = input;
+      return { version: 1 };
+    },
+  };
+  assert.equal((await f.scan("original")).state, "done");
+  assert.equal(op.item.scope, "project/p");
+  assert.equal(op.item.maturity, "active");
+  assert.equal(f.ctx.cognitiveSourceActive(op), true);
+  assert.equal(await f.ctx.verifyCognitiveContribution(op), true);
+
+  const root = "/synthetic/two";
+  await f.ctx.save(
+    "project:p",
+    { id: "p", roots: [root], ids: { [root]: "1:3" } },
+    1,
+  );
+  assert.equal(f.ctx.cognitiveSourceActive(op), false);
+  assert.equal(await f.ctx.verifyCognitiveContribution(op), false);
+});
+
+test("定位后、提取前取消，再次授权同一修订必须实际提取和复核", async (t) => {
+  const f = await history(t);
+  f.stopAfterLocate = true;
+  const before = await f.scan("cancelled");
+  assert.equal(before.located, 1);
+  assert.equal(before.analyzed, 0);
+  assert.equal(f.calls.length, 0);
+  await f.service.control({ action: "cancel", batchId: before.batchId });
+  assert.equal((await f.status(before.batchId)).state, "cancelled");
+  f.stopAfterLocate = false;
+  f.service.suspend("");
+  const next = await f.scan("authorized");
+  assert.equal(next.state, "done");
+  assert.deepEqual(
+    f.calls.map((d) => (d.events ? "extract" : "verify")),
+    ["extract", "verify"],
+  );
+  assert.equal(f.calls[0].events[0].text, rule);
+  assert.equal(f.calls[1].candidate.quote, rule);
+});
+
+test("同项目不同工作中的同主题工作级规则，无旧例许可也能各自复核", async (t) => {
+  const f = await fixture(t, "work");
+  const text = "以后内部文档一律用简体中文。";
+  const a = await f.work("a", [text]);
+  assert.equal(a.state, "done");
+  const b = await f.work("b", [text]);
+  assert.equal(b.state, "done", b.reasonCode);
+  const reviews = f.calls.filter((d) => d.candidate);
+  assert.equal(reviews.length, 2);
+  assert.notEqual(reviews[0].targetId, reviews[1].targetId);
+  for (const d of reviews) {
+    assert.equal(d.candidate.scope, "work");
+    assert.deepEqual(d.old, []);
+  }
+});

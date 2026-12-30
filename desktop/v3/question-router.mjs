@@ -4,6 +4,8 @@ import { activeQuestion, terminalQuestion } from "./chat-flow.mjs";
 import { validateAnswer } from "./decisions.mjs";
 import { sealForecast } from "./judgment.mjs";
 import { deliveryEvidence } from "./experience.mjs";
+import { bindDecisionDelivery } from "./delivery.mjs";
+import { isFormatQuestion, standardCards } from "./standard-bridge.mjs";
 import {
   cognitivePolicy,
   evaluatePolicyForQuestion,
@@ -207,6 +209,10 @@ export async function answerActiveQuestion(
   const messageId = randomUUID();
   const decision = {
     ...q,
+    // Question metadata can originate at the agent. Only the host may
+    // associate an answered question with a subsequently verified artifact.
+    artifactDigest: undefined,
+    deliveryBinding: undefined,
     grants: undefined,
     researching: false,
     answer: picked?.title ?? picked?.label ?? raw,
@@ -375,15 +381,65 @@ export function settledDecisions(w) {
     (d.dispatch === "prepared" && d.answerId === w.messages.at(-2)?.id) ||
     (d.dispatch === "writing" &&
       w.requestReceipts?.some(
-        (r) => r.id === d.id && r.dispatch === "settled",
+        (r) =>
+          r.id === d.id &&
+          r.revision === d.revision &&
+          r.generation === d.generation &&
+          r.dispatch === "settled",
       ));
   return w.decisions?.map((d) =>
     settled(d) ? { ...d, dispatch: "settled" } : d,
   );
 }
 
+// An owner accepting the whole work does not confirm arbitrary choices.
+// The built-in order card has a directly observable condition: the two
+// actual report headings. A language label or an agent's claim proves nothing.
+function acceptedOrder(w) {
+  const card = standardCards.find((c) => c.topic === "report.order");
+  const choices = w.decisions?.filter(
+    (d) =>
+      d.title === card.title &&
+      d.returnMode === "followUp" &&
+      d.generation + 1 === w.generation &&
+      isFormatQuestion(d),
+  );
+  if (choices?.length !== 1) return [];
+  const [d] = choices;
+  const text = w.messages.at(-1).text;
+  if (/```|~~~|<\/?[a-z!]/i.test(text)) return [];
+  const headings = [...text.matchAll(/^(#{1,3}) +(结论|过程) *\r?$/gm)];
+  if (
+    headings.length !== 2 ||
+    headings[0][1] !== headings[1][1] ||
+    headings.some(
+      (m, i) =>
+        !text.slice(m.index + m[0].length, headings[i + 1]?.index).trim(),
+    )
+  )
+    return [];
+  const order = Object.keys(card.options).find(
+    (k) => card.options[k].title === d.answer,
+  );
+  if (
+    !order ||
+    !equal(
+      headings.map((m) => m[2]),
+      order === "conclusion_first" ? ["结论", "过程"] : ["过程", "结论"],
+    )
+  )
+    return [];
+  return [
+    {
+      decisionId: d.id,
+      decisionRev: d.revision,
+      criterionId: card.topic + "/" + order,
+    },
+  ];
+}
+
 async function markComplete(ctx, input) {
-  const w = get(ctx, input.id);
+  let w = get(ctx, input.id);
   check(
     w?.native &&
       w.rev === input.rev &&
@@ -408,17 +464,19 @@ async function markComplete(ctx, input) {
       ),
     "请核对当前交付与验收条件",
   );
+  w = { ...w, decisions: settledDecisions(w) };
+  const accepted = {
+    ...delivery,
+    acceptedBy: "owner",
+    acceptedAt: at,
+    acceptedRev: w.rev,
+  };
   const row = await save(ctx, w, {
-    decisions: settledDecisions(w),
+    decisions: bindDecisionDelivery(w, accepted, acceptedOrder(w)),
     status: "done",
     phase: "done",
     completedAt: at,
-    delivery: {
-      ...delivery,
-      acceptedBy: "owner",
-      acceptedAt: at,
-      acceptedRev: w.rev,
-    },
+    delivery: accepted,
   });
   notify(ctx, row);
   return row.id;
@@ -443,7 +501,8 @@ async function completed(ctx, w, text, makeQuestion) {
   if (title && duplicate) return;
   let delivery, correction, mismatch;
   if (!title) {
-    delivery = deliveryEvidence(w, now(ctx), ctx.deliveryReceipts?.(w) ?? []);
+    const receipts = ctx.deliveryReceipts?.(w) ?? [];
+    delivery = deliveryEvidence(w, now(ctx), receipts);
     if (!delivery?.criteria.length) {
       mismatch = !w.independent && ctx.formatMismatch?.(w, text);
       // A plain reply is already durable at settlement. Do not race the
@@ -459,6 +518,7 @@ async function completed(ctx, w, text, makeQuestion) {
       ) {
         const row = await save(ctx, w, {
           delivery,
+          decisions: bindDecisionDelivery(w, delivery, receipts),
           ...(delivery.passed
             ? { status: "done", phase: "done", completedAt: now(ctx) }
             : {}),

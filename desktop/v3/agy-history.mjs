@@ -7,6 +7,8 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker, workerData, parentPort } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
+import { nativeDirectory } from "./history-source.mjs";
+import { analysisPrompt, transcriptOrigin } from "./transcript.mjs";
 
 const sources = ["antigravity-cli", "antigravity"];
 const reasons = {
@@ -210,13 +212,19 @@ function schema(db, metadataOnly = false, range = false) {
     "is_shared",
     "is_imported",
     "is_foreign",
+    "is_copied",
+    "is_internal",
+    "is_automation",
   ]
     .map(flag)
     .join(" OR ");
   const optional = (col) => (cols.has(col) ? `s.${col}` : "NULL");
+  const patrick = ["originator", "agent_name", "client_name"]
+    .filter((col) => cols.has(col))
+    .map((col) => `instr(lower(coalesce(s.${col},'')), 'patrick')>0`);
   const folder = (col) =>
     !metadataOnly && cols.has(col)
-      ? `CASE WHEN typeof(s.${col})='text' AND length(cast(s.${col} AS blob))<=8192 THEN s.${col} END`
+      ? `CASE WHEN s.${col} IS NULL THEN NULL WHEN typeof(s.${col})='text' AND length(cast(s.${col} AS blob))<=8192 AND instr(cast(s.${col} AS blob),x'00')=0 THEN s.${col} ELSE 0 END`
       : "NULL";
   return `s.source, s.step_count summarySteps,s.last_modified_time at,
     ${optional("last_user_input_time")} userTime,
@@ -225,7 +233,7 @@ function schema(db, metadataOnly = false, range = false) {
     ${folder("workspace_path")} workspacePath,
     (s.nesting_depth<>0 OR s.parent_conversation_id<>'' OR ${linked} OR ${flag("non_top_level")} OR ${flag("spawner_conversation_id")}) child,
     (s.killed<>0 OR s.not_fully_idle<>0 OR s.status<>'CASCADE_RUN_STATUS_IDLE' OR ${flag("has_waiting_steps")}) busy,
-    (${owner}) foreignOwner`;
+    (${[owner, ...patrick].join(" OR ")}) foreignOwner`;
 }
 
 function summaries(db, { archive, after, lookup, metadataOnly, range }) {
@@ -276,8 +284,11 @@ function chunkQuery(db) {
 
 // Only native summary metadata can suggest a project. FTS workspace and
 // project are search labels. Never probe paths or guess among multiple roots.
+const internalFolder = (cwd) =>
+  !!cwd && /\/\.patrick-agy-[\w-]+\/work$/i.test(cwd);
 function projectFolder(r) {
   try {
+    if ([r.cwd, r.workspacePath, r.workspaceUris].includes(0)) return;
     const paths = [r.cwd, r.workspacePath].filter(Boolean);
     if (r.workspaceUris) {
       const list = JSON.parse(r.workspaceUris);
@@ -293,14 +304,8 @@ function projectFolder(r) {
           return;
         path = decoded;
       }
-      if (
-        !isAbsolute(path) ||
-        path === "/" ||
-        path.includes("//") ||
-        /[\\\p{Cc}]|\/\.{1,2}(?:\/|$)/u.test(path)
-      )
-        return;
-      path = path.replace(/\/$/, "");
+      path = nativeDirectory(path);
+      if (!path) return;
       if (folder && folder !== path) return;
       folder = path;
     }
@@ -472,6 +477,10 @@ function scan(db, data) {
     try {
       verify(validId(r.id));
       verify(r.summary === r.id, "SUMMARY");
+      if (internalFolder(cwd)) {
+        skip("internal");
+        continue;
+      }
       if (r.source !== "" || r.foreignOwner) {
         skip("foreign");
         continue;
@@ -508,6 +517,10 @@ function scan(db, data) {
       verify(r.part === +archive, "MOVED");
       const at = indexedTime(r, summary);
       const { turns, problem } = messages(chunks, r);
+      if (turns.some((turn) => analysisPrompt(turn.text))) {
+        skip("internal");
+        continue;
+      }
       if (covered.size) {
         const remaining = new Map(covered);
         for (const turn of turns)
@@ -792,6 +805,9 @@ export async function agyPage(job, signal, home = homedir(), locator) {
       : index + 1 < grants.length
         ? { index: index + 1, binding }
         : null;
+  for (const row of result.rows) {
+    if (row.cwd) Object.defineProperty(row, "cwd", { enumerable: false });
+  }
   return { ...result, partition, next, totalKnown: false };
 }
 
@@ -827,13 +843,37 @@ function rangeMetadata(r, data) {
   };
 }
 
+// If only assistant chunks follow a page boundary, the attested final user
+// input is on this page. Verify continuous coverage and absence of any later
+// user bytes without loading assistant content into the current page.
+function emptyUserTail(db, r, step, chunk) {
+  const tail = db.prepare(`SELECT chunk_index idx,chunk_first_step firstStep,
+    chunk_last_step lastStep,length(cast(user_body AS blob)) bytes,
+    length(user_step_byte_offsets) positions FROM conversations_fts
+    WHERE conversation_id=? AND chunk_index>=? ORDER BY chunk_index LIMIT 4096`);
+  for (const row of tail.iterate(r.id, chunk)) {
+    if (
+      row.idx !== chunk++ ||
+      row.firstStep !== step ||
+      !Number.isSafeInteger(row.lastStep) ||
+      row.lastStep < step ||
+      row.bytes ||
+      row.positions
+    )
+      return false;
+    step = row.lastStep + 1;
+  }
+  return step === r.steps;
+}
+
 function rangeTurns(db, r, start, firstChunk) {
   const rows = [],
     gaps = [];
   let last = -1,
     n = 0,
     bytes = 0,
-    lastUser = -1;
+    lastUser = -1,
+    next = null;
   const columns = (who) => `
     length(cast(${who}_body AS blob)) ${who}Bytes,
     CASE WHEN length(${who}_step_byte_offsets)<=65536 THEN ${who}_step_byte_offsets END ${who}Offsets,
@@ -843,12 +883,10 @@ function rangeTurns(db, r, start, firstChunk) {
     FROM conversations_fts WHERE conversation_id=? AND chunk_index>=0
     AND chunk_last_step>=? ORDER BY chunk_index LIMIT 129`);
   for (const chunk of query.iterate(r.id, start)) {
-    if (++n > 128 || bytes >= 2 * 1024 * 1024)
-      return {
-        rows,
-        gaps,
-        next: { step: last + 1, chunk: firstChunk + n - 1 },
-      };
+    if (++n > 128 || bytes >= 2 * 1024 * 1024) {
+      next = { step: last + 1, chunk: firstChunk + n - 1 };
+      break;
+    }
     const { firstStep, lastStep } = chunk;
     verify(
       Number.isSafeInteger(firstStep) &&
@@ -873,6 +911,8 @@ function rangeTurns(db, r, start, firstChunk) {
           positions,
         });
         for (const turn of turns) {
+          if (who === "user" && analysisPrompt(turn.text))
+            return { rows: [], gaps: [], next: null, internal: true };
           if (who === "user") lastUser = Number(turn.turnId);
           rows.push({
             ...turn,
@@ -897,11 +937,32 @@ function rangeTurns(db, r, start, firstChunk) {
   if (rows.some((row, i) => i && row.index === rows[i - 1].index))
     return failure("MALFORMED");
   if (
-    last !== r.steps - 1 ||
-    (r.userStep >= start && r.userStep != null && lastUser !== r.userStep)
-  )
+    (!next && last !== r.steps - 1) ||
+    // Older indexes use -1 for "no last user pointer".
+    (r.userStep != null &&
+      r.userStep >= 0 &&
+      r.userStep <= last &&
+      (r.userStep >= start || lastUser >= start) &&
+      lastUser !== r.userStep)
+  ) {
     gaps.push({ code: "INDEX_LAG", start, end: r.steps });
-  return { rows, gaps, next: null };
+  } else if (
+    lastUser >= start &&
+    r.userStep === lastUser &&
+    !gaps.some((g) => g.actor === "user")
+  ) {
+    // Only the final user turn has a native author/time attestation.
+    // Check the complete tail before trusting it, never backdate earlier inputs.
+    const stamp = timeNs(r.userTime);
+    const row = rows.find((x) => x.index === lastUser);
+    if (next && !emptyUserTail(db, r, next.step, next.chunk)) {
+      gaps.push({ code: "INDEX_LAG", start, end: r.steps });
+    } else if (stamp && row) {
+      row.at = Number(stamp / 1000000n);
+      row.ownerVerified = transcriptOrigin(row, "user") === "unverified";
+    }
+  }
+  return { rows, gaps, next };
 }
 
 function rangeScan(db, data) {
@@ -926,10 +987,12 @@ function rangeScan(db, data) {
             entry.sourceRev === data.revision && entry.end === data.end,
             "CHANGED",
           );
-          return {
-            ...rangeTurns(db, r, data.step, data.chunk),
-            cwd: projectFolder(r),
-          };
+          const cwd = projectFolder(r);
+          if (internalFolder(cwd))
+            return { rows: [], gaps: [], next: null, internal: true };
+          const result = rangeTurns(db, r, data.step, data.chunk);
+          if (cwd && !result.internal) result.cwd = cwd;
+          return result;
         }
       } catch (e) {
         gaps.push({ code: reason(e), archived: archive });
@@ -989,6 +1052,10 @@ export function agyHistorySource(home = homedir()) {
         signal,
       );
       signal?.throwIfAborted();
+      // Worker structured cloning requires an enumerable field in transit.
+      // Hide it again before exposing the transient result to the scanner.
+      if (result.cwd)
+        Object.defineProperty(result, "cwd", { enumerable: false });
       return result;
     },
   };

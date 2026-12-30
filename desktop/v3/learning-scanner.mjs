@@ -121,14 +121,16 @@ export function installLearningScanner(ctx, service) {
     async reread(job, signal) {
       // reread() opens the entire page. For a multi-event page, read it
       // once and compare every ordered locator before exposing any event.
-      if (job.locators.length > 1) {
+      if (job.locators.length > 1 || job.gapDigest) {
         const page = await api().readRange({
           ...input(job),
           cursor: job.cursorToken,
           signal,
         });
         requireThat(
-          !page.gaps.length &&
+          (job.gapDigest
+            ? fingerprint(page.gaps) === job.gapDigest
+            : !page.gaps.length) &&
             fingerprint(page.events.map((e) => e.locator)) ===
               fingerprint(job.locators),
           "source",
@@ -177,7 +179,8 @@ export function durableLocator(x) {
   if (x == null || typeof x === "number" || typeof x === "boolean") return x;
   if (typeof x === "string") {
     requireThat(
-      x.length <= 4096 && !/^(?:\/|~|[a-z]:[\\/])|[\p{Cc}]/iu.test(x),
+      x.length <= 4096 &&
+        !/^(?:\/|~|file:|[a-z]:[\\/]|\\\\)|[\p{Cc}]/iu.test(x),
       "locator",
     );
     return x;
@@ -187,7 +190,7 @@ export function durableLocator(x) {
   requireThat(
     pairs.every(
       ([k]) =>
-        !/^(?:text|body|prompt|secret|path|password|title|content|token|cwd|apiKey|quote)$/i.test(
+        !/[/\\\p{Cc}]|^(?:text|body|prompt|secret|path|password|title|content|token|cwd|workspace_?uris|workspace_?path|working_?directory|apiKey|quote)$/iu.test(
           k,
         ),
     ),

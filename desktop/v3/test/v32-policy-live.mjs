@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  isolatedAnalysis,
+  isolatedTransport,
   recommendLearningPlan,
 } from "../learning-access.mjs";
 import {
@@ -75,7 +75,7 @@ export async function assessBatch(
     actualModel = null,
     requests = 0;
   try {
-    const receipt = await isolatedAnalysis({
+    const receipt = await isolatedTransport({
       stage: "verify",
       plan,
       signal,

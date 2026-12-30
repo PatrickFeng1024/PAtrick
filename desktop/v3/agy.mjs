@@ -217,14 +217,18 @@ async function identify(ctx, signal, retryStatus = false) {
       version: /^\d+\.\d+\.\d+$/.test(actual) ? actual : "",
     });
   // A failed status subprocess cannot tell us whether OAuth is signed out.
-  // Only the settings probe retries the read. Never retry a turn or a permission.
-  const readStatus = () => invoke(ctx, ["login", "--status"], { signal });
+  // A learning preflight may retry this read before releasing any input.
+  const readStatus = () =>
+    invoke(ctx, ["login", "--status"], {
+      signal,
+      timeout: retryStatus ? 25000 : 15000,
+    });
   let status;
   try {
     try {
       status = await readStatus();
     } catch (e) {
-      if (!retryStatus || e.code !== "UNAVAILABLE") throw e;
+      if (!retryStatus || !["UNAVAILABLE", "TIMEOUT"].includes(e.code)) throw e;
       await wait(250, undefined, { signal });
       status = await readStatus();
     }
@@ -759,7 +763,7 @@ async function agentTurn({
   web,
 }) {
   return isolated(parent, async (ctx) => {
-    const account = await identify(ctx, signal);
+    const account = await identify(ctx, signal, !!openInput);
     if (openInput && account !== accountRef)
       throw error("LOGIN", "分析账号已变化");
     const models = catalog(await invoke(ctx, ["models"], { signal }));

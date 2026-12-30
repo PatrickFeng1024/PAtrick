@@ -96,6 +96,11 @@ try {
   };
   const field = page.getByRole("group", { name: "从会话历史学习" });
   await field.waitFor();
+  await page
+    .getByText(/后台学习会用临时代号/)
+    .first()
+    .waitFor();
+  assert.equal((await snapshot()).learningBatches.length, 0);
   assert.equal((await snapshot()).dir, f.dir);
   assert.equal(await field.getByRole("checkbox", { checked: true }).count(), 0);
   assert.equal(await field.locator("svg.agent-icon image").count(), 2);

@@ -507,3 +507,165 @@ test("grant expiry on return, an edited earlier event and an unexpected final mo
   assert.equal((await f.run("c")).reasonCode, "binding");
   assert.equal(f.store.list().length, 0);
 });
+
+test("a private sibling and an invalid model quote cannot suppress an independent rule", async (t) => {
+  const f = await fixture(t);
+  f.data.set("s", [
+    event("first"),
+    event("private", "我的密码是 fake-pass-17。"),
+    event("third", "另一条建议。"),
+  ]);
+  f.answer = (data) => {
+    const out = answer(data);
+    if (data.events)
+      assert.deepEqual(
+        data.events.map((e) => e.ref),
+        ["e0", "e2"],
+      );
+    return out;
+  };
+  const result = await f.run();
+  assert.equal(result.caseOnly, 1);
+  assert.equal(result.processed, 1);
+  assert.equal(result.localOnly, 1);
+  assert.equal(f.store.list().length, 1);
+  assert.equal(f.calls.filter((c) => c.stage === "verify").length, 1);
+  assert.ok(!JSON.stringify(f.calls).includes("fake-pass"));
+});
+
+test("unverified author stays case-only and a rejected example never creates a conflict", async (t) => {
+  const f = await fixture(t);
+  f.data.set("s", [{ ...event(), origin: "unverified" }]);
+  const result = await f.run();
+  assert.equal(result.caseOnly, 1);
+  assert.equal(result.candidates.conflict, 0);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.store.list().length, 0);
+  assert.deepEqual(
+    adjudicate({}, [], [{ operation: "reject", oppose: ["c"], agrees: false }]),
+    { operation: "unchanged" },
+  );
+});
+
+for (const changed of [false, true])
+  test(
+    "native partial coverage verifies independent messages and binds gap boundaries, drift=" +
+      changed,
+    async (t) => {
+      const f = await fixture(t, true);
+      const src = f.ctx.historyAdapters.Codex;
+      let reads = 0;
+      const at = f.clock - 5000;
+      src.readRange = async () => ({
+        rows: [
+          { actor: "user", origin: "owner", text, itemId: "a", index: 0, at },
+          { actor: "assistant", text: "收到", itemId: "b", index: 1, at },
+        ],
+        gaps: [
+          { code: "INDEX_LAG", start: ++reads > 1 && changed ? 3 : 2, end: 5 },
+        ],
+      });
+      const history = f.ctx.api.historyRange;
+      const preview = await history({
+        action: "preview",
+        sources: ["Codex"],
+        processorPlan: plan,
+      });
+      const b = await history({
+        action: "confirm",
+        snapshotId: preview.snapshotId,
+        ...preview.ranges[0],
+        processorPlan: plan,
+        allowOnline: true,
+      });
+      for (let i = 0; i < 100 && !f.service.has(b.batchId); i++)
+        await delay(10);
+      await f.service.idle();
+      const h = await history({ action: "status", batchId: b.batchId });
+      assert.equal(h.state, "partial");
+      assert.equal(h.progress.running, 0);
+      assert.equal(h.progress[changed ? "skipped" : "pending"], 1);
+      assert.equal(f.calls.length, changed ? 0 : 2);
+      assert.equal(f.store.list().length, changed ? 0 : 1);
+    },
+  );
+
+test("V3.3 reuses a persisted verification page across restart without reusing its aliases", async (t) => {
+  const f = await fixture(t);
+  const first = "many",
+    last = "next";
+  const privateText = text + "联系人是 team@example.org。";
+  const pageOne = [];
+  const pageTwo = [];
+  const anchors = Array.from({ length: 8 }, (_, i) => ({
+    ...event("old-" + i, privateText),
+    at: f.clock - 10000 + i,
+  }));
+  f.data.set(first, anchors);
+  f.data.set(last, [{ ...event("last", privateText), at: f.clock - 5000 }]);
+  let interrupted = false;
+  f.answer = (data) => {
+    const reply = answer(data);
+    if (data.events) for (const c of reply.candidates) c.ownerQuote = text;
+    if (data.candidate?.occurredAt === f.clock - 5000) {
+      const row = JSON.stringify(data);
+      assert.ok(!row.includes("@example.org"));
+      if (data.page === 1) pageOne.push(row);
+      if (data.page === 2) {
+        pageTwo.push(row);
+        if (!interrupted) {
+          interrupted = true;
+          throw Object.assign(Error("test"), { code: "quota" });
+        }
+      }
+    }
+    return reply;
+  };
+  const firstStatus = await f.run(first);
+  assert.equal(firstStatus.processed, 1, JSON.stringify(firstStatus));
+  const state = await f.run(last, {
+    processorPlan: { ...plan, allowPrevious: true },
+  });
+  assert.equal(state.reasonCode, "quota", JSON.stringify(state));
+  assert.equal(pageOne.length, 1);
+  assert.equal(pageTwo.length, 1);
+  await f.boot();
+  await f.service.control({ action: "retry", batchId: last });
+  await f.service.idle();
+  assert.equal(pageOne.length, 1);
+  assert.equal(pageTwo.length, 2);
+  assert.notEqual(pageTwo[0], pageTwo[1]);
+  const out = await f.service.control({ batchId: last, action: "status" });
+  assert.equal(out.processed, 1, JSON.stringify(out));
+  assert.equal(out.learningBreakdown.active, 1);
+  assert.ok(
+    !JSON.stringify(f.ctx.db.all("episodeJob:")).includes("@example.org"),
+  );
+  assert.ok(!JSON.stringify(f.ctx.db.all("episodeJob:")).includes("⟦P:"));
+});
+
+test("V3.3 never sends an old protocol's saved page on upgrade", async (t) => {
+  const f = await fixture(t);
+  f.service.suspend("maintenance");
+  f.data.set("old", [event()]);
+  await f.service.enqueue({
+    batchId: "old",
+    jobs: [job("old")],
+    processorPlan: plan,
+    grant: grant(["old"]),
+  });
+  const old = f.ctx.db.get("episodeBatch:old");
+  await f.ctx.db.save(
+    "episodeBatch:old",
+    {
+      ...old,
+      processorPlan: { ...old.processorPlan, promptVersion: "episode-3.2.1" },
+    },
+    old.rev,
+  );
+  await f.boot();
+  await f.service.idle();
+  const s = await f.service.control({ action: "status", batchId: "old" });
+  assert.equal(s.reasonCode, "protocol");
+  assert.equal(f.calls.length, 0);
+});

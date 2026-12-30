@@ -1,6 +1,7 @@
 import { hash } from "./journal.mjs";
+import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.2.1";
+export const promptVersion = "episode-3.3.0";
 export const fingerprint = (...args) => hash(JSON.stringify(args));
 export const fail = (code) => {
   throw Object.assign(Error(code), { code });
@@ -160,7 +161,21 @@ export function inputLimit(plan, stage) {
   return Math.min(8192, (plan[stage].contextWindow ?? 10240) - 2048);
 }
 
-export async function isolatedAnalysis({
+export async function isolatedAnalysis(opts) {
+  const { prompt, stage, signal } = opts;
+  const masked = maskLearningPrompt(prompt, stage, signal);
+  try {
+    const receipt = await isolatedTransport({ ...opts, prompt: masked.text });
+    await opts.check();
+    signal.throwIfAborted();
+    return { ...receipt, value: masked.restore(receipt.value) };
+  } finally {
+    masked.dispose();
+  }
+}
+
+// Binding and transport only. Learning requests must enter via isolatedAnalysis.
+export async function isolatedTransport({
   analyze,
   plan,
   stage,
@@ -176,44 +191,56 @@ export async function isolatedAnalysis({
   requireThat(Buffer.byteLength(prompt) <= inputLimit(plan, stage), "oversize");
   let sessionId,
     released = false;
-  const result = await analyze({
-    agent,
-    accountRef,
-    stage,
-    model,
-    effort,
-    signal,
-    maxOutputTokens: 2048,
-    tools: [],
-    write: false,
-    search: false,
-    ephemeral: true,
-    origin: "patrick_internal",
-    async openInput(init) {
-      signal.throwIfAborted();
-      requireThat(
-        !sessionId &&
-          init?.agent === agent &&
-          init.accountRef === accountRef &&
-          init.model === model &&
-          (init.effort ?? null) === (effort ?? null) &&
-          init.isolated === true &&
-          opaque(init.sessionId) &&
-          !sessionUsed(init.sessionId),
-        "binding",
-      );
-      sessionId = init.sessionId;
-      await check();
-      await dispatch(sessionId);
-      signal.throwIfAborted();
-      released = true;
-      return prompt;
-    },
-  });
+  let accepting = true;
+  let result;
+  try {
+    result = await analyze({
+      agent,
+      accountRef,
+      stage,
+      model,
+      effort,
+      signal,
+      maxOutputTokens: 2048,
+      tools: [],
+      write: false,
+      search: false,
+      ephemeral: true,
+      origin: "patrick_internal",
+      async openInput(init) {
+        signal.throwIfAborted();
+        requireThat(
+          accepting &&
+            !sessionId &&
+            init?.agent === agent &&
+            init.accountRef === accountRef &&
+            (init.stage == null || init.stage === stage) &&
+            init.model === model &&
+            (init.effort ?? null) === (effort ?? null) &&
+            init.isolated === true &&
+            opaque(init.sessionId) &&
+            !sessionUsed(init.sessionId),
+          "binding",
+        );
+        sessionId = init.sessionId;
+        await check();
+        signal.throwIfAborted();
+        requireThat(accepting, "binding");
+        await dispatch(sessionId);
+        signal.throwIfAborted();
+        requireThat(accepting, "binding");
+        released = true;
+        return prompt;
+      },
+    });
+  } finally {
+    accepting = false;
+  }
   signal.throwIfAborted();
   requireThat(
     released &&
       result?.sessionId === sessionId &&
+      (result.stage == null || result.stage === stage) &&
       !result.toolUse &&
       !result.error &&
       (result.status == null || result.status === "completed") &&
@@ -223,12 +250,11 @@ export async function isolatedAnalysis({
       (result.effort == null || result.effort === effort),
     "binding",
   );
-  requireThat(
-    typeof result.text === "string" && Buffer.byteLength(result.text) <= 8192,
-  );
+  const output = result.text;
+  requireThat(typeof output === "string" && Buffer.byteLength(output) <= 8192);
   let value;
   try {
-    value = JSON.parse(result.text);
+    value = JSON.parse(output);
   } catch {
     fail("format");
   }
@@ -244,7 +270,7 @@ export async function isolatedAnalysis({
       stage,
       promptVersion,
       session: fingerprint(sessionId),
-      outputDigest: hash(result.text),
+      outputDigest: hash(output),
     },
   };
 }

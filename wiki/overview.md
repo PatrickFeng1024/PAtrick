@@ -1,8 +1,10 @@
 ---
 title: "PAtrick 架构全景与阅读指南"
 category: overview
-updated: 2026-12-29
+updated: 2026-12-30
 sources:
+  - docs/requirements/PAtrick产品设计-V3.3.md
+  - docs/plans/PAtrick技术设计-V3.3.md
   - docs/plans/PAtrick-V3.2/实施与验收.md
   - docs/requirements/PAtrick产品设计-V3.2.md
   - docs/requirements/PAtrick-V3.2/README.md
@@ -66,6 +68,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+[V3.3 产品设计](../docs/requirements/PAtrick产品设计-V3.3.md)和[技术设计](../docs/plans/PAtrick技术设计-V3.3.md)聚焦从原话到应用的全过程。先核实来源、时效与项目，再用单次代号提取和复核。明确要求与多次选择分开判断。验证入口见[桌面模块](modules/desktop-v3.md)。
 
 [V3.2 产品设计](../docs/requirements/PAtrick产品设计-V3.2.md)与[原型路径](../docs/requirements/PAtrick-V3.2/README.md)展示首次学习、对话内决定和本地分身。首次可选最近 50、100 或全部会话，分开约定来源、在线处理方与后续引用。图标和名称一起标明实际执行者。
 

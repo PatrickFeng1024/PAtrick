@@ -2,6 +2,68 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fingerprint, recommendLearningPlan } from "./learning-access.mjs";
 
+// Shape the native structured response, then validate coverage, spans,
+// source identity and semantics independently in the host.
+const string = { type: "string" };
+const nullable = { type: ["string", "null"] };
+const refs = { type: "array", items: string };
+const object = (properties) => ({
+  type: "object",
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties,
+});
+const enumeration = (...values) => ({ type: "string", enum: values });
+const schemas = {
+  extract: object({
+    coverage: refs,
+    candidates: {
+      type: "array",
+      items: object({
+        answerRef: string,
+        ownerQuote: string,
+        kind: enumeration(
+          "fact",
+          "preference",
+          "standard",
+          "choice",
+          "correction",
+          "exception",
+          "rejection",
+        ),
+        stance: enumeration("affirm", "reject", "uncertain"),
+        duration: enumeration("once", "long", "unknown", "limited"),
+        scope: enumeration("project", "global", "work"),
+        action: nullable,
+        questionRef: nullable,
+        optionId: nullable,
+        reason: nullable,
+        recommendationSeen: { type: "boolean" },
+      }),
+    },
+    missing: refs,
+  }),
+  verify: object({
+    targetId: string,
+    baseVersion: { type: "integer" },
+    page: { type: "integer" },
+    operation: enumeration(
+      "create",
+      "support",
+      "limit",
+      "replace",
+      "conflict",
+      "reject",
+      "unchanged",
+    ),
+    support: refs,
+    oppose: refs,
+    unrelated: refs,
+    agrees: { type: "boolean" },
+    difference: nullable,
+  }),
+};
+
 const agents = ["Codex", "Antigravity"];
 const valid = (s) => typeof s === "string" && /^[a-z0-9._-]{1,180}$/i.test(s);
 const internal = (agent, id) => "analysis-session:" + fingerprint(agent, id);
@@ -17,7 +79,13 @@ export function installLearningProviders(ctx) {
     const peer = ctx.providers[agent];
     if (!peer?.run || !peer.probe) return null;
     const p = await peer.probe({ learning: true });
-    if (!p?.available || p.blocked || !valid(p.account)) return null;
+    if (p?.blocked) throw Error(agent + " 额度不足，暂时无法学习");
+    if (!p?.available || !valid(p.account)) {
+      if (/登录/.test(p?.reason))
+        throw Error(agent + " 登录状态暂时无法核实，请检查连接后重试");
+      if (/超时/.test(p?.reason)) throw Error(agent + " 检查超时，请稍后重试");
+      throw Error(agent + " 暂时不可用，请检查连接及登录状态");
+    }
     const models =
       (agent === "Codex"
         ? p.learningModels
@@ -165,7 +233,7 @@ export function installLearningProviders(ctx) {
         workId: work.id,
         projectId: work.projectId ?? null,
         expiry: until,
-        processorPlan: { ...plan, allowPrevious: false },
+        processorPlan: plan,
       },
       old?.rev ?? 0,
     );
@@ -173,6 +241,7 @@ export function installLearningProviders(ctx) {
     return true;
   };
   ctx.analyzeLearning ??= async ({
+    stage,
     agent,
     accountRef,
     model,
@@ -198,6 +267,7 @@ export function installLearningProviders(ctx) {
         effort,
         signal,
         write: false,
+        schema: schemas[stage],
         async openInput(init) {
           if (!init?.sessionId || ctx.isInternalSession(agent, init.sessionId))
             throw Error("学习会话无法隔离");

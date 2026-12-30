@@ -179,8 +179,23 @@ export function createIndex({ fts = true } = {}) {
 
 const known = (v) => !!v && !["unknown", "any"].includes(v);
 const axes = ["audience", "workType"];
+// "Document" and "report" are separate targets. Free-form objects require
+// literal evidence in the question and cannot be inferred from the audience.
+export function writingObject(text) {
+  const document = /文档|\bdocuments?\b/iu.test(text);
+  const report = /报告|周报|月报|日报|汇报|\breports?\b/iu.test(text);
+  return document === report ? "unknown" : document ? "document" : "report";
+}
 function compare(rule = {}, task = {}) {
   let unknown = false;
+  if (known(rule.object)) {
+    const object = task.object ?? writingObject(task.query ?? "");
+    if (["report", "document"].includes(rule.object)) {
+      if (!known(object)) unknown = true;
+      else if (rule.object !== object) return "excluded";
+    } else if (rule.object !== object && !task.query?.includes(rule.object))
+      unknown = true;
+  }
   for (const k of axes) {
     if (rule[k] === "any") continue;
     if (!known(rule[k]) || !known(task[k])) unknown = true;
@@ -231,6 +246,7 @@ export function policyCandidates(index, rows, q, t, complete) {
       q.conditions,
       q.audience,
       q.workType,
+      q.object,
       complete,
       excluded,
       possible.map((x) => [

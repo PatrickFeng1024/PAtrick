@@ -1,8 +1,12 @@
 ---
 title: "安全、信任边界与无虚拟机门禁"
 category: concepts
-updated: 2026-12-18
+updated: 2026-12-30
 sources:
+  - desktop/v3/learning-privacy.mjs
+  - desktop/v3/learning-access.mjs
+  - desktop/v3/test/learning-privacy.test.mjs
+  - docs/plans/PAtrick技术设计-V3.3.md
   - packages/integrations/sources/suggestions.ts
   - apps/service/src/routes/github-merge.ts
   - apps/service/src/routes/workspace-settings.ts
@@ -33,6 +37,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+**桌面 V3.3 后台学习**　[隐私检查](../../desktop/v3/learning-privacy.mjs)在提取、复核及旧证据重放前运行。有明确边界的联系方式等按请求使用随机密钥生成 HMAC 代号，只允许对当前回答中的唯一位置进行还原。审批、凭据及无法安全拆分的内容不交给模型。用户主动发送的会话仍按原生协议。详见[桌面学习设计](../../docs/plans/PAtrick技术设计-V3.3.md)。
 
 本机运行时为飞书原生传输启用 `localProxyDns`。只有 `open.feishu.cn` 且所有 IPv4 答案均落在 `198.18.0.0/15` 时允许本机代理映射。混入公网、回环或私网地址时拒绝。固定目标 IP、端口 443、TLS 根证书和域名验证继续生效，校验对端后才能取用请求体。其他主机和默认传输不启用此例外。
 

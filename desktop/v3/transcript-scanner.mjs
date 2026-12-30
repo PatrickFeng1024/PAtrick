@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { codexHistorySource } from "./history-source.mjs";
+import { codexHistorySource, nativeDirectory } from "./history-source.mjs";
 import { agyHistorySource } from "./agy-history.mjs";
+import { durableLocator } from "./learning-scanner.mjs";
 import {
   historyProgress,
   historyRanges,
   directoryClaim,
 } from "./history-study.mjs";
 import {
+  analysisPrompt,
+  nativeInputOrigin,
   transcriptMessage,
   transcriptOrigin,
   liveTranscriptRows,
@@ -30,13 +33,69 @@ const time = (value) => {
     : null;
 };
 const gap = (code, start, end) => ({ code, start, end });
+const metadataFrames = new Set([
+  "world_state",
+  "token_usage_record",
+  "inter_agent_communication_metadata",
+]);
+const auxiliaryItems = new Set([
+  "magpie_reasoning",
+  "tool_search_call",
+  "tool_search_output",
+  "configuration_update",
+  "agent_message",
+]);
+const lifecycle = new Set([
+  "thread_settings_applied",
+  "thread_goal_updated",
+  "raw_response_completed",
+]);
+const completions = new Set([
+  "AgentMessage",
+  "CommandExecution",
+  "WebSearch",
+  "Reasoning",
+  "FileChange",
+  "ImageView",
+  "ContextCompaction",
+  "McpToolCall",
+  "CollabAgentToolCall",
+  "Extension",
+  "SubAgentActivity",
+]);
+// Only the native adapter can bind both envelopes to an indexed library.
+// Carry a digest across a page boundary, never a prompt or a client ID.
+function clientProof(frame) {
+  const p = frame.payload;
+  const u = p.item;
+  if (
+    !time(frame.timestamp) ||
+    !token(p.turn_id) ||
+    !token(u?.id) ||
+    !token(u.client_id) ||
+    !Array.isArray(u.content) ||
+    u.content.length !== 1
+  )
+    return;
+  const part = u.content[0];
+  if (
+    part?.type !== "text" ||
+    typeof part.text !== "string" ||
+    nativeInputOrigin(part.text, frame, p, u, part) !== "unverified"
+  )
+    return;
+  return hash(p.turn_id, part.text);
+}
 const MAX_LINE = 4 * 1024 * 1024;
+const nativeSources = new Set(["cli", "vscode", "appServer"]);
 const internal = (p) =>
+  p?.internal === true ||
   p?.origin === "patrick_internal" ||
   p?.source === "patrick_internal" ||
   !!p?.source?.subagent ||
   !!p?.parent_thread_id ||
-  /patrick|subagent|automation/i.test(p?.originator ?? "");
+  !!p?.parentThreadId ||
+  /patrick|subagent|automation|review/i.test(p?.originator ?? "");
 
 // Byte positions always refer to the uncompressed stream. Resume a zstd
 // stream by discarding decoded bytes up to the last committed LF. Never
@@ -46,8 +105,10 @@ export async function scanJsonl(
   {
     start = 0,
     cursor,
+    header,
     signal,
     expectedId,
+    expectedSource,
     maxBytes = 2 * 1024 * 1024,
     maxEvents = 256,
     maxLine = MAX_LINE,
@@ -58,14 +119,92 @@ export async function scanJsonl(
     gaps = [];
   const base = cursor?.offset ?? 0;
   requireValue(Number.isSafeInteger(base) && start >= 0 && start <= base);
-  const state = { offset: base, sequence: 0, ...cursor };
+  const state = { offset: base, sequence: 0, ...durableLocator(cursor) };
   const utf = new TextDecoder("utf-8", { fatal: true });
   let offset = start,
     parts = [],
     length = 0,
+    cwd,
+    clientTarget,
+    analysis = false,
     excluded = false;
-  function parseLine(bytes, begin, end) {
+  function identify(frame) {
+    const p = frame?.payload;
+    if (
+      frame?.type !== "session_meta" ||
+      !token(p?.id) ||
+      internal(frame) ||
+      internal(p) ||
+      (expectedId && p.id !== expectedId)
+    ) {
+      excluded = true;
+      return;
+    }
+    state.identified = true;
+    state.native =
+      !!expectedId &&
+      p.source === expectedSource &&
+      nativeSources.has(expectedSource) &&
+      !p.forked_from_id &&
+      !p.forkedFromId &&
+      !p.attached_to_thread_id &&
+      !p.agent_role &&
+      !p.agent_nickname &&
+      !p.ephemeral &&
+      !p.imported &&
+      !p.copied &&
+      !p.shared &&
+      !p.replay;
+    if (token(p.forked_from_id)) state.parent = hash(p.forked_from_id);
+    if (state.native) cwd = nativeDirectory(p.cwd);
+  }
+  // Revalidate the first physical line on resume, including an incremental
+  // append. A seek supplies a separate prefix, zstd already passes byte zero.
+  // Never trust a cursor to carry a path or confer native authorship.
+  let needHead = !!(base && expectedId && expectedSource);
+  if (base) state.native = false;
+  else requireValue(!state.native && !state.identified);
+  function restoreHead(chunk) {
+    const lf = chunk.indexOf(10);
+    const part = lf < 0 ? chunk : chunk.subarray(0, lf);
+    length += part.length;
+    if (length > maxLine || length >= base) {
+      excluded = true;
+      return;
+    }
+    parts.push(part);
+    if (lf < 0) return;
+    try {
+      identify(JSON.parse(utf.decode(Buffer.concat(parts, length))));
+    } catch {
+      excluded = true;
+    }
+    parts = [];
+    length = 0;
+    needHead = false;
+  }
+  const invalid = (end) => ({
+    rows: [],
+    gaps: [gap("IDENTITY", 0, end)],
+    next: null,
+  });
+  if (needHead && start) {
+    if (!header) return invalid(base);
+    for await (const chunk of header) {
+      signal?.throwIfAborted();
+      restoreHead(chunk);
+      if (excluded || !needHead) break;
+    }
+    if (needHead || excluded) return invalid(base);
+  }
+  function page(next) {
+    const result = { rows, gaps, next, ...(!next && { resume: state }) };
+    if (cwd) Object.defineProperty(result, "cwd", { value: cwd });
+    return result;
+  }
+  function parseLine(bytes, begin, end, lookahead) {
     if (!bytes) {
+      if (lookahead) return false;
       gaps.push(gap("LIMIT", begin, end));
       return;
     }
@@ -75,35 +214,131 @@ export async function scanJsonl(
       if (!frame || typeof frame !== "object" || Array.isArray(frame))
         throw Error();
     } catch {
+      if (lookahead) return false;
       gaps.push(gap("MALFORMED", begin, end));
       return;
     }
     const p = frame.payload ?? frame;
-    if (frame.type === "session_meta") {
-      if (
-        internal(p) ||
-        (expectedId && p.id !== expectedId) ||
-        state.identified
-      ) {
-        excluded = true;
-        return;
+    if (lookahead) {
+      // Only consume a corroborating envelope or a mirror. Any other line
+      // belongs to the next page and must not mutate this checkpoint.
+      const prior = rows.at(-1);
+      const completion =
+        frame.type === "event_msg" &&
+        p.type === "item_completed" &&
+        p.item?.type === "UserMessage" &&
+        prior.envelope === "response_item" &&
+        p.turn_id === prior.turnId;
+      if (!completion) {
+        const mirror = transcriptMessage(frame);
+        if (
+          bytes.length > maxLine ||
+          !prior.turnId ||
+          !["event_msg", "response_item"].includes(frame.type) ||
+          prior.envelope === frame.type ||
+          mirror?.actor !== "user" ||
+          mirror.text !== prior.text ||
+          (mirror.turnId ?? prior.turnId) !== prior.turnId ||
+          (prior.itemId && mirror.itemId && mirror.itemId !== prior.itemId)
+        )
+          return false;
       }
-      state.identified = true;
-      if (token(p.forked_from_id)) state.parent = hash(p.forked_from_id);
+    }
+    if (frame.type === "session_meta") {
+      if (begin || state.identified || bytes.length > maxLine) excluded = true;
+      else identify(frame);
       return;
     }
     if (expectedId && !state.identified) {
       excluded = true;
       return;
     }
-    if (internal(p)) return;
+    const preceding = state.clientProof;
+    delete state.clientProof;
+    // Structured tool output is not a user or assistant utterance. Never
+    // promote its embedded text, including a nested user-role envelope.
+    if (
+      frame.type === "response_item" &&
+      ["custom_tool_call_output", "function_call_output"].includes(p.type) &&
+      (Array.isArray(p.output) ||
+        (p.output && typeof p.output === "object") ||
+        (bytes.length > maxLine && typeof p.output === "string"))
+    ) {
+      delete state.previous;
+      return;
+    }
+    if (bytes.length > maxLine) {
+      gaps.push(gap("LIMIT", begin, end));
+      delete state.previous;
+      return;
+    }
+    if (internal(frame) || internal(p)) return;
     const turn = p.turn_id ?? p.turnId ?? frame.turn_id;
     if (token(turn) && turn !== state.turnId) {
       state.turnId = turn;
       state.sequence = 0;
       delete state.previous;
     }
-    const item = transcriptMessage(frame);
+    if (frame.type === "event_msg" && p.type === "item_completed") {
+      if (p.item?.type === "UserMessage") {
+        if (
+          Array.isArray(p.item.content) &&
+          p.item.content.some((part) => analysisPrompt(part?.text))
+        ) {
+          analysis = true;
+          return;
+        }
+        const proof = state.native && clientProof(frame);
+        if (
+          proof &&
+          clientTarget?.end === begin &&
+          clientTarget.turnId === p.turn_id &&
+          proof === hash(clientTarget.turnId, clientTarget.text)
+        ) {
+          if (clientTarget.origin === "unverified")
+            clientTarget.origin = "owner";
+        } else if (proof) state.clientProof = { digest: proof, end };
+      } else if (!completions.has(p.item?.type)) {
+        gaps.push(gap("UNSUPPORTED", begin, end));
+      }
+      delete state.previous;
+      return;
+    }
+    if (
+      metadataFrames.has(frame.type) ||
+      (frame.type === "response_item" && auxiliaryItems.has(p.type)) ||
+      (frame.type === "event_msg" && lifecycle.has(p.type))
+    ) {
+      delete state.previous;
+      return;
+    }
+    // Preserve the readable text of a multimodal turn for local
+    // evidence, never infer a stance from text missing its attachments.
+    const mixed =
+      frame.type === "response_item" &&
+      p.type === "message" &&
+      p.role === "user" &&
+      Array.isArray(p.content) &&
+      p.content.some((part) => part?.type === "input_image") &&
+      p.content.every(
+        (part) =>
+          part?.type === "input_image" ||
+          (part?.type === "input_text" && typeof part.text === "string"),
+      );
+    const item = mixed
+      ? transcriptMessage({
+          ...frame,
+          payload: {
+            ...p,
+            content: p.content.filter((part) => part.type === "input_text"),
+          },
+        })
+      : transcriptMessage(frame);
+    if (mixed && item) item.origin = "attachment";
+    if (item?.actor === "user" && analysisPrompt(item.text)) {
+      analysis = true;
+      return;
+    }
     if (!item) {
       if (
         !["turn_context", "compacted"].includes(frame.type) &&
@@ -121,6 +356,41 @@ export async function scanJsonl(
       return;
     }
     const { actor, text, envelope } = item;
+    // Only interactive, indexed native user events attest direct input.
+    // An app-server can synthesize user events, so require the client pair.
+    if (
+      state.native &&
+      expectedSource !== "appServer" &&
+      envelope === "event_msg" &&
+      p.type === "user_message" &&
+      p.message === text &&
+      p.content == null &&
+      p.text == null &&
+      item.origin === "unverified" &&
+      time(frame.timestamp) &&
+      token(state.turnId) &&
+      (turn == null || turn === state.turnId)
+    )
+      item.origin = "owner";
+    const clientMessage =
+      state.native &&
+      envelope === "response_item" &&
+      p.type === "message" &&
+      p.role === "user" &&
+      p.content?.length === 1 &&
+      p.content[0]?.type === "input_text" &&
+      p.text == null &&
+      p.message == null &&
+      token(item.itemId) &&
+      time(frame.timestamp) &&
+      (turn == null || turn === state.turnId);
+    if (
+      preceding?.end === begin &&
+      clientMessage &&
+      item.origin === "unverified" &&
+      preceding.digest === hash(state.turnId, text)
+    )
+      item.origin = "owner";
     const key = hash(state.turnId, actor, text);
     const previous = state.previous;
     // Pair only adjacent representations, in the same explicit turn.
@@ -137,14 +407,27 @@ export async function scanJsonl(
       const last = rows.at(-1);
       if (last) {
         last.aliases = [hash(begin, end)];
-        if (["automatic", "quoted", "pasted"].includes(item.origin))
+        if (item.origin === "owner" && last.origin === "unverified") {
+          last.origin = item.origin;
+          last.at = item.at;
+        }
+        if (
+          ["automatic", "quoted", "pasted", "attachment"].includes(item.origin)
+        )
           last.origin = item.origin;
       }
       delete state.previous;
       return;
     }
     const id = token(item.itemId) ? item.itemId : undefined;
-    state.previous = { key, end, envelope, id };
+    state.previous = {
+      key,
+      end,
+      envelope: ["response_item", "event_msg"].includes(envelope)
+        ? envelope
+        : undefined,
+      id,
+    };
     rows.push({
       ...item,
       itemId: id,
@@ -154,31 +437,53 @@ export async function scanJsonl(
       end,
       lineageId: state.parent,
     });
+    clientTarget = clientMessage ? rows.at(-1) : null;
   }
+  // Bound decoding of large native tool envelopes separately. User
+  // messages and unrelated records retain the original per-line limit.
+  const envelopeLimit = maxLine === MAX_LINE ? 8 * MAX_LINE : maxLine;
   for await (const chunk of input) {
     signal?.throwIfAborted();
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (needHead) {
+      restoreHead(bytes);
+      if (excluded) return invalid(base);
+      if (needHead) {
+        offset += bytes.length;
+        continue;
+      }
+    }
     let i = Math.max(0, base - offset);
     while (i < bytes.length) {
+      const lookahead =
+        rows.length >= maxEvents || state.offset - base >= maxBytes;
       if (
-        rows.length >= maxEvents ||
-        state.offset - base >= maxBytes ||
-        gaps.length >= 128
+        gaps.length >= 128 ||
+        (lookahead &&
+          !(
+            state.native &&
+            rows.at(-1)?.actor === "user" &&
+            rows.at(-1).end === state.offset &&
+            ["response_item", "event_msg"].includes(rows.at(-1).envelope)
+          ))
       )
-        return { rows, gaps, next: state };
+        return page(state);
       const lf = bytes.indexOf(10, i);
       const stop = lf < 0 ? bytes.length : lf;
       length += stop - i;
-      if (length <= maxLine) parts.push(bytes.subarray(i, stop));
+      if (lookahead && length > maxLine) return page(state);
+      if (length <= envelopeLimit) parts.push(bytes.subarray(i, stop));
       if (lf < 0) break;
       const end = offset + lf + 1;
-      parseLine(
-        length <= maxLine ? Buffer.concat(parts, length) : null,
+      const consumed = parseLine(
+        length <= envelopeLimit ? Buffer.concat(parts, length) : null,
         state.offset,
         end,
+        lookahead,
       );
-      if (excluded)
-        return { rows: [], gaps: [gap("IDENTITY", 0, end)], next: null };
+      if (consumed === false) return page(state);
+      if (analysis) return { rows: [], gaps: [], next: null, internal: true };
+      if (excluded) return invalid(end);
       state.offset = end;
       parts = [];
       length = 0;
@@ -187,25 +492,57 @@ export async function scanJsonl(
     offset += bytes.length;
   }
   signal?.throwIfAborted();
-  if (offset < base || (expectedId && !state.identified))
+  if (needHead || offset < base || (expectedId && !state.identified))
     gaps.push(gap("IDENTITY", 0, offset));
   if (length) gaps.push(gap("TAIL", state.offset, offset));
   if (!offset && !compressed) gaps.push(gap("EMPTY", 0, 0));
-  return { rows, gaps, next: null, resume: state };
+  return page(null);
 }
 
-function eventFor(entry, row, locator, recordedAt) {
+const isDigest = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+
+// Only the host adapter's session metadata can attest a work and its root.
+// Neither native format currently carries both. Never take these from the
+// payload, a turn ID, the session ID or a guessed directory relationship.
+function workProof(entry) {
+  const { verifiedWorkId, verifiedLineageId } = entry;
+  if (
+    !isDigest(verifiedWorkId) ||
+    !isDigest(verifiedLineageId) ||
+    entry.imported ||
+    entry.copied ||
+    entry.shared ||
+    entry.forkedFromId ||
+    entry.parentThreadId ||
+    entry.replay ||
+    entry.holdout ||
+    entry.blindGroup != null ||
+    [verifiedWorkId, verifiedLineageId].some(
+      (id) => id === entry.id || id === entry.sourceRef,
+    )
+  )
+    return;
+  return { verifiedWorkId, verifiedLineageId };
+}
+
+function eventFor(entry, row, locator, recordedAt, directory) {
   requireValue(typeof row.text === "string" && row.text.isWellFormed());
   const actor = row.actor ?? "user";
   requireValue(["user", "assistant", "tool", "patrick"].includes(actor));
-  const origin = row.origin ?? transcriptOrigin(row, actor);
+  const provenance = workProof(entry);
+  const occurredAt = time(row.at);
+  const classified = transcriptOrigin(row, actor);
+  let origin = row.origin ?? classified;
+  if (origin === "owner") {
+    if (classified !== "unverified") origin = classified;
+    if (!occurredAt && !locator.workId) origin = "unverified";
+  }
   const { source, sourceRef, sourceRev, accountRef } = entry;
   const turnKey = hash(sourceRef, row.turnId ?? "unknown");
   const body = digest(row.text);
   const eventId = token(row.itemId)
     ? hash(sourceRef, row.itemId)
     : hash(turnKey, actor, row.index, body);
-  const occurredAt = time(row.at);
   return {
     source,
     sourceRef,
@@ -216,14 +553,20 @@ function eventFor(entry, row, locator, recordedAt) {
     actor,
     origin,
     aliases: row.aliases ?? [],
+    ...provenance,
+    ...(directory && { directory }),
+    // Legacy alias grouping only. A source reference never attests a work.
     lineageId: row.lineageId ?? sourceRef,
     possibleDuplicate: !row.itemId && !row.turnId,
     occurredAt,
     recordedAt,
     digest: body,
     text: row.text,
-    locator: {
+    locator: durableLocator({
       ...locator,
+      ...((directory || provenance) && {
+        scopeDigest: hash(directory, provenance),
+      }),
       source,
       sourceRef,
       sourceRev,
@@ -233,7 +576,7 @@ function eventFor(entry, row, locator, recordedAt) {
       origin,
       start: row.start ?? row.index,
       end: row.end ?? row.index + 1,
-    },
+    }),
   };
 }
 
@@ -247,6 +590,22 @@ export function liveTranscriptEvents(
     sourceRef,
     sourceRev: String(work.rev),
     accountRef: work.accountRef,
+    ...(token(work.id) &&
+      token(work.lineage) &&
+      !work.holdout &&
+      work.blindGroup == null &&
+      !work.independent &&
+      !work.imported &&
+      !work.copied &&
+      !work.shared &&
+      !work.forkedFromId &&
+      !work.parentThreadId &&
+      !work.replay &&
+      work.id !== work.sessionId &&
+      work.lineage !== work.sessionId && {
+        verifiedWorkId: hash("patrick-work", work.id),
+        verifiedLineageId: hash("patrick-lineage", work.lineage),
+      }),
   };
   return liveTranscriptRows(work, start, end).map((row) =>
     eventFor(entry, row, { workId: work.id }, recordedAt),
@@ -343,6 +702,11 @@ async function enumerate(adapter, source, cutoff, signal, exclude) {
           end,
           at,
           compressed: !!row.compressed,
+          ...workProof(row),
+          ...(source === "Codex" &&
+            nativeSources.has(row.nativeSource) && {
+              nativeSource: row.nativeSource,
+            }),
           ...(token(row.index) &&
             token(row.stamp) && { index: row.index, stamp: row.stamp }),
         });
@@ -394,7 +758,12 @@ export async function list({
         const prev = keys.get(row.sourceRef);
         if (prev) {
           duplicates++;
-          if (prev.sourceRev !== row.sourceRev || prev.end !== row.end) {
+          if (
+            prev.sourceRev !== row.sourceRev ||
+            prev.end !== row.end ||
+            hash(workProof(prev), prev.nativeSource) !==
+              hash(workProof(row), row.nativeSource)
+          ) {
             gaps.push({ source, code: "AMBIGUOUS" });
             keys.set(row.sourceRef, { ...prev, ambiguous: true });
             continue;
@@ -700,6 +1069,7 @@ export function createTranscriptScanner(ctx) {
       updatedAt,
     } = b;
     let last = updatedAt;
+    let localFinished = 0;
     const progress = historyProgress(
       members(b).map((e) => {
         if (e.blocked) return { state: "skipped" };
@@ -708,9 +1078,12 @@ export function createTranscriptScanner(ctx) {
           return { state: "skipped" };
         const p = point(owner.batchId, e.reused?.ordinal ?? e.ordinal);
         if (p) last = Math.max(last, p.updatedAt);
+        if (!processorPlan && p?.state === "located") localFinished++;
         return p ?? { state: "queued" };
       }),
     );
+    // Local-only location has no downstream model task to wait for.
+    progress.running -= localFinished;
     return {
       batchId,
       snapshotId,
@@ -780,11 +1153,13 @@ export function createTranscriptScanner(ctx) {
     requireValue(b && source === entry.source);
     allowed(b, entry, signal);
     const binding = hash(batchId, ordinal, entry.sourceRev, entry.end);
-    if (cursor)
+    if (cursor) {
+      cursor = durableLocator(cursor);
       requireValue(
         cursor.binding === binding &&
           hash(cursor.value, binding) === cursor.check,
       );
+    }
     return read(source + ":" + entry.accountRef, async () => {
       allowed(b, entry, signal);
       const current = point(batchId, ordinal);
@@ -851,7 +1226,8 @@ export function createTranscriptScanner(ctx) {
       const recordedAt = now(),
         events = [],
         ids = new Map();
-      const directory = result.cwd && (await directoryClaim(result.cwd));
+      const cwd = nativeDirectory(result.cwd);
+      const directory = cwd && (await directoryClaim(cwd));
       for (const row of result.rows) {
         if (internal(row)) continue;
         if (time(row.at) >= b.cutoff) {
@@ -863,8 +1239,8 @@ export function createTranscriptScanner(ctx) {
           row,
           { batchId, ordinal, cursor },
           recordedAt,
+          directory,
         );
-        if (directory) event.directory = directory;
         if (ids.has(event.eventId)) {
           if (ids.get(event.eventId) !== event.digest)
             gaps.push({ source, code: "CONFLICT" });
@@ -873,7 +1249,7 @@ export function createTranscriptScanner(ctx) {
         ids.set(event.eventId, event.digest);
         events.push(event);
       }
-      const value = result.next;
+      const value = durableLocator(result.next);
       if (value != null)
         requireValue(hash(value) !== hash(cursor?.value), "读取位置未前移");
       const next =
@@ -887,8 +1263,8 @@ export function createTranscriptScanner(ctx) {
         cursor,
         next,
         gaps,
-        proof: result.proof,
-        resume: result.resume,
+        proof: durableLocator(result.proof),
+        resume: durableLocator(result.resume),
         incremental: appended,
         locators: events.map((e) => e.locator),
       });
@@ -951,7 +1327,7 @@ export function createTranscriptScanner(ctx) {
         incremental,
         tailOnly: missing === 1 && gaps[0]?.code === "TAIL",
         proof:
-          located || (missing === 1 && gaps[0]?.code === "TAIL")
+          !missing || (missing === 1 && gaps[0]?.code === "TAIL")
             ? proof
             : undefined,
         updatedAt: now(),
