@@ -29,6 +29,73 @@ const blocked =
   /\b(?:assistant|system|developer|agent|tool|codex|antigravity)\s*[:：]|确认执行|允许.{0,15}(?:写|发|执行)|consent|凭据|凭证|校验码|动态码|安全码|访问码|助记词|(?:[?&](?:key|sig|code|access|session)=)|(?:access|refresh|auth|session|api)[_-]?(?:key|token|secret|id)|\b(?:otp|passcode|passphrase|pwd|sign(?:ature)?|auth|jwt)\b/iu;
 const unresolved =
   /[@＠]|:\/\/|(?:^|[^a-z])(?:~\/|[a-z]:[\\/]|\\\\|\/[\p{L}\d_.-]+\/)|\b(?:\d{1,3}\.){3}\d{1,3}\b/iu;
+const longRun = /[a-z0-9+/_=-]{32,}/iu;
+const keyStore =
+  /(?:^|[\\/])(?:\.(?:env|ssh|aws|azure|gnupg|kube|docker|gcloud|config|codex|gemini|claude|netrc|npmrc|pypirc|git\b)|_netrc|id_(?:rsa|dsa|ecdsa|ed25519)|ssh_host_)|\.(?:pem|key|p12|pfx|jks|kdbx?|gpg|ppk)\b/iu;
+const credentialName =
+  /credential|secret|password|passwd|token|keychain|keystore|keyring|cookie|private[_-]?key|[\\/#._-](?:keys?|sessions?|auth|sig)(?:[\\/#.?_-]|$)/iu;
+const credentialParameter =
+  /[?&#][\w.-]*(?:key|auth|access|session|sid|pass|pwd|sig|code|jwt|ticket|bearer|user|login)[\w.-]{0,32}=/iu;
+const linkParts = new RegExp(
+  "^(?:https?://)?(" +
+    domain +
+    ")(?::\\d{1,5})?(/[^?#]*)(?:\\?([^#]+))?(?:#([\\w.-]+))?$",
+  "iu",
+);
+const plainParameter =
+  /^(?:lang|page|view|tab|sort|ref|q|v|mode|format|section)=([\w.-]{1,16})$/iu;
+
+// Only ordinary names separated by real path separators can explain a long
+// run. A slash also occurs in base64, so splitting arbitrary strings is unsafe.
+function ordinaryWord(word) {
+  return (
+    !/^[a-f0-9]{8,}$/iu.test(word) &&
+    /^(?:(?:[A-Z]?[a-z]+(?:[A-Z][a-z]*)?|[A-Z]+)\d{0,4}|\d{1,6})$/u.test(word)
+  );
+}
+
+// Test original, contiguous text between exceptions, including short URLs
+// and tokens that partially overlap a different recognized value.
+function opaqueText(text) {
+  if (longRun.test(text)) return true;
+  for (const [word] of text.matchAll(/[a-z0-9]{16,}/giu)) {
+    if (!ordinaryWord(word)) return true;
+  }
+  return false;
+}
+
+function ordinaryName(name) {
+  if (!name || name.length > 24 || !/[\p{L}\p{N}]/u.test(name)) return false;
+  for (const [word] of name.matchAll(/[a-z0-9]+/giu)) {
+    if (word.length > 16 || !ordinaryWord(word)) return false;
+  }
+  return true;
+}
+
+function ordinaryAddress(type, value) {
+  let path = value;
+  if (type === "url" || type === "site") {
+    // Inspect the original spelling. URL.pathname would normalize dot segments.
+    const parts = linkParts.exec(value);
+    if (!parts) return false;
+    const [, host, pathname, query, fragment] = parts;
+    if (
+      !host.split(".").every(ordinaryName) ||
+      (fragment && !ordinaryName(fragment))
+    )
+      return false;
+    for (const param of query?.split("&") ?? []) {
+      if (!ordinaryName(plainParameter.exec(param)?.[1])) return false;
+    }
+    path = pathname;
+  } else if (type !== "path" && type !== "quoted") return false;
+  const relative = path
+    .replace(/^(?:[a-z]:|~)?[\\/]/iu, "")
+    .replace(/[\\/]$/u, "");
+  if (/[+:~=&]|[._-]{2}|[a-f0-9/_-]{24,}/iu.test(relative)) return false;
+  const names = relative.split(/[\\/]/u);
+  return names.length >= 3 && names.every(ordinaryName);
+}
 
 function wholeSafe(text) {
   if (Buffer.byteLength(text) <= 8192) return safe(text, 1);
@@ -59,15 +126,14 @@ function wholeSafe(text) {
 // instruction inside it. Neutralize only the syntax that identifies its type.
 function guardValue(type, value) {
   if (type === "phone") return "○";
+  if (type !== "email" && (keyStore.test(value) || credentialName.test(value)))
+    return null;
   if (type === "path" || type === "quoted") {
     if (
       /(?:除外|以外|例外|除非|否则|仅限|不得|必须|不要|仅当|只在)/u.test(
         value,
       ) ||
-      !/^[\p{L}\p{M}\p{N}\p{Zs}~_.:\\/+()（）-]+$/u.test(value) ||
-      /(?:^|[\\/])(?:\.env(?:[.\s\\/]|$)|\.ssh\b|id_(?:rsa|ed25519)\b)|\.(?:pem|key|p12)\b/iu.test(
-        value,
-      )
+      !/^[\p{L}\p{M}\p{N}\p{Zs}~_.:\\/+()（）-]+$/u.test(value)
     )
       return null;
     return value.replace(/^(?:[a-z]:|~)?[\\/]/iu, "·");
@@ -75,6 +141,7 @@ function guardValue(type, value) {
   if (type !== "email") {
     if (
       !/^[a-z0-9.:/?#=&_+~-]+$/iu.test(value) ||
+      credentialParameter.test(value) ||
       (type === "url" && !/^https?:\/\/[a-z0-9]/iu.test(value))
     )
       return null;
@@ -94,23 +161,26 @@ function guardValue(type, value) {
 
 // Check the gap up to the next independently recognized value. Whitespace
 // alone cannot end a filename, even if the next words have no extension.
-function clearBoundary(type, gap, next) {
+function clearBoundary(previous, gap, next) {
+  const type = previous?.type;
   const link = type === "url" || type === "site";
   if (!link && type !== "path" && type !== "quoted") return true;
   if (next && /^\s*(?:和|与|或|以及|and|or|[,;])?\s*$/iu.test(gap)) return true;
   const tail = gap.replace(/^[^\S\n\u2028\u2029]+/u, "");
   if (!tail || /^[\n\u2028\u2029]/u.test(tail)) return true;
+  if (/^[,;:][a-z0-9_%-]/iu.test(tail)) return false;
   if (
     link &&
-    (/^[,;][a-z0-9_%-]/iu.test(tail) ||
-      /^(?:[,;，；、]\s*)?(?:[&#=]|\?[\w%-]|[\p{L}\p{N}_%-]+\s*=)/u.test(tail))
+    /^(?:[,;，；、]\s*)?(?:[&#=]|\?[\w%-]|[\p{L}\p{N}_%-]+\s*=)/u.test(tail)
   )
     return false;
   if (/^[（(【[]/u.test(tail)) return false;
   if (/^[,;，；、]?\s*[^，。；、！？,;\n]*\.[a-z0-9]{1,10}\b/iu.test(tail))
     return false;
   if (/^[，。；、！？：）)】\]》>,;:!?]|^\.(?:\s|$)/u.test(tail)) return true;
-  if (type === "quoted") return !/^[.\\/'"-]/u.test(tail);
+  // For a long address, a bare suffix such as " 默认版本" could still be
+  // part of a filename. Require a separately punctuated statement.
+  if (previous.long && !/[。；！？;!?]|\.(?:\s|$)/u.test(tail)) return false;
   return (
     tail !== gap &&
     /^(?:以后|今后|默认|每次|本项目|我(?:偏好|喜欢|习惯|希望)|周报先|I prefer\b|always\b|from now on\b)/iu.test(
@@ -119,18 +189,18 @@ function clearBoundary(type, gap, next) {
   );
 }
 
-function ranges(text) {
+function ranges(text, fields) {
   if (
     typeof text !== "string" ||
     !text.isWellFormed() ||
     marker.test(text) ||
-    blocked.test(text) ||
-    /[a-z0-9+/_=-]{32,}/iu.test(text)
+    blocked.test(text)
   )
     return null;
   const spans = [];
   let previous,
     cursor = 0,
+    unchecked = 0,
     rest = "",
     guard = "";
   for (const match of text.matchAll(address)) {
@@ -139,14 +209,30 @@ function ranges(text) {
     );
     const before = text.slice(cursor, match.index);
     if (!clearBoundary(previous, before, true)) return null;
-    previous = type;
     const raw = match[0];
     const quoted = type === "quoted";
     if (quoted && !pathQuotes.has(raw[0] + raw.at(-1))) return null;
-    if (type === "path" && before.endsWith("'")) return null;
+    if (type === "path" && /(?:'|[\w+.-]:)$/u.test(before)) return null;
     const value = quoted ? raw.slice(1, -1) : raw.replace(/[.!?]+$/u, "");
-    const guarded = guardValue(type, value);
+    let guarded = guardValue(type, value);
     if (guarded == null) return null;
+    const start = match.index + (quoted ? 1 : 0);
+    const end = start + value.length;
+    previous = { type, long: longRun.test(value) };
+    if (previous.long) {
+      if (
+        (match.index &&
+          !quoted &&
+          !/(?:[\s，。；、！？：（(【[《<,;]|(?<![\w+.-]):)$/u.test(before)) ||
+        opaqueText(text.slice(unchecked, start)) ||
+        !ordinaryAddress(type, value)
+      )
+        return null;
+      // Break only validated separators in the safety pass. Preserve every
+      // word for context checks, and use the untouched span for HMAC/restore.
+      guarded = guarded.replaceAll("/", "·");
+      unchecked = end;
+    }
     const prefix = adjacent[type]
       ? before.replace(adjacent[type], "○")
       : before;
@@ -154,14 +240,13 @@ function ranges(text) {
     guard += prefix + guarded;
     // Paired path quotes are delimiters only. Preserve them on the wire and
     // keep them outside the value used to derive the request-local alias.
-    const start = match.index + (quoted ? 1 : 0);
-    const end = start + value.length;
     spans.push({ start, end });
     cursor = end + (quoted ? 1 : 0);
   }
   if (!clearBoundary(previous, text.slice(cursor), false)) return null;
   rest += text.slice(cursor);
   if (
+    opaqueText(text.slice(unchecked)) ||
     unresolved.test(rest) ||
     /(?:^|[\s：:（(])(?:\.{1,2}|[\p{L}\d_.-]{2,})[\\/][^\s，。]/u.test(rest) ||
     !wholeSafe(rest)
@@ -169,7 +254,9 @@ function ranges(text) {
     return null;
   // Keep word boundaries and cross-value phrases (e.g. "private key@…")
   // visible in a second, complete pass over the original context.
-  if (spans.length && !wholeSafe(guard + text.slice(cursor))) return null;
+  guard += text.slice(cursor);
+  if (spans.length && !wholeSafe(guard)) return null;
+  fields?.push(guard.trim());
   return spans;
 }
 
@@ -330,8 +417,9 @@ function prepare(prompt, stage, key, owners) {
     header === (actual === "extract" ? extractContract : verifyContract) + "\n",
   );
   const tokens = new Map();
+  const fields = [];
   function mask(raw, event) {
-    const spans = ranges(raw);
+    const spans = ranges(raw, fields);
     check(spans);
     let cursor = 0,
       text = "";
@@ -368,6 +456,16 @@ function prepare(prompt, stage, key, owners) {
   try {
     if (actual === "extract") extraction(data, mask);
     else verification(data, mask, !key);
+    // Values can complete a sensitive phrase across a field boundary. Keep
+    // the checked words here, since the wire aliases would hide that risk.
+    if (fields.length > 1) {
+      const combined = fields.join(" ");
+      check(
+        !marker.test(combined) &&
+          !blocked.test(combined) &&
+          wholeSafe(combined),
+      );
+    }
     return header + JSON.stringify(data);
   } finally {
     tokens.clear();

@@ -1,6 +1,10 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fingerprint, recommendLearningPlan } from "./learning-access.mjs";
+import {
+  fingerprint,
+  recommendLearningPlan,
+  promptVersion,
+} from "./learning-access.mjs";
 
 // Shape the native structured response, then validate coverage, spans,
 // source identity and semantics independently in the host.
@@ -24,6 +28,8 @@ const schemas = {
         ownerQuote: string,
         kind: enumeration(
           "fact",
+          "projectFact",
+          "projectRule",
           "preference",
           "standard",
           "choice",
@@ -60,6 +66,7 @@ const schemas = {
     oppose: refs,
     unrelated: refs,
     agrees: { type: "boolean" },
+    basis: enumeration("projectFact", "projectRule", "other"),
     difference: nullable,
   }),
 };
@@ -137,6 +144,7 @@ export function installLearningProviders(ctx) {
     return {
       agent: item.agent,
       accountRef: item.plan.accountRef,
+      contractVersion: promptVersion,
       extractModel: plan.extractModel,
       verifyModel: plan.verifyModel,
       effort: { extract: plan.effort?.extract, verify: plan.effort?.verify },
@@ -171,7 +179,7 @@ export function installLearningProviders(ctx) {
     if (!eligible(w)) return;
     const v = ctx.db.get(liveKey(w.id));
     if (
-      !v?.processorPlan ||
+      v?.processorPlan?.contractVersion !== promptVersion ||
       v.expiry <= Date.now() ||
       (w.projectId ?? null) !== v.projectId
     )
@@ -197,7 +205,11 @@ export function installLearningProviders(ctx) {
   ctx.views?.push(() => ({
     workStudies: ctx.db
       .all("workStudy:")
-      .filter((x) => x.processorPlan && x.expiry > Date.now())
+      .filter(
+        (x) =>
+          x.processorPlan?.contractVersion === promptVersion &&
+          x.expiry > Date.now(),
+      )
       .map((x) => ({
         workId: x.workId,
         agent: x.processorPlan.agent,
@@ -219,7 +231,8 @@ export function installLearningProviders(ctx) {
       work.rev !== d.rev ||
       !d.processorPlan ||
       d.confirm !== true ||
-      old?.expiry > Date.now()
+      (old?.expiry > Date.now() &&
+        old.processorPlan?.contractVersion === promptVersion)
     )
       throw Error("工作内容或许可已变化，请刷新后核对");
     const plan = validate(choices.get(d.processorPlan.agent), d.processorPlan);

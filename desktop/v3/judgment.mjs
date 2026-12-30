@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { productDefault } from "./learning-statements.mjs";
 import { writingObject } from "./cognitive-index.mjs";
 import { matchesGrant } from "./delivery.mjs";
 import { parsed } from "./routing.mjs";
@@ -532,6 +533,8 @@ export function interventions(work) {
   return count;
 }
 
+const sortingQuestion =
+  /^(?:请问[，, ]*)?[\p{Script=Han}a-z0-9_-]{2,36}默认(?:按什么排序|按哪个字段排序|怎么排序|如何排序|排序(?:方式|规则|字段)?是什么)[？?。]?$/iu;
 export function lowRisk(work, q, answer = "") {
   if (
     q.kind !== "question" ||
@@ -599,6 +602,7 @@ export function lowRisk(work, q, answer = "") {
     )
   )
     return false;
+  if (sortingQuestion.test(q.title)) return true;
   return /语言|中文|英文|格式|先写|每[页批组次箱包轮屏行列段]|排版|验收标准|技术路线|压缩算法|导航位置|language|format|per page/iu.test(
     q.title,
   );
@@ -657,6 +661,57 @@ function explicitLanguage(rule, question) {
     );
   return !!target && source[1] === target[1] && source[2] === target[2];
 }
+// Keep the entire project object in the comparison. A substring such as
+// "list" is not the same target as "refund list". Scope is checked upstream.
+function neutralProductContext(text, known) {
+  if (!text) return true;
+  if (
+    /(?:另外|仅限|除外|例外|特殊|本次|这次|只用|不要|不按|另行|相反|跳过|按[照]?[^，,。！？\n]{1,36}(?:排序|排列|排[列序]?好|升序|降序)|以.{1,24}为(?:准|主|序)|升序|降序|正序|倒序|优先|排在|排到|从[高低小大早晚新旧]|改成|改为|指定|必须|不用|选用|切换|采用|改用|order by|sort by|descend|ascend)/iu.test(
+      text,
+    )
+  )
+    return false;
+  // If the object is qualified in the task, do not remove that qualifier
+  // just because the follow-up question has a shorter name.
+  const name = known.object;
+  const pieces = text.split(name);
+  if (pieces.length === 1) return !/排序|排列|顺序|默认/u.test(text);
+  return pieces
+    .slice(0, -1)
+    .every((p) =>
+      /(?:^|[，。,:：；;、\s]|核对|检查|确认|查看|审查|验证|调研|设计|梳理|测试|了解|讨论|看下|实现|处理|关于|完成|分析|看一下|本项目的?)$/u.test(
+        p,
+      ),
+    );
+}
+function productQuestion(rule, question, intent, detail, goal) {
+  if (rule.origin !== "automatic" || !rule.scope?.startsWith("project/"))
+    return;
+  const known = productDefault(rule.trigger ?? "");
+  if (!known) return;
+  if (
+    known.object !== rule.conditions?.object ||
+    known.action !== rule.action ||
+    rule.conditions?.audience !== "any" ||
+    rule.conditions?.workType !== "any" ||
+    (detail && detail.trim() !== question.trim()) ||
+    !neutralProductContext(intent, known) ||
+    !neutralProductContext(goal, known)
+  )
+    return false;
+  const title = question
+    .trim()
+    .replace(/^(?:请问[，, ]*|本项目|这个项目)/u, "")
+    .replace(/[？?。]$/u, "");
+  if (!title.startsWith(known.object)) return false;
+  const rest = title.slice(known.object.length);
+  if (/^(?:按|以).+排序$/u.test(known.action))
+    return /^的?默认(?:按什么排序|按哪个字段排序|怎么排序|如何排序|排序(?:方式|规则|字段)?是什么)$/u.test(
+      rest,
+    );
+  return /^的?默认(?:值|做法|设置|选项)是什么$/u.test(rest);
+}
+
 // T5 deliberately returns *all* possible rules. A literal trigger is a
 // positive proof, while unrelated words are never proof of exclusion.
 export function cognitivePolicy(ctx, w, q) {
@@ -694,12 +749,13 @@ export function cognitivePolicy(ctx, w, q) {
   const checks = [];
   for (const r of set.possible) {
     const exact =
-      explicitLanguage(r, text) ||
-      r.trigger === text ||
-      r.topic === text ||
-      (r.trigger?.length >= 3 &&
-        text.includes(r.trigger) &&
-        !/不要|不按|无需|例外|除外|忽略|否定/u.test(text));
+      productQuestion(r, text, intent, q.detail, w.goal) ??
+      (explicitLanguage(r, text) ||
+        r.trigger === text ||
+        r.topic === text ||
+        (r.trigger?.length >= 3 &&
+          text.includes(r.trigger) &&
+          !/不要|不按|无需|例外|除外|忽略|否定/u.test(text)));
     if (
       !exact ||
       r.unknown ||

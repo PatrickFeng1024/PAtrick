@@ -532,7 +532,15 @@ test("one malformed privacy proposal leaves an independent sibling parseable in 
 
 test("planner counts actual masked bytes across both stages and never cuts into an address", () => {
   const text = ("中文🚲 " + mail + "。").repeat(160);
-  const events = [{ eventId: "test", actor: "user", origin: "owner", text }];
+  const events = [
+    {
+      eventId: "test",
+      actor: "user",
+      origin: "owner",
+      at: 1735920000000,
+      text,
+    },
+  ];
   const anchors = events.map(anchorEvent);
   const ranges = privacyRanges(text);
   const { pages } = splitExtraction(events, anchors, 2500);
@@ -637,7 +645,7 @@ test("isolated analysis sends masked bytes only, rechecks access before restorin
     result.value,
     receipt(candidate("联系 " + mail, { action: mail })),
   );
-  assert.equal(promptVersion, "episode-3.3.0");
+  assert.equal(promptVersion, "episode-3.3.1");
   assert.equal(result.audit.promptVersion, promptVersion);
   for (const v of [mail, alias])
     assert.ok(!JSON.stringify(result.audit).includes(v));

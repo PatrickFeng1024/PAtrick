@@ -3,6 +3,9 @@ title: "安全、信任边界与无虚拟机门禁"
 category: concepts
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-association.mjs
+  - desktop/v3/learning-providers.mjs
+  - desktop/v3/transcript-scanner.mjs
   - desktop/v3/learning-privacy.mjs
   - desktop/v3/learning-access.mjs
   - desktop/v3/test/learning-privacy.test.mjs
@@ -37,6 +40,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+**3.3.1 发送与恢复**　未核实作者和无关助手发言不得进入学习请求。确认时固定处理协议，旧授权不能用于新版重放。无法确认是否送达时保留来源摘要，即使换账号、取消、重启和重新选取也不可重发。补关联复用原批次的语义复核，在本机重新判定归属和写入资格，不授予引用或任何额外操作。
 
 **桌面 V3.3 后台学习**　[隐私检查](../../desktop/v3/learning-privacy.mjs)在提取、复核及旧证据重放前运行。有明确边界的联系方式等按请求使用随机密钥生成 HMAC 代号，只允许对当前回答中的唯一位置进行还原。审批、凭据及无法安全拆分的内容不交给模型。用户主动发送的会话仍按原生协议。详见[桌面学习设计](../../docs/plans/PAtrick技术设计-V3.3.md)。
 

@@ -51,9 +51,12 @@ function installFixture() {
     rev: 1,
     learningBreakdown: {
       inputs: 8,
-      localOnly: 1,
+      localOnly: 3,
+      untrusted: 1,
+      privacy: 2,
       proposals: 10,
       caseOnly: 2,
+      readableCases: 3,
       unverified: 1,
       active: 4,
       emerging: 1,
@@ -61,8 +64,7 @@ function installFixture() {
       pending: 1,
       reasons: {
         once: 1,
-        privacy: 1,
-        scope: 1,
+        awaitingProject: 1,
         unverified: 1,
         independence: 1,
         unchanged: 2,
@@ -77,6 +79,7 @@ function installFixture() {
     learningBreakdown: {
       ...stats.learningBreakdown,
       caseOnly: 0,
+      readableCases: 1,
       proposals: 8,
       reasons: { unverified: 1 },
     },
@@ -149,6 +152,8 @@ function installFixture() {
           changed: 0,
           added: 50,
           unavailable: 0,
+          reanalyze: d.processorPlan && rangeKind !== "50" ? 4 : 0,
+          unknown: rangeKind === "100" ? 2 : 0,
         })),
       };
     },
@@ -161,6 +166,7 @@ function installFixture() {
     async learningTask(d) {
       fixture.calls.push(d);
       if (d.action === "impact") return { affected: 2 };
+      if (d.action === "retry") return true;
       if (d.action !== "cases") throw Error("Unexpected learning action");
       const mode = fixture.nextRead;
       fixture.nextRead = "ok";
@@ -170,6 +176,21 @@ function installFixture() {
           fixture.release = resolve;
         });
       if (mode === "empty") return { total: 0, next: null, rows: [] };
+      if (mode === "restricted")
+        return {
+          total: 8,
+          next: null,
+          rows: [
+            { text: "HIDDEN-AUTHOR", reason: "author" },
+            { text: "HIDDEN-PRIVACY", reason: "privacy" },
+            { text: "HIDDEN-UNTRUSTED", reason: "once", trusted: false },
+            { text: "HIDDEN-WITHHELD", reason: "unverified", withheld: true },
+            { text: "HIDDEN-MAIL@example.invalid", reason: "unverified" },
+            { text: "HIDDEN-FOLDER /synthetic/folder", reason: "unverified" },
+            { text: "HIDDEN-PHONE 130 0000 0000", reason: "unverified" },
+            { text: "SAFE-SIBLING A/B", reason: "unverified", at },
+          ],
+        };
       if (d.batchId === "live")
         return {
           total: 1,
@@ -192,7 +213,11 @@ function installFixture() {
             reason: "once",
             at,
           },
-          { text: "PRIVATE-LONG" + "x".repeat(500), reason: "scope", at },
+          {
+            text: "PRIVATE-LONG" + "x".repeat(500),
+            reason: "awaitingProject",
+            at,
+          },
         ],
       };
     },
@@ -297,6 +322,9 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
     "existing setup selectors and privacy before online or local access",
     async () => {
       await group.getByText(/临时代号.*主动发送.*原文/).waitFor();
+      await group
+        .getByText(/保存相同工作目录.*只在本机核对.*不会再次在线分析/)
+        .waitFor();
       assert.equal(await group.locator("input:checked").count(), 0);
       await button("导入文件与旧版来源").click();
       await pane.getByText(/临时代号.*主动发送/).waitFor();
@@ -306,13 +334,33 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await button("允许统计会话").click();
       await group.getByText("最近 50 个", { exact: true }).waitFor();
       assert.equal(await group.getByRole("radio").count(), 3);
+      assert.doesNotMatch(
+        await group.locator(".range-option").first().innerText(),
+        /需重新分析|送达不明/,
+      );
+      await group.getByRole("radio", { name: /最近 50 个/ }).press("ArrowDown");
+      await group
+        .getByRole("radio", {
+          name: /最近 100 个.*送达不明，不重发 2/,
+          checked: true,
+        })
+        .waitFor();
       await button("下一步").click();
+      assert.doesNotMatch(await group.innerText(), /需重新分析|已撤回的会话/);
       await button("返回").click();
       await button("下一步").click();
       await button("允许读取并在本机整理").waitFor();
       await button("查看可用于在线分析的智能体").click();
       await group.getByRole("radio", { name: /Codex/ }).check();
       await group.getByText(/临时代号.*主动发送/).waitFor();
+      await group.getByText(/保存相同工作目录.*只在本机核对/).waitFor();
+      await group.getByText(/升级后需重新分析 4.*送达不明，不重发 2/).waitFor();
+      await button("返回").click();
+      await group.getByRole("radio", { name: /全部 105 个/ }).press("Space");
+      await button("下一步").press("Enter");
+      await group.getByRole("radio", { name: /Codex/ }).check();
+      await group.getByText(/升级后需重新分析 4/).waitFor();
+      assert.doesNotMatch(await group.innerText(), /送达不明/);
       assert.equal(
         await group.getByRole("checkbox", { name: /旧证据/ }).isChecked(),
         false,
@@ -373,19 +421,28 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await history.press("Enter");
       await button("仅作案例").waitFor();
       const expanded = pane.locator("details[name][open]");
+      await expanded.getByText("作者未核实 1").waitFor();
+      await expanded.getByText("隐私保留 2").waitFor();
+      await expanded.getByText("待关联项目", { exact: true }).waitFor();
       await expanded.getByText("事件与写入明细", { exact: true }).click();
       await expanded.getByText(/原始事件 12.*唯一事件 11/).waitFor();
       assert.doesNotMatch(await expanded.innerText(), /仅作案例 3/);
       assert.deepEqual(await readCalls(), []);
       assert.deepEqual(
         await expanded.locator(".range-metrics dd").allTextContents(),
-        ["8", "1", "1", "10", "2", "1", "4", "2", "1"],
+        ["8", "3", "1", "10", "2", "1", "4", "2", "1"],
       );
       await button("仅作案例").press("Space");
       await original.waitFor();
       assert.equal(await original.textContent(), "PRIVATE-FIRST <img>\n设置");
       assert.equal(await original.locator("img").count(), 0);
       await pane.getByText(/若以后也适用/).waitFor();
+      await pane.locator(".range-case").getByText("待关联项目").waitFor();
+      await pane
+        .locator(".range-case")
+        .getByText(/保存相同工作目录.*只在本机核对/)
+        .waitFor();
+      await expanded.getByText(/若原授权已过期.*重新选择范围/).waitFor();
       assert.equal(await button("上一页").isDisabled(), true);
       await fits();
       await button("下一页").press("Enter");
@@ -410,6 +467,40 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         ),
         true,
       );
+    },
+  );
+  await t.test(
+    "restricted rows stay hidden, safe siblings remain readable and grant expiry clears an open page",
+    async () => {
+      await next("restricted");
+      await button("仅作案例").press("Enter");
+      await pane.getByText("SAFE-SIBLING A/B").waitFor();
+      assert.deepEqual(await pane.locator("blockquote").allTextContents(), [
+        "SAFE-SIBLING A/B",
+      ]);
+      assert.doesNotMatch(await pane.textContent(), /HIDDEN-/);
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.learningBatches[0].reasonCode = "grant";
+        await f.update();
+      });
+      await pane.getByText(/原授权已过期或失效.*重新选择范围/).waitFor();
+      await cleared();
+      assert.equal(await button("仅作案例").count(), 0);
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        delete f.data.learningBatches[0].reasonCode;
+        f.data.learningBatches[0].learningBreakdown.readableCases = 0;
+        await f.update();
+      });
+      await pane.getByText(/原授权已过期或失效/).waitFor({ state: "detached" });
+      assert.equal(await button("仅作案例").count(), 0);
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.learningBatches[0].learningBreakdown.readableCases = 3;
+        await f.update();
+      });
+      await button("仅作案例").waitFor();
     },
   );
   await t.test(
@@ -456,14 +547,80 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
     },
   );
   await t.test(
+    "only a delivery warning can authorize another send from the original task",
+    async () => {
+      const card = pane
+        .locator("fieldset.range-batch")
+        .filter({ hasText: "Task a" });
+      for (const reason of ["transient", "unknown"]) {
+        await page.evaluate(async (reason) => {
+          const f = globalThis.fixture;
+          f.data.learningBatches.find((b) => b.batchId === "live").reason =
+            reason;
+          await f.update();
+        }, reason);
+        await card
+          .getByText(reason === "unknown" ? /送达不明.*原任务/ : "等待重试")
+          .waitFor();
+        await button("重试待补", card).press("Space");
+        const warning = await card.getByRole("alert").innerText();
+        assert.equal(
+          warning.includes("可能重复消耗额度"),
+          reason === "unknown",
+        );
+        await button("确认重试", card).press("Enter");
+        await button("重试待补", card).waitFor();
+      }
+      assert.deepEqual(
+        await page.evaluate(() =>
+          globalThis.fixture.calls.filter((c) => c.action === "retry"),
+        ),
+        [false, true].map((confirm) => ({
+          batchId: "live",
+          action: "retry",
+          confirm,
+        })),
+      );
+    },
+  );
+  await t.test(
     "updated rules require fresh authorization but keep the history scope action",
     async () => {
       const card = pane
         .locator("fieldset.range-batch")
-        .filter({ has: button("查看或扩大范围") });
+        .filter({ hasText: "待关联项目" });
       await button("重试待补", card).waitFor();
+      await button("重试待补", card).press("Enter");
+      await card.getByText("重试本批待补的会话？").waitFor();
       await page.evaluate(async () => {
         const f = globalThis.fixture;
+        f.data.learningBatches[0].issues = [{ reason: "unknown" }];
+        await f.update();
+      });
+      await card.getByText(/送达不明.*原任务.*不能换版重试/).waitFor();
+      assert.equal(await button("确认重试", card).count(), 0);
+      await button("重试待补", card).press("Enter");
+      await card.getByText(/可能重复消耗额度/).waitFor();
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.historyBatches[0].reasonCode = "protocol";
+        await f.update();
+      });
+      await button("确认重试", card).waitFor({ state: "detached" });
+      assert.equal(await button("重试待补", card).count(), 0);
+      assert.equal(await button("继续", card).count(), 0);
+      assert.doesNotMatch(await card.innerText(), /重新选择范围/);
+      assert.equal(
+        await page.evaluate(() =>
+          globalThis.fixture.calls.some(
+            (c) => c.action === "retry" && c.batchId === "history",
+          ),
+        ),
+        false,
+      );
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        delete f.data.learningBatches[0].issues;
         f.data.learningBatches.find((b) => b.batchId === "history").reason =
           "protocol";
         await f.update();
@@ -501,10 +658,35 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         .getByText(/Learning rules have changed.*renew authorization/)
         .waitFor();
       await button("View or expand scope").waitFor();
+      await button("View or expand scope").press("Enter");
+      const scope = page.getByRole("group", {
+        name: "Learn from chat history",
+      });
+      await scope
+        .getByRole("radio", { name: /Last 100.*Delivery unknown, no resend 2/ })
+        .press("Space");
+      await button("Next", scope).press("Enter");
+      await button("Show agents for online analysis").press("Enter");
+      await scope.getByRole("radio", { name: /Codex/ }).press("Space");
+      await scope
+        .getByText(/Reanalysis after upgrade 4.*Delivery unknown, no resend 2/)
+        .waitFor();
+      assert.doesNotMatch(await scope.innerText(), /\p{Script=Han}/u);
+      await fits();
+      await button("Back", scope).click();
+      await button("Back", scope).click();
       await button("Cases only").click();
       await original.waitFor();
       assert.match(await original.textContent(), /设置/);
       await pane.getByText(/If this should apply again/).waitFor();
+      await pane
+        .locator(".range-case")
+        .getByText("Awaiting project link")
+        .waitFor();
+      await pane
+        .locator(".range-case")
+        .getByText(/same working folder.*on this device only/)
+        .waitFor();
       assert.equal(
         await pane.evaluate((el) => el.getAnimations({ subtree: true }).length),
         0,

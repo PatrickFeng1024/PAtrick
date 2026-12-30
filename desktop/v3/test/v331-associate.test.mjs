@@ -1,0 +1,775 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  mkdtemp,
+  mkdir,
+  realpath,
+  rm,
+  rename,
+  writeFile,
+  readFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { openJournal } from "../journal.mjs";
+import { installCognitiveStore } from "../cognitive-store.mjs";
+import { topicPath } from "../cognitive-files.mjs";
+import { renderItem } from "../cognitive-markdown.mjs";
+import { installEpisodeLearning } from "../learning-pipeline.mjs";
+import { installProjects } from "../projects.mjs";
+import { installTranscriptScanner } from "../transcript-scanner.mjs";
+import { fingerprint } from "../learning-access.mjs";
+
+const rule = "本项目以后内部文档一律用简体中文。";
+const fact = "本项目面向仓库管理员。";
+const product = "定下来，以后列表导出默认按创建时间排序。";
+const at = Date.UTC(2026, 11, 29);
+const plan = {
+  agent: "Codex",
+  accountRef: "synthetic",
+  extract: { model: "extract", effort: "low" },
+  verify: { model: "review", effort: "medium" },
+};
+function kind(text) {
+  return text === fact
+    ? "projectFact"
+    : text === product
+      ? "projectRule"
+      : "standard";
+}
+
+// Recreate the full host from a temporary journal on restart. No native
+// history, provider, default home or persisted permissions enter the fixture.
+async function fixture(t, texts = [rule]) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "v331-associate-")));
+  const dir = join(root, "data");
+  const parent = join(root, "container");
+  const cwd = join(parent, "source");
+  const other = join(root, "other");
+  for (const path of [dir, parent, cwd, other]) await mkdir(path);
+  const f = {
+    cwd,
+    parent,
+    other,
+    dir,
+    texts,
+    clock: at + 1000,
+    calls: [],
+    reads: 0,
+  };
+  const adapter = {
+    list: async () => ({
+      sessions: (f.second ? ["session", "second"] : ["session"]).map((id) => ({
+        id,
+        sourceRev: "v1",
+        accountRef: "history",
+        archived: true,
+        at,
+        end: texts.length,
+      })),
+      stamp: "1",
+    }),
+    async readRange({ id }) {
+      f.reads++;
+      await f.onRead?.(id);
+      return {
+        cwd: f.noDirectory ? undefined : id === "second" ? other : cwd,
+        rows: (id === "second" ? f.second : f.texts).map((text, index) => ({
+          actor: "user",
+          origin: f.origin ?? "owner",
+          itemId: "m" + index,
+          index,
+          at: at + index,
+          text,
+        })),
+      };
+    },
+  };
+  async function analyzeLearning(req) {
+    const sessionId = "review-" + f.calls.length;
+    f.calls.push(req.stage);
+    const wire = await req.openInput({ ...req, sessionId, isolated: true });
+    const data = JSON.parse(wire.split("\n").at(-1));
+    if (data.candidate) await f.onReview?.(data);
+    const value = data.events
+      ? {
+          coverage: data.events.map((e) => e.ref),
+          missing: [],
+          candidates: data.events.flatMap((e) =>
+            (f.quotes ?? [e.text]).map((ownerQuote) => ({
+              kind: kind(ownerQuote),
+              scope: "project",
+              stance: "affirm",
+              duration: "long",
+              answerRef: e.ref,
+              ownerQuote,
+            })),
+          ),
+        }
+      : {
+          targetId: data.targetId,
+          baseVersion: data.baseVersion,
+          page: data.page,
+          operation: "support",
+          support: ["c"],
+          oppose: [],
+          unrelated: [],
+          agrees: true,
+          ...(kind(data.candidate.quote) !== "standard" && {
+            basis: kind(data.candidate.quote),
+          }),
+          ...f.verdict,
+        };
+    return { sessionId, text: JSON.stringify(value) };
+  }
+  async function close() {
+    if (!f.ctx) return;
+    await f.service.close();
+    await f.ctx.transcriptScanner.close();
+    await f.store.close();
+    await f.ctx.db.close();
+    f.ctx = null;
+  }
+  t.after(async () => {
+    await close();
+    await rm(root, { recursive: true, force: true });
+  });
+  f.boot = async () => {
+    await close();
+    const db = await openJournal(dir);
+    assert.equal(db.error, "");
+    const ctx = (f.ctx = {
+      db,
+      dir,
+      views: [],
+      dispose: [],
+      api: {},
+      now: () => f.clock,
+      pick: async () => f.paths,
+      save: (...args) => db.save(...args),
+      historyAdapters: { Codex: adapter },
+      analyzeLearning,
+    });
+    installProjects(ctx);
+    f.store = await installCognitiveStore(ctx, {
+      checkpoint: (...args) => f.checkpoint?.(...args),
+    });
+    await f.store.ready;
+    f.service = await installEpisodeLearning(ctx);
+    await installTranscriptScanner(ctx);
+    await f.service.connectScanner();
+    await f.service.idle();
+  };
+  f.scan = async (expected = "done") => {
+    const history = f.ctx.api.historyRange;
+    const preview = await history({
+      action: "preview",
+      sources: ["Codex"],
+      processorPlan: plan,
+    });
+    const { batchId } = await history({
+      action: "confirm",
+      snapshotId: preview.snapshotId,
+      ...preview.ranges[0],
+      processorPlan: plan,
+      allowOnline: true,
+    });
+    f.batchId = batchId;
+    for (let i = 0; i < 100 && !f.service.has(batchId); i++) await delay(5);
+    await f.service.idle();
+    assert.equal(
+      f.job()?.state,
+      expected,
+      JSON.stringify(f.service.snapshot()),
+    );
+  };
+  f.saveProject = async (id = "p", paths = [cwd]) => {
+    const old = f.ctx.db.get("project:" + id);
+    f.paths = paths;
+    const roots = await f.ctx.api.pick({
+      scope: old ? "project:" + id : "project:new",
+    });
+    return f.ctx.api.project({ name: id, id, rev: old?.rev, roots });
+  };
+  f.project = async (...args) => {
+    await f.saveProject(...args);
+    await f.service.idle();
+  };
+  f.job = () =>
+    f.ctx.db.all("episodeJob:").find((j) => j.batchId === f.batchId);
+  f.items = (id = "p") => f.store.lookup({ scope: "project/" + id });
+  f.ops = () => f.ctx.db.all("cognitive:op:");
+  f.revoke = () =>
+    f.ctx.api.learningTask({
+      action: "revoke",
+      batchId: f.batchId,
+      confirm: true,
+    });
+  await f.boot();
+  return f;
+}
+
+test("T8 新旧明确表达只留案例，精确登记后沿用同一原批、原决定与复核", async (t) => {
+  const f = await fixture(t, [rule, fact, product]);
+  await f.scan();
+  const j = f.job();
+  assert.deepEqual(f.calls, ["extract", "verify", "verify", "verify"]);
+  assert.equal(j.results.length, 3);
+  assert.ok(
+    j.results.every((r) => r.caseOnly && r.reason === "awaitingProject"),
+  );
+  assert.equal(f.ops().length, 0);
+  assert.deepEqual(f.store.list(), []);
+  assert.doesNotMatch(
+    JSON.stringify(j),
+    /仓库管理员|列表导出|简体中文|v331-associate-/,
+  );
+  const cases = () =>
+    f.ctx.api.learningTask({ action: "cases", batchId: f.batchId });
+  assert.equal((await cases()).total, 3);
+  await f.project();
+  assert.equal(
+    f.items().length,
+    3,
+    JSON.stringify([f.job().results, f.ops(), f.store.status]),
+  );
+  assert.ok(
+    f.items().every((x) => x.maturity === "active" && x.batchId === f.batchId),
+  );
+  assert.equal(f.items().find((x) => x.kind === "memory").body, fact);
+  assert.equal(f.items().find((x) => x.trigger === rule).action, "简体中文");
+  assert.equal(
+    f.items().find((x) => x.trigger === product).conditions.object,
+    "列表导出",
+  );
+  assert.equal(f.job().projectId, null);
+  assert.equal((await cases()).total, 0);
+  assert.deepEqual(
+    f.job().results.map((r) => r.caseId),
+    j.results.map((r) => r.caseId),
+  );
+  assert.deepEqual(f.ctx.db.all("cognitive:grant:"), []);
+  assert.equal(
+    f.service.snapshot().learningBatches[0].learningBreakdown.active,
+    3,
+  );
+  await f.project();
+  await f.boot();
+  assert.equal(f.items().length, 3);
+  assert.equal(f.ops().length, 3);
+  for (const op of f.ops()) {
+    assert.equal(op.version, 1);
+    assert.deepEqual(op.evidenceRefs, [j.jobId]);
+    assert.equal(op.batchId, j.batchId);
+    assert.equal(op.caseIds.length, 1);
+    assert.deepEqual(op.sources, [
+      { sourceRef: j.sourceRef, sourceRev: j.sourceRev },
+    ]);
+  }
+  await f.revoke();
+  await f.boot();
+  assert.equal(f.items().length, 0);
+  assert.deepEqual(f.job().results, []);
+  assert.equal(f.calls.length, 4);
+});
+
+test("T8 两次判读须一致且支持原句，拒绝或缺分类不会被后补", async (t) => {
+  for (const verdict of [
+    { basis: "projectFact" },
+    { basis: undefined },
+    { agrees: false },
+    { operation: "reject" },
+    { operation: "conflict" },
+  ]) {
+    const f = await fixture(t, [product]);
+    f.verdict = verdict;
+    await f.scan();
+    assert.equal(f.job().results[0]?.caseOnly, true);
+    assert.equal(f.job().results[0].association, undefined);
+    const reads = f.reads;
+    await f.project();
+    assert.equal(f.reads, reads);
+    assert.deepEqual(f.ops(), []);
+    assert.equal(f.calls.length, 2);
+  }
+});
+
+test("T8 无目录沿用原工作级参考，登记和重启不迁移", async (t) => {
+  const f = await fixture(t);
+  f.noDirectory = true;
+  await f.scan();
+  await f.project();
+  await f.boot();
+  assert.equal(f.ops().length, 1);
+  assert.match(f.ops()[0].scope, /^work\//u);
+  assert.equal(f.ops()[0].maturity, "emerging");
+  assert.equal(f.job().results[0].association, undefined);
+  assert.deepEqual(f.items(), []);
+  assert.equal(f.calls.length, 2);
+});
+
+test("T8 复核返回前登记，迟到结果只按本机流程结算一次", async (t) => {
+  const f = await fixture(t);
+  f.onReview = async () => f.saveProject();
+  await f.scan();
+  assert.equal(f.ops().length, 1);
+  assert.equal(f.job().results[0].association.projectId, "p");
+  assert.equal(f.items()[0]?.trigger, rule);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+test("T8 已归属项目在复核中改绑，迟到结果不能转交新项目", async (t) => {
+  const f = await fixture(t);
+  await f.project();
+  f.onReview = async () => {
+    await f.saveProject("p", [f.other]);
+    await f.saveProject("new");
+  };
+  await f.scan("skipped");
+  assert.equal(f.job().invalid, true);
+  await f.boot();
+  assert.deepEqual(f.ops(), []);
+  assert.equal(f.calls.length, 2);
+});
+
+test("T8 父目录、重叠和重复登记均不读正文，解除歧义才补，已绑定不迁移", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  const reads = f.reads;
+  await f.project("parent", [f.parent]);
+  await f.project();
+  await f.project("duplicate");
+  await f.project("parent", [f.other]);
+  await f.boot();
+  assert.equal(f.reads, reads);
+  assert.equal(f.ops().length, 0);
+  await f.project("duplicate", [f.other]);
+  assert.equal(f.items().length, 1);
+  await f.project("p", [f.parent]);
+  assert.equal(f.items().length, 0, "同一项目改为父目录也应立即失效");
+  await f.project("p", [f.other]);
+  await f.project("new");
+  await f.boot();
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.items("new"), []);
+  assert.equal(f.ops().length, 1);
+  assert.equal(f.calls.length, 2);
+});
+
+test("T8 路径同名但身份已变时不命中", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  const reads = f.reads;
+  await rename(f.cwd, f.cwd + "-old");
+  await mkdir(f.cwd);
+  await f.project();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.ops(), []);
+  assert.equal(f.calls.length, 2);
+});
+
+test("T8 登记前重启、登记后尚未执行即重启，以及撤销后重启", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  await f.boot();
+  assert.deepEqual(f.ops(), []);
+  f.service.suspend("test");
+  await f.project();
+  assert.deepEqual(f.ops(), []);
+  await f.boot();
+  assert.equal(f.items().length, 1);
+  await f.revoke();
+  await f.boot();
+  assert.deepEqual(f.items(), []);
+  assert.equal(f.calls.length, 2);
+});
+
+for (const stage of [
+  "prepared",
+  "intent",
+  "temporary",
+  "replaced",
+  "confirmed",
+]) {
+  test(
+    "T8 本地写入中断重启只核验原操作，不进入在线任务 " + stage,
+    async (t) => {
+      const f = await fixture(t);
+      await f.scan();
+      let interrupted = 0;
+      const crash = () => {
+        interrupted++;
+        throw Error("synthetic interruption");
+      };
+      if (stage === "prepared") f.store.commit = crash;
+      else
+        f.checkpoint = (name) => {
+          if (name === stage) crash();
+        };
+      await f.project();
+      assert.equal(interrupted, 1);
+      const j = f.job();
+      const opId = j.results[0].association.opId;
+      assert.ok(opId);
+      assert.equal(j.state, "done");
+      assert.equal(j.opId, null);
+      assert.ok(j.results[0].caseOnly);
+      f.checkpoint = null;
+      await f.boot();
+      assert.equal(f.items().length, 1, JSON.stringify(f.store.status));
+      assert.equal(f.job().results[0].opId, opId);
+      assert.equal(f.ops()[0].opId, opId);
+      await f.boot();
+      assert.equal(f.ops().length, 1);
+      assert.equal(f.ops()[0].version, 1);
+      assert.deepEqual(f.calls, ["extract", "verify"]);
+    },
+  );
+}
+
+for (const reason of [
+  "expired",
+  "revoked",
+  "unknown",
+  "proof",
+  "author",
+  "body",
+  "version",
+]) {
+  test("T8 失效、未决或被修改的依据不再写入 " + reason, async (t) => {
+    const f = await fixture(t);
+    await f.scan();
+    const j = f.job();
+    switch (reason) {
+      case "expired":
+        f.clock += 86400000;
+        break;
+      case "revoked":
+        await f.revoke();
+        break;
+      case "unknown":
+        await f.ctx.save("episodeJob:blocked", {
+          jobId: "blocked",
+          batchId: "old",
+          invalid: true,
+          state: "skipped",
+          unresolvedSource: fingerprint(j.sourceRef),
+          results: [],
+        });
+        break;
+      case "proof":
+        await f.ctx.save(
+          "episodeJob:" + j.jobId,
+          {
+            ...j,
+            candidates: [{ ...j.candidates[0], action: [0, 3] }],
+          },
+          j.rev,
+        );
+        break;
+      case "author":
+        f.origin = "unverified";
+        break;
+      case "body":
+        f.texts = [rule.replace("简体中文", "英文")];
+        break;
+      case "version":
+        await f.ctx.save(
+          "episodeJob:" + j.jobId,
+          { ...j, sourceRev: "v2" },
+          j.rev,
+        );
+        break;
+    }
+    const before = f.reads;
+    await f.boot();
+    await f.project();
+    await f.boot();
+    if (!["body", "author"].includes(reason)) assert.equal(f.reads, before);
+    assert.deepEqual(f.ops(), []);
+    assert.deepEqual(f.calls, ["extract", "verify"]);
+  });
+}
+
+test("T8 复读中撤销，迟到的目录核验没有写入资格", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  const reading = Promise.withResolvers(),
+    resume = Promise.withResolvers();
+  f.onRead = () => {
+    reading.resolve();
+    return resume.promise;
+  };
+  await f.saveProject();
+  await reading.promise;
+  try {
+    await f.revoke();
+  } finally {
+    resume.resolve();
+  }
+  await f.service.idle();
+  assert.deepEqual(f.ops(), []);
+  await f.boot();
+  assert.deepEqual(f.job().results, []);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+test("T8 提交前改绑和送达不明均拦截，不能把已登记的本地意图挪给新项目", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  let blocked = false;
+  const canSend = f.service.deliveryBlocked;
+  f.service.deliveryBlocked = (ref) => blocked || canSend(ref);
+  const commit = f.store.commit;
+  f.store.commit = async (input, verify) => {
+    blocked = true;
+    return commit(input, verify);
+  };
+  await f.project();
+  assert.ok(f.job().results[0].association.opId);
+  assert.equal(f.ops().length, 0);
+  blocked = false;
+  await f.project("p", [f.other]);
+  await f.project("new");
+  await f.boot();
+  assert.deepEqual(f.ops(), []);
+  assert.equal(f.calls.length, 2);
+});
+
+test("T8 原批已撤销，重启不能从本地准备记录复活", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  f.store.commit = async () => {
+    throw Error("synthetic storage failure");
+  };
+  await f.project();
+  assert.ok(f.job().results[0].association.opId);
+  await f.revoke();
+  await f.boot();
+  assert.deepEqual(f.ops(), []);
+  assert.deepEqual(f.job().results, []);
+  assert.equal(f.calls.length, 2);
+});
+
+const ownerRule = {
+  itemId: "manual",
+  kind: "standard",
+  topic: "回复语言",
+  scope: "project/p",
+  trigger: "内部文档使用哪种语言？",
+  action: "英文",
+  maturity: "active",
+  conditions: { object: "document", audience: "internal", workType: "writing" },
+};
+test("T8 未经确认的手写原稿也不追加", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  const path = join(f.dir, topicPath(ownerRule));
+  await mkdir(dirname(path), { recursive: true });
+  const markdown = renderItem({
+    ...ownerRule,
+    version: 1,
+    enabled: true,
+    validFrom: at,
+  });
+  await writeFile(path, markdown);
+  await f.project();
+  await f.boot();
+  assert.equal(await readFile(path, "utf8"), markdown);
+  assert.deepEqual(f.ops(), []);
+  assert.equal(f.calls.length, 2);
+});
+
+test("T8 绑定后原目录被同名替换，未重启也不能继续引用", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  await f.project();
+  assert.equal(f.items().length, 1);
+  await rename(f.cwd, f.cwd + "-old");
+  await mkdir(f.cwd);
+  assert.equal(f.items().length, 0);
+  await f.boot();
+  assert.equal(f.items().length, 0);
+  assert.equal(f.calls.length, 2);
+});
+for (const stage of ["prior", "edited", "interleaved"]) {
+  test("T8 已有同主题或人工并发修改不追加、不覆盖 " + stage, async (t) => {
+    const f = await fixture(t);
+    await f.scan();
+    const commit = f.store.commit;
+    const manual = () =>
+      commit({ item: ownerRule, baseVersion: 0, relation: "owner" });
+    let path, text;
+    if (stage === "interleaved") {
+      f.store.commit = async (...args) => {
+        await manual();
+        return commit(...args);
+      };
+    } else {
+      const row = await manual();
+      path = join(f.dir, row.path);
+      text = await readFile(path, "utf8");
+      if (stage === "edited") {
+        text = text.replace("英文", "繁体中文");
+        await writeFile(path, text);
+      }
+    }
+    await f.project();
+    await f.boot();
+    assert.equal(f.ops().length, 1);
+    assert.equal(f.ops()[0].itemId, ownerRule.itemId);
+    assert.equal(f.ops()[0].version, 1);
+    assert.equal(f.job().results[0].reason, "awaitingProject");
+    if (path) assert.equal(await readFile(path, "utf8"), text);
+    assert.equal(f.calls.length, 2);
+  });
+}
+
+test("T8 同一依据重复出现只记一条，互相冲突的候选都不生效", async (t) => {
+  const same = await fixture(t, [rule, rule]);
+  await same.scan();
+  await same.project();
+  assert.equal(same.items().length, 1);
+  assert.equal(same.ops().length, 1);
+  assert.equal(same.ops()[0].version, 1);
+  assert.equal(same.ops()[0].caseIds.length, 1);
+  const conflict = await fixture(t, [rule, rule.replace("简体中文", "英文")]);
+  await conflict.scan();
+  await conflict.project();
+  assert.deepEqual(conflict.items(), []);
+  assert.deepEqual(conflict.ops(), []);
+  assert.equal(conflict.calls.length, 3);
+});
+
+test("T8 同一条回答的两项候选独立结算，错误引文只影响自身", async (t) => {
+  const f = await fixture(t, [fact + product]);
+  f.quotes = [fact, "没有这句话。", product];
+  await f.scan();
+  const j = f.job();
+  assert.deepEqual(j.unverified, [0]);
+  assert.equal(j.results.length, 2);
+  assert.equal(j.results[0].caseId, j.results[1].caseId);
+  assert.ok(j.results.every((r) => r.reason === "awaitingProject"));
+  await f.project();
+  await f.boot();
+  await f.project();
+  assert.equal(f.items().length, 2);
+  assert.equal(new Set(f.ops().map((o) => o.opId)).size, 2);
+  for (const item of f.items()) {
+    const cases = await f.ctx.readItemCases(f.store.detail(item.itemId));
+    assert.equal(cases[0].quote, item.kind === "standard" ? product : fact);
+  }
+  const counts = f.service.snapshot().learningBatches[0].learningBreakdown;
+  assert.deepEqual([counts.active, counts.unverified], [2, 1]);
+  assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+});
+
+test("T8 同批不同目录，同主题互不干扰，保存仅复读命中页", async (t) => {
+  const f = await fixture(t);
+  f.second = [rule.replace("简体中文", "英文")];
+  await f.scan();
+  const pages = new Set();
+  f.onRead = (id) => pages.add(id);
+  await f.project();
+  assert.deepEqual([...pages], ["session"]);
+  assert.equal(f.items()[0].trigger, rule);
+  pages.clear();
+  await f.project("different", [f.other]);
+  assert.deepEqual([...pages], ["second"]);
+  assert.equal(f.items("different")[0].trigger, f.second[0]);
+  await f.boot();
+  assert.equal(f.ops().length, 2);
+  assert.equal(f.calls.length, 4);
+});
+
+test("T8 文件替换前收到并发撤回，未确认意图不能在重启后写入", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  const writing = Promise.withResolvers(),
+    resume = Promise.withResolvers();
+  f.checkpoint = (name) => {
+    if (name !== "temporary") return;
+    writing.resolve();
+    return resume.promise;
+  };
+  await f.saveProject();
+  await writing.promise;
+  const undo = f.revoke();
+  try {
+    const state = () => f.ctx.db.get("episodeBatch:" + f.batchId).state;
+    for (let i = 0; i < 100 && state() === "running"; i++) await delay(5);
+    assert.equal(state(), "revoking");
+  } finally {
+    resume.resolve();
+  }
+  await undo;
+  await f.service.idle();
+  await f.boot();
+  assert.equal(f.ops().filter((op) => op.state === "confirmed").length, 0);
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.job().results, []);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+test("T8 即将替换文件时项目目录移交，原意图失效且不转给新项目", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  let moved = false;
+  f.checkpoint = async (name) => {
+    if (name !== "temporary" || moved) return;
+    moved = true;
+    await f.saveProject("p", [f.other]);
+    await f.saveProject("new");
+  };
+  await f.project();
+  assert.equal(moved, true);
+  assert.equal(f.ops()[0]?.state, "intent");
+  assert.equal(f.job().results[0].association.projectId, "p");
+  await f.boot();
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.items("new"), []);
+  assert.ok(f.ops().every((o) => o.state !== "confirmed"));
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+test("T8 撤回同一条目的后续贡献不把原关联送回在线复核", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  await f.project();
+  const [item] = f.items();
+  const batchId = "later";
+  f.ctx.rereadLearning = async () => [];
+  await f.service.enqueue({
+    batchId,
+    grant: { grantRev: 1, readRange: [batchId] },
+    jobs: [
+      {
+        sourceRef: batchId,
+        sourceRev: "v",
+        sessionId: batchId,
+        accountRef: "test",
+        range: [0, 1],
+      },
+    ],
+  });
+  await f.service.idle();
+  const later = f.ctx.db.all("episodeJob:").find((j) => j.batchId === batchId);
+  await f.store.commit(
+    {
+      item: { ...item, caseIds: [later.jobId], cases: later.jobId },
+      baseVersion: 1,
+      batchId,
+      grantRev: 1,
+      relation: "support",
+      sources: [{ sourceRef: batchId, sourceRev: "v" }],
+      evidenceRefs: [later.jobId],
+    },
+    () => true,
+  );
+  await f.service.control({ action: "revoke", batchId, confirm: true });
+  await f.service.idle();
+  await f.boot();
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+  assert.equal(f.job().results[0].opId, item.opId);
+});

@@ -1,7 +1,7 @@
 import { hash } from "./journal.mjs";
 import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.3.0";
+export const promptVersion = "episode-3.3.1";
 export const fingerprint = (...args) => hash(JSON.stringify(args));
 export const fail = (code) => {
   throw Object.assign(Error(code), { code });
@@ -46,6 +46,12 @@ function stageConfig(config) {
 export function freezeLearningPlan(plan) {
   if (plan == null) return null;
   requireThat(Object.hasOwn(defaults, plan.agent), "model");
+  requireThat(
+    [plan.promptVersion, plan.contractVersion].every(
+      (v) => v == null || v === promptVersion,
+    ),
+    "protocol",
+  );
   const { agent, accountRef, extract, verify } = plan;
   const frozen = {
     agent,

@@ -2,6 +2,7 @@ import { outcome, ownerInput } from "./experience.mjs";
 import { decisionCriteria, decisionReceipt } from "./delivery.mjs";
 import { anchorEvent } from "./episode-consolidator.mjs";
 import { fingerprint } from "./learning-access.mjs";
+import { transcriptOrigin } from "./transcript.mjs";
 
 // The host adds this event after the answer has already been journalled.
 // Reconstruct its identity from the persisted projections on both sides.
@@ -104,12 +105,104 @@ function receiptEvent(w, proof, d, receipt) {
   return event;
 }
 
+// Older desktop inputs have no origin. Only fill that gap on clean host
+// input. Keep explicit provenance for anchorEvent on enqueue and reread.
+function ownerFields(row, text = row.text) {
+  const kind = transcriptOrigin(
+    text === row.text ? row : { ...row, text },
+    "user",
+  );
+  const eligible =
+    ownerInput(row) &&
+    row.isOwner !== false &&
+    !row.unverified &&
+    !row.internal &&
+    !row.approval &&
+    !row.outputDeferred &&
+    (row.actor == null || ["owner", "user", "human"].includes(row.actor));
+  const original = kind === "owner" || kind === "unverified";
+  return {
+    origin:
+      row.origin ??
+      (eligible && original && row.ownerVerified !== false
+        ? "owner"
+        : "unverified"),
+    ownerVerified: eligible ? row.ownerVerified : false,
+    isOwner: row.isOwner,
+    unverified: row.unverified,
+    copied: row.copied,
+    imported: row.imported,
+    pasted: row.pasted || kind === "pasted",
+    quoted: kind === "quoted",
+    automatic: kind === "automatic",
+    autoReply: row.autoReply,
+    requiresConfirmation: row.requiresConfirmation,
+    requiresApproval: row.requiresApproval,
+  };
+}
+
+// Assistant questions can travel as context even though they are never
+// owner evidence. Check for carried input before assigning the agent role.
+function shareableQuestion(m) {
+  return (
+    (m.origin == null ||
+      ["native", "desktop", "feishu", "model_suggestion", "assistant"].includes(
+        m.origin,
+      )) &&
+    m.ownerVerified !== false &&
+    !m.unverified &&
+    !m.internal &&
+    !m.approval &&
+    !m.requiresApproval &&
+    !m.requiresConfirmation &&
+    ["owner", "unverified"].includes(transcriptOrigin(m, "user"))
+  );
+}
+
+// A manual option can be journalled as a PAtrick instruction. Only the
+// decision supplies its label. A denial on either projection still wins.
+function trustedReply(m, answer, agent, isReply) {
+  if (agent && m.by === agent) return !isReply && shareableQuestion(m);
+  const picked =
+    m.by === "PAtrick" &&
+    (answer.optionId != null || answer.choiceIndex != null);
+  if (m.by !== "你" && !picked) return false;
+  const source = picked ? { ...m, by: undefined } : m;
+  return anchorEvent({ ...answer, ...ownerFields(source) }).trusted;
+}
+
 export function workEvents(w) {
-  if (!w || w.holdout || w.independent || w.blindGroup != null) return [];
+  if (
+    !w ||
+    w.holdout ||
+    w.independent ||
+    w.blindGroup != null ||
+    w.imported ||
+    w.copied ||
+    w.replay ||
+    w.ownerVerified === false ||
+    w.unverified ||
+    w.origin === "unverified"
+  )
+    return [];
   const events = [],
-    seen = new Set();
+    questions = new Map(),
+    replies = new Map();
   for (const q of w.decisions ?? []) {
-    if (!q.id || !q.title || q.kind === "approval" || q.requiresApproval)
+    // Reserve both identifiers even for a rejected decision. Its duplicate
+    // message must never be reconsidered as an independent chat input.
+    const pair = {};
+    if (q.id) questions.set(q.id, pair);
+    if (q.answerId) replies.set(q.answerId, pair);
+    if (
+      !q.id ||
+      !q.title ||
+      q.kind === "approval" ||
+      q.requiresApproval ||
+      !q.answer ||
+      !ownerInput(q) ||
+      !["desktop", "feishu"].includes(q.channel)
+    )
       continue;
     const checklist =
       w.native &&
@@ -141,43 +234,50 @@ export function workEvents(w) {
         : q.constraints,
       revision: q.revision,
     });
-    if (
-      !q.answer ||
-      !ownerInput(q) ||
-      !["desktop", "feishu"].includes(q.channel)
-    )
-      continue;
-    events.push({
+    pair.answer = {
       ...common,
       eventId: "answer:" + q.id,
       text: q.answer,
       actor: "user",
-      origin: "owner",
+      ...ownerFields(q, q.answer),
       channel: q.channel,
       choiceIndex: q.choiceIndex,
       optionId: q.selectedOptionId,
       // A later native receipt must not change an already imported answer.
       artifactDigest: w.native ? undefined : q.artifactDigest,
-    });
-    seen.add(q.id);
+    };
+    events.push(pair.answer);
   }
   for (const m of w.messages ?? []) {
+    const reply = replies.get(m.id);
+    const pair = reply ?? questions.get(m.questionId);
+    if (pair) {
+      if (pair.answer && !trustedReply(m, pair.answer, w.agent, !!reply))
+        pair.answer.ownerVerified = false;
+      continue;
+    }
     if (
       !m.id ||
       m.internal ||
       m.origin === "patrick_internal" ||
       m.approval ||
-      !m.text ||
-      seen.has(m.questionId)
+      !m.text
     )
       continue;
-    if (m.by !== "你" && m.by !== w.agent) continue;
-    const owner =
-      m.by === "你" && ownerInput(m) && !m.pasted && !m.textElements?.length;
+    if (m.by !== "你" && (!w.agent || m.by !== w.agent)) continue;
+    const owner = m.by === "你";
     events.push({
       eventId: m.id,
-      actor: m.by === "你" ? "user" : "assistant",
-      origin: owner ? "owner" : "unverified",
+      actor: owner ? "user" : "assistant",
+      ...(owner
+        ? ownerFields(m)
+        : {
+            origin: m.origin ?? "unverified",
+            ownerVerified: m.ownerVerified,
+            copied: m.copied,
+            imported: m.imported,
+            internal: !shareableQuestion(m),
+          }),
       text: m.text,
       occurredAt: m.at,
       turnKey: m.turnId,
@@ -192,8 +292,10 @@ export function workEvents(w) {
     );
     const before = events.length;
     for (const d of matching) {
+      const answer = questions.get(d.id)?.answer;
       if (
-        !seen.has(d.id) ||
+        !answer ||
+        !anchorEvent(answer).trusted ||
         !Number.isSafeInteger(d.revision) ||
         d.revision < 1
       )

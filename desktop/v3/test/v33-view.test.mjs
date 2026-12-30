@@ -5,6 +5,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
 import localePlugin from "../locale.mjs";
+import {
+  learningBreakdown as summarize,
+  localCases,
+} from "../learning-metrics.mjs";
 
 const root = join(import.meta.dirname, "..");
 const bundle = await build({
@@ -89,6 +93,10 @@ test("first run and settings explain privacy before any authorization", () => {
   for (const mode of ["welcome", "history"]) {
     const zh = render(mode, "zh", {});
     assert.match(zh, /临时代号.*只留本机.*主动发送.*按原文.*允许统计会话/s);
+    assert.match(
+      zh,
+      /保存相同工作目录.*只在本机核对.*不会再次在线分析.*允许统计会话/s,
+    );
     assert.doesNotMatch(zh, /checked=""/);
     const en = render(mode, "en", {});
     assert.match(
@@ -96,10 +104,124 @@ test("first run and settings explain privacy before any authorization", () => {
       /temporary aliases.*stays on this device.*exactly as written.*Allow chat count/s,
     );
     assert.doesNotMatch(en, /\p{Script=Han}/u);
+    assert.match(
+      en,
+      /same working folder.*on this device only.*no further online analysis.*Allow chat count/is,
+    );
   }
 });
 
-test("separate session, input and proposal counts and all 13 reason codes in both languages", () => {
+test("withheld inputs count once by author or privacy, separately from rejected quotes", () => {
+  const owner = { actor: "owner", trusted: true };
+  const job = {
+    anchors: [
+      { ...owner, trusted: false },
+      owner,
+      owner,
+      owner,
+      { ...owner, excluded: true },
+      { actor: "assistant", trusted: false },
+    ],
+    withheld: [0, 1, 1, 3, 4, 5],
+    unverified: [0, 1, 2, 4, 5],
+    candidates: [{ index: 2, quote: [0, 12] }],
+    results: [{ caseOnly: true, reason: "awaitingProject" }],
+  };
+  const data = summarize([
+    job,
+    { ...job, reuse: true },
+    { ...job, invalid: true },
+  ]);
+  assert.deepEqual(
+    [
+      data.inputs,
+      data.localOnly,
+      data.untrusted,
+      data.privacy,
+      data.unverified,
+    ],
+    [4, 3, 1, 2, 1],
+  );
+  assert.equal(data.reasons.awaitingProject, 1);
+  assert.equal(data.caseOnly, 1);
+  assert.equal(data.active, 0);
+  const state = { learningBatches: [{ ...batch, learningBreakdown: data }] };
+  const zh = render("jobs", "zh", state);
+  assert.match(zh, /用户输入<\/dt><dd>4.*仅本机保留<\/dt><dd>3/s);
+  assert.match(zh, /作者未核实.*1.*隐私保留.*2/s);
+  assert.match(zh, /待关联项目<\/dt><dd>1/);
+  assert.match(zh, /若原授权已过期.*重新选择范围/);
+  const en = render("jobs", "en", state);
+  assert.match(en, /Unverified author.*1.*Kept for privacy.*2/s);
+  assert.match(en, /Awaiting project link<\/dt><dd>1/);
+  assert.match(
+    en,
+    /original authorization has expired.*select the scope again/,
+  );
+  assert.doesNotMatch(en, /\p{Script=Han}/u);
+});
+
+test("case paging excludes withheld or untrusted text via both proposals and full-input fallback", () => {
+  const owner = { actor: "owner", trusted: true };
+  const job = {
+    anchors: [
+      { ...owner, trusted: false },
+      owner,
+      owner,
+      owner,
+      { ...owner, excluded: true },
+      { actor: "assistant", trusted: true },
+      owner,
+      owner,
+    ],
+    withheld: [1],
+    unverified: [0, 1, 2, 3, 4, 5, 7],
+    candidates: Array.from({ length: 7 }, (_, index) => ({
+      index,
+      quote: [3, 9],
+    })),
+    results: [
+      "once",
+      "once",
+      "author",
+      "privacy",
+      "once",
+      "once",
+      "awaitingProject",
+    ].map((reason) => ({ reason, caseOnly: true })),
+  };
+  const jobs = [job, { ...job, invalid: true }, { ...job, reuse: true }];
+  assert.deepEqual(
+    [...localCases(jobs)].map(({ index, reason, quote }) => [
+      index,
+      reason,
+      quote,
+    ]),
+    [
+      [6, "awaitingProject", [3, 9]],
+      [7, "unverified", undefined],
+    ],
+  );
+  assert.equal(summarize(jobs).readableCases, 2);
+});
+
+test("an old record without author proof can be counted but cannot be quoted", () => {
+  const jobs = [
+    {
+      anchors: [{ actor: "owner" }],
+      candidates: [{ index: 0, quote: [0, 4] }],
+      results: [{ caseOnly: true, reason: "once" }],
+      unverified: [0],
+    },
+  ];
+  const data = summarize(jobs);
+  assert.equal(data.inputs, 1);
+  assert.equal(data.unverified, 1);
+  assert.equal(data.readableCases, 0);
+  assert.deepEqual([...localCases(jobs)], []);
+});
+
+test("separate session, input and proposal counts and legacy reason codes in both languages", () => {
   const state = { learningBatches: [{ ...batch, learningBreakdown }] };
   const zh = render("jobs", "zh", state);
   const en = render("jobs", "en", state);
@@ -152,4 +274,65 @@ test("outdated work batches have a translated explanation and no retry action", 
     en,
     /Retry pending|Confirm retry|Retry after|\p{Script=Han}/u,
   );
+});
+
+test("expired authorization directs users to choose a scope again, without retrying", () => {
+  const state = {
+    learningBatches: [
+      { ...batch, reasonCode: "grant", retryAt: batch.createdAt },
+    ],
+  };
+  const zh = render("jobs", "zh", state);
+  const en = render("jobs", "en", state);
+  assert.match(zh, /原授权已过期.*重新选择范围/);
+  assert.match(en, /authorization.*expired.*select.*scope again/i);
+  assert.doesNotMatch(zh, /继续|重试待补|可重试时间/);
+  assert.doesNotMatch(en, /Resume|Retry pending|Retry after|\p{Script=Han}/u);
+});
+
+test("unknown delivery takes precedence over protocol changes in either issue order", () => {
+  for (const [reason, other] of [
+    ["protocol", "unknown"],
+    ["unknown", "protocol"],
+  ]) {
+    const state = {
+      learningBatches: [
+        {
+          ...batch,
+          reason,
+          issues: [{ reason: other }],
+          retryAt: batch.createdAt,
+        },
+      ],
+    };
+    const zh = render("jobs", "zh", state);
+    const en = render("jobs", "en", state);
+    assert.match(zh, /送达不明.*原任务.*不能换版重试/);
+    assert.match(en, /Delivery unknown.*original task.*switching versions/i);
+    assert.doesNotMatch(zh, /重新选择范围|重试待补|确认重试|可重试时间|继续/);
+    assert.doesNotMatch(
+      en,
+      /renew authorization|Retry pending|Confirm retry|Retry after|Resume|\p{Script=Han}/u,
+    );
+  }
+});
+
+test("a new selection blocked by another task's unknown delivery cannot resume or retry", () => {
+  const html = render("history", "zh", {
+    historyBatches: [
+      {
+        batchId: "new",
+        sources: ["Codex"],
+        snapshotId: "snapshot",
+        selectedCount: batch.total,
+        cutoff: batch.createdAt,
+        processorPlan: batch.processorPlan,
+        progress: batch,
+        state: "partial",
+        reasonCode: "unknown",
+      },
+    ],
+  });
+  assert.match(html, /送达不明.*原任务.*不能换版重试/);
+  assert.doesNotMatch(html, /继续|重试待补|确认重试/);
 });

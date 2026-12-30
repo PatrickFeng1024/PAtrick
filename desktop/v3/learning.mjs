@@ -273,6 +273,26 @@ function workPair(w, msg) {
     risk: pairRisk(q.text),
   };
 }
+// The native Codex reader already verifies the account and rejects foreign
+// turns. Imported, pasted or synthesized messages have no such guarantee.
+function attributable(job, row) {
+  return (
+    !job.files &&
+    ownerInput(row) &&
+    row.isOwner !== false &&
+    !row.unverified &&
+    !row.pasted &&
+    !row.copied &&
+    !row.imported &&
+    !row.autoReply &&
+    !row.internal &&
+    !row.requiresApproval &&
+    !row.requiresConfirmation &&
+    (row.origin == null || ["native", "owner"].includes(row.origin)) &&
+    (row.ownerVerified === true ||
+      (job.source === "Codex" && row.ownerVerified !== false))
+  );
+}
 async function extract(ctx, job, rows, signal, verify) {
   const proposals = [];
   const inputs = [];
@@ -400,7 +420,11 @@ async function extract(ctx, job, rows, signal, verify) {
     if (signal.aborted) signal.throwIfAborted();
     // Legacy agents have no request-bound quote restoration contract.
     // Keep any newly classified material local, even on resumed jobs.
-    if (group.some((r) => privacyRanges(r.text)?.length !== 0)) {
+    if (
+      group.some(
+        (r) => !attributable(job, r) || privacyRanges(r.text)?.length !== 0,
+      )
+    ) {
       skipped += group.length;
       continue;
     }
@@ -886,7 +910,7 @@ export async function installLearning(ctx) {
           missed++;
           continue;
         }
-        if (privacyRanges(row.text)?.length !== 0) {
+        if (!attributable(j, row) || privacyRanges(row.text)?.length !== 0) {
           missed++;
           continue;
         }

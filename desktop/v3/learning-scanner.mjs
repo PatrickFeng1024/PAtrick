@@ -9,6 +9,7 @@ export function scannerPlan(p) {
   return {
     agent: p.agent,
     accountRef: p.accountRef,
+    contractVersion: p.contractVersion,
     extract: config("extract"),
     verify: config("verify"),
     allowPrevious: p.allowPrevious === true,

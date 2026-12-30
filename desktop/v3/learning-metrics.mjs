@@ -148,14 +148,57 @@ export function learningProgress(batch, jobs) {
   };
 }
 
+const ownerInput = (anchor) => anchor?.actor === "owner" && !anchor.excluded;
+const hiddenReason = (reason) =>
+  ["author", "privacy", "private"].includes(reason);
+
+// A rejected quote falls back to the whole input. Never use that path to
+// reveal a private sibling of an otherwise readable, bounded quote.
+function caseAccess(job) {
+  const withheld = new Set(job.withheld);
+  const eligible = (index) => {
+    const anchor = job.anchors[index];
+    return (
+      Number.isSafeInteger(index) && ownerInput(anchor) && !withheld.has(index)
+    );
+  };
+  // Older projections can still supply counts without proving authorship.
+  const unverified = new Set();
+  let rejected = 0;
+  for (const index of new Set(job.unverified)) {
+    if (!eligible(index) || job.anchors[index].trusted === false) continue;
+    rejected++;
+    if (job.anchors[index].trusted === true) unverified.add(index);
+  }
+  if (unverified.size) {
+    for (const [i, result] of job.results.entries())
+      if (hiddenReason(result.reason))
+        unverified.delete(job.candidates[i]?.index);
+  }
+  const readable = (i) => {
+    const result = job.results[i];
+    const index = job.candidates[i]?.index;
+    return (
+      result.caseOnly &&
+      !hiddenReason(result.reason) &&
+      eligible(index) &&
+      job.anchors[index].trusted === true
+    );
+  };
+  return { withheld, rejected, unverified, readable };
+}
+
 // The three denominators are intentionally separate. A conversation can have
 // many inputs; a single input can have several decisions or no proposal at all.
 export function learningBreakdown(jobs) {
   const out = {
     inputs: 0,
     localOnly: 0,
+    untrusted: 0,
+    privacy: 0,
     proposals: 0,
     caseOnly: 0,
+    readableCases: 0,
     unverified: 0,
     active: 0,
     emerging: 0,
@@ -168,20 +211,24 @@ export function learningBreakdown(jobs) {
   };
   for (const j of jobs) {
     if (j.invalid || j.reuse) continue;
-    const owner = (i) =>
-      j.anchors[i]?.actor === "owner" && !j.anchors[i].excluded;
-    const local = (j.withheld ?? []).filter(owner).length;
-    const bad = (j.unverified ?? []).filter(owner).length;
-    out.inputs += j.anchors.filter((_, i) => owner(i)).length;
-    out.localOnly += local;
-    out.unverified += bad;
+    const { withheld, rejected, unverified, readable } = caseAccess(j);
+    for (const [i, anchor] of j.anchors.entries()) {
+      if (!ownerInput(anchor)) continue;
+      out.inputs++;
+      if (!withheld.has(i)) continue;
+      out.localOnly++;
+      if (anchor.trusted === false) out.untrusted++;
+      else out.privacy++;
+    }
+    out.unverified += rejected;
+    out.readableCases += unverified.size;
     out.proposals += j.candidates.length;
     out.pending += Math.max(0, j.candidates.length - j.results.length);
-    add("privacy", local);
-    add("unverified", bad);
-    for (const r of j.results) {
+    add("unverified", rejected);
+    for (const [i, r] of j.results.entries()) {
       if (r.caseOnly) {
         out.caseOnly++;
+        if (readable(i)) out.readableCases++;
         add(r.reason ?? "unverified");
       } else if (r.maturity === "active" && r.itemId) out.active++;
       else if (r.maturity === "emerging" && r.itemId) {
@@ -203,9 +250,10 @@ export function learningBreakdown(jobs) {
 export function* localCases(jobs) {
   for (const job of jobs) {
     if (job.invalid || job.reuse) continue;
+    const { unverified, readable } = caseAccess(job);
     for (const [i, result] of job.results.entries()) {
       const c = job.candidates[i];
-      if (c && result.caseOnly && job.anchors[c.index]?.actor === "owner")
+      if (readable(i))
         yield {
           job,
           index: c.index,
@@ -213,9 +261,6 @@ export function* localCases(jobs) {
           quote: c.quote,
         };
     }
-    for (const index of job.unverified ?? []) {
-      if (job.anchors[index]?.actor === "owner" && !job.anchors[index].excluded)
-        yield { job, index, reason: "unverified" };
-    }
+    for (const index of unverified) yield { job, index, reason: "unverified" };
   }
 }

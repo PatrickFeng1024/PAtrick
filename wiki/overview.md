@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-association.mjs
   - docs/requirements/PAtrick产品设计-V3.3.md
   - docs/plans/PAtrick技术设计-V3.3.md
   - docs/plans/PAtrick-V3.2/实施与验收.md
@@ -68,6 +69,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+**3.3.1**　从项目对话中区分现状、明确规则、单次选择和普通指令。目录未登记时保留原始依据，建项后仅在本机补关联。验收同时考察误建、漏学和跨项目误用。
 
 [V3.3 产品设计](../docs/requirements/PAtrick产品设计-V3.3.md)和[技术设计](../docs/plans/PAtrick技术设计-V3.3.md)聚焦从原话到应用的全过程。先核实来源、时效与项目，再用单次代号提取和复核。明确要求与多次选择分开判断。验证入口见[桌面模块](modules/desktop-v3.md)。
 

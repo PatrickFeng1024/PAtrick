@@ -88,6 +88,7 @@ export function installProjects(ctx) {
         if (work.native && work.projectId === id && work.projectRev !== row.rev)
           ctx.cancelNative?.(work.id);
     }
+    ctx.episodeLearning?.associateProjects?.();
     return row;
   };
   api.draft = async ({

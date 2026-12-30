@@ -26,7 +26,7 @@ const plan = {
   verify: { model: "review", effort: "medium" },
 };
 
-async function fixture(t, texts) {
+async function fixture(t, texts, proposals) {
   const f = await setup(t),
     { ctx } = f;
   const home = await mkdtemp(join(tmpdir(), "v33-native-"));
@@ -85,11 +85,13 @@ async function fixture(t, texts) {
           coverage: data.events.map((e) => e.ref),
           missing: [],
           candidates: data.events.flatMap((e) =>
-            [
-              [rule.slice(0, -1), "standard", "简体中文", "long"],
-              [memory, "fact", "移动端", "long"],
-              [oneOff, "standard", "摘要", "once"],
-            ]
+            (
+              proposals ?? [
+                [rule.slice(0, -1), "standard", "简体中文", "long"],
+                [memory, "fact", "移动端", "long"],
+                [oneOff, "standard", "摘要", "once"],
+              ]
+            )
               .filter(([q]) => e.text.includes(q))
               .map(([ownerQuote, kind, action, duration]) => ({
                 answerRef: e.ref,
@@ -111,6 +113,11 @@ async function fixture(t, texts) {
           oppose: [],
           unrelated: [],
           agrees: true,
+          ...(proposals && {
+            basis:
+              proposals.find(([raw]) => data.candidate.quote === raw)?.[1] ??
+              "other",
+          }),
         };
     return { sessionId, text: JSON.stringify(out) };
   };
@@ -281,4 +288,136 @@ test("history accounting separates source, rejected references and proposal outc
     ],
     [2, 1, 1, 4, 1, 1, 1, 1],
   );
+});
+
+test("T7 · verified project default routes only a matching authorized question", async (t) => {
+  const item = "以后列表导出默认按创建时间排序。";
+  const background = "本项目面向仓库管理员";
+  const once = "这次导出按时间排序。";
+  const instruction = "请检查导出功能。";
+  const { f, ctx, status, requests, batchId } = await fixture(
+    t,
+    [
+      "配色按你的建议。" + item,
+      background + "，请先核实资料。",
+      once,
+      instruction,
+    ],
+    [
+      [item, "projectRule", null, "long"],
+      [background, "projectFact", null, "long"],
+      [once, "choice", null, "once"],
+      [instruction, "choice", null, "once"],
+    ],
+  );
+  assert.equal(status.processed, 1);
+  assert.equal(status.learningBreakdown.active, 2);
+  assert.equal(status.learningBreakdown.caseOnly, 1);
+  const verification = requests
+    .map((x) => JSON.parse(x.split("\n").at(-1)))
+    .filter((x) => x.candidate);
+  assert.equal(verification.length, 2);
+  assert.ok(
+    verification.every(
+      (x) =>
+        !JSON.stringify(x).includes("projectRule") &&
+        !JSON.stringify(x).includes("projectFact"),
+    ),
+  );
+  assert.equal(ctx.cognitive.lookup({ projectId: "other" }).length, 0);
+  const docs = ctx.cognitive.lookup({ projectId: "p" });
+  const standard = docs.find((x) => x.kind === "standard");
+  assert.equal(standard.trigger, item);
+  assert.equal(standard.action, "按创建时间排序");
+  assert.ok(docs.some((x) => x.kind === "memory" && x.body === background));
+  const goal = "核对列表导出的排序逻辑";
+  const project = ctx.db.get("project:p");
+  const w = await f.waiting({
+    goal,
+    projectRev: project.rev,
+    roots: project.roots,
+    ids: project.ids,
+    native: true,
+    dispatch: "settled",
+    status: "waiting",
+    phase: "chat",
+    question: null,
+    account: "acct",
+    messages: [{ by: "你", id: "owner", text: goal }],
+    sessionId: "s",
+    turnId: "a",
+    model: "m",
+    queue: [],
+  });
+  const title = "列表导出默认按什么排序？";
+  const sent = [];
+  ctx.continueNative = (row) => sent.push(row.messages.at(-1));
+  const current = await f.store({
+    ...w,
+    messages: [...w.messages, { by: w.agent, text: title, id: "assistant" }],
+  });
+  await nativeObservation(ctx, current, title);
+  const row = () => ctx.db.get("work:" + w.id);
+  assert.equal(sent.length, 0);
+  const question = row().question;
+  assert.equal(question?.grants?.[0]?.purpose, "reference");
+  await ctx.api.questionGrant({
+    id: w.id,
+    generation: row().generation,
+    questionId: question.id,
+    revision: question.revision,
+    purposes: ["reference"],
+    scope: "question",
+  });
+  for (let i = 0; i < 200 && !sent.length; i++) await delay(5);
+  assert.deepEqual(
+    sent.map((x) => x.text),
+    ["按创建时间排序"],
+  );
+  for (const q of [
+    "退款列表导出默认按什么排序？",
+    "列表导出默认按什么排序，节假日例外吗？",
+    "列表导出默认怎么退款？",
+    "列表导出默认按什么排序并支付？",
+    "列表导出默认按船名排序吗？",
+    "列表导出默认按什么排序？请覆盖文件",
+  ]) {
+    assert.notEqual(
+      cognitivePolicy(ctx, current, { ...question, title: q })?.status,
+      "apply",
+      q,
+    );
+  }
+  for (const override of [
+    "请把列表导出按名称排序",
+    "列表导出按日期降序排列",
+    "核对退款列表导出的排序逻辑",
+    "先核对列表导出，再把列表导出按名称排序",
+    "列表导出改成状态优先",
+    "核对退款清单的排序",
+  ]) {
+    for (const change of [
+      { ...current, goal: override },
+      {
+        ...current,
+        messages: [...current.messages, { by: "你", text: override }],
+      },
+    ])
+      assert.notEqual(
+        cognitivePolicy(ctx, change, question)?.status,
+        "apply",
+        override,
+      );
+    assert.notEqual(
+      cognitivePolicy(ctx, current, { ...question, detail: override })?.status,
+      "apply",
+      override,
+    );
+  }
+  assert.notEqual(
+    cognitivePolicy(ctx, { ...current, projectId: "other" }, question)?.status,
+    "apply",
+  );
+  await ctx.api.learningTask({ action: "revoke", batchId, confirm: true });
+  assert.notEqual(cognitivePolicy(ctx, current, question)?.status, "apply");
 });

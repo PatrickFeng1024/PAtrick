@@ -222,6 +222,8 @@ export function historyRanges(entries, sources, binding, prior = new Map()) {
       processed: 0,
       changed: 0,
       added: 0,
+      reanalyze: 0,
+      unknown: 0,
       unavailable: 0,
       reused: 0,
       undated: Math.max(0, count - available),
@@ -234,16 +236,19 @@ export function historyRanges(entries, sources, binding, prior = new Map()) {
       const entry = entries[i];
       const { source, sourceRef, sourceRev, end, archived } = entry;
       const previous = prior.get(sourceRef);
+      const changed =
+        previous?.changed ??
+        (previous?.sourceRev != null && previous.sourceRev !== sourceRev);
       bySource[source]++;
       if (archived) {
         range.archived++;
         archivedBySource[source]++;
       }
-      if (previous?.blocked) range.unavailable++;
-      else if (previous?.sourceRev !== sourceRev) {
-        if (previous) range.changed++;
-        else range.added++;
-      } else if (previous.reuse) {
+      if (previous?.unknown) range.unknown++;
+      else if (previous?.blocked) range.unavailable++;
+      else if (changed) range.changed++;
+      else if (previous?.reanalyze) range.reanalyze++;
+      else if (previous?.reuse) {
         range.reused++;
         if (previous.processed) range.processed++;
       } else range.added++;
@@ -253,6 +258,11 @@ export function historyRanges(entries, sources, binding, prior = new Map()) {
           sourceRev,
           end,
           archived,
+          previous?.contractVersion,
+          previous?.withdrawal,
+          previous?.unknown,
+          previous?.reanalyze,
+          changed,
           previous?.blocked,
           previous?.reuse,
           previous?.batchId,

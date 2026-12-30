@@ -13,6 +13,7 @@ import {
   cutsRange,
   interpret,
   locateStatement,
+  productDefault,
   overlaps,
   publishable,
   qualified,
@@ -337,6 +338,11 @@ export function extractionPrompt(events, anchors, page, context = []) {
     const ranges = privacyRanges(e.text);
     requireThat(
       !a.excluded &&
+        (a.actor === "assistant" ||
+          (a.actor === "owner" &&
+            a.trusted &&
+            a.at &&
+            anchorEvent(e).trusted)) &&
         e.origin !== "attachment" &&
         a.digest === hash(e.text) &&
         Number.isInteger(start) &&
@@ -356,7 +362,13 @@ export function extractionPrompt(events, anchors, page, context = []) {
   return text;
 }
 
-export function splitExtraction(events, anchors, limit, context = []) {
+export function splitExtraction(
+  events,
+  anchors,
+  limit,
+  context = [],
+  linkedQuestions,
+) {
   const pages = [],
     withheld = [];
   let page = [];
@@ -365,11 +377,24 @@ export function splitExtraction(events, anchors, limit, context = []) {
   for (const [index, a] of anchors.entries()) {
     const e = events[index];
     if (a.excluded || a.actor === "other" || !a.length) continue;
+    if (
+      a.actor === "owner" &&
+      (!a.trusted || !a.at || !anchorEvent(e).trusted)
+    ) {
+      withheld.push(index);
+      continue;
+    }
     const ranges = privacyRanges(e.text);
     if (e.origin === "attachment" || !ranges || !safeOptions(e.options)) {
       withheld.push(index);
       continue;
     }
+    if (
+      a.actor === "assistant" &&
+      linkedQuestions &&
+      !linkedQuestions.has(index)
+    )
+      continue;
     const range = { index, start: 0, end: a.length };
     if (measure([...page, range]) <= limit) {
       page.push(range);
@@ -477,6 +502,8 @@ export function parseExtraction(value, job, events, page) {
         job.anchors[row.index].actor === "owner" &&
         [
           "fact",
+          "projectRule",
+          "projectFact",
           "preference",
           "standard",
           "choice",
@@ -508,7 +535,15 @@ export function parseExtraction(value, job, events, page) {
         : excerpt(text, c.action, ranges, ...quote, true);
     const reason =
       c.reason == null ? null : excerpt(text, c.reason, ranges, start, end);
-    const part = locateStatement(text, quote, ranges);
+    const projectBasis = ["projectFact", "projectRule"].includes(c.kind)
+      ? c.kind
+      : undefined;
+    const kind = projectBasis
+      ? projectBasis === "projectFact"
+        ? "fact"
+        : "standard"
+      : c.kind;
+    const part = locateStatement(text, quote, ranges, projectBasis);
     const caseItem = job.cases.find((x) => x.answer?.index === index);
     requireThat(
       caseItem &&
@@ -522,7 +557,7 @@ export function parseExtraction(value, job, events, page) {
     );
     const topic = topicFor(
       slice(text, ...quote),
-      c.kind === "fact" || c.kind === "preference" ? "memory" : "standard",
+      kind === "fact" || kind === "preference" ? "memory" : "standard",
     );
     return {
       index,
@@ -530,7 +565,8 @@ export function parseExtraction(value, job, events, page) {
       quote,
       action,
       reason,
-      kind: c.kind,
+      kind,
+      ...(projectBasis && { projectBasis }),
       scope: c.scope,
       stance: c.stance,
       duration: c.duration,
@@ -563,9 +599,14 @@ export function parseExtraction(value, job, events, page) {
       const prior = decoded.get(id);
       if (!prior) decoded.set(id, d);
       else if (
-        ["stance", "duration", "scope", "optionHash", "influenced"].some(
-          (k) => prior[k] !== d[k],
-        )
+        [
+          "stance",
+          "duration",
+          "scope",
+          "optionHash",
+          "influenced",
+          "projectBasis",
+        ].some((k) => prior[k] !== d[k])
       )
         prior.ambiguous = true;
     } catch (err) {
@@ -709,7 +750,7 @@ export function materialize(job, c, events, question, proofs = []) {
   const raw = slice(text, ...c.quote),
     excerpt = slice(text, ...c.action);
   const ranges = privacyRanges(text);
-  const part = locateStatement(text, c.quote, ranges ?? []);
+  const part = locateStatement(text, c.quote, ranges ?? [], c.projectBasis);
   const spec = interpret(part, c, a.at);
   const choosing = c.kind === "choice";
   const kind = ["fact", "preference"].includes(c.kind) ? "memory" : "standard";
@@ -733,7 +774,21 @@ export function materialize(job, c, events, question, proofs = []) {
   const quote = privateQuote ? "" : raw;
   // A proposed action may be just the object of a prohibition. Keep the
   // entire negative sentence, including its subject, instead of inverting it.
-  const selected = choice?.selected ?? (spec.negative ? quote : excerpt);
+  const defaultRule =
+    c.projectBasis === "projectRule" ? productDefault(quote) : null;
+  const language =
+    kind === "standard" &&
+    !choosing &&
+    !spec.negative &&
+    !qualified(quote) &&
+    /(?:内部|外部|对外|自用)(?:文档|报告|周报|月报|日报)(?:以后|今后|都|默认|一律|统一|必须|应当|使用|采用|写成|用|以|[，, ])+(简体中文|繁体中文|中文|英文|双语)(?:撰写|编写)?[。！! ]*$/u.exec(
+      quote,
+    )?.[1];
+  const selected =
+    choice?.selected ??
+    (spec.negative
+      ? quote
+      : defaultRule?.action || language || (c.projectBasis ? quote : excerpt));
   const action = !privateQuote && publishable(selected) ? selected : "";
   const reason =
     c.reason && !overlaps(ranges, c.reason) ? slice(text, ...c.reason) : null;
@@ -745,7 +800,12 @@ export function materialize(job, c, events, question, proofs = []) {
   const subject =
     q && questionRanges?.length !== 0 ? "" : topicFor(context, kind);
   const topic = publishable(subject) && !privateQuote ? subject : "";
-  const conditions = conditionsFor(context, topic);
+  const conditions =
+    c.projectBasis === "projectRule" && qualified(quote)
+      ? { object: topic, audience: "unknown", workType: "unknown" }
+      : defaultRule
+        ? { object: defaultRule.object, audience: "any", workType: "any" }
+        : conditionsFor(context, topic);
   const options = q && optionList(q);
   const shareable = q && questionRanges !== null && safeOptions(options);
   const narrow = c.scope === "project" && !job.projectId;
@@ -831,6 +891,7 @@ export function materialize(job, c, events, question, proofs = []) {
     at: a.at,
     explicit,
     independent,
+    ...(c.projectBasis && { projectBasis: c.projectBasis }),
     referenceOnly: !caseReason && narrow,
     once: spec.once,
     recommendation,
@@ -902,6 +963,7 @@ export function parseVerification(value, page) {
     "oppose",
     "unrelated",
     "agrees",
+    "basis",
     "difference",
   ]);
   const {
@@ -931,6 +993,8 @@ export function parseVerification(value, page) {
       Array.isArray(oppose) &&
       Array.isArray(unrelated) &&
       typeof agrees === "boolean" &&
+      (value.basis == null ||
+        ["projectFact", "projectRule", "other"].includes(value.basis)) &&
       (difference == null || typeof difference === "string"),
   );
   requireThat(baseVersion === page.baseVersion, "version");
@@ -946,6 +1010,7 @@ export function parseVerification(value, page) {
     support,
     unrelated,
     agrees: agrees && support.includes("c"),
+    ...(value.basis && { basis: value.basis }),
     difference: difference ? hash(difference) : null,
   };
 }
@@ -993,6 +1058,8 @@ export function adjudicate(current, others, verdicts) {
   // existing rule. Likewise "limit" cannot invent a structured condition.
   if (
     current.caseOnly ||
+    (current.projectBasis &&
+      verdicts.some((v) => v.basis !== current.projectBasis)) ||
     current.once ||
     current.recommendation ||
     verdicts.some(

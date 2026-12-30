@@ -533,13 +533,13 @@ test("a private sibling and an invalid model quote cannot suppress an independen
   assert.ok(!JSON.stringify(f.calls).includes("fake-pass"));
 });
 
-test("unverified author stays case-only and a rejected example never creates a conflict", async (t) => {
+test("unverified author stays local without a model call and a rejected example never creates a conflict", async (t) => {
   const f = await fixture(t);
   f.data.set("s", [{ ...event(), origin: "unverified" }]);
   const result = await f.run();
-  assert.equal(result.caseOnly, 1);
+  assert.equal(result.localOnly, 1);
   assert.equal(result.candidates.conflict, 0);
-  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls.length, 0);
   assert.equal(f.store.list().length, 0);
   assert.deepEqual(
     adjudicate({}, [], [{ operation: "reject", oppose: ["c"], agrees: false }]),
@@ -668,4 +668,83 @@ test("V3.3 never sends an old protocol's saved page on upgrade", async (t) => {
   const s = await f.service.control({ action: "status", batchId: "old" });
   assert.equal(s.reasonCode, "protocol");
   assert.equal(f.calls.length, 0);
+});
+
+test("T9 · every extraction excludes unknown speakers and unrelated assistant prose before dispatch", async (t) => {
+  const f = await fixture(t);
+  f.data.set("s", [
+    { ...event("foreign", "untrusted-source-fragment"), origin: "unverified" },
+    {
+      ...event("assistant", "irrelevant-assistant-output"),
+      actor: "assistant",
+      origin: "native",
+    },
+    event("mine"),
+    event("protected", "密码为 zSecret829"),
+  ]);
+  const status = await f.run();
+  assert.equal(status.processed, 1);
+  const report = status.learningBreakdown;
+  assert.equal(report.inputs, 3);
+  assert.equal(report.active, 1);
+  assert.equal(report.privacy, 1);
+  assert.equal(report.untrusted, 1);
+  assert.equal(f.calls.length, 2);
+  for (const call of f.calls)
+    assert.doesNotMatch(
+      JSON.stringify(call),
+      /untrusted-source|irrelevant-assistant|zSecret829/,
+    );
+});
+test("T9 · an ambiguous dispatch cannot be repeated through a new grant, cancel, withdrawal or reboot", async (t) => {
+  const f = await fixture(t);
+  f.answer = () => {
+    throw Object.assign(Error("socket lost after release"), {
+      code: "transient",
+    });
+  };
+  const first = await f.run();
+  assert.equal(first.reasonCode, "unknown");
+  assert.equal(first.retryAt, null);
+  assert.equal(f.service.deliveryBlocked("s"), true);
+  assert.equal(f.service.deliveryBlocked("different"), false);
+  await f.service.control({ action: "cancel", batchId: "s" });
+  assert.equal(f.service.deliveryBlocked("s"), true);
+  await f.boot();
+  const repeat = await f.run("s", { batchId: "renew", relearn: true });
+  assert.equal(repeat.reasonCode, "unknown");
+  await f.service.control({ action: "revoke", batchId: "s", confirm: true });
+  await f.boot();
+  assert.equal(f.service.deliveryBlocked("s"), true);
+  await f.run("s", { batchId: "new-grant", relearn: true });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.store.list().length, 0);
+});
+test("T9 · only confirmed retry of the original job clears an unresolved send", async (t) => {
+  const f = await fixture(t);
+  f.answer = () => {
+    throw Object.assign(Error("lost"), { code: "DISCONNECTED" });
+  };
+  assert.equal((await f.run()).reasonCode, "unknown");
+  await f.boot();
+  assert.equal(f.service.deliveryBlocked("s"), true);
+  await assert.rejects(
+    f.service.control({ action: "retry", batchId: "s", confirm: false }),
+    { code: "unknown" },
+  );
+  f.answer = answer;
+  await f.service.control({ action: "retry", batchId: "s", confirm: true });
+  await f.service.idle();
+  assert.equal(f.service.deliveryBlocked("s"), false);
+  assert.equal(f.calls.length, 3);
+  assert.equal(f.store.list().length, 1);
+});
+test("T9 · explicit quota receipt stays separate from delivery loss", async (t) => {
+  const f = await fixture(t);
+  f.answer = () => {
+    throw Object.assign(Error("blocked"), { code: "QUOTA" });
+  };
+  assert.equal((await f.run()).reasonCode, "quota");
+  assert.equal(f.service.deliveryBlocked("s"), false);
+  assert.equal(f.calls.length, 1);
 });

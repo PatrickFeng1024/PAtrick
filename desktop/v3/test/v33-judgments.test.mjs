@@ -229,8 +229,20 @@ test("T3 · 不能删减主语、限定、反对或例外，不能把命令和�
     { pasted: true },
     { forwarded: true },
     { at: null },
-  ])
-    local(result(rule, rule, {}, event), "author");
+  ]) {
+    const f = source([owner(rule, event)]);
+    assert.deepEqual(splitExtraction(f.events, f.job.anchors, 8192), {
+      pages: [],
+      withheld: [0],
+    });
+    const forged = [{ index: 0, start: 0, end: Buffer.byteLength(rule) }];
+    assert.throws(() => extractionPrompt(f.events, f.job.anchors, forged), {
+      code: "private",
+    });
+    // Even an old response received before upgrading cannot confer authority.
+    const [c] = read(f, [proposal(rule)], forged).candidates;
+    local(materialize(f.job, c, f.events), "author");
+  }
 });
 
 test("T3 · 全局须跨项目明示，期限按原话发生时间计算，不可解析的期限不能永久生效", () => {
@@ -701,4 +713,107 @@ test("T1/T2 · 只匹配紧邻唯一的确认问题，涉及地址的选项仅�
     planned.pages[0].map((r) => r.index),
     [1],
   );
+});
+
+test("T7 · independent project statements require agreement and cannot lose constraints", () => {
+  const statement = "泊位列表默认按靠岸时间排序。";
+  const fact = "泊岸是面向港口调度员的排班工具";
+  const cases = [
+    ["整体配色按你的建议。" + statement, statement, "projectRule"],
+    [fact + "，请先对照现有文档检查遗漏。", fact, "projectFact"],
+    [
+      "本项目的分拣单目前默认先列易碎件。",
+      "本项目的分拣单目前默认先列易碎件。",
+      "projectFact",
+    ],
+    [
+      "具体要求：本项目的夜班交接单必须统一用本地时间，联系人为空。",
+      "本项目的夜班交接单必须统一用本地时间",
+      "projectRule",
+    ],
+    [
+      "通知默认按到达时间排序，如果来源缺失，则放到最后。",
+      "通知默认按到达时间排序，如果来源缺失，则放到最后。",
+      "projectRule",
+    ],
+  ];
+  for (const [text, quote, kind] of cases) {
+    const x = result(text, quote, { kind });
+    assert.equal(x.explicit, true, text);
+    assert.equal(x.kind, kind === "projectRule" ? "standard" : "memory");
+    assert.equal(x.projectBasis, kind);
+    const typed = agrees().map((v) => ({ ...v, basis: kind }));
+    assert.equal(adjudicate(x, [], typed).maturity, "active");
+    assert.equal(adjudicate(x, [], agrees()).operation, "unchanged");
+    assert.equal(
+      adjudicate(x, [], [...typed, { ...typed[0], basis: "other" }]).operation,
+      "unchanged",
+    );
+    if (text.includes("如果")) {
+      assert.equal(x.action, quote);
+      assert.equal(x.conditions.workType, "unknown");
+    }
+  }
+  for (const [text, quote = statement] of [
+    ["只在试验期间，" + statement],
+    ["仅限这次：\n" + statement],
+    ["他说，" + statement],
+    ["按你的建议，" + statement],
+    ["我不接受" + statement],
+    ["假如客户同意，" + statement],
+    [statement + "其他项目除外。"],
+    [statement + "其实只是举例。"],
+    [statement + "我不同意。"],
+    ["发货单默认按单号排序，只有内部用户可以用。", "发货单默认按单号排序"],
+    ["导出列表默认按提交时间排序吗？", "导出列表默认按提交时间排序"],
+    ["现在默认选中第一个标签。", "现在默认选中第一个标签。"],
+    ["请检查默认排序的参数。", "请检查默认排序的参数。"],
+    ["报表默认按日期排序，如果为客户版，则隐藏日期。", "报表默认按日期排序"],
+    ["导出默认设置已修改。", "导出默认设置已修改。"],
+    ["试行期间卡片默认按天显示。", "试行期间卡片默认按天显示。"],
+  ]) {
+    if (!pageFor(source([owner(text)]))) {
+      assert.ok(text.includes("他说"), "unexpected local block: " + text);
+      continue;
+    }
+    const x = result(text, quote, { kind: "projectRule" });
+    assert.equal(x.explicit, false, text);
+    assert.equal(
+      adjudicate(
+        x,
+        [],
+        agrees().map((v) => ({ ...v, basis: "projectRule" })),
+      ).operation,
+      "unchanged",
+      text,
+    );
+  }
+  const wrong = result(statement, statement, { kind: "preference" });
+  assert.equal(wrong.explicit, false);
+  assert.equal(
+    result(fact, fact, { kind: "projectFact", scope: "global" }).explicit,
+    false,
+  );
+});
+
+test("T7 · quoted defaults retain a later time limit, veto or exception across pages", () => {
+  const statement = "泊位列表默认按靠岸时间排序。";
+  for (const tail of [
+    "仅本次有效。",
+    "如果试用通过才生效。",
+    "我不同意这样设置。",
+    "不能用于夜班。",
+    "到本周五为止。",
+  ]) {
+    for (const kind of ["projectRule", "standard"]) {
+      const before = "甲".repeat(2246) + "。" + statement;
+      const f = source([owner(before + tail)]);
+      const page = [{ index: 0, start: 0, end: Buffer.byteLength(before) }];
+      const [c] = read(f, [proposal(statement, { kind })], page).candidates;
+      const x = materialize(f.job, c, f.events);
+      assert.ok(!x.owner.includes(tail));
+      assert.equal(x.caseOnly, true, tail);
+      assert.equal(x.explicit, false, tail);
+    }
+  }
 });

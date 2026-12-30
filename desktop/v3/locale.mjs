@@ -326,7 +326,10 @@ Markdown 原文|Markdown source
 · 已变更|· Changed
 · 新增|· New
 · 无法读取|· Unreadable
+· 升级后需重新分析|· Reanalysis after upgrade
+· 送达不明，不重发|· Delivery unknown, no resend
 后台学习会用临时代号替换可识别的隐私内容，不能安全分开的部分只留本机。你主动发送的工作消息仍按原文交给所选智能体。|Background learning replaces identifiable private details with temporary aliases. Content that cannot be safely separated stays on this device. Work messages you send directly go to the selected agent exactly as written.
+以后在项目中保存相同工作目录时，只在本机核对归属，不会再次在线分析。|If you later save the same working folder in a project, PAtrick checks the match on this device only. There’s no further online analysis.
 允许复核其他批次的相关旧证据|Allow review of relevant evidence from earlier batches
 默认关闭。仅限同一处理端、同一账号和相同用途，且原授权仍有效的证据。|Off by default. Only evidence still authorized for the same processor, account and purpose is eligible.
 操作未完成，请重新统计|Action incomplete. Count conversations again.
@@ -399,7 +402,7 @@ Markdown 原文|Markdown source
 需重新授权|Renew authorization
 来源已改变|Source changed
 等待可用空间|Waiting for disk space
-待补授权|Authorization needed
+原授权已过期或失效，请在「设置 → 学习」重新选择范围并授权。|The original authorization has expired or is no longer valid. In Settings → Learning, select the scope again and renew authorization.
 学习规则已更新，请重新选择范围并授权|Learning rules have changed. Select the scope again and renew authorization.
 学习规则已更新|Learning rules have changed
 请重新选择范围并授权。|Select the scope again and renew authorization.
@@ -407,7 +410,7 @@ Markdown 原文|Markdown source
 证据不完整|Incomplete evidence
 模型或账号回执不符|Model or account confirmation mismatch
 分析结果格式有误|Invalid analysis result
-送达不明，重试可能重复消耗|Delivery unknown. Retrying may use quota twice.
+送达不明，请在原任务中确认，不能换版重试。|Delivery unknown. Check the original task. You can’t retry by switching versions.
 等待重试|Waiting to retry
 处理端不支持隔离分析|The processor does not support isolated analysis
 保存失败，请检查磁盘|Save failed. Check disk space.
@@ -429,6 +432,9 @@ Markdown 原文|Markdown source
 若以后也适用，请说明长期要求和范围。|If this should apply again, state the ongoing requirement and its scope.
 未能确认项目或范围|Project or scope unclear
 请指明适用的项目或工作范围。|Specify the project or tasks this applies to.
+待关联项目|Awaiting project link
+在项目中保存相同工作目录后，PAtrick 只在本机核对归属。|Save the same working folder in a project. PAtrick checks the match on this device only.
+若原授权已过期，请在「设置 → 学习」重新选择范围并授权。|If the original authorization has expired, select the scope again in Settings → Learning and renew authorization.
 未能确认本人表达|Authorship unverified
 请用自己的话重新说明决定。|Restate the decision in your own words.
 受推荐影响|Influenced by a recommendation
@@ -452,6 +458,9 @@ Markdown 原文|Markdown source
 证据有限|Limited evidence
 还需可比较的本人决定和对应的验收结果。|Comparable decisions you made and their verified outcomes are needed.
 本人输入|Your inputs
+用户输入|User inputs
+作者未核实|Unverified author
+隐私保留|Kept for privacy
 仅本机保留|Local only
 引用未核验的输入|Inputs with unverified quotes
 提议|Proposals
@@ -505,6 +514,7 @@ Markdown 原文|Markdown source
 /1 · 已用|/1 · Elapsed
 秒 · 更新于|s · Updated
 发送结果不明的请求也将重新发出，可能重复消耗额度。|Requests with unknown delivery will also be sent again and may use quota twice.
+重试本批待补的会话？|Retry pending chats in this batch?
 将撤销本批许可并重新核对|Revoke this batch and recheck
 条相关资料，保留原会话。已传给智能体的内容无法收回。|related items. Original chats stay intact. Content already sent to the agent cannot be recalled.
 确认重试|Confirm retry

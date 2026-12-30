@@ -7,6 +7,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
+import timers from "node:timers/promises";
 import { probe, run, withPatchMaterials } from "../agy.mjs";
 
 const model = "gemini-4-carbon-low",
@@ -118,6 +119,7 @@ async function setup(t) {
       proc.stdout.write(line.subarray(line.length - 5));
     };
     setImmediate(async () => {
+      state.beforeReply?.(cmd);
       if (cmd === "--agent") {
         call.agent = readFileSync(
           join(options.cwd, ".agents/agents/patrick.md"),
@@ -133,8 +135,11 @@ async function setup(t) {
         };
         send({ event: "init", conversation_id: session, init });
         state.afterInit?.();
-        if (state.waitForInput && !call.data)
-          await new Promise((resolve) => proc.stdin.once("data", resolve));
+        if (state.waitForInput && !call.data && !proc.stdin.destroyed)
+          await new Promise((resolve) => {
+            proc.stdin.once("data", resolve);
+            proc.stdin.once("close", resolve);
+          });
         for (const event of state.events) send(event);
       } else if (state[cmd] !== null) proc.stdout.write(state[cmd] + "\n");
       proc.stdout.end();
@@ -542,4 +547,232 @@ test("learning binds account and verifies strict init before opening input", asy
   assert.equal(out.session, session);
   assert.equal(released, 1);
   assert.match(s.calls.at(-1).data, /authorized excerpt/);
+});
+
+test("learning probe and run survive two failed status exits and models taking over 15s", async (t) => {
+  const s = await setup(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pause = t.mock.method(timers, "setTimeout", async () => {});
+  let reads = 0;
+  s.beforeReply = (cmd) => {
+    if (cmd === "login") s.login = ++reads % 3 ? null : fixture.login;
+    if (cmd === "models") t.mock.timers.tick(16000);
+  };
+  const p = await probe({ learning: true });
+  assert.equal(p.available, true);
+  assert.equal(reads, 3);
+  s.waitForInput = true;
+  const openInput = t.mock.fn(async () => "authorized");
+  await run({ ...s.request, accountRef: p.account, model, openInput });
+  assert.equal(reads, 6);
+  assert.equal(pause.mock.callCount(), 4);
+  assert.equal(openInput.mock.callCount(), 1);
+  assert.equal(s.calls.filter((c) => c.data).length, 1);
+});
+
+test("learning distinguishes an unavailable status process from a verified login failure", async (t) => {
+  const s = await setup(t);
+  t.mock.method(timers, "setTimeout", async () => {});
+  const req = {
+    ...s.request,
+    model,
+    accountRef: "locked",
+    openInput: assert.fail,
+  };
+  s.login = null;
+  await assert.rejects(run(req), { code: "UNAVAILABLE" });
+  assert.equal(s.calls.filter((c) => c.cmd === "login").length, 3);
+  const offline = await probe({ learning: true });
+  assert.equal(offline.available, false);
+  assert.equal(offline.code, "UNAVAILABLE");
+  assert.doesNotMatch(offline.reason, /登录/);
+  assert.equal(offline.account, undefined);
+  for (const status of ["Signed out.", "", "unrecognized", fixture.login]) {
+    s.login = status;
+    const n = s.calls.length;
+    await assert.rejects(run(req), { code: "LOGIN" });
+    assert.equal(s.calls.length - n, 2);
+  }
+  s["--version"] = "1.7.0";
+  await assert.rejects(run(req), { code: "VERSION" });
+  assert.ok(s.calls.every((c) => c.cmd !== "--agent"));
+});
+
+test("learning retries a timed-out model list but pins the account and rejects a missing model", async (t) => {
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pause = t.mock.method(timers, "setTimeout", async () => {});
+  let lists = 0;
+  s.beforeReply = (cmd) => {
+    if (cmd === "models" && ++lists === 1) t.mock.timers.tick(25000);
+  };
+  s.waitForInput = true;
+  const openInput = t.mock.fn(async () => "authorized");
+  const req = { ...s.request, accountRef: account, model, openInput };
+  await assert.rejects(run({ ...req, model: undefined }), { code: "INPUT" });
+  await run(req);
+  assert.equal(lists, 2);
+  assert.equal(openInput.mock.callCount(), 1);
+  s.models = "";
+  await assert.rejects(run(req), { code: "MODEL" });
+  s.models = null;
+  pause.mock.mockImplementation(async () => {
+    s.models = fixture.models;
+    s.login = "Signed in as changed@example.invalid (Google OAuth).";
+  });
+  const changed = await probe({ learning: true });
+  assert.equal(changed.available, false);
+  assert.equal(changed.code, "LOGIN");
+  assert.equal(pause.mock.callCount(), 2);
+  assert.equal(s.calls.filter((c) => c.cmd === "--agent").length, 1);
+});
+
+test("learning keeps one preflight budget and cancels outstanding reads and backoff", async (t) => {
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  s.calls.length = 0;
+  const req = {
+    ...s.request,
+    accountRef: account,
+    model,
+    openInput: assert.fail,
+  };
+  const stopped = await probe({ learning: true, signal: AbortSignal.abort() });
+  assert.equal(stopped.code, "ABORT_ERR");
+  assert.equal(s.calls.length, 0);
+  const controller = new AbortController();
+  s.beforeReply = (cmd) => {
+    if (cmd === "usage") controller.abort();
+  };
+  const p = await probe({ learning: true, signal: controller.signal });
+  assert.equal(p.available, false);
+  assert.equal(p.code, "ABORT_ERR");
+  s.login = null;
+  const caller = new AbortController();
+  const waiting = Promise.withResolvers();
+  const sleep = timers.setTimeout;
+  const pause = t.mock.method(timers, "setTimeout", (...args) => {
+    waiting.resolve();
+    return sleep(...args);
+  });
+  const running = run({ ...req, signal: caller.signal });
+  await waiting.promise;
+  caller.abort();
+  await assert.rejects(running, { name: "AbortError" });
+  assert.equal(s.calls.filter((c) => c.cmd === "login").length, 2);
+  pause.mock.restore();
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(timers, "setTimeout", async () => {});
+  s.login = fixture.login;
+  s.calls.length = 0;
+  s.beforeReply = (cmd) => {
+    if (cmd === "login") t.mock.timers.tick(10000);
+    if (cmd === "models") t.mock.timers.tick(25000);
+  };
+  await assert.rejects(run(req), { code: "TIMEOUT" });
+  assert.deepEqual(
+    s.calls.map((c) => c.cmd),
+    ["--version", "login", "models", "--version", "login", "models"],
+  );
+});
+
+test("learning checks strict init and never reopens input after release, cancellation or late responses", async (t) => {
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  const openInput = t.mock.fn(async () => "authorized");
+  const req = { ...s.request, accountRef: account, model, openInput };
+  s.waitForInput = true;
+  for (const bad of [
+    { permission_mode: "auto" },
+    { model: other },
+    { cwd: "/" },
+  ]) {
+    s.init = bad;
+    await assert.rejects(run(req), { code: "PROTOCOL" });
+  }
+  assert.equal(openInput.mock.callCount(), 0);
+  s.init = {};
+  s.exit = 1;
+  await assert.rejects(run(req), { code: "UNAVAILABLE" });
+  s.events = [result({ status: "ERROR", error_code: "QUOTA_EXCEEDED" })];
+  await assert.rejects(run(req), { code: "QUOTA" });
+  assert.equal(openInput.mock.callCount(), 2);
+  const late = Promise.withResolvers();
+  const controller = new AbortController();
+  s.afterInit = () => controller.abort();
+  await assert.rejects(
+    run({ ...req, signal: controller.signal, openInput: () => late.promise }),
+    { name: "AbortError" },
+  );
+  late.resolve("never send");
+  await timers.setImmediate();
+  assert.equal(s.calls.at(-1).data, "");
+  assert.equal(s.calls.filter((c) => c.cmd === "--agent").length, 6);
+  assert.equal(s.calls.filter((c) => c.data).length, 2);
+  await assert.rejects(fs.stat(s.calls.at(-1).options.cwd), { code: "ENOENT" });
+});
+
+test("learning timeout includes all reads and drops input that arrives at the deadline", async (t) => {
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  s.beforeReply = (cmd) => {
+    if (cmd === "login" || cmd === "models") t.mock.timers.tick(20000);
+  };
+  s.waitForInput = true;
+  const openInput = t.mock.fn(async () => {
+    t.mock.timers.tick(50000);
+    return "never send";
+  });
+  await assert.rejects(
+    run({ ...s.request, accountRef: account, model, openInput }),
+    { code: "TIMEOUT" },
+  );
+  assert.equal(openInput.mock.callCount(), 1);
+  assert.equal(s.calls.at(-1).data, "");
+});
+
+test("a foreground turn stays independent of interleaved learning releases and cancellations", async (t) => {
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  s.waitForInput = true;
+  const gate = Promise.withResolvers();
+  const waiting = Promise.withResolvers();
+  const callers = Array.from({ length: 8 }, () => new AbortController());
+  let opened = 0;
+  const results = Promise.allSettled(
+    callers.map(({ signal }, i) =>
+      run({
+        ...s.request,
+        accountRef: account,
+        model,
+        signal,
+        async openInput() {
+          if (++opened === callers.length) waiting.resolve();
+          await gate.promise;
+          return "excerpt " + i;
+        },
+      }),
+    ),
+  );
+  await waiting.promise;
+  for (const [i, c] of callers.entries()) if (i % 2) c.abort();
+  await run({ ...s.request, prompt: "foreground" });
+  gate.resolve();
+  for (const [i, r] of (await results).entries()) {
+    if (i % 2) assert.equal(r.reason.name, "AbortError");
+    else assert.equal(r.status, "fulfilled");
+  }
+  const turns = s.calls.filter((c) => c.cmd === "--agent");
+  assert.equal(turns.length, 9);
+  assert.equal(new Set(turns.map((c) => c.options.cwd)).size, 9);
+  assert.deepEqual(
+    turns
+      .filter((c) => c.data)
+      .map((c) => JSON.parse(c.data).message.content)
+      .sort(),
+    ["excerpt 0", "excerpt 2", "excerpt 4", "excerpt 6", "foreground"],
+  );
 });

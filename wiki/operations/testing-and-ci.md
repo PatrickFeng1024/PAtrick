@@ -3,6 +3,11 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v331-associate.test.mjs
+  - desktop/v3/test/v331-path-privacy.test.mjs
+  - desktop/v3/test/v331-upgrade.test.mjs
+  - desktop/v3/test/episode-learning.test.mjs
+  - desktop/v3/test/v33-judgments.test.mjs
   - desktop/v3/test/desktop-v33.mjs
   - desktop/v3/test/v33-history-to-decision.test.mjs
   - desktop/v3/test/desktop-v32.mjs
@@ -70,6 +75,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 ---
 
 # 测试矩阵、发布证据与双平台 CI
+
+**3.3.1 实证**　从 `desktop/v3` 运行 `node --test test/v33*.test.mjs test/episode-learning.test.mjs test/learning-privacy.test.mjs`。检查未核实输入零外发、普通任务误建、请求级代号、项目补关联不重发、同对象代答及授权中断恢复。真实历史按独立批次保留清单、先验判读和原文核对，仓库只保存匿名统计。原始与二次意见有分歧时均保留，缺少本人盲评须注明。
 
 **V3.3 桌面学习**　在 `desktop/v3` 执行 `npm run build`、`npm test`、`npm run test:acceptance`，另用 `npm run test:learning:ui` 验证合成快照的中英文控件。Mac 临时签名打包后，设置 `APP_BIN` 指向应用的 `Contents/MacOS/PAtrick`，执行 `npm run smoke` 及 `npm run test:acceptance:app`。[原生格式合成回放](../../desktop/v3/test/v33-history-to-decision.test.mjs)覆盖目录、学习、问答授权、原话回读、撤回。真实留出集的统计单独报告。
 

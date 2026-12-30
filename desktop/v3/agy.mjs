@@ -2,7 +2,7 @@ import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
-import { setTimeout as wait } from "node:timers/promises";
+import timers from "node:timers/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -43,7 +43,9 @@ const profile = `(version 1)
  (literal (param "CF")) (subpath (param "KC")) (subpath (param "WORK")))
 (allow file-read-data file-write* (subpath (param "TMP")) (literal "/dev/null"))
 (allow process-exec (literal (param "BIN")) (literal "/usr/bin/security"))`;
-const error = (code, message) => Object.assign(new Error(message), { code });
+class AdapterError extends Error {}
+const error = (code, message) =>
+  Object.assign(new AdapterError(message), { code });
 const invalid = () => error("PROTOCOL", "Antigravity 返回的执行回执无法核验");
 const quota = Symbol("confirmed quota");
 const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -140,6 +142,7 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
       },
     );
     let failure,
+      closed = false,
       buffer = "",
       size = 0,
       force;
@@ -152,8 +155,10 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
       }
     }
     function fail(reason) {
-      if (failure) return;
+      if (failure || closed) return;
       failure = reason;
+      // A pending asynchronous input release must not write to a failed peer.
+      if (consume && proc.stdin.writable) proc.stdin.destroy();
       kill("SIGTERM");
       force = setTimeout(() => kill("SIGKILL"), 500);
     }
@@ -171,7 +176,7 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
     if (!consume) proc.stdin.end();
     proc.stdout.setEncoding("utf8");
     proc.stdout.on("data", (chunk) => {
-      if (failure) return;
+      if (failure || closed) return;
       size += Buffer.byteLength(chunk);
       if (size > 4 * 1024 * 1024) return fail(invalid());
       buffer += chunk;
@@ -195,6 +200,8 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
       }
     });
     proc.on("close", (code) => {
+      closed = true;
+      if (consume && proc.stdin.writable) proc.stdin.destroy();
       clearTimeout(timer);
       clearTimeout(force);
       signal?.removeEventListener("abort", cancel);
@@ -209,31 +216,32 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
   });
 }
 
-async function identify(ctx, signal, retryStatus = false) {
+async function identify(ctx, signal, mode) {
   const actual = await invoke(ctx, ["--version"], { signal });
   ctx.version = actual;
   if (actual !== version && actual !== "1.6.5")
     throw Object.assign(error("VERSION", "Antigravity 版本尚未验证"), {
       version: /^\d+\.\d+\.\d+$/.test(actual) ? actual : "",
     });
-  // A failed status subprocess cannot tell us whether OAuth is signed out.
-  // A learning preflight may retry this read before releasing any input.
+  // Ordinary probing keeps its one status retry. Learning shares the retry
+  // budget across all preflight reads, never across agent invocations.
   const readStatus = () =>
     invoke(ctx, ["login", "--status"], {
       signal,
-      timeout: retryStatus ? 25000 : 15000,
+      timeout: mode ? 25000 : 15000,
     });
   let status;
   try {
     try {
       status = await readStatus();
     } catch (e) {
-      if (!retryStatus || !["UNAVAILABLE", "TIMEOUT"].includes(e.code)) throw e;
-      await wait(250, undefined, { signal });
+      if (mode !== "probe" || !["UNAVAILABLE", "TIMEOUT"].includes(e.code))
+        throw e;
+      await timers.setTimeout(250, undefined, { signal });
       status = await readStatus();
     }
   } catch (e) {
-    if (e.code !== "UNAVAILABLE") throw e;
+    if (mode === "learning" || e.code !== "UNAVAILABLE") throw e;
     throw error(
       "LOGIN",
       "暂时无法核验 Antigravity 登录状态，请检查连接或运行 agy login --status",
@@ -244,6 +252,69 @@ async function identify(ctx, signal, retryStatus = false) {
   return createHash("sha256")
     .update("agy\0" + match[1])
     .digest("hex");
+}
+
+// Retry only read-only checks. Recheck the version and pin the first proven
+// account even when it was the model listing that failed. Reserve at least
+// 30s of the 90s call for the isolated agent, including its init handshake.
+async function learningCall(parent, signal, accountRef, ready) {
+  const expiry = new AbortController();
+  const bound = signal
+    ? AbortSignal.any([signal, expiry.signal])
+    : expiry.signal;
+  const expire = () =>
+    expiry.abort(error("TIMEOUT", "Antigravity 学习请求超时"));
+  const startup = setTimeout(expire, 60000);
+  const deadline = setTimeout(expire, 90000);
+  const delays = [500, 1500];
+  try {
+    bound.throwIfAborted();
+    const result = await isolated(parent, async (ctx) => {
+      let models;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const account = await identify(ctx, bound, "learning");
+          if (accountRef != null && account !== accountRef)
+            throw error("LOGIN", "分析账号已变化");
+          accountRef = account;
+          models = catalog(
+            await invoke(ctx, ["models"], { signal: bound, timeout: 25000 }),
+          );
+          break;
+        } catch (e) {
+          bound.throwIfAborted();
+          if (
+            !(e instanceof AdapterError) ||
+            !["UNAVAILABLE", "TIMEOUT"].includes(e.code)
+          )
+            throw e;
+          if (attempt >= delays.length)
+            throw error(
+              e.code,
+              e.code === "TIMEOUT"
+                ? "Antigravity 学习预检超时"
+                : "Antigravity 状态检查暂时不可用，请稍后重试",
+            );
+          await timers.setTimeout(delays[attempt], undefined, {
+            signal: bound,
+          });
+        }
+      }
+      clearTimeout(startup);
+      bound.throwIfAborted();
+      return ready(ctx, accountRef, models, bound);
+    });
+    bound.throwIfAborted();
+    return result;
+  } catch (e) {
+    if (signal?.aborted) throw aborted();
+    expiry.signal.throwIfAborted();
+    if (e instanceof AdapterError) throw e;
+    throw error("ISOLATION", "请检查 agy 安装、默认项目及隔离权限");
+  } finally {
+    clearTimeout(startup);
+    clearTimeout(deadline);
+  }
 }
 
 function catalog(text) {
@@ -309,7 +380,7 @@ function balance(raw, label) {
   };
 }
 
-export async function probe() {
+export async function probe({ learning = false, signal } = {}) {
   const base = {
     available: false,
     version: "",
@@ -318,28 +389,43 @@ export async function probe() {
     windows: [],
     blocked: false,
   };
+  async function report(ctx, account, models, bound) {
+    if (!models.has(startModel))
+      return {
+        ...base,
+        ...(learning ? { code: "MODEL" } : {}),
+        version: ctx.version,
+        reason: "未发现已验证的起始模型",
+      };
+    const raw = await invoke(ctx, ["usage", "--json"], { signal: bound }).catch(
+      () => "",
+    );
+    const usage = balance(raw, models.get(startModel));
+    return {
+      ...base,
+      account,
+      version: ctx.version,
+      models: [...models.keys()],
+      model: startModel,
+      available: true,
+      ...usage,
+      ...(usage.blocked
+        ? { reason: "额度耗尽" }
+        : usage.windows.length
+          ? {}
+          : { reason: "额度不可比" }),
+    };
+  }
   try {
+    if (learning)
+      return await learningCall(os.tmpdir(), signal, undefined, report);
     return await isolated(os.tmpdir(), async (ctx) => {
       try {
-        base.account = await identify(ctx, undefined, true);
+        base.account = await identify(ctx, undefined, "probe");
         base.version = ctx.version;
         const models = catalog(await invoke(ctx, ["models"]));
         base.models = [...models.keys()];
-        if (!models.has(startModel))
-          return { ...base, reason: "未发现已验证的起始模型" };
-        const raw = await invoke(ctx, ["usage", "--json"]).catch(() => "");
-        const usage = balance(raw, models.get(startModel));
-        return {
-          ...base,
-          model: startModel,
-          available: true,
-          ...usage,
-          ...(usage.blocked
-            ? { reason: "额度耗尽" }
-            : usage.windows.length
-              ? {}
-              : { reason: "额度不可比" }),
-        };
+        return await report(ctx, base.account, models);
       } catch (e) {
         return {
           ...base,
@@ -349,8 +435,16 @@ export async function probe() {
       }
     });
   } catch (e) {
+    if (learning && e instanceof AdapterError)
+      return {
+        ...base,
+        code: e.code,
+        version: e.version ?? "",
+        reason: e.message,
+      };
     return {
       ...base,
+      ...(learning ? { code: "ISOLATION" } : {}),
       reason:
         e.code === "ISOLATION"
           ? e.message
@@ -551,7 +645,7 @@ export async function run({
   prompt,
   openInput,
   accountRef,
-  model = startModel,
+  model = openInput ? undefined : startModel,
   cwd,
   signal,
   write,
@@ -570,7 +664,7 @@ export async function run({
     (signal !== undefined && !(signal instanceof AbortSignal)) ||
     (onText !== undefined && typeof onText !== "function") ||
     (openInput
-      ? !accountRef || checkpoint != null
+      ? typeof openInput !== "function" || !accountRef || checkpoint != null
       : typeof prompt !== "string" ||
         !prompt.trim() ||
         !prompt.isWellFormed()) ||
@@ -762,11 +856,7 @@ async function agentTurn({
   onText,
   web,
 }) {
-  return isolated(parent, async (ctx) => {
-    const account = await identify(ctx, signal, !!openInput);
-    if (openInput && account !== accountRef)
-      throw error("LOGIN", "分析账号已变化");
-    const models = catalog(await invoke(ctx, ["models"], { signal }));
+  async function execute(ctx, account, models, bound) {
     if (!models.has(model)) throw error("MODEL", "Antigravity 当前没有此模型");
     // init.tools lists the whole CLI registry, including tools omitted from
     // this custom agent. Never grant permissions based on that registry.
@@ -783,6 +873,7 @@ async function agentTurn({
       web,
       openInput
         ? async (sessionId) => {
+            bound.throwIfAborted();
             const text = await openInput({
               agent: "Antigravity",
               accountRef: account,
@@ -790,7 +881,7 @@ async function agentTurn({
               model,
               isolated: true,
             });
-            signal?.throwIfAborted();
+            bound.throwIfAborted();
             return text;
           }
         : null,
@@ -811,8 +902,14 @@ async function agentTurn({
         model,
         ...(encoded ? ["--json-schema", encoded] : []),
       ],
-      { signal, timeout: web ? 120000 : 600000, consume: turn.consume },
+      { signal: bound, timeout: web ? 120000 : 600000, consume: turn.consume },
     );
     return turn.result();
+  }
+  if (openInput) return learningCall(parent, signal, accountRef, execute);
+  return isolated(parent, async (ctx) => {
+    const account = await identify(ctx, signal);
+    const models = catalog(await invoke(ctx, ["models"], { signal }));
+    return execute(ctx, account, models, signal);
   });
 }

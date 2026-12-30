@@ -110,7 +110,7 @@ node scripts/doctor.mjs --json    # 只读环境健康自检
 
 V3.1 的问答回查和在线归纳独立授权。`desktop/v3/test/local-pairs.mjs` 读取本人 Codex 归档，仅在获准时指定截止时间运行，只输出审计计数。日常回归用 `test/desktop-decisions.mjs` 与 `test/learning-bench-v31.mjs` 的合成数据。复现方法见 [V3.1 验收记录](docs/plans/PAtrick-V3.1/验收.md)。
 
-V3.3 后台学习统一由 `learning-access.mjs` 的 `isolatedAnalysis` 执行脱敏、授权和响应校验。禁止直接把会话传给底层传输。真实盲测先锁定样本，原话、代号映射及会话清单只留本机。合成界面回归另跑 `npm run test:learning:ui`。
+V3.3 后台学习统一由 `learning-access.mjs` 的 `isolatedAnalysis` 执行脱敏、授权和响应校验。禁止直接把会话传给底层传输。真实盲测先锁定样本，原话、代号映射及会话清单只留本机。合成界面回归另跑 `npm run test:learning:ui`。学习请求先核作者和宿主协议版本。换版不重放送达不明的请求。项目关联只复用原批次证据，在本机完成。
 
 V3.2 的原生会话按账号、工作、会话及请求版本绑定。收到权限请求只允许本人在受信桌面明确作答。发送结果未知时不重投。个人资料的范围、有效期与来源必须在引用前重新核对，升级和回退都要保留撤回记录。
 

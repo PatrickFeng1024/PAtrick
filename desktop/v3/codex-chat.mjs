@@ -1172,7 +1172,7 @@ export async function openSession({
     const { state, send, steer, close, check } = connection;
     const request = (m, p) => state.rpc.request(m, p, { signal });
     const init = await request("initialize", {
-      clientInfo: { name: "patrick", title: "PAtrick", version: "3.3.0" },
+      clientInfo: { name: "patrick", title: "PAtrick", version: "3.3.1" },
       capabilities: { experimentalApi: true },
     });
     const version = /^patrick\/(\d+\.\d+\.\d+)\s/.exec(init?.userAgent)?.[1];

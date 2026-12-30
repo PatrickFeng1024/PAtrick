@@ -32,7 +32,9 @@ const countLabel = (r) =>
   " · 新增 " +
   r.added +
   " · 无法读取 " +
-  r.unavailable;
+  r.unavailable +
+  (r.reanalyze > 0 ? " · 升级后需重新分析 " + r.reanalyze : "") +
+  (r.unknown > 0 ? " · 送达不明，不重发 " + r.unknown : "");
 const icons = (sources) =>
   sources.map((a) => (
     <span className="range-agent" key={a}>
@@ -41,12 +43,14 @@ const icons = (sources) =>
     </span>
   ));
 
-export function LearningPrivacy() {
+export function LearningPrivacy({ history = false }) {
   return (
     <p className="range-privacy">
       <LockKeyhole size={16} aria-hidden="true" />
       <span>
         后台学习会用临时代号替换可识别的隐私内容，不能安全分开的部分只留本机。你主动发送的工作消息仍按原文交给所选智能体。
+        {history &&
+          " 以后在项目中保存相同工作目录时，只在本机核对归属，不会再次在线分析。"}
       </span>
     </p>
   );
@@ -228,7 +232,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
               <p>
                 从过去的对话里记住你的偏好，学会你如何取舍。你可以在分身里查看原话、修改或撤回。
               </p>
-              <LearningPrivacy />
+              <LearningPrivacy history />
               <div className="range-grid">
                 {agents.map((a) => (
                   <label className="range-option" key={a}>
@@ -326,7 +330,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
           {step === 3 && range && (
             <>
               <h1>谁来处理这些会话？</h1>
-              <LearningPrivacy />
+              <LearningPrivacy history />
               <div className="range-inline">
                 {icons(sources)}　{range.count} 个会话 · 含归档 {range.archived}
               </div>
@@ -541,12 +545,12 @@ const labels = {
 };
 const blockers = {
   protocol: "学习规则已更新，请重新选择范围并授权",
-  grant: "待补授权",
+  grant: "原授权已过期或失效，请在「设置 → 学习」重新选择范围并授权。",
   source: "来源变化或无法复核",
   missing: "证据不完整",
   binding: "模型或账号回执不符",
   format: "分析结果格式有误",
-  unknown: "送达不明，重试可能重复消耗",
+  unknown: "送达不明，请在原任务中确认，不能换版重试。",
   transient: "等待重试",
   unsupported: "处理端不支持隔离分析",
   storage: "保存失败，请检查磁盘",
@@ -577,6 +581,10 @@ function estimate(eta) {
 const caseReasons = {
   once: ["仅限本次", "若以后也适用，请说明长期要求和范围。"],
   scope: ["未能确认项目或范围", "请指明适用的项目或工作范围。"],
+  awaitingProject: [
+    "待关联项目",
+    "在项目中保存相同工作目录后，PAtrick 只在本机核对归属。",
+  ],
   author: ["未能确认本人表达", "请用自己的话重新说明决定。"],
   influence: ["受推荐影响", "还需你在没有推荐影响时做出的独立选择。"],
   privacy: ["涉及隐私", "仅在本机保留。可另行说明不含隐私的独立要求。"],
@@ -607,7 +615,15 @@ const proposalLabels = {
   pending: "待核实",
 };
 
-function Breakdown({ data, batchId, canRead }) {
+// An unverified quote can return the entire original input, including
+// addresses the online processor only saw as aliases.
+function hasAddress(text) {
+  // A/B is a common pair of choices. Check a copy, never edit the quote.
+  const value = text.replace(/\b[A-Z]\/[A-Z]\b/g, "");
+  return /[@＠/\\]|\b[\w-]+\.[a-z]{2,}\b|(?:\d[ ().+-]*){7}/iu.test(value);
+}
+
+function Breakdown({ data, batchId, canRead, showProjectHint }) {
   const [page, show] = useState(null);
   const trigger = useRef(null);
   const panelId = useId();
@@ -645,7 +661,22 @@ function Breakdown({ data, batchId, canRead }) {
         )
       )
         return finish({ error: true });
-      finish({ total, next, rows });
+      // Older hosts may still include restricted rows. Keep their position
+      // for paging, but never put their original text in component state.
+      const cases = rows.map((row) => {
+        if (row.trusted === false || row.reason === "author")
+          return { reason: "author" };
+        if (
+          row.withheld ||
+          ["privacy", "private"].includes(row.reason) ||
+          (row.reason === "unverified" && hasAddress(row.text))
+        )
+          return { reason: "privacy" };
+        return Object.hasOwn(caseReasons, row.reason)
+          ? row
+          : { reason: "review" };
+      });
+      finish({ total, next, rows: cases });
     } catch {
       finish({ error: true });
     }
@@ -661,6 +692,12 @@ function Breakdown({ data, batchId, canRead }) {
       }}
     >
       <small>一条输入可能产生多条提议。输入和提议分别计数。</small>
+      {data.localOnly > 0 && data.untrusted != null && data.privacy != null && (
+        <small className="range-inline">
+          <span>作者未核实 {data.untrusted}</span>
+          <span>隐私保留 {data.privacy}</span>
+        </small>
+      )}
       {[inputLabels, proposalLabels].map((group) => (
         <dl key={Object.keys(group)[0]} className="range-metrics">
           {Object.entries(group).map(([field, label]) => (
@@ -676,6 +713,8 @@ function Breakdown({ data, batchId, canRead }) {
                     {label}
                     <ChevronRight size={14} aria-hidden="true" />
                   </button>
+                ) : field === "inputs" && data.untrusted > 0 ? (
+                  "用户输入"
                 ) : (
                   label
                 )}
@@ -724,7 +763,7 @@ function Breakdown({ data, batchId, canRead }) {
                       <b>{why}</b>
                       <small>{at ? date(at) : "时间未知"}</small>
                     </div>
-                    <blockquote dir="auto">{text}</blockquote>
+                    {text && <blockquote dir="auto">{text}</blockquote>}
                     <small>{hint}</small>
                   </div>
                 );
@@ -762,6 +801,11 @@ function Breakdown({ data, batchId, canRead }) {
               </div>
             ))}
           </dl>
+          {showProjectHint && (
+            <small>
+              若原授权已过期，请在「设置 → 学习」重新选择范围并授权。
+            </small>
+          )}
         </div>
       )}
     </div>
@@ -803,22 +847,40 @@ function Batch({
     "done",
   ].includes(state);
   const reason = stats?.reason || stats?.reasonCode || b.reason || b.reasonCode;
-  const protocol =
-    reason === "protocol" ||
-    stats?.issues?.some((issue) => issue.reason === "protocol") ||
-    breakdown?.reasons?.protocol > 0;
-  const current = impact?.batchId === batchId && !(impact.retry && protocol);
+  const hasIssue = (code) =>
+    [stats, b].some(
+      (row) =>
+        row?.reason === code ||
+        row?.reasonCode === code ||
+        row?.issues?.some((issue) => issue.reason === code),
+    ) || breakdown?.reasons?.[code] > 0;
+  const unknown = hasIssue("unknown");
+  const grant = hasIssue("grant") || hasIssue("expired");
+  const renew = grant || hasIssue("protocol");
   const local = !plan;
   const revoked = [b.state, stats?.state].some(
     (s) => s === "revoked" || s === "revoking",
   );
+  const canRetry =
+    stats &&
+    !renew &&
+    !stopped &&
+    !revoked &&
+    state !== "paused" &&
+    p.failed + p.pending > 0;
+  const current =
+    impact?.batchId === batchId &&
+    (!impact.retry || (canRetry && impact.unknown === unknown));
   const canRead =
     expanded &&
     !pending &&
     !current &&
     !revoked &&
+    !grant &&
     ![b.state, stats?.state].includes("cancelled") &&
-    (breakdown?.caseOnly > 0 || breakdown?.unverified > 0);
+    (breakdown?.readableCases != null
+      ? breakdown.readableCases > 0
+      : breakdown?.caseOnly > 0 || breakdown?.unverified > 0);
   return (
     <fieldset className="range-flow range-batch" disabled={pending}>
       <div className="lr-line">
@@ -861,10 +923,20 @@ function Batch({
           </>
         )}
         失败 {p.failed}　跳过 {p.skipped}　
-        {!protocol && !stopped && state !== "paused" && estimate(stats?.eta)}
+        {!renew &&
+          !unknown &&
+          !stopped &&
+          state !== "paused" &&
+          estimate(stats?.eta)}
       </small>
-      {protocol ? (
-        <p>{blockers.protocol}</p>
+      {unknown || renew ? (
+        <p>
+          {unknown
+            ? blockers.unknown
+            : grant
+              ? blockers.grant
+              : blockers.protocol}
+        </p>
       ) : (
         reason && (
           <p>
@@ -889,10 +961,22 @@ function Batch({
           </summary>
           {breakdown && (
             <Breakdown
-              key={[b.epoch, b.rev, stats?.rev, canRead].join("/")}
+              key={[
+                b.epoch,
+                b.rev,
+                stats?.rev,
+                breakdown.readableCases,
+                canRead,
+              ].join("/")}
               data={breakdown}
               batchId={batchId}
               canRead={canRead}
+              showProjectHint={
+                !unknown &&
+                !renew &&
+                !revoked &&
+                breakdown.reasons?.awaitingProject > 0
+              }
             />
           )}
           {stats?.input &&
@@ -916,7 +1000,9 @@ function Batch({
       {current ? (
         <div className="range-panel" role="alert">
           {impact.retry
-            ? "发送结果不明的请求也将重新发出，可能重复消耗额度。"
+            ? unknown
+              ? "发送结果不明的请求也将重新发出，可能重复消耗额度。"
+              : "重试本批待补的会话？"
             : "将撤销本批许可并重新核对 " +
               impact.affected +
               " 条相关资料，保留原会话。已传给智能体的内容无法收回。"}
@@ -926,7 +1012,9 @@ function Batch({
               onClick={() =>
                 impact.retry
                   ? run(async () => {
-                      await task("retry", true);
+                      // A normal retry must not confirm an unseen delivery
+                      // warning if another request just became uncertain.
+                      await task("retry", impact.unknown);
                       ask(null);
                     })
                   : control("revoke")
@@ -939,7 +1027,8 @@ function Batch({
       ) : (
         <div className="range-inline">
           {!stopped &&
-            !protocol &&
+            !renew &&
+            (!unknown || stats) &&
             (["paused", "waiting", "partial"].includes(b.state) ? (
               <button onClick={() => control("resume")}>继续</button>
             ) : (
@@ -948,15 +1037,11 @@ function Batch({
           {!stopped && (
             <button onClick={() => control("cancel")}>取消剩余</button>
           )}
-          {stats &&
-            !protocol &&
-            p.failed + p.pending > 0 &&
-            !revoked &&
-            !["cancelled", "paused"].includes(state) && (
-              <button onClick={() => ask({ batchId, retry: true })}>
-                重试待补
-              </button>
-            )}
+          {canRetry && (
+            <button onClick={() => ask({ batchId, retry: true, unknown })}>
+              重试待补
+            </button>
+          )}
           {open && !revoked && (
             <button onClick={() => open({ snapshotId })}>查看或扩大范围</button>
           )}

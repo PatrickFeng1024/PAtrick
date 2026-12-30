@@ -3,6 +3,10 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-association.mjs
+  - desktop/v3/test/v331-associate.test.mjs
+  - desktop/v3/test/v331-upgrade.test.mjs
+  - desktop/v3/test/v331-path-privacy.test.mjs
   - docs/requirements/PAtrick产品设计-V3.3.md
   - docs/plans/PAtrick技术设计-V3.3.md
   - desktop/v3/learning-contract.mjs
@@ -228,6 +232,8 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**3.3.1 项目判断**　项目用途和产品默认行为分别归入项目记忆与标准。普通执行指令只计检查。项目型表达须在两次判读中语义一致。已通过原批次复核、唯一缺项为目录归属时暂存为待关联案例。[补关联](../../desktop/v3/learning-association.mjs)只在本机核实来源、精确根目录身份、现有条目和批次有效性，沿用原贡献日志提交。登记目录不能触发额外模型调用，目录移交不能转移原判断。
 
 **V3.3 历史学习**　[产品流程](../../docs/requirements/PAtrick产品设计-V3.3.md)和[实现边界](../../docs/plans/PAtrick技术设计-V3.3.md)覆盖当前与归档。读取来源元数据后，由本机将目录身份与项目匹配。仅本人、有明确范围及持续意图的完整语句才可形成生效判断。推断还须满足跨工作独立性、条件、方向及对应交付证据。以决定为单位校验回执，未关联的整体验收不计入。
 

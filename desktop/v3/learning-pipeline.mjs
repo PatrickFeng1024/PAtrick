@@ -1,5 +1,11 @@
 import { resolveDirectory } from "./history-study.mjs";
-import { publishable } from "./learning-statements.mjs";
+import {
+  unboundDirectory,
+  awaitingProject,
+  projectAssociations,
+  targetIdFor,
+} from "./learning-association.mjs";
+import { publishable, noDecision } from "./learning-statements.mjs";
 import {
   learningOptionId,
   privacyRanges,
@@ -133,13 +139,29 @@ const retryable = (err) =>
   err?.delivery === "not_sent" ||
   err?.delivery === "failed";
 const errorCode = (err, sent) => {
-  if (["QUOTA_EXCEEDED", 429, 402, "quota"].includes(err?.code)) return "quota";
+  if (
+    ["QUOTA_EXCEEDED", "QUOTA", "RATE_LIMIT", 429, 402, "quota"].includes(
+      err?.code,
+    )
+  )
+    return "quota";
+  // A dropped connection after release does not tell us whether the agent
+  // accepted the request. Only a confirmed negative receipt can clear it.
+  if (
+    sent &&
+    !err?.notSent &&
+    err?.delivery !== "not_sent" &&
+    (retryable(err) ||
+      ["TIMEOUT", "UNAVAILABLE", "DISCONNECTED"].includes(err?.code))
+  )
+    return "unknown";
   if (Object.hasOwn(reasonText, err?.code)) return err.code;
   if (["ENOSPC", "CAPACITY_FULL"].includes(err?.code)) return "storage";
   if (err?.message?.includes("VERSION_CONFLICT")) return "version";
-  if (!sent && ["TIMEOUT", "UNAVAILABLE"].includes(err?.code))
+  if (!sent && ["TIMEOUT", "UNAVAILABLE", "DISCONNECTED"].includes(err?.code))
     return "transient";
-  if (!sent && err?.code === "LOGIN") return "binding";
+  if (!sent && ["LOGIN", "MODEL", "ISOLATION", "VERSION"].includes(err?.code))
+    return "binding";
   if (retryable(err)) return "transient";
   return sent ? "unknown" : "failed";
 };
@@ -255,9 +277,27 @@ export async function installEpisodeLearning(
     return saved;
   }
   async function saveJob(j) {
+    if (j.invalid || j.state === "skipped")
+      j.unresolvedSource ??=
+        pendingDispatch(rows.get(j.jobId) ?? j) ?? undefined;
     const saved = await save(jobKey(j.jobId), j);
     rows.set(saved.jobId, saved);
     return saved;
+  }
+  // Keep a one-way source reference through cancellation and withdrawal.
+  // No session text, account, path or reusable grant is kept by this lock.
+  function pendingDispatch(j) {
+    if (j.unresolvedSource) return j.unresolvedSource;
+    return j.sourceRef &&
+      (j.state === "sending" || (j.session && j.reason === "unknown"))
+      ? fingerprint(j.sourceRef)
+      : null;
+  }
+  function deliveryBlocked(sourceRef, except) {
+    const key = fingerprint(sourceRef);
+    for (const j of rows.values())
+      if (j.jobId !== except && pendingDispatch(j) === key) return true;
+    return false;
   }
   const usable = (j) =>
     !!j &&
@@ -269,11 +309,13 @@ export async function installEpisodeLearning(
   function remember(j, events) {
     verified.set(j.jobId, j.directoryBound ? events[0]?.directory : null);
   }
-  function verifiedSource(id) {
+  function verifiedSource(id, op) {
     const j = rows.get(id);
     if (!verified.has(id) || !usable(j) || withheld.has(j.batchId))
       return false;
     const batch = batches.get(j.batchId);
+    if (j.directoryBound && !j.projectId && op.scope?.startsWith("project/"))
+      return associations.active(j, batch, op, verified.get(id));
     return (
       permits(batch.grant, j, null, null, now()) &&
       (!j.directoryBound ||
@@ -286,7 +328,7 @@ export async function installEpisodeLearning(
     return (
       !closed(batches.get(op.batchId)) &&
       !withheld.has(op.batchId) &&
-      op.evidenceRefs.every(verifiedSource)
+      op.evidenceRefs.every((id) => verifiedSource(id, op))
     );
   };
   function checkAccess(j, b, stage, signal) {
@@ -355,7 +397,9 @@ export async function installEpisodeLearning(
           fingerprint(events.map(anchorEvent)) === j.eventDigest,
           "source",
         );
-        if (j.directoryBound)
+        // The anchor digest above pins the scanner's original directory.
+        // Registering it during review must not change the online scope.
+        if (j.directoryBound && !unboundDirectory(j, events[0]?.directory))
           requireThat(
             resolveDirectory(events[0]?.directory, db.all("project:")) ===
               j.projectId,
@@ -364,6 +408,26 @@ export async function installEpisodeLearning(
       }
       return events;
     });
+  }
+
+  const associations = projectAssociations(ctx, {
+    rows,
+    batches,
+    now,
+    checkAccess,
+    read,
+    remember,
+    saveJob,
+    withStore,
+    safeConclusion,
+    contribution,
+  });
+  let associationRequested = false;
+  let onlineRequested = false;
+  function associateProjects() {
+    if (stopped || !scanner.ready) return;
+    associationRequested = true;
+    startWorker();
   }
 
   async function enqueue(raw) {
@@ -446,6 +510,7 @@ export async function installEpisodeLearning(
     let j = initial;
     const guard = () => {
       checkAccess(j, b, null, signal);
+      requireThat(!deliveryBlocked(j.sourceRef, j.jobId), "unknown");
       if (initial.stage !== "locate") checkAccess(j, b, initial.stage, signal);
     };
     const update = async (patch) => {
@@ -558,6 +623,7 @@ export async function installEpisodeLearning(
     try {
       guard();
       if (j.stage === "locate") {
+        if (plan) requireThat(plan.promptVersion === promptVersion, "protocol");
         let page, events;
         if (j.scanner) {
           page = await readers(j.accountRef, () => scanner.locate(j, signal));
@@ -620,7 +686,23 @@ export async function installEpisodeLearning(
           return a;
         });
         const { pages: slices, withheld: privateRows } = plan
-          ? splitExtraction(events, selected, inputLimit(plan, "extract"))
+          ? splitExtraction(
+              events,
+              selected,
+              inputLimit(plan, "extract"),
+              [],
+              new Set(
+                cases
+                  .filter(
+                    ({ answer, question }) =>
+                      answer &&
+                      selected[answer.index]?.trusted &&
+                      !selected[answer.index].excluded &&
+                      question?.jobId === j.jobId,
+                  )
+                  .map(({ question }) => question.index),
+              ),
+            )
           : { pages: [], withheld: [] };
         // Keep withheld content local. Skip an answer when its question
         // is withheld; unrelated complete evidence remains eligible.
@@ -639,8 +721,26 @@ export async function installEpisodeLearning(
             hidden.add(c.answer.index);
           }
         }
+        // A linked answer can itself be private. Do not allow its question
+        // to travel on another owner's page without the answer.
         const pages = slices
-          .map((p) => p.filter((r) => !hidden.has(r.index)))
+          .map((p) =>
+            p.filter(
+              (r) =>
+                !hidden.has(r.index) &&
+                (anchors[r.index].actor !== "assistant" ||
+                  cases.some(
+                    (c) =>
+                      c.question?.jobId === j.jobId &&
+                      c.question.index === r.index &&
+                      c.answer &&
+                      p.some(
+                        (a) =>
+                          a.index === c.answer.index && !hidden.has(a.index),
+                      ),
+                  )),
+            ),
+          )
           .filter((p) => p.some((r) => anchors[r.index].actor === "owner"));
         const gap = damaged ? "gap" : null;
         const state = !plan
@@ -750,15 +850,14 @@ export async function installEpisodeLearning(
         const seen = new Set(j.candidates.map(semanticId));
         const candidates = [...j.candidates];
         for (const candidate of result.candidates) {
+          if (noDecision(events[candidate.index].text, candidate)) continue;
           const key = semanticId(candidate);
           if (!seen.has(key)) candidates.push(candidate);
           seen.add(key);
         }
-        const gap =
-          j.gap ??
-          (result.missing.length || candidates.some((c) => c.fragment)
-            ? "missing"
-            : null);
+        // A supported page can contain a partial *proposal*. Its own result
+        // is case-only. It does not imply that another source event was lost.
+        const gap = j.gap ?? (result.missing.length ? "missing" : null);
         const extracted = j.cursor + 1 === j.pages.length;
         const waiting = extracted && gap && !candidates.length;
         const state = !extracted
@@ -835,7 +934,8 @@ export async function installEpisodeLearning(
           requiresVerification:
             cursor < j.candidates.length ||
             !result.caseOnly ||
-            j.results.some((r) => !r.caseOnly),
+            !!result.association ||
+            j.results.some((r) => !r.caseOnly || r.association),
           state:
             cursor < j.candidates.length
               ? "queued"
@@ -844,6 +944,8 @@ export async function installEpisodeLearning(
                 : "done",
           reason: cursor === j.candidates.length ? j.gap : null,
         });
+        if (finished(j) && j.results.some((r) => r.association))
+          associateProjects();
       }
       // Local source restrictions cannot be overridden by a second model.
       // Retain the case and exact spans, with no external verification.
@@ -857,16 +959,22 @@ export async function installEpisodeLearning(
         });
         return;
       }
-      const evidence = await compare(
-        ctx,
-        j,
-        c,
-        current,
-        rows,
-        usable,
-        restore,
-        readEvidence,
-      );
+      // Only review the statement itself. Work-level history and write
+      // permissions cannot establish a future project's target or version.
+      const unbound =
+        current.referenceOnly && unboundDirectory(j, events[c.index].directory);
+      const evidence = unbound
+        ? { old: [], targetId: targetIdFor(current), baseVersion: 0 }
+        : await compare(
+            ctx,
+            j,
+            c,
+            current,
+            rows,
+            usable,
+            restore,
+            readEvidence,
+          );
       const { old, targetId, baseVersion, prior } = evidence;
       let group;
       try {
@@ -917,7 +1025,8 @@ export async function installEpisodeLearning(
         if (verdicts.length < group.length) return;
       }
       // The last response cannot write through an intervening edit or another producer.
-      const target = store()?.detail ? await store().detail(targetId) : prior;
+      const target =
+        !unbound && store()?.detail ? await store().detail(targetId) : prior;
       if (
         (target?.version ?? 0) !== (prior?.version ?? 0) ||
         target?.digest !== prior?.digest
@@ -925,6 +1034,20 @@ export async function installEpisodeLearning(
         fail("version");
       const verdict = adjudicate(current, old, verdicts);
       const deps = [...dependencies.values()];
+      if (
+        current.projectBasis &&
+        (verdict.operation === "unchanged" ||
+          verdicts.some((v) => v.basis !== current.projectBasis))
+      ) {
+        await finishCandidate({
+          caseOnly: true,
+          operation: "unchanged",
+          caseId: c.caseId,
+          reason: "review",
+          dependencies: deps.map((d) => d.jobId),
+        });
+        return;
+      }
       let result = {
         operation: verdict.operation,
         reason:
@@ -936,6 +1059,19 @@ export async function installEpisodeLearning(
         caseId: c.caseId,
         dependencies: deps.map((d) => d.jobId),
       };
+      if (unbound) {
+        await finishCandidate(
+          awaitingProject(j, b, {
+            current,
+            result,
+            rootRefs: unbound,
+            verdict,
+            verdicts,
+            now: now(),
+          }),
+        );
+        return;
+      }
       if (verdict.operation !== "unchanged") {
         const input = contribution(j, b, current, c, verdict, evidence, deps);
         if (input) {
@@ -1083,6 +1219,9 @@ export async function installEpisodeLearning(
   // Revoking another source invalidates dependent verdicts. It grants no
   // permission to repeat a request that might already have been delivered.
   const requeue = (j) => {
+    // Requeue resets every result and resends the page. A later contribution
+    // being withdrawn cannot authorize replay of a local project decision.
+    if (j.results.some((r) => r.association)) return;
     const unknown = j.reason === "unknown" || j.state === "sending";
     return saveJob({
       ...j,
@@ -1209,6 +1348,7 @@ export async function installEpisodeLearning(
         rev: j.rev,
         state: "skipped",
         reason: "withdrawn",
+        unresolvedSource: pendingDispatch(j),
         anchors: [],
         cases: [],
         candidates: [],
@@ -1240,7 +1380,12 @@ export async function installEpisodeLearning(
       await saveBatch({ ...b, epoch: b.epoch + 1, state: "cancelled" });
       for (const j of members(id))
         if (!finished(j))
-          await saveJob({ ...j, state: "skipped", reason: "cancelled" });
+          await saveJob({
+            ...j,
+            state: "skipped",
+            reason: "cancelled",
+            unresolvedSource: pendingDispatch(j),
+          });
     } else if (action === "resume" || action === "retry") {
       if (action === "retry") {
         const list = members(id).filter(
@@ -1435,6 +1580,12 @@ export async function installEpisodeLearning(
   });
   async function pump() {
     while (!stopped && !front && !suspended && !storageError) {
+      if (associationRequested && !onlineRequested) {
+        associationRequested = false;
+        await associations.run();
+        continue;
+      }
+      if (!onlineRequested) break;
       const list = [...rows.values()].filter(
         (j) =>
           j.state === "queued" &&
@@ -1444,6 +1595,7 @@ export async function installEpisodeLearning(
       );
       const row = next(list.filter((j) => !(j.retryAt > now())));
       if (!row) {
+        onlineRequested = false;
         const retryAt = Math.min(...list.map((j) => j.retryAt).filter(Boolean));
         if (Number.isFinite(retryAt)) {
           clearTimeout(alarm);
@@ -1453,7 +1605,7 @@ export async function installEpisodeLearning(
           );
           alarm.unref();
         }
-        break;
+        continue;
       }
       const token = {
         jobId: row.jobId,
@@ -1491,6 +1643,10 @@ export async function installEpisodeLearning(
     }
   }
   function wake() {
+    onlineRequested = true;
+    startWorker();
+  }
+  function startWorker() {
     if (!worker && !stopped)
       worker = Promise.resolve()
         .then(pump)
@@ -1500,6 +1656,13 @@ export async function installEpisodeLearning(
         })
         .finally(() => {
           worker = null;
+          if (
+            (associationRequested || onlineRequested) &&
+            !front &&
+            !suspended &&
+            !storageError
+          )
+            startWorker();
         });
   }
   async function foreground(fn, { serial = true } = {}) {
@@ -1552,6 +1715,8 @@ export async function installEpisodeLearning(
     for (const id of op.evidenceRefs) {
       const j = rows.get(id);
       if (!usable(j) || (j.scanner && !scanner.ready)) return false;
+      if (j.directoryBound && !j.projectId && op.scope?.startsWith("project/"))
+        return associations.verify(j, batches.get(j.batchId), op);
       if (!verified.has(id)) {
         const events = await read(
           j,
@@ -1632,10 +1797,13 @@ export async function installEpisodeLearning(
         } else await saveJob({ ...j, state: "queued" });
       }
     }
-    if (batches.size)
+    // A replaced file may still have a local intent. Its scanner-backed
+    // verification must wait for connectScanner(), even during startup.
+    if (batches.size && (scanning || !associations.hasPendingIntent()))
       await withStore(() =>
         store()?.revalidate?.(ctx.verifyCognitiveContribution),
       );
+    if (scanning) associateProjects();
     wake();
   }
   const internal = ctx.isInternalSession;
@@ -1657,6 +1825,7 @@ export async function installEpisodeLearning(
   const service = (ctx.episodeLearning = {
     enqueue: (d) => serialize(() => enqueue(d)),
     has: (id) => batches.has(id),
+    deliveryBlocked: (sourceRef) => deliveryBlocked(sourceRef),
     recover,
     snapshot,
     invalidateSource,
@@ -1667,6 +1836,7 @@ export async function installEpisodeLearning(
     control: (d) => serialize(() => control(d)),
     observeWork: (w, g) => serialize(() => observeWork(w, g)),
     connectScanner: () => scanner.connect(),
+    associateProjects,
     async idle() {
       await tail;
       while (worker || front) await (worker ?? front.settled);
@@ -1885,14 +2055,7 @@ async function compare(
       (x.kind === "memory" ||
         fingerprint(x.conditions) === fingerprint(current.conditions)),
   );
-  const targetId =
-    same?.itemId ??
-    fingerprint(
-      current.kind,
-      current.scope,
-      current.topic,
-      current.kind === "standard" ? current.conditions : null,
-    );
+  const targetId = same?.itemId ?? targetIdFor(current);
   const prior = same ?? (await store?.detail?.(targetId));
   requireThat(
     !prior || (prior.origin === "automatic" && prior.enabled && !prior.problem),

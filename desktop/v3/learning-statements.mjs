@@ -48,6 +48,22 @@ const request =
   /(?:^(?:请(?!以后|今后|记住)|把|将|用|按|打开|生成|导出|设置|查看|给出|修改|改动|检查|修复|更新|切换|整理|恢复).{0,12}默认(?:值|方案|设置|配置|参数|选项|模式|模板|语言)|帮我|替我|给我(?:一|个)|请(?:你|您)?(?:先|帮|把|将|给|写|做|分析|调研|检查|生成|输出|整理)|我希望(?:你|您|能|得到|收到|有一份)(?!以后|今后|往后|每次|一直)|调研一下|一下吧|这(?:份|个任务|段)|给出选项|帮忙|先帮|试一下|请先|\bplease (?:write|create|give|make)\b)/iu;
 const negative =
   /(?:禁止|禁用|而非|改掉|取代|代替|不(?:再|能|准|许|要|可|得|用|允许|使用|选|采用|写|发|做|放|加|保留|喜欢|习惯)|从不|绝不|别用|勿用|杜绝|避免|\b(?:never|don't|do not|must not)\b)/iu;
+// Use the original event even if the next sentence is on another model
+// page. An exception, withdrawal or expiry belongs to the preceding claim.
+// A new independent request can follow a fact in the same message.
+function limitsPrevious(after) {
+  if (!after) return false;
+  return (
+    denial.test(after) ||
+    dependency.test(after) ||
+    negative.test(after) ||
+    (oneOff.test(after) &&
+      !/^(?:这次|本次|这份)(?:请|先|帮我|给我|要你)/u.test(after)) ||
+    /(?:有效期|试行|有效至|截止|截至|仅供|时限|有效到|限本|过期|止于|为止|失效|仅.{0,12}有效)/u.test(
+      after,
+    )
+  );
+}
 const correction =
   /(?:更正|纠正|改为|改成|改用|改回|不再|修正|取代|instead of|correction)/iu;
 
@@ -98,7 +114,8 @@ function spans(text, ranges) {
 
 // Inspect both sides even for a quote on the very first/last page. A later
 // veto or an introductory condition still belongs to the preceding decision.
-export function locateStatement(text, range, ranges) {
+export function locateStatement(text, range, ranges, basis) {
+  if (basis) return projectPart(text, range, ranges);
   const parts = spans(text, ranges);
   const i = parts.findIndex((p) => range[0] >= p.start && range[0] < p.end);
   const part = parts[i];
@@ -118,6 +135,7 @@ export function locateStatement(text, range, ranges) {
       before,
     );
   const tail =
+    limitsPrevious(after) ||
     continuation.test(after) ||
     /除非|除外|例外|不适用|不代表|别记|不要记|不同意|作废|仅限|仅此一次|这不是|这并非|不要当|不是真的/u.test(
       after,
@@ -194,7 +212,12 @@ export function qualified(text) {
 
 export function interpret(part, candidate, at) {
   const s = part.text ?? "";
-  const end = expiry(s, at);
+  const end = expiry(
+    candidate.projectBasis === "projectFact"
+      ? s.replace(/目前(?=默认)/u, "")
+      : s,
+    at,
+  );
   const timed =
     Number.isFinite(end) && end > at && candidate.duration === "limited";
   const once =
@@ -244,11 +267,14 @@ export function interpret(part, candidate, at) {
     /^(?:请|帮我|把|将|先|给我|检查|修复|生成|提取|设置|调整|更新|修改|整理|输出|使用默认|按默认|用默认)/u.test(
       s,
     ) && !/以后|今后|往后|从现在起|每次|一律|长期|始终|记住/u.test(s);
-  const explicitIntent =
-    candidate.kind === "fact"
+  const explicitIntent = candidate.projectBasis
+    ? candidate.scope === "project" &&
+      candidate.duration === "long" &&
+      projectIntent(s, candidate.projectBasis)
+    : candidate.kind === "fact"
       ? fact
       : candidate.kind === "preference"
-        ? habit || durable
+        ? habit || (durable && /(?:我|个人|偏好|喜欢|习惯|prefer)/iu.test(s))
         : candidate.kind === "correction"
           ? isCorrection && (durable || /更正|纠正|修正/u.test(s))
           : candidate.kind === "standard" &&
@@ -270,9 +296,179 @@ export function interpret(part, candidate, at) {
     explicit:
       !choice &&
       explicitIntent &&
+      !(
+        candidate.kind === "standard" &&
+        /(?:目前|当前|现在|原本|过去|以前|现有)(?:的)?默认|默认(?:值|选项|设置|配置)?已(?:经|改|更新|切换)/u.test(
+          s,
+        )
+      ) &&
       !command &&
       !request.test(s) &&
       (candidate.duration === "long" || timed) &&
       core(s).length >= 3,
   };
+}
+
+// A document sentence and a product clause have different boundaries. A
+// project clause may start after a heading or a list of unrelated objects.
+// Its original author and scope still have to be verified independently.
+function projectPart(text, range, ranges) {
+  const buffer = Buffer.from(text);
+  const left = buffer.subarray(0, range[0]).toString().trimEnd();
+  const s = buffer.subarray(...range).toString();
+  const right = buffer.subarray(range[1]).toString().trimStart();
+  const before = left
+    .split(/[。！？!?；;\n]/u)
+    .at(-1)
+    .trim();
+  const after = right
+    .replace(/^[。！？!；;,，.\s]+/u, "")
+    .split(/[。！？!?；;\n]/u)[0]
+    .trim();
+  const leftBoundary =
+    !left ||
+    /(?:[。.!！?？；;，,：:\n]|(?:^|\s)(?:\d{1,2}[、）)]|[-*]))$/u.test(left) ||
+    /\n\s*$/u.test(buffer.subarray(0, range[0]).toString());
+  const rightBoundary =
+    !right ||
+    /[。！!；;.]$/u.test(s) ||
+    /^[。！!；;,.，]/u.test(right) ||
+    /^\s*\n/u.test(buffer.subarray(range[1]).toString());
+  const adjacent =
+    /(?:除外|否决|仅此|别记|撤销|未定|并非|没同意|不代表|不同意|不要记|不适用|只是|例外|仅供|为例|当然要|暂定|限于|除非)/u;
+  const preceding = left.split(/\n/u).at(-1).trim();
+  const lead = before || (/[：:]$/u.test(preceding) ? preceding : "");
+  const conditional =
+    dependency.test(lead) ||
+    denial.test(lead) ||
+    oneOff.test(lead) ||
+    negative.test(lead) ||
+    /(?:除了|只有|仅|不|假设|建议|推荐|比如|[的对向为时在][，,：:]|试用|截止|到期|(?:之前|之后)[，,：:])\s*$/u.test(
+      lead,
+    ) ||
+    /(?:推荐|建议|改为|不要|只要|请先|这份|当作|暂时|仅限|草案|可选|可能|还没有|先不|你说|他[的说]|目前|本[年月周]|今天|明[年天]|试行|草稿)/u.test(
+      lead,
+    ) ||
+    adjacent.test(lead);
+  const continuationRisk =
+    limitsPrevious(after) ||
+    continuation.test(after) ||
+    adjacent.test(after) ||
+    /^(?:若|否则|反之|外部|内部|对外|客户|其他|如果|或者|而|需经|才|不过|其实|请勿|禁止|除|至于|假如|有效期|项目外|要看|后才|限于|除去|时|之前|之后)/u.test(
+      after,
+    );
+  // A header can scope multiple bullet points on subsequent lines.
+  const limitedList = left
+    .split(/\n/gu)
+    .some(
+      (line) =>
+        /以下|下列|这些|[：:]\s*$/u.test(line) &&
+        (oneOff.test(line) ||
+          denial.test(line) ||
+          dependency.test(line) ||
+          adjacent.test(line)),
+    );
+  // A complete if/then may be stored verbatim. It must never be treated
+  // as an unrestricted product default, even if the main clause says so.
+  const completeIf =
+    /(?:^|[，,])如果[^，,。]{2,}(?:[，,]|则)[^，,。]{2,}/u.test(s) &&
+    !dependency.test(s.replace("如果", "")) &&
+    (!right || /[。！!；;]$/u.test(s) || /^[。！!；;]/u.test(right));
+  return {
+    text: s,
+    complete:
+      leftBoundary && rightBoundary && !/[。！？!?；;\r\n]/u.test(core(s)),
+    private: overlaps(ranges, range),
+    qualified:
+      conditional ||
+      continuationRisk ||
+      limitedList ||
+      (dependency.test(s) && !completeIf) ||
+      /[，,：:]$/u.test(s) ||
+      /^[?？]/u.test(right) ||
+      /[“”"'「」]/u.test(s) ||
+      /^(?:并|且|而|也|所以|就|因此|故|再|然后|否则|此外|上述|这个(?:也|就)|它|其余|该项|其中|那么|此时)/u.test(
+        s,
+      ),
+  };
+}
+
+const pureTask =
+  /^(?:(?:先|再|然后|接着|请|请你|麻烦|现在|帮我|给我|你先|顺便|继续|只需|只要|本次|这次|一下|把|将|对此|完成|做一下|做一次|[，,\s])*)(?:测一下|验证|检查|查一下|分析|调研|搜索|对照|查阅|查看|打开|看一下|审阅|对比|总结|帮忙|解释|启动|运行|跑|测试|打包|合并|定位|排查|执行|提交|编译|构建|部署|重试|更新版本|review\b|run\b|test\b|check\b|please\b)/iu;
+const deliberate =
+  /(?:选择|采用|采纳|同意|接受|倾向|反对|换成|改用|改[成为]|不(?:再|要|用|同意)|例外|决定|拒绝|而非|优先|[AaBb][、，.]|(?:这次|本次|这份|临时).*(?:用|保持|按|保留|改为|换成|先给))/u;
+export function noDecision(text, c) {
+  if (
+    c.questionLinked ||
+    c.optionHash ||
+    c.influenced ||
+    c.reason ||
+    c.projectBasis ||
+    !["fact", "preference", "standard", "choice"].includes(c.kind)
+  )
+    return false;
+  const s = Buffer.from(text)
+    .subarray(...c.quote)
+    .toString()
+    .trim();
+  return (
+    !deliberate.test(s) &&
+    !recurring.test(s) &&
+    !personalFact.test(s) &&
+    !preference.test(s) &&
+    (pureTask.test(s) ||
+      /[？?]$/u.test(s) ||
+      /^(?:如何|为什么|哪些|能否|可否|是否|怎么|有什么|请问|what|how|can you|could you)/iu.test(
+        s,
+      ))
+  );
+}
+export function productDefault(raw) {
+  const statement = core(raw).replace(
+    /^(?:(?:本项目|这个项目|该项目|今后|以后|从现在起|往后|定下来|统一|[，, ])+)/u,
+    "",
+  );
+  // Literal object + atomic action. No widening one list to another, no
+  // implicit waiver of time, condition, privacy, or human approval.
+  const match =
+    /^([\p{Script=Han}a-z0-9_-]{2,32})默认(?:采用|使用|为)?((?:按|以|用|显示|开启|关闭|隐藏|保存为|导出为|选择|选中|保留|启用|禁用)[\p{L}\d _-]{1,36})$/iu.exec(
+      statement,
+    );
+  if (
+    !match ||
+    qualified(raw) ||
+    denial.test(statement) ||
+    negative.test(statement) ||
+    /(?:内部|对外|外部|仅|[全部各此某该]项目|用户组|角色|暂|现在|目前|只|之后|之前|今天|今年|尚未|例外|时$)/u.test(
+      match[1],
+    ) ||
+    /(?:或者|除|否则|而|时候|以外|仅|以及|同时|如果|之[前后])/u.test(match[2])
+  )
+    return null;
+  return { object: match[1], action: match[2] };
+}
+const continuingBehavior =
+  /(?:自动|统一|必须|不得|始终|永远|一律|都(?:要|需|用|得|应)|每(?:当|次|个|一)|默认|固定|不应|只能|只允许|始终|应当|长期|持续|每逢|\b(?:must|automatically|always|default)\b)/iu;
+function projectIntent(s, basis) {
+  if (
+    core(s).length < 5 ||
+    core(s).length > 256 ||
+    pureTask.test(s) ||
+    denial.test(s) ||
+    /(?:^(?:先|把|将|请|帮|给我|你|新增|增加|改为|调整|优化|支持一下|更新|修复|设置一下|当前这|本次|现在请)|也许|可能|建议|推荐|应该试|准备|讨论|提议|尝试|暂用|看起来|设想|考虑|好像|我(?:感觉|认为|喜欢|偏好|习惯)|他说|客户说|对方说)/u.test(
+      s,
+    )
+  )
+    return false;
+  if (basis === "projectFact")
+    return !/(?:以后|今后|一律|明确要求|必须|不得|应该|应当|希望|需要你|务必|请记得|请做)/u.test(
+      s,
+    );
+  return (
+    basis === "projectRule" &&
+    (recurring.test(s) || continuingBehavior.test(s)) &&
+    !/(?:原来|原本|当前是|现在|现有|现状|之前|此前|上次|曾经|目前|目前是|已经|本来|当前默认|当前的|旧版|之前版本|检查默认|使用默认(?:值|参数|设置)|默认配置是什么)/u.test(
+      s,
+    )
+  );
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import timers from "node:timers/promises";
 import {
   mkdtemp,
   mkdir,
@@ -16,6 +17,9 @@ import {
 import { join } from "node:path";
 import os from "node:os";
 import { probe, run, checkUpdate } from "../codex.mjs";
+import { isolatedAnalysis } from "../learning-access.mjs";
+import { extractContract } from "../learning-contract.mjs";
+import { installLearningProviders } from "../learning-providers.mjs";
 
 const ids = { threadId: "thread", turnId: "turn" };
 const message = (text, phase = "final_answer") => ({
@@ -113,6 +117,7 @@ async function fixture(t) {
       f.calls.push(m);
       const { method, params, id } = m;
       const reply = (result) => send({ id, result });
+      if (f.intercept?.(m, send, child)) return;
       switch (method) {
         case "initialize":
           return reply({
@@ -559,11 +564,388 @@ test("learning revalidates the selected account, model and reasoning tier before
       return "authorized snippet";
     },
   };
-  await assert.rejects(f.run({ ...params, accountRef: "changed" }));
-  await assert.rejects(f.run({ ...params, effort: "xhigh" }));
+  await assert.rejects(f.run({ ...params, accountRef: "changed" }), {
+    code: "LOGIN",
+  });
+  await assert.rejects(f.run({ ...params, effort: "xhigh" }), {
+    code: "MODEL",
+  });
   assert.equal(opened, 0);
   assert.equal((await f.run(params)).session, "thread");
   assert.equal(opened, 1);
   assert.equal(f.params("turn/start").effort, "low");
   assert.equal(f.params("turn/start").input[0].text, "authorized snippet");
 });
+
+test("learning tolerates slow initialization and retries preflight EOF in a clean server", async (t) => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(timers, "setTimeout", async () => {});
+  f.intercept = ({ method }) => {
+    if (method === "initialize") t.mock.timers.tick(17000);
+  };
+  const p = await probe({ learning: true });
+  assert.equal(p.available, true);
+  assert.equal((await probe()).available, false);
+  f.intercept = ({ method }, send, child) => {
+    if (method === "model/list" && f.launches.length === 3) {
+      child.stdout.end();
+      return true;
+    }
+  };
+  const openInput = t.mock.fn(async () => "authorized");
+  await f.run({
+    accountRef: p.account,
+    model: "demo",
+    effort: "low",
+    openInput,
+  });
+  assert.equal(openInput.mock.callCount(), 1);
+  assert.equal(f.launches.length, 4);
+  assert.notEqual(f.launches[2].options.cwd, f.launches[3].options.cwd);
+  assert.equal(f.calls.filter((m) => m.method === "turn/start").length, 1);
+  assert.deepEqual(await readdir(f.root), ["copy"]);
+});
+
+test("learning rejects missing identity and unverified versions before opening a thread", async (t) => {
+  const f = await fixture(t);
+  const { account } = await probe({ learning: true });
+  f.calls.length = 0;
+  const req = {
+    accountRef: account,
+    model: "demo",
+    effort: "low",
+    openInput: assert.fail,
+  };
+  f.version = "0.181.0";
+  const unsupported = await probe({ learning: true });
+  assert.equal(unsupported.available, false);
+  assert.equal(unsupported.code, "VERSION");
+  await assert.rejects(f.run(req), { code: "VERSION" });
+  f.version = "0.180.0";
+  f.intercept = ({ method, id }, send) => {
+    if (method !== "account/read") return;
+    send({ id, result: { account: { type: "chatgpt" } } });
+    return true;
+  };
+  const missing = await probe({ learning: true });
+  assert.equal(missing.available, false);
+  assert.equal(missing.code, "LOGIN");
+  await assert.rejects(f.run(req), { code: "LOGIN" });
+  assert.equal(f.params("thread/start"), undefined);
+  f.intercept = undefined;
+  f.version = "0.181.0";
+  assert.equal((await probe()).available, true);
+  assert.equal((await f.run()).text, "hello");
+});
+
+test("opaque learning RPC errors retain the failing method without leaking or retrying", async (t) => {
+  const f = await fixture(t);
+  const { account } = await probe({ learning: true });
+  for (const stage of [
+    "initialize",
+    "account/read",
+    "model/list",
+    "thread/start",
+  ]) {
+    const n = f.launches.length;
+    f.intercept = ({ method, id }, send) => {
+      if (method !== stage) return;
+      send({
+        id,
+        error: { code: -32001, message: "private retry login timeout quota" },
+      });
+      return true;
+    };
+    await assert.rejects(
+      f.run({
+        model: "demo",
+        effort: "low",
+        accountRef: account,
+        openInput: assert.fail,
+      }),
+      (e) =>
+        e.code === "CODEX" &&
+        e.stage === stage &&
+        !e.message.includes("private") &&
+        !e.notSent,
+    );
+    const unavailable = await probe({ learning: true });
+    assert.equal(unavailable.available, false);
+    assert.equal(unavailable.code, "CODEX");
+    assert.equal(unavailable.stage, stage);
+    assert.doesNotMatch(unavailable.reason, /登录|private/);
+    assert.equal(f.launches.length - n, 2);
+  }
+  assert.equal(f.params("turn/start"), undefined);
+});
+
+test("learning preflight timeouts share a deadline and transport retries stop after three attempts", async (t) => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pause = t.mock.method(timers, "setTimeout", async () => {});
+  f.intercept = ({ method }) => {
+    if (method !== "initialize") return;
+    t.mock.timers.tick(30000);
+    return true;
+  };
+  const p = await probe({ learning: true });
+  assert.equal(p.available, false);
+  assert.equal(p.code, "TIMEOUT");
+  assert.equal(f.launches.length, 2);
+  assert.equal(pause.mock.callCount(), 1);
+  f.intercept = ({ method }, send, child) => {
+    if (method !== "initialize") return;
+    child.stdout.end();
+    return true;
+  };
+  const lost = await probe({ learning: true });
+  assert.equal(lost.code, "DISCONNECTED");
+  assert.equal(f.launches.length, 5);
+  assert.equal(pause.mock.callCount(), 3);
+  assert.equal((await probe()).available, false);
+  assert.equal(f.launches.length, 6);
+  assert.deepEqual(await readdir(f.root), ["copy"]);
+});
+
+test("learning never combines account or model evidence from separate attempts", async (t) => {
+  const f = await fixture(t);
+  t.mock.method(timers, "setTimeout", async () => {});
+  for (const code of ["LOGIN", "MODEL"]) {
+    const n = f.launches.length;
+    f.intercept = ({ method, id, params }, send, child) => {
+      if (f.launches.length === n + 1) {
+        if (method !== "model/list" || !params.cursor) return;
+        child.stdout.end();
+      } else if (code === "LOGIN" && method === "account/read") {
+        send({
+          id,
+          result: { userId: "changed", account: { type: "chatgpt" } },
+        });
+      } else if (code === "MODEL" && method === "model/list") {
+        send({ id, result: { data: [] } });
+      } else return;
+      return true;
+    };
+    const p = await probe({ learning: true });
+    assert.equal(p.available, false);
+    assert.equal(p.code, code);
+    assert.equal(p.account, undefined);
+    assert.deepEqual(p.models, []);
+    assert.deepEqual(p.learningModels, []);
+    assert.equal(f.launches.length - n, 2);
+  }
+  assert.equal(f.params("thread/start"), undefined);
+});
+
+test("learning blocks authorization, quota, rate limits and isolation failures without retry", async (t) => {
+  const f = await fixture(t);
+  const { account } = await probe({ learning: true });
+  const req = {
+    model: "demo",
+    effort: "low",
+    accountRef: account,
+    openInput: assert.fail,
+  };
+  for (const [info, code] of [
+    ["unauthorized", "LOGIN"],
+    ["usageLimitExceeded", "QUOTA"],
+    ["rateLimitExceeded", "RATE_LIMIT"],
+    [{ httpConnectionFailed: { httpStatusCode: 429 } }, "CODEX"],
+  ]) {
+    const n = f.launches.length;
+    f.intercept = ({ method, id }, send) => {
+      if (method !== "account/read") return;
+      send({ id, error: { data: { codexErrorInfo: info } } });
+      return true;
+    };
+    await assert.rejects(f.run(req), { code });
+    const p = await probe({ learning: true });
+    assert.equal(p.available, false);
+    assert.equal(p.code, code);
+    assert.equal(p.blocked, ["QUOTA", "RATE_LIMIT"].includes(code));
+    assert.equal(f.launches.length - n, 2);
+  }
+  f.intercept = undefined;
+  const n = f.launches.length;
+  f.thread = { model: "other" };
+  await assert.rejects(f.run(req), { code: "MODEL" });
+  f.thread = { isolatedDynamicTools: false };
+  await assert.rejects(f.run(req), { code: "ISOLATION" });
+  assert.equal(f.launches.length - n, 2);
+  f.thread = {};
+  for (const [method, code] of [
+    ["model/rerouted", "MODEL"],
+    ["account/updated", "LOGIN"],
+  ]) {
+    f.intercept = (request, send) => {
+      if (request.method === "thread/start") send({ method, params: {} });
+    };
+    await assert.rejects(f.run(req), { code });
+  }
+  assert.equal(f.params("turn/start"), undefined);
+});
+
+test("learning cancels probes, backoff and pending input, ignoring late releases", async (t) => {
+  const f = await fixture(t);
+  const stopped = await probe({ learning: true, signal: AbortSignal.abort() });
+  assert.equal(stopped.code, "ABORT_ERR");
+  assert.equal(f.launches.length, 0);
+  const { account } = await probe({ learning: true });
+  const req = {
+    model: "demo",
+    effort: "low",
+    accountRef: account,
+    openInput: assert.fail,
+  };
+  const caller = new AbortController();
+  f.intercept = ({ method }, send, child) => {
+    if (method !== "initialize") return;
+    child.stdout.end();
+    return true;
+  };
+  const waiting = Promise.withResolvers();
+  const sleep = timers.setTimeout;
+  t.mock.method(timers, "setTimeout", (...args) => {
+    waiting.resolve();
+    return sleep(...args);
+  });
+  const running = f.run({ ...req, signal: caller.signal });
+  await waiting.promise;
+  caller.abort();
+  await assert.rejects(running, { name: "AbortError" });
+  assert.equal(f.launches.length, 2);
+  const controller = new AbortController();
+  f.intercept = ({ method }) => {
+    if (method !== "account/rateLimits/read") return;
+    controller.abort();
+    return true;
+  };
+  const cancelled = await probe({ learning: true, signal: controller.signal });
+  assert.equal(cancelled.available, false);
+  assert.equal(cancelled.code, "ABORT_ERR");
+  f.intercept = undefined;
+  const late = Promise.withResolvers();
+  const pending = new AbortController();
+  await assert.rejects(
+    f.run({
+      ...req,
+      signal: pending.signal,
+      openInput() {
+        pending.abort();
+        return late.promise;
+      },
+    }),
+    { name: "AbortError" },
+  );
+  late.resolve("never send");
+  await timers.setImmediate();
+  assert.equal(f.params("turn/start"), undefined);
+  assert.deepEqual(await readdir(f.root), ["copy"]);
+});
+
+test("the total learning deadline includes startup, input release and the only turn", async (t) => {
+  const f = await fixture(t);
+  const { account } = await probe({ learning: true });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const openInput = t.mock.fn(async () => {
+    t.mock.timers.tick(10000);
+    return "authorized";
+  });
+  f.intercept = ({ method }) => {
+    if (method === "initialize") t.mock.timers.tick(20000);
+    if (method === "turn/start") {
+      t.mock.timers.tick(60000);
+      return true;
+    }
+  };
+  await assert.rejects(
+    f.run({ model: "demo", effort: "low", accountRef: account, openInput }),
+    { code: "TIMEOUT" },
+  );
+  assert.equal(openInput.mock.callCount(), 1);
+  assert.equal(f.launches.length, 2);
+  assert.equal(f.calls.filter((m) => m.method === "turn/start").length, 1);
+});
+
+for (const outcome of ["success", "DISCONNECTED", "CODEX"]) {
+  test(
+    "learning provider integration releases one masked input after reconnect: " +
+      outcome,
+    async (t) => {
+      const f = await fixture(t);
+      t.mock.method(timers, "setTimeout", async () => {});
+      const ctx = { api: {}, dir: f.cwd, providers: { Codex: { probe, run } } };
+      installLearningProviders(ctx);
+      const [{ plan }] = await ctx.api.learningProviders();
+      const result = { coverage: ["e0"], candidates: [], missing: [] };
+      f.events = [finish([message(JSON.stringify(result))])];
+      f.intercept = ({ method, id }, send, child) => {
+        if (method === "initialize" && f.launches.length === 2)
+          child.stdout.end();
+        else if (method === "turn/start" && outcome === "DISCONNECTED")
+          child.stdout.end();
+        else if (method === "turn/start" && outcome === "CODEX")
+          send({ id, error: { message: "private" } });
+        else return;
+        return true;
+      };
+      const text = "联系 fixture@example.test";
+      const events = [
+        {
+          ref: "e0",
+          actor: "owner",
+          text,
+          start: 0,
+          end: Buffer.byteLength(text),
+        },
+      ];
+      const dispatch = t.mock.fn();
+      const check = t.mock.fn();
+      const call = isolatedAnalysis({
+        analyze: ctx.analyzeLearning,
+        plan: {
+          agent: plan.agent,
+          accountRef: plan.accountRef,
+          extract: { model: plan.extractModel, effort: plan.effort.extract },
+        },
+        stage: "extract",
+        signal: new AbortController().signal,
+        prompt:
+          extractContract + "\n" + JSON.stringify({ events, context: [] }),
+        sessionUsed: () => false,
+        dispatch,
+        check,
+      });
+      if (outcome === "success") assert.deepEqual((await call).value, result);
+      else
+        await assert.rejects(
+          call,
+          (e) => e.code === outcome && !e.notSent && !e.delivery,
+        );
+      assert.equal(check.mock.callCount(), outcome === "success" ? 2 : 1);
+      assert.equal(dispatch.mock.callCount(), 1);
+      assert.equal(f.launches.length, 3);
+      assert.equal(f.calls.filter((m) => m.method === "turn/start").length, 1);
+      const thread = f.calls.findLast(
+        (m) => m.method === "thread/start",
+      ).params;
+      assert.equal(thread.ephemeral, true);
+      assert.equal(thread.isolatedDynamicTools, true);
+      assert.deepEqual(thread.dynamicTools, []);
+      assert.deepEqual(thread.environments, []);
+      assert.equal(thread.sandbox, "read-only");
+      assert.equal(thread.allowProviderModelFallback, false);
+      assert.ok(
+        f.launches.every((l) => l.argv.includes('web_search="disabled"')),
+      );
+      assert.doesNotMatch(
+        JSON.stringify([f.calls, f.launches]),
+        /fixture@example/,
+      );
+      assert.match(f.params("turn/start").input[0].text, /⟦P:/u);
+      assert.deepEqual(await readdir(f.root), ["copy"]);
+      assert.deepEqual(await readdir(f.cwd), []);
+    },
+  );
+}

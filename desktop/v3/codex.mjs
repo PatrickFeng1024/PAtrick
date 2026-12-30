@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { constants as fs, promises as files } from "node:fs";
 import os, { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import timers from "node:timers/promises";
 
 const object = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -146,7 +147,7 @@ const searchSchema = {
     },
   },
 };
-async function launch(root, live) {
+async function launch(root, live, signal) {
   const home = join(root, "home"),
     cwd = join(root, "empty");
   await files.mkdir(home);
@@ -178,6 +179,7 @@ async function launch(root, live) {
   }
   if (!cli) throw failure("MISSING", "未找到 Codex CLI，请检查安装路径");
   if (live) cli = await searchExecutable(cli);
+  signal.throwIfAborted();
   const child = childProcess.spawn(
     "/usr/bin/sandbox-exec",
     [
@@ -260,7 +262,7 @@ async function* frames(stream) {
   throw disconnected();
 }
 
-function connection(child, signal) {
+function connection(child, signal, learning) {
   const closed = new Promise((done) => child.once("close", done));
   const incoming = frames(child.stdout);
   let serial = 0,
@@ -321,10 +323,21 @@ function connection(child, signal) {
             if (early.length >= 128) throw protocol();
             early.push(msg);
           } else if (msg.id != null) throw isolation();
+          else if (learning && msg.method === "model/rerouted")
+            throw failure("MODEL", "Codex 更换了所选模型，已停止");
           continue;
         }
         if (msg.id !== requestId) throw protocol();
-        if (msg.error) throw remoteError(msg.error);
+        if (msg.error) {
+          const e = remoteError(msg.error);
+          // Only the local method name is safe to report. An opaque RPC
+          // failure, even during initialize, is not proof of a transient fault.
+          if (learning && e.code === "CODEX") {
+            e.stage = method;
+            e.message = "Codex 请求失败（" + method + "）";
+          }
+          throw e;
+        }
         if (!object(msg.result)) throw protocol();
         return msg.result;
       }
@@ -343,7 +356,11 @@ function connection(child, signal) {
   };
 }
 
-async function withServer(signal, action, live = false) {
+async function withServer(
+  signal,
+  action,
+  { live = false, learning = false } = {},
+) {
   signal.throwIfAborted();
   if (os.platform() !== "darwin")
     throw failure("ISOLATION", "仅已验证 macOS 的 Codex 隔离");
@@ -352,13 +369,14 @@ async function withServer(signal, action, live = false) {
   );
   let rpc;
   try {
-    const { child, home, cwd } = await launch(root, live);
-    rpc = connection(child, signal);
+    const { child, home, cwd } = await launch(root, live, signal);
+    rpc = connection(child, signal, learning);
     const init = await rpc.request("initialize", {
       clientInfo: { name: "patrick", title: "PAtrick", version: "3.1.0" },
       capabilities: { experimentalApi: true },
     });
     if (init.codexHome !== home) throw isolation();
+    if (learning && typeof init.userAgent !== "string") throw protocol();
     const version = /^patrick\/(\d+\.\d+\.\d+(?:-[\w.-]+)?)\s/.exec(
       init.userAgent,
     )?.[1];
@@ -374,21 +392,22 @@ async function withServer(signal, action, live = false) {
   }
 }
 
-async function discover(rpc, state, requested) {
+async function discover(rpc, state, requested, bindAccount) {
   const login = await rpc.request("account/read", { refreshToken: false });
-  if (login.account?.type !== "chatgpt")
+  if (
+    login.account?.type !== "chatgpt" ||
+    (bindAccount && !validString(login.userId, 512))
+  )
     throw failure("LOGIN", "请先用 ChatGPT 登录 Codex CLI（文件凭据）");
   const workspace = login.workspaceRouting?.chatgptAccountId;
+  const identity = workspace ?? login.account.workspaceName;
+  if (bindAccount && identity != null && !validString(identity, 512))
+    throw failure("LOGIN", "无法核验 Codex 工作区账号");
   if (login.userId)
     state.account = createHash("sha256")
-      .update(
-        JSON.stringify([
-          "patrick-codex-v1",
-          login.userId,
-          workspace ?? login.account.workspaceName,
-        ]),
-      )
+      .update(JSON.stringify(["patrick-codex-v1", login.userId, identity]))
       .digest("hex");
+  bindAccount?.(state.account);
   const seen = new Set();
   let cursor;
   do {
@@ -445,6 +464,10 @@ async function discover(rpc, state, requested) {
   if (requested !== undefined) state.model = requested;
   if (!state.models.includes(state.model))
     throw failure("MODEL", "Codex 未公布所选或默认模型");
+  if (state.modelDetails)
+    state.capabilities = {
+      images: state.modelDetails[state.model]?.images === true,
+    };
   return workspace;
 }
 
@@ -561,8 +584,8 @@ async function start(
 }
 
 export { openSession } from "./codex-chat.mjs";
-export async function probe({ learning = false } = {}) {
-  const state = {
+function probeState(learning) {
+  return {
     available: false,
     version: "",
     model: "",
@@ -572,35 +595,152 @@ export async function probe({ learning = false } = {}) {
     ...(learning ? { learningModels: [] } : {}),
     blocked: false,
   };
+}
+
+// Each retry uses a new process, empty directory, model list and thread.
+// Only a proven account binding survives. The 60s preflight budget leaves
+// time for inference within the same 90s deadline, even after a timeout.
+async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
+  const expiry = new AbortController();
+  const bound = signal
+    ? AbortSignal.any([signal, expiry.signal])
+    : expiry.signal;
+  const expire = () => expiry.abort(timeout());
+  const startup = setTimeout(expire, 60000);
+  const deadline = setTimeout(expire, 90000);
+  const delays = [500, 1500];
+  function bindAccount(account) {
+    if (!account || (accountRef != null && account !== accountRef))
+      throw failure("LOGIN", "Codex 分析账号已变化");
+    accountRef = account;
+  }
+  try {
+    bound.throwIfAborted();
+    if (cwd && !(await files.lstat(cwd)).isDirectory()) throw isolation();
+    for (let attempt = 0; ; attempt++) {
+      bound.throwIfAborted();
+      const controller = new AbortController();
+      const current = AbortSignal.any([bound, controller.signal]);
+      const timer = setTimeout(() => controller.abort(timeout()), 30000);
+      let preparing = true;
+      try {
+        const result = await withServer(
+          current,
+          async (rpc, empty, version) => {
+            if (version !== verifiedVersion)
+              throw Object.assign(
+                failure("VERSION", "Codex 版本尚未验证隔离学习"),
+                { version },
+              );
+            const state = probeState(true);
+            state.version = version;
+            const workspace = await discover(rpc, state, model, bindAccount);
+            if (
+              !state.learningModels.some(
+                (m) =>
+                  model == null ||
+                  (m.model === model && m.efforts.includes(effort)),
+              )
+            )
+              throw failure("MODEL", "Codex 未确认学习模型和推理强度");
+            const thread = await start(rpc, empty, state.model);
+            current.throwIfAborted();
+            // openInput may already register a dispatch before its promise
+            // settles. No failure from here on may restart the server.
+            preparing = false;
+            clearTimeout(timer);
+            clearTimeout(startup);
+            return ready({
+              rpc,
+              state,
+              thread,
+              workspace,
+              controller,
+              signal: current,
+            });
+          },
+          { learning: true },
+        );
+        bound.throwIfAborted();
+        return result;
+      } catch (e) {
+        bound.throwIfAborted();
+        if (
+          !preparing ||
+          attempt >= delays.length ||
+          !(e instanceof AdapterError) ||
+          !["TIMEOUT", "DISCONNECTED"].includes(e.code)
+        )
+          throw e;
+      } finally {
+        clearTimeout(timer);
+      }
+      await timers.setTimeout(delays[attempt], undefined, { signal: bound });
+    }
+  } catch (e) {
+    bound.throwIfAborted();
+    // Do not turn arbitrary local errors into retryable transport failures.
+    throw e instanceof AdapterError ? e : protocol();
+  } finally {
+    clearTimeout(startup);
+    clearTimeout(deadline);
+  }
+}
+
+async function reportUsage({ rpc, state, workspace, controller }) {
+  // Usage is optional. A slow usage service must not take a working client offline.
+  const deadline = setTimeout(() => controller.abort(timeout()), 4000);
+  try {
+    const snapshot = await rpc.request("account/rateLimits/read", {
+      supportsLunaReserve: false,
+      excludeResetCreditDetails: true,
+    });
+    Object.assign(state, limits(snapshot, workspace, state.model));
+  } catch (e) {
+    if (
+      ["LOGIN", "ISOLATION"].includes(e.code) ||
+      (state.learningModels && ["MODEL", "CODEX"].includes(e.code))
+    )
+      throw e;
+    if (e.code === "QUOTA" || e.code === "RATE_LIMIT") state.blocked = true;
+  } finally {
+    clearTimeout(deadline);
+  }
+  if (state.blocked) state.reason = "Codex 额度或用量限制暂时阻止使用";
+  else if (state.version !== verifiedVersion)
+    state.reason = "此版本仅支持隔离问答，未验证写入和续答";
+  else if (!state.windows.length) state.reason = "Codex 额度暂不可比";
+  state.available = true;
+  return state;
+}
+
+export async function probe({ learning = false, signal } = {}) {
+  const state = probeState(learning);
+  if (learning) {
+    try {
+      return await learningCall(signal, {}, reportUsage);
+    } catch (e) {
+      const err = signal?.aborted
+        ? failure("ABORT_ERR", "已停止 Codex 检查")
+        : publicError(e);
+      return {
+        ...state,
+        version: err.version ?? "",
+        code: err.code,
+        reason: err.message,
+        blocked: ["QUOTA", "RATE_LIMIT"].includes(err.code),
+        ...(err.stage ? { stage: err.stage } : {}),
+      };
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(timeout()), 16000);
   try {
     await withServer(controller.signal, async (rpc, cwd, version) => {
       state.version = version;
       const workspace = await discover(rpc, state);
-      state.capabilities = {
-        images: state.modelDetails[state.model]?.images === true,
-      };
       await start(rpc, cwd, state.model);
-      state.available = true;
-      // Usage is optional. A slow usage service must not take a working client offline.
-      const deadline = setTimeout(() => controller.abort(timeout()), 4000);
-      try {
-        const snapshot = await rpc.request("account/rateLimits/read", {
-          supportsLunaReserve: false,
-          excludeResetCreditDetails: true,
-        });
-        Object.assign(state, limits(snapshot, workspace, state.model));
-      } catch (e) {
-        if (["LOGIN", "ISOLATION"].includes(e.code)) throw e;
-        if (e.code === "QUOTA" || e.code === "RATE_LIMIT") state.blocked = true;
-      } finally {
-        clearTimeout(deadline);
-      }
-      if (state.blocked) state.reason = "Codex 额度或用量限制暂时阻止使用";
-      else if (version !== verifiedVersion)
-        state.reason = "此版本仅支持隔离问答，未验证写入和续答";
-      else if (!state.windows.length) state.reason = "Codex 额度暂不可比";
+      await reportUsage({ rpc, state, workspace, controller });
     });
   } catch (e) {
     state.available = false;
@@ -939,7 +1079,7 @@ export async function search({ query, signal, model }) {
         );
         return evidence.result(output.text);
       },
-      true,
+      { live: true },
     );
     bound.throwIfAborted();
     return result;
@@ -968,7 +1108,8 @@ export async function run({
 }) {
   if (
     (openInput
-      ? write ||
+      ? typeof openInput !== "function" ||
+        write ||
         folders != null ||
         checkpoint != null ||
         !accountRef ||
@@ -992,6 +1133,44 @@ export async function run({
       throw new TypeError("检查 Codex 续答上下文");
     checkpoint = { task: checkpoint.task, question: checkpoint.question };
   }
+  if (openInput) {
+    return learningCall(
+      signal,
+      { accountRef, model, effort, cwd },
+      async ({ rpc, state, thread, signal: bound }) => {
+        const cancelled = Promise.withResolvers();
+        const stop = () => cancelled.reject(bound.reason);
+        bound.addEventListener("abort", stop, { once: true });
+        try {
+          const input = await Promise.race([
+            cancelled.promise,
+            Promise.resolve().then(() => {
+              bound.throwIfAborted();
+              return openInput({
+                agent: "Codex",
+                accountRef: state.account,
+                model: thread.model,
+                effort,
+                sessionId: thread.thread.id,
+                isolated: true,
+              });
+            }),
+          ]);
+          bound.throwIfAborted();
+          if (typeof input !== "string" || !input.trim()) throw protocol();
+          return turn(
+            rpc,
+            thread,
+            { prompt: input, onText, schema, effort },
+            null,
+            bound,
+          );
+        } finally {
+          bound.removeEventListener("abort", stop);
+        }
+      },
+    );
+  }
   const expiry = new AbortController();
   const startup = setTimeout(() => expiry.abort(timeout()), 30000);
   const deadline = setTimeout(() => expiry.abort(timeout()), 15 * 60 * 1000);
@@ -1013,44 +1192,18 @@ export async function run({
           "此 Codex 版本未验证独立续答上下文，未发送答复",
         );
       if ((write || read) && version !== verifiedVersion) throw isolation();
-      const state = { models: [], model: "", learningModels: [] };
+      const state = { models: [], model: "" };
       await discover(rpc, state, model);
-      if (
-        openInput &&
-        (state.account !== accountRef ||
-          !state.learningModels.some(
-            (m) => m.model === model && m.efforts.includes(effort),
-          ))
-      )
-        throw isolation();
       const thread = await start(rpc, empty, state.model, {
         write,
         continuation: !!checkpoint,
         read,
       });
-      if (openInput) {
-        prompt = await openInput({
-          agent: "Codex",
-          accountRef: state.account,
-          model: thread.model,
-          effort,
-          sessionId: thread.thread.id,
-          isolated: true,
-        });
-        bound.throwIfAborted();
-        if (typeof prompt !== "string" || !prompt.trim()) throw protocol();
-      }
       clearTimeout(startup);
       return turn(
         rpc,
         thread,
-        {
-          prompt,
-          onText,
-          schema,
-          checkpoint,
-          effort: openInput ? effort : undefined,
-        },
+        { prompt, onText, schema, checkpoint },
         copy,
         bound,
       );

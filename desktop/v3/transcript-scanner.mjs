@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { codexHistorySource, nativeDirectory } from "./history-source.mjs";
 import { agyHistorySource } from "./agy-history.mjs";
+import { promptVersion } from "./learning-access.mjs";
 import { durableLocator } from "./learning-scanner.mjs";
 import {
   historyProgress,
@@ -614,7 +615,7 @@ export function liveTranscriptEvents(
 
 function processor(value) {
   if (value == null) return null;
-  const { agent, accountRef, expiry, contractVersion } = value;
+  const { agent, accountRef, expiry } = value;
   const stage = (kind) => {
     const model = value[kind]?.model ?? value[kind + "Model"];
     const effort = value[kind]?.effort ?? value.effort?.[kind];
@@ -628,8 +629,7 @@ function processor(value) {
   requireValue(
     agents.includes(agent) &&
       token(accountRef) &&
-      (expiry == null || time(expiry)) &&
-      (contractVersion == null || token(contractVersion)),
+      (expiry == null || time(expiry)),
     "请核实处理账号",
   );
   return {
@@ -639,7 +639,8 @@ function processor(value) {
     verify: stage("verify"),
     allowPrevious: value.allowPrevious === true,
     ...(expiry && { expiry }),
-    ...(contractVersion && { contractVersion }),
+    // Only a new preview/confirmation can pin the current host protocol.
+    contractVersion: promptVersion,
   };
 }
 
@@ -791,9 +792,11 @@ const batchKey = (id) => "rangeBatch:" + id;
 const pointKey = (id, ordinal) => "rangePoint:" + id + ":" + ordinal;
 const snapshotKey = (id) => "rangeSnapshot:" + id;
 const active = (b) =>
-  b && !["paused", "revoked", "cancelled"].includes(b.state);
+  b && !["paused", "pending", "revoked", "cancelled"].includes(b.state);
 const complete = (p) =>
   ["written", "no_content", "processed"].includes(p?.state);
+const outdated = (b) =>
+  b.processorPlan && b.processorPlan.contractVersion !== promptVersion;
 const usableProof = (p, entry) =>
   p?.proof && p.sourceRev === entry.sourceRev ? p.proof : null;
 
@@ -896,34 +899,85 @@ export function createTranscriptScanner(ctx) {
     }
     return result;
   }
-  function priorFor(snapshotId, plan) {
-    const prior = new Map();
-    // A newer progress update to a different batch must not erase a
-    // withdrawal. Only an explicit re-learning grant can lift the block.
-    const decisions = new Map();
-    const history = batches();
-    for (const b of history) {
-      if (b.state === "revoked" || b.relearn)
+  const deliveryBlocked = (sourceRef) =>
+    ctx.episodeLearning?.deliveryBlocked?.(sourceRef) === true;
+  function withdrawals(history) {
+    // Journal order is last write, not grant order. A late checkpoint on
+    // a previous relearn batch cannot acknowledge a subsequent withdrawal.
+    const revoked = new Map();
+    for (const b of history)
+      if (b.state === "revoked")
         for (const ref of b.grantRefs)
-          if (!decisions.has(ref)) decisions.set(ref, b.state === "revoked");
+          if (!revoked.has(ref)) revoked.set(ref, b.batchId);
+    return (ref) => {
+      // The pipeline may have durably withdrawn before the range update.
+      const marker = db.get("episodeWithdrawn:" + hash(ref));
+      if (marker || revoked.has(ref))
+        return hash(revoked.get(ref), marker?.rev);
+    };
+  }
+  function priorFor(snapshot, plan, relearn) {
+    const prior = new Map();
+    const history = batches();
+    const withdrawn = withdrawals(history);
+    const selected = new Map();
+    const at = now();
+    for (const entry of snapshot.entries) {
+      const ref = entry.sourceRef;
+      const withdrawal = withdrawn(ref);
+      if (deliveryBlocked(ref)) {
+        prior.set(ref, { unknown: true, blocked: true, withdrawal });
+        continue;
+      }
+      if (withdrawal) prior.set(ref, { withdrawal, blocked: !relearn });
+      selected.set(ref, entry);
     }
     for (const b of history) {
+      if (b.state === "revoked") continue;
+      const sameProtocol =
+        plan && b.processorPlan?.contractVersion === plan.contractVersion;
+      const inProgress =
+        ["queued", "running", "paused", "partial"].includes(b.state) &&
+        (!b.expiry || b.expiry > at);
       for (const e of members(b)) {
-        if (e.reused || e.blocked || prior.has(e.sourceRef)) continue;
+        const row = selected.get(e.sourceRef);
+        const prev = prior.get(e.sourceRef);
+        if (!row || e.reused || e.blocked || prev?.reuse) continue;
+        if (
+          prev?.withdrawal &&
+          (!b.relearn || prev.withdrawal !== e.withdrawal)
+        )
+          continue;
         const p = point(b.batchId, e.ordinal);
         const processed = complete(p);
-        const blocked = decisions.get(e.sourceRef) === true;
+        const changed = e.sourceRev !== row.sourceRev || e.end !== row.end;
+        // A different processor or a fresher snapshot does not create a
+        // second vote. A cancelled, unfinished session can be authorized anew.
         const reuse =
-          !blocked &&
-          b.state !== "cancelled" &&
-          hash(plan) === hash(b.processorPlan) &&
-          (processed || (!plan && p?.located) || b.snapshotId === snapshotId);
+          !changed &&
+          (plan
+            ? sameProtocol && (processed || inProgress)
+            : !b.processorPlan &&
+              b.state !== "cancelled" &&
+              (p?.located || b.snapshotId === snapshot.snapshotId));
+        const reanalyze = !!(
+          plan &&
+          !changed &&
+          outdated(b) &&
+          (processed || p?.analyzed)
+        );
+        // An amended grant covers only its own evidence. Prefer a matching
+        // result over later progress writes or an intervening local-only scan.
+        if (prev?.withdrawal && !reuse) continue;
+        if (prev?.batchId && !reuse && (!reanalyze || prev.reanalyze)) continue;
         prior.set(e.sourceRef, {
           batchId: b.batchId,
           ordinal: e.ordinal,
-          sourceRev: e.sourceRev,
+          contractVersion: b.processorPlan?.contractVersion,
+          withdrawal: prev?.withdrawal,
           processed,
-          blocked,
+          changed,
+          reanalyze,
           reuse,
         });
       }
@@ -932,8 +986,7 @@ export function createTranscriptScanner(ctx) {
   }
   function describe(snapshot, plan, relearn) {
     const { entries, ...view } = snapshot;
-    const prior = priorFor(snapshot.snapshotId, plan);
-    if (relearn) for (const [ref, p] of prior) if (p.blocked) prior.delete(ref);
+    const prior = priorFor(snapshot, plan, relearn);
     const stats = historyRanges(
       entries,
       view.sources,
@@ -1011,9 +1064,10 @@ export function createTranscriptScanner(ctx) {
         const p = prior.get(row.sourceRef);
         const entry = { ...row, ordinal };
         if (p?.blocked) entry.blocked = true;
-        else if (p?.reuse && p.sourceRev === row.sourceRev)
+        else if (p?.reuse)
           entry.reused = { batchId: p.batchId, ordinal: p.ordinal };
-        else if (p && p.sourceRev !== row.sourceRev)
+        else if (p?.withdrawal) entry.withdrawal = p.withdrawal;
+        else if (p?.changed)
           entry.previous = { batchId: p.batchId, ordinal: p.ordinal };
         return entry;
       });
@@ -1032,9 +1086,10 @@ export function createTranscriptScanner(ctx) {
       selectedCount: entries.length,
       processorPlan: plan,
       expiry: plan ? (plan.expiry ?? now() + 86400000) : null,
+      ...(!granted.length && range.unknown && { reasonCode: "unknown" }),
       state: granted.length
         ? "queued"
-        : range.unavailable
+        : range.unavailable || range.unknown
           ? "partial"
           : plan
             ? "completed"
@@ -1068,16 +1123,26 @@ export function createTranscriptScanner(ctx) {
       state,
       updatedAt,
     } = b;
+    const reasonCode = !["completed", "revoked", "cancelled"].includes(state)
+      ? outdated(b)
+        ? "protocol"
+        : b.reasonCode
+      : undefined;
     let last = updatedAt;
     let localFinished = 0;
     const progress = historyProgress(
       members(b).map((e) => {
         if (e.blocked) return { state: "skipped" };
         const owner = e.reused ? batch(e.reused.batchId) : b;
-        if (["revoked", "cancelled"].includes(owner.state))
-          return { state: "skipped" };
         const p = point(owner.batchId, e.reused?.ordinal ?? e.ordinal);
+        if (
+          owner.state === "revoked" ||
+          (owner.state === "cancelled" && !complete(p))
+        )
+          return { state: "skipped" };
         if (p) last = Math.max(last, p.updatedAt);
+        if (owner.state === "pending" && !complete(p))
+          return { ...p, state: "pending" };
         if (!processorPlan && p?.state === "located") localFinished++;
         return p ?? { state: "queued" };
       }),
@@ -1092,6 +1157,7 @@ export function createTranscriptScanner(ctx) {
       rangeKind,
       selectedCount,
       epoch,
+      ...(reasonCode && { reasonCode }),
       state:
         state === "located" && progress.located !== selectedCount
           ? "partial"
@@ -1407,7 +1473,16 @@ export function createTranscriptScanner(ctx) {
     )
       return;
     const controller = new AbortController();
+    const hold = (reasonCode) =>
+      serial(
+        () =>
+          batch(id).epoch === b.epoch &&
+          update(id, { state: "pending", reasonCode }),
+      );
     const run = async () => {
+      // A range can have committed without reaching the learning queue.
+      // Never normalize its persisted plan through processor() on restart.
+      if (outdated(b)) return hold("protocol");
       if (b.processorPlan && (!ctx.onHistoryBatch || b.expiry <= now())) {
         await serial(
           () => batch(id).epoch === b.epoch && update(id, { state: "waiting" }),
@@ -1423,13 +1498,23 @@ export function createTranscriptScanner(ctx) {
         b.epoch !== batch(id).epoch
       )
         return;
-      if (b.processorPlan)
+      if (b.processorPlan) {
+        if (ctx.episodeLearning?.has?.(id)) return;
+        // A dispatch or withdrawal may have landed during the range writes.
+        const withdrawn = withdrawals(batches());
+        for (const e of members(b)) {
+          if (e.reused || e.blocked) continue;
+          if (deliveryBlocked(e.sourceRef)) return hold("unknown");
+          const marker = withdrawn(e.sourceRef);
+          if (marker && (!b.relearn || marker !== e.withdrawal))
+            return hold("withdrawn");
+        }
         await ctx.onHistoryBatch({
           ...b,
           feeds: feeds(id),
           selectedCount: b.grantRefs.length,
         });
-      else await locate(b, controller.signal);
+      } else await locate(b, controller.signal);
     };
     const promise = run()
       .catch(async () => {
@@ -1461,6 +1546,8 @@ export function createTranscriptScanner(ctx) {
     const b = batch(d.batchId);
     requireValue(b);
     if (d.action === "status") return status(d.batchId);
+    if (d.action === "resume")
+      requireValue(!outdated(b), "学习规则已更新，请重新选择范围并授权");
     const state = new Map([
       ["pause", "paused"],
       ["resume", "queued"],
@@ -1470,9 +1557,11 @@ export function createTranscriptScanner(ctx) {
     requireValue(
       state &&
         b.state !== "revoked" &&
+        (b.state !== "pending" || ["cancelled", "revoked"].includes(state)) &&
         (b.state !== "cancelled" || state === "revoked") &&
         (state !== "queued" ||
-          ["paused", "waiting", "partial"].includes(b.state)),
+          (b.grantRefs.length &&
+            ["paused", "waiting", "partial"].includes(b.state))),
     );
     workers.get(b.batchId)?.controller.abort();
     await update(b.batchId, { state, epoch: b.epoch + 1 });
