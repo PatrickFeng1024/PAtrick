@@ -738,11 +738,18 @@ function projectIntent(s, basis) {
   );
 }
 
-export function contextReviewEligible(text, candidate, part, spec) {
+export function contextReviewEligible(
+  text,
+  candidate,
+  part,
+  spec,
+  checkList = false,
+) {
   if (!part.complete || part.private || spec.once || spec.suggested)
     return false;
   const buffer = Buffer.from(text);
   const [lo, hi] = candidate.quote;
+  if (checkList && itemContext(text, lo, hi) === null) return false;
   const left = buffer.subarray(0, lo).toString();
   const right = buffer.subarray(hi).toString();
   // Only unscoped labels can be omitted. A suffix like “要求” on its
@@ -964,6 +971,14 @@ export function presentProjectFact(quote) {
 // A parameter of the product is not a lifetime for the owner's statement.
 // Do not remove a calendar value or an expiry elsewhere in the sentence.
 function sharesName(claim, other) {
+  // ICU can merge a conjunction and part of the next short name. Check
+  // separately enumerated objects before falling back to word boundaries.
+  if (
+    other
+      .split(/和|与|及|、|或|跟|听|按|采用|建议|推荐|你的/u)
+      .some((part) => part.trim().length > 1 && claim.includes(part.trim()))
+  )
+    return true;
   for (const { segment, isWordLike } of segmenter.segment(other)) {
     if (
       isWordLike &&
@@ -978,6 +993,25 @@ function sharesName(claim, other) {
 const periodSetting =
   /(?:保存|保留|归档|留存)(?:期限|周期|时长)(?:设为|应为|为|是)\s*(?:[1-9]\d{0,2}|[一二三四五六七八九十百]{1,4})\s*(?:个?月|年|日|天)(?=[，,。；;！!.\s]|$)/gu;
 const ordering = /^\s*(?:\d{1,2}[.、）)]|[-*] )\s*/u;
+// Keep the recorded clause intact. Only the subject key can ignore a
+// leading enumeration, an optional possessive and the parameter's value.
+// Unsupported or compound values cannot bypass the add-only check.
+export function retentionSubject(raw) {
+  const value = core(raw).replace(ordering, "");
+  const match = Array.from(value.matchAll(periodSetting));
+  if (!match.length) return;
+  if (
+    match.length !== 1 ||
+    match[0].index + match[0][0].length !== value.length
+  )
+    return null;
+  const subject = value
+    .slice(0, match[0].index)
+    .trim()
+    .replace(/的$/u, "")
+    .trim();
+  return /^[\p{L}\d_-]{2,32}$/u.test(subject) ? subject : null;
+}
 const provisional =
   /例子|比如|示例|没定|还没|另定|待讨论|示意|演示|设想|试验|打算|准备|先做|考虑|说过|听说|建议如下|按建议|以下均|以上均|限用|限在|用于测试|范围为|从未|原先|曾经|原来|旧版|已经|当前默认|例外|除外|撤回|不成立|不想|不学/u;
 const detached =
@@ -1022,7 +1056,23 @@ function itemContext(text, at, end) {
   if (end > next) return null;
   const b = Buffer.from(text);
   const head = b.subarray(0, items[0]).toString();
-  if (head.trim() && !listHeading(head)) return null;
+  // Keep an independent, punctuated suggestion in the review context;
+  // no other free-form line can be discarded as a list introduction.
+  const prefix = head.trim().split(/\r?\n/u);
+  if (listHeading(prefix.at(-1))) prefix.pop();
+  if (prefix.length > 1) return null;
+  const lead = prefix[0]?.trim() ?? "";
+  if (
+    lead &&
+    (!suggestion.test(lead) ||
+      !/[。.!！]$/u.test(lead) ||
+      /[，,：:；;]|客户|同事|甲方|仅|限于|如果|只有|暂|以下|以上|适用|本次|针对|[。.!！]./u.test(
+        lead,
+      ) ||
+      dependency.test(lead) ||
+      reference.test(lead))
+  )
+    return null;
   const others = [
     b.subarray(items[0], items[i]).toString(),
     b.subarray(next).toString(),
@@ -1054,6 +1104,7 @@ function itemContext(text, at, end) {
       return null;
   }
   return {
+    lead,
     before: b.subarray(items[i], at).toString(),
     after: b.subarray(end, next).toString(),
   };
@@ -1118,7 +1169,7 @@ export function projectReviewEligible(text, candidate, part, spec) {
     )
   )
     return false;
-  if (spec.once) {
+  if (spec.once || retentionSubject(s) !== undefined) {
     const residual = s.replace(periodSetting, "");
     if (residual === s || expiry(residual) !== null) return false;
   }
@@ -1204,6 +1255,7 @@ export function projectReviewEligible(text, candidate, part, spec) {
     );
   };
   return (
+    (!sibling?.lead || context({ text: sibling.lead })) &&
     spans(sibling?.before ?? left, [], false).every(context) &&
     spans(sibling?.after ?? right, [], false, hi).every(context)
   );

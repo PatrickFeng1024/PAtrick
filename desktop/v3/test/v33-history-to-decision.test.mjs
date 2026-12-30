@@ -1308,3 +1308,29 @@ test("T17 留存参数对象与待导出列表可能重合时交还本人", asyn
     "apply",
   );
 });
+
+test("T17 留存对象中有无结构助词、对象名长短变化都不能绕开人工核实", async (t) => {
+  const receipt = "库存记录保存期限为3年。";
+  const standard = "以后库存记录的列表导出默认按创建时间排序。";
+  const { ctx } = await fixture(
+    t,
+    [standard, receipt],
+    [
+      [standard, "projectRule", null, "long"],
+      [receipt, "projectRule", null, "long"],
+    ],
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(refs.length, 2);
+  const ask = await desktop(t, ctx);
+  const chat = await ask({
+    goal: "核对库存记录的列表导出",
+    title: "库存记录的列表导出默认按什么排序？",
+    refs,
+  });
+  chat.expectQuestion();
+  assert.notEqual(
+    cognitivePolicy(ctx, chat.current, chat.question)?.status,
+    "apply",
+  );
+});

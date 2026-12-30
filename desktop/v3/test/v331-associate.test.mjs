@@ -1654,3 +1654,63 @@ test("T11 补关联只把获准的已确认条目提供给后续工作，重启�
     assert.equal(cases.length, 2);
   }
 });
+
+function selectAllReferences(f) {
+  selectRule(f, 0);
+  const orig = f.extract;
+  f.extract = (events) => {
+    const first = orig(events);
+    return {
+      ...first,
+      candidates: events.map((e) => {
+        const keys = Object.keys(e.units);
+        return {
+          ...first.candidates[0],
+          answerRef: e.ref,
+          first: keys[0],
+          last: keys.at(-1),
+        };
+      }),
+    };
+  };
+}
+test("T17 未登记时同时收到同种记录的不同期限，登记不能按遍历顺序定夺", async (t) => {
+  const texts = ["巡检记录的保存期限为3年。", "巡检记录保留期限为5年。"];
+  const f = await fixture(t, texts);
+  selectAllReferences(f);
+  await f.scan();
+  assert.deepEqual(
+    f.job().results.map((r) => r.reason),
+    ["awaitingProject", "awaitingProject"],
+  );
+  await f.project();
+  await f.boot();
+  await f.project();
+  assert.equal(f.items().length, 0);
+  assert.equal(f.ops().length, 0);
+  assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+});
+test("T17 已登记的期限版本不因空格、单位或后来的冲突而变化", async (t) => {
+  const texts = [
+    "检索日志的保存期限为3年。",
+    "检索日志的保存期限为3 年。",
+    "检索日志的保存期限为5 年。",
+  ];
+  const f = await fixture(t, texts);
+  await f.project();
+  selectAllReferences(f);
+  await f.scan();
+  const ops = f.ops();
+  const [item] = f.items();
+  assert.equal(ops.length, 1);
+  assert.equal(item.version, 1);
+  for (const i of [1, 2]) {
+    assert.equal(f.job().results[i].caseOnly, true);
+    assert.equal(f.job().results[i].reason, "contextUnclear");
+  }
+  await f.boot();
+  assert.deepEqual(f.ops(), ops);
+  assert.equal(f.items()[0].trigger, texts[0]);
+  assert.equal(f.items()[0].maturity, "active");
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});

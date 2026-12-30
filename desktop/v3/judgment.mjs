@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { productDefault } from "./learning-statements.mjs";
+import { productDefault, retentionSubject } from "./learning-statements.mjs";
 import { writingObject } from "./cognitive-index.mjs";
 import { ownerInput } from "./experience.mjs";
 import { matchesGrant } from "./delivery.mjs";
@@ -809,8 +809,24 @@ const componentAction =
 // A retention parameter only states the lifetime of named data. It
 // cannot change a separate export order or writing language. Keep the
 // entire object and all policy exclusions below for overlap checks.
-const retentionParameter =
-  /^[\p{L}\d_-]{2,14}(?:记录|日志|档案|凭证)的?(?:保存|保留|留存)期限(?:设为|应为|为|是)\s*(?:[1-9]\d{0,2}|[一二三四五六七八九十百]{1,4})\s*(?:个?月|年|日|天)[。！!]?$/u;
+function separateRetention(raw, terms) {
+  const name = retentionSubject(raw);
+  if (!name || !/^[\p{L}\d_-]{2,14}(?:记录|日志|档案|凭证)$/u.test(name))
+    return false;
+  const stem = (s) =>
+    normalize(s)
+      .replace(/的$/u, "")
+      .replace(/(?:记录|日志|档案|凭证)$/u, "")
+      .replace(/的$/u, "");
+  const owner = stem(name);
+  if (owner.length < 2) return false;
+  return terms.every((term) => {
+    const field = stem(term);
+    return (
+      field.length >= 2 && !owner.includes(field) && !field.includes(owner)
+    );
+  });
+}
 function independentOperation(r, protectedTerms) {
   const c = r.conditions;
   return (
@@ -823,7 +839,7 @@ function independentOperation(r, protectedTerms) {
     !["unknown", "any"].includes(c.object) &&
     r.trigger === r.action &&
     (componentAction.test(r.trigger) ||
-      (retentionParameter.test(r.trigger) &&
+      (separateRetention(r.trigger, protectedTerms) &&
         !/(?:所有|之前|之后|若|如果|当|预设|取消|这|该|只|仅|除|全部|必须|不得|不|在|任何|有效期|前提|导出|文档|报告|外部|内部|按)/u.test(
           r.trigger,
         ))) &&

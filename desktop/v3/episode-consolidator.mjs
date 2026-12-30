@@ -24,6 +24,7 @@ import {
   contextReviewEligible,
   projectReviewEligible,
   presentProjectFact,
+  retentionSubject,
   productDefault,
   overlaps,
   publishable,
@@ -857,8 +858,14 @@ export function materialize(job, c, events, question, proofs = []) {
       ? (naturalQuestion(q.text)?.title ?? q.text)
       : (q?.text ?? quote);
   const questionRanges = q && privacyRanges(q.text);
+  const retention =
+    currentProtocol && c.projectBasis === "projectRule"
+      ? retentionSubject(quote)
+      : undefined;
   const subject =
-    q && questionRanges?.length !== 0 ? "" : topicFor(context, kind);
+    q && questionRanges?.length !== 0
+      ? ""
+      : topicFor(retention ? retention + "保存期限" : context, kind);
   const topic = publishable(subject) && !privateQuote ? subject : "";
   const conditions =
     c.projectBasis === "projectRule" && qualified(quote)
@@ -954,17 +961,22 @@ export function materialize(job, c, events, question, proofs = []) {
     !!link &&
     !link.question &&
     !privateQuote;
+  // A retention parameter always takes the creation-only path, even
+  // when spaces make the duration look unlike an expiry to an old parser.
+  if (retention !== undefined && !caseReason) caseReason = "unverified";
   const unresolved = caseReason === "ambiguous" || caseReason === "unverified";
   const priorReview =
+    retention === undefined &&
     contextProtocol &&
     unresolved &&
     reviewable &&
     !a.influenced &&
     !link.influenced &&
-    contextReviewEligible(text, c, part, spec);
+    contextReviewEligible(text, c, part, spec, currentProtocol);
   // The text-wide risk signal may refer to a separate requirement. Never
   // override an event marker, a recommendation on this item, or a question.
   const projectReviewOnly =
+    retention !== null &&
     currentProtocol &&
     !priorReview &&
     (unresolved || caseReason === "once") &&

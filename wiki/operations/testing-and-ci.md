@@ -192,3 +192,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.4 回归**　在 `desktop/v3` 下运行 `node --test test/manual-followup.test.mjs test/composer-state.test.mjs test/native-chat.test.mjs test/v33-history-to-decision.test.mjs`。固定四个应答和八个应询问，合成原生接收端逐条核对。`node test/desktop-composer.mjs` 在已构建的 Electron 或指定的 `APP_BIN` 内验证键盘、切换工作、带图片关联与取消。真实测评按协议和来源分组，已完成的历史不因界面变化而重发。
 
 **3.3.5 回归**　在桌面目录执行 `node --test test/v335-*.test.mjs test/v331-associate.test.mjs test/v33-history-to-decision.test.mjs` 和 `npm run test:learning:ui`。检查限制和撤回、登记和旧证明、无提议和仅供参考、相同对象与无关规则的手答和代答。独立留出事先封存，诊断、随机组和定向组分别报告。
+
+**3.3.5 审阅回归**　上述用例新增同一保存参数的空格变体、不同值同时登记、既有版本保护、同一对象的结构助词和不同对象的前置建议。所有原句均为虚构，失败必须保留。

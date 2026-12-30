@@ -350,3 +350,69 @@ test("T17 愿望、实现计划或没有事实陈述的标题不能发布为项�
     );
   }
 });
+
+test("T17 不加邻句时，期限格式和同义字段均走同一只新增路径", () => {
+  const forms = ["3年", "3 年", "三 年", " 3 年", " 3 个月", "30天"];
+  const subjects = new Set();
+  for (const unit of forms) {
+    const q = "巡检记录的保存期限为" + unit + "。";
+    const v = restore(q, q);
+    assert.equal(v.projectReviewOnly, true, q);
+    assert.equal(v.conditions.audience, "unknown");
+    assert.equal(v.action, q);
+    assert.equal(v.quote, q);
+    subjects.add(v.topic);
+  }
+  assert.equal(subjects.size, 1);
+  for (const s of [
+    "巡检记录保留期限为5年。",
+    "巡检记录留存时长为四年。",
+    "巡检记录的保存周期设为1年。",
+  ]) {
+    const x = restore(s, s);
+    assert.equal(x.projectReviewOnly, true, s);
+    assert.ok(subjects.has(x.topic), s);
+  }
+  for (const s of [
+    "试行3 年，巡检记录的保存期限为 3 年。",
+    "巡检记录的保存期限为 3 年，暂定。",
+    "巡检记录的保存期限为 3 年，有效至明年。",
+    "巡检记录的保存期限为 3 年，仅限第一季度。",
+    "巡检记录的保存期限为 3 年。",
+  ]) {
+    const c =
+      s === "巡检记录的保存期限为 3 年。"
+        ? { candidate: { perItem: false } }
+        : {};
+    assert.equal(restore(s, s, c).caseOnly, true, s);
+  }
+});
+
+test("T17 编号列表前单独结束的其他对象建议与共享限定分开判断", () => {
+  const qs = ["1、装车单显示库区和货架。", "2、发货单隐藏内部成本。"];
+  for (const header of [
+    "配色听你的建议。",
+    "配色听你的建议。\n产品要求如下：",
+    "图标采用你推荐的配色。",
+    "仅在夜班执行以下两条。",
+    "听你的建议。",
+    "看板按你的建议。\n仅夜班：",
+    "发货单和装车单听你的建议。",
+    "按你的建议。",
+    "北站要求。",
+    "客户要求的配色听你的建议。",
+    "对于夜班，配色听你的建议。",
+    "仓库配色听你的建议。\n现在仅适用北站。",
+  ]) {
+    const ok = /^(?:配色听你|图标采用)/u.test(header);
+    for (const q of qs) {
+      const text = [header, ...qs].join("\n");
+      const x = restore(text, q);
+      assert.equal(!x.caseOnly, ok, header + q);
+      if (ok) {
+        assert.equal(x.owner, text);
+        assert.equal(x.projectReviewOnly, true);
+      }
+    }
+  }
+});
