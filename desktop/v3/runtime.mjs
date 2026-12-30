@@ -19,8 +19,9 @@ import { installFeishu } from "./feishu.mjs";
 export async function runtime(env) {
   let initialScan;
   const db = await openJournal(env.dir, (titles) => {
-    env.onPreview?.(titles);
+    const preview = env.onPreview?.(titles);
     initialScan = scanBudget(env.dir);
+    return preview;
   });
   const api = {};
   const views = [],

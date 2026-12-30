@@ -3,6 +3,8 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/startup.test.mjs
+  - desktop/v3/test/recovery.test.mjs
   - desktop/v3/test/v339-access.test.mjs
   - desktop/v3/test/v339-legacy.test.mjs
   - desktop/v3/test/v339-privacy.test.mjs
@@ -223,3 +225,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.8 真实留出**　[实测记录](../../docs/plans/PAtrick-V3.3/历史学习验收.md)分列原诊断、随机九与定向四。独立标注、原引用命中、生效、引用权限和本人后续选择分别验收。只向登记过该来源的处理端交出可用输入。额外全量标注只报告分歧，不在揭晓后改分母。
 
 **3.3.9 历史学习隐私**　在桌面目录运行 `node --test test/v339-*.test.mjs test/v33-history-to-decision.test.mjs test/learning-privacy.test.mjs test/v331-path-privacy.test.mjs` 与 `npm run test:learning:ui`。覆盖虚构中英文场景、字段组合、跨页关联、提取与复核、确认后中断、旧版回执、撤回与重启。按每条最差值判定，分别报告错放、只留本机和普通需求误拦。虚构题首次揭晓后只能作回归。真实对照先封存样本和评分规则，旧版也受新版的发送前限制。
+
+**启动预览顺序**　在桌面目录运行 `node --test test/startup.test.mjs test/recovery.test.mjs`。核对慢回调期间修改资料，必须保留未引用文件并拒写。异步回调报错时只提示预览未确认，不展示内部异常。

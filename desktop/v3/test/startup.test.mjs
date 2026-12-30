@@ -182,6 +182,51 @@ test("recheck previewed bytes before enabling writes", async (t) => {
   }
 });
 
+test("a slow preview must finish before replay, writes and cleanup", async (t) => {
+  const dir = await fixture(t);
+  const { current } = seed(dir);
+  const orphan = join(dir, "objects", hash("orphan"));
+  writeFileSync(orphan, "orphan");
+  const shown = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const opening = openJournal(dir, async () => {
+    shown.resolve();
+    await release.promise;
+    writeFileSync(current, "{}");
+  });
+  await shown.promise;
+  // Give the worker time to finish a replay if it ignores the callback.
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  release.resolve();
+  const db = await opening;
+  try {
+    assert.match(db.error, /只读 · 内容校验失败/);
+    await assert.rejects(db.save("work:b", {}), /只读/);
+    assert.equal(readFileSync(orphan, "utf8"), "orphan");
+  } finally {
+    await db.close();
+  }
+});
+
+test("failed host preview opens read-only without exposing the exception", async (t) => {
+  const dir = await fixture(t);
+  seed(dir);
+  const host = await runtime({
+    dir,
+    changed: () => assert.fail("unexpected change"),
+    async onPreview() {
+      throw Error("sensitive preview details");
+    },
+  });
+  try {
+    assert.equal(host.readOnly, true);
+    assert.equal(host.api.snapshot().error, "只读 · 启动预览未确认");
+    assert.deepEqual(Object.keys(host.api), ["snapshot"]);
+  } finally {
+    await host.close();
+  }
+});
+
 for (const name of ["events.db", "objects"]) {
   test("a linked " + name + " is not opened or cleaned up", async (t) => {
     const dir = await fixture(t);

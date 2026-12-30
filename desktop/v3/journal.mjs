@@ -36,12 +36,22 @@ export async function openJournal(dir, onPreview) {
     }
     records.set(row.key, row);
   };
-  w.on("message", ({ id, error, value, preview, batch }) => {
+  w.on("message", ({ id, error, value, preview, receipt, batch }) => {
     if (batch) {
       for (const r of batch) remember(r);
       return;
     }
-    if (preview) return onPreview?.(preview);
+    if (preview) {
+      // Do not pass host exceptions or private data back through the channel.
+      void Promise.resolve()
+        .then(() => onPreview(preview))
+        .then(
+          () => receipt.postMessage(true),
+          () => receipt.postMessage(false),
+        )
+        .finally(() => receipt.close());
+      return;
+    }
     const p = pending.get(id);
     pending.delete(id);
     if (error) p.reject(new Error(error));

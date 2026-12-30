@@ -1,4 +1,9 @@
-import { Worker, parentPort, workerData } from "node:worker_threads";
+import {
+  MessageChannel,
+  Worker,
+  parentPort,
+  workerData,
+} from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 import {
   mkdirSync,
@@ -72,7 +77,7 @@ function decode(r) {
 
 // Walk the primary key backwards under the writer's exclusive lock. Mark a
 // stream seen before filtering blank goals: never resurrect an older draft.
-function preview() {
+async function preview() {
   if (!(db.prepare("SELECT max(seq) AS n FROM events").get().n > 4096)) return;
   const seen = new Set(),
     titles = [];
@@ -92,7 +97,23 @@ function preview() {
     });
     if (titles.length === 50) break;
   }
-  if (titles.length) parentPort.postMessage({ preview: titles });
+  if (!titles.length) return;
+
+  // postMessage only queues the titles. The host can still be busy when
+  // replay reaches the last object. Wait for this preview's callback before
+  // rechecking the files or cleaning up anything in the data directory.
+  const { port1, port2 } = new MessageChannel();
+  const ack = Promise.withResolvers();
+  const deadline = setTimeout(() => ack.resolve(false), 30_000);
+  try {
+    port1.once("message", ack.resolve);
+    port1.once("close", () => ack.resolve(false));
+    parentPort.postMessage({ preview: titles, receipt: port2 }, [port2]);
+    if ((await ack.promise) !== true) throw Error("启动预览未确认");
+  } finally {
+    clearTimeout(deadline);
+    port1.close();
+  }
 }
 
 // Helpers read disjoint sets of immutable object names. They never open the
@@ -149,7 +170,10 @@ async function load(showPreview, replay = true) {
   try {
     if (!db) throw Error("资料目录或数据库链接无效");
     checkDirectory();
-    if (showPreview) preview();
+    if (showPreview) {
+      await preview();
+      checkDirectory();
+    }
     if (db.prepare("PRAGMA quick_check").get().quick_check !== "ok")
       throw Error("数据库损坏");
     for (const row of db
