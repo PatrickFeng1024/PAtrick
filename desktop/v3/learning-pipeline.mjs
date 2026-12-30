@@ -1,5 +1,7 @@
+import { compare, semanticId } from "./learning-comparison.mjs";
 import { resolveDirectory } from "./history-study.mjs";
 import {
+  originalDirectory,
   unboundDirectory,
   awaitingProject,
   projectAssociations,
@@ -27,6 +29,7 @@ import {
 } from "./learning-metrics.mjs";
 import {
   installLearningScanner,
+  checkReadOnlyGaps,
   durableLocator,
   scannerPlan,
   scannerChild,
@@ -309,16 +312,73 @@ export async function installEpisodeLearning(
   function remember(j, events) {
     verified.set(j.jobId, j.directoryBound ? events[0]?.directory : null);
   }
+  // A subsequent version can depend on a statement linked after the
+  // original scan. Validate that proof, not the other statements on its page.
+  function proofFor(j, op) {
+    if (typeof op?.opId !== "string" || !op.opId.trim()) return;
+    if (j.results.some((r) => r.association?.opId === op.opId)) return op;
+    const result = j.results.find(
+      (r) =>
+        !r.caseOnly &&
+        r.itemId === op.itemId &&
+        r.opId &&
+        r.association?.opId === r.opId &&
+        "project/" + r.association.projectId === op.scope,
+    );
+    if (!result) return;
+    const source = db.get("cognitive:op:" + hash(result.opId));
+    if (
+      source?.state === "confirmed" &&
+      source.itemId === op.itemId &&
+      source.scope === op.scope
+    )
+      return source;
+  }
+  // A registration changes neither the provenance nor the authority of an
+  // already confirmed, work-only reference. It remains unusable for votes.
+  function workReference(j, op) {
+    if (
+      !j.scanner ||
+      !j.directoryBound ||
+      j.projectId ||
+      op.state !== "confirmed" ||
+      op.maturity !== "emerging" ||
+      op.scope !== "work/" + (j.workId ?? j.sessionKey) ||
+      op.batchId !== j.batchId ||
+      op.grantRev !== j.grantRev ||
+      op.evidenceRefs.length !== 1 ||
+      op.evidenceRefs[0] !== j.jobId ||
+      !j.results.some(
+        (r) =>
+          !r.caseOnly &&
+          r.opId === op.opId &&
+          r.itemId === op.itemId &&
+          r.maturity === "emerging" &&
+          r.version === op.version,
+      )
+    )
+      return false;
+    const saved = db.get("cognitive:op:" + hash(op.opId));
+    return (
+      saved?.state === "confirmed" &&
+      saved.rev === op.rev &&
+      saved.inputDigest === op.inputDigest &&
+      saved.scope === op.scope
+    );
+  }
   function verifiedSource(id, op) {
     const j = rows.get(id);
     if (!verified.has(id) || !usable(j) || withheld.has(j.batchId))
       return false;
     const batch = batches.get(j.batchId);
-    if (j.directoryBound && !j.projectId && op.scope?.startsWith("project/"))
-      return associations.active(j, batch, op, verified.get(id));
+    if (j.directoryBound && !j.projectId && op.scope?.startsWith("project/")) {
+      const proof = proofFor(j, op);
+      return !!proof && associations.active(j, batch, proof, verified.get(id));
+    }
     return (
       permits(batch.grant, j, null, null, now()) &&
       (!j.directoryBound ||
+        (workReference(j, op) && !!originalDirectory(j, verified.get(id))) ||
         resolveDirectory(verified.get(id), db.all("project:")) === j.projectId)
     );
   }
@@ -353,18 +413,86 @@ export async function installEpisodeLearning(
       const granted = permits(b.grant, j, b.processorPlan, stage, now());
       if (previous)
         requireThat(
-          (b.allowPrevious &&
-            permits(owner.grant, j, b.processorPlan, stage, now())) ||
-            (b.supplemented && granted),
+          // A new request may narrow, never renew, the old processor grant.
+          permits(owner.grant, j, b.processorPlan, stage, now()) &&
+            (b.allowPrevious || (b.supplemented && granted)),
           "blocked",
         );
       else requireThat(granted, "grant");
     }
   }
-  async function read(j, b, stage, signal) {
-    checkAccess(j, b, stage, signal);
+  // A local read can outlive changes to either journal projection. Pin both
+  // even for a job whose evidence later proves unreadable.
+  function localReadVersion(j, b, signal) {
+    checkAccess(j, b, null, signal);
+    const withdrawn = db.get("episodeWithdrawn:" + fingerprint(j.sourceRef));
+    requireThat(
+      j.batchId === b.batchId &&
+        !!j.scanner === !!b.scanner &&
+        !!j.live === !!b.live &&
+        b.state === "running" &&
+        j.grantRev === b.grant.grantRev &&
+        (!withdrawn || (b.relearn && withdrawn.withdrawnAt <= b.createdAt)),
+      "grant",
+    );
+    requireThat(
+      batches.get(b.batchId) === b &&
+        rows.get(j.jobId) === j &&
+        db.get(batchKey(b.batchId))?.rev === b.rev &&
+        db.get(jobKey(j.jobId))?.rev === j.rev,
+      "version",
+    );
+    const plan = b.processorPlan;
+    if (j.scanner)
+      requireThat(
+        plan?.promptVersion && plan.promptVersion === j.extractorVersion,
+        "protocol",
+      );
+    const account = plan && ctx.quota?.[plan.agent]?.account;
+    requireThat(
+      account == null || account === plan.accountRef,
+      "ACCOUNT_CHANGED",
+    );
+    const study = j.live && db.get("workStudy:" + j.workId);
+    if (study)
+      requireThat(study.rev === j.grantRev && study.expiry > now(), "grant");
+    return fingerprint(
+      b.rev,
+      b.epoch,
+      b.grant.expiry,
+      j.rev,
+      j.state,
+      j.eventDigest,
+      j.sourceRev,
+      j.grantRev,
+      withdrawn?.rev,
+      !!store()?.sourceInvalid?.(j.sourceRef, j.sourceRev),
+      account,
+      study?.rev,
+      j.live && db.get("work:" + j.workId)?.rev,
+      j.scanner && scanner.readOnlyVersion(j, b, signal),
+    );
+  }
+  async function read(j, b, stage, signal, { readOnly = false } = {}) {
+    if (readOnly) requireThat(stage == null, "grant");
+    let version;
+    function check() {
+      if (!readOnly) return checkAccess(j, b, stage, signal);
+      const current = localReadVersion(j, b, signal);
+      version ??= current;
+      requireThat(current === version, "version");
+    }
+    check();
     return readers(j.accountRef, async () => {
-      checkAccess(j, b, stage, signal);
+      check();
+      if (readOnly)
+        requireThat(
+          j.located &&
+            !store()?.sourceInvalid?.(j.sourceRef, j.sourceRev) &&
+            (!j.scanner || j.locators?.length) &&
+            fingerprint(j.anchors) === j.eventDigest,
+          "source",
+        );
       let data;
       if (j.live) {
         const w = db.get("work:" + j.workId);
@@ -375,10 +503,20 @@ export async function installEpisodeLearning(
         const all = workEvents(w);
         data = j.range.map((id) => all.find((e) => e.eventId === id));
       } else if (j.scanner && j.locators)
-        data = await scanner.reread(j, signal);
+        data = await scanner.reread(j, signal, { readOnly });
       else data = await ctx.rereadLearning?.(structuredClone(j), signal);
-      checkAccess(j, b, stage, signal);
+      check();
       const events = data?.events ?? data;
+      if (readOnly) {
+        checkReadOnlyGaps(data?.gaps);
+        if (Array.isArray(events))
+          requireThat(
+            events.every(
+              (e) => e?.accountRef == null || e.accountRef === j.accountRef,
+            ),
+            "ACCOUNT_CHANGED",
+          );
+      }
       requireThat(
         Array.isArray(events) &&
           !data?.gaps?.length &&
@@ -397,12 +535,16 @@ export async function installEpisodeLearning(
           fingerprint(events.map(anchorEvent)) === j.eventDigest,
           "source",
         );
-        // The anchor digest above pins the scanner's original directory.
-        // Registering it during review must not change the online scope.
-        if (j.directoryBound && !unboundDirectory(j, events[0]?.directory))
+        // The anchor digest pins the original cwd. Only a local inspection
+        // may use the old unbound directory after registration.
+        const directory = events[0]?.directory;
+        if (readOnly && j.scanner)
+          requireThat(j.directoryBound === !!directory, "source");
+        if (readOnly && j.directoryBound && !j.projectId)
+          requireThat(originalDirectory(j, directory), "source");
+        else if (j.directoryBound && !unboundDirectory(j, directory))
           requireThat(
-            resolveDirectory(events[0]?.directory, db.all("project:")) ===
-              j.projectId,
+            resolveDirectory(directory, db.all("project:")) === j.projectId,
             "source",
           );
       }
@@ -538,13 +680,43 @@ export async function installEpisodeLearning(
       evidencePages.set(row.jobId, data);
       return data;
     }
-    async function recheck() {
+    const linked = new Map();
+    function checkAssociation(row, result, data) {
+      const op = db.get("cognitive:op:" + hash(result.opId));
+      requireThat(
+        rows.get(row.jobId) === row &&
+          op?.state === "confirmed" &&
+          op.itemId === result.itemId &&
+          op.scope === "project/" + result.association.projectId &&
+          associations.active(
+            row,
+            batches.get(row.batchId),
+            op,
+            data[0]?.directory,
+          ),
+        "source",
+      );
+      linked.set(row.jobId, result);
+    }
+    // Keep every approval live, but reread only the text that is going to
+    // this provider call. A final full pass guards adjudication and writes.
+    function checkGrants() {
       guard();
       for (const row of dependencies.values())
-        await read(row, b, j.stage, signal);
-      guard();
+        checkAccess(row, b, initial.stage, signal);
     }
-    async function call(text, parse) {
+    async function recheck(refs = dependencies.keys()) {
+      checkGrants();
+      for (const ref of refs) {
+        const row = dependencies.get(ref);
+        requireThat(row, "missing");
+        const data = await read(row, b, initial.stage, signal);
+        const associated = linked.get(row.jobId);
+        if (associated) checkAssociation(row, associated, data);
+      }
+      checkGrants();
+    }
+    async function call(text, parse, refs = [...dependencies.keys()]) {
       const start = now();
       const quota = db.get(quotaKey(plan));
       if (quota?.blocked && (!quota.retryAt || quota.retryAt > now()))
@@ -567,7 +739,7 @@ export async function installEpisodeLearning(
           stage: j.stage,
           signal: combined,
           prompt: text,
-          check: recheck,
+          check: () => recheck(refs),
           sessionUsed: (id) => {
             const k = fingerprint(id);
             if (sessions.has(k) || db.get("episodeSession:" + k)) return true;
@@ -582,15 +754,14 @@ export async function installEpisodeLearning(
               attempts: j.attempts + 1,
               session: fingerprint(id),
             });
-            for (const row of dependencies.values())
-              checkAccess(row, b, j.stage, signal);
+            checkGrants();
             token.sent = true;
           },
         }),
       ]);
       const result = parse(output.value);
       token.sent = false;
-      await recheck();
+      checkGrants();
       const ms = Math.max(0, now() - start);
       const key = timingKey(plan),
         prev = db.get(key);
@@ -607,7 +778,7 @@ export async function installEpisodeLearning(
       });
       const audit = {
         ...output.audit,
-        inputRefs: [...dependencies.keys()],
+        inputRefs: [...refs],
         inputDigest: hash(text),
       };
       return {
@@ -829,7 +1000,7 @@ export async function installEpisodeLearning(
         // A cross-page question can push an otherwise valid page over the
         // wire limit. Replan first; never truncate the original question.
         const tooLarge =
-          maskedPromptBytes(prompt) > inputLimit(plan, "extract");
+          maskedPromptBytes(prompt, true) > inputLimit(plan, "extract");
         const owners = page.filter((r) => j.anchors[r.index].actor === "owner");
         if (tooLarge && page.length > 1) {
           const pages = [...j.pages];
@@ -857,7 +1028,9 @@ export async function installEpisodeLearning(
         }
         // A supported page can contain a partial *proposal*. Its own result
         // is case-only. It does not imply that another source event was lost.
-        const gap = j.gap ?? (result.missing.length ? "missing" : null);
+        const gap =
+          j.gap ??
+          (result.missing.length || result.invalidRef ? "missing" : null);
         const extracted = j.cursor + 1 === j.pages.length;
         const waiting = extracted && gap && !candidates.length;
         const state = !extracted
@@ -885,14 +1058,19 @@ export async function installEpisodeLearning(
       }
       const c = j.candidates[j.cursor];
       async function restore(row, candidate, data) {
+        const refs = new Set([row.jobId]);
+        async function dependency(other) {
+          refs.add(other.jobId);
+          return readEvidence(other, "verify");
+        }
         const item = row.cases.find((x) => x.caseId === candidate.caseId);
         let question;
         if (item.question) {
           const q = rows.get(item.question.jobId);
           requireThat(usable(q), "missing");
-          question = (
-            q.jobId === row.jobId ? data : await readEvidence(q, "verify")
-          )[item.question.index];
+          question = (q.jobId === row.jobId ? data : await dependency(q))[
+            item.question.index
+          ];
           requireThat(shareQuestion(question), "private");
         }
         const proofs = [];
@@ -907,7 +1085,7 @@ export async function installEpisodeLearning(
             continue;
           for (const a of o.anchors)
             if (matchesDecisionProof(item, a)) {
-              if (o.jobId !== row.jobId) await readEvidence(o, "verify");
+              if (o.jobId !== row.jobId) await dependency(o);
               proofs.push(a.proof);
             }
         }
@@ -918,7 +1096,8 @@ export async function installEpisodeLearning(
           x.caseOnly = true;
           x.caseReason = "privacy";
         }
-        return x;
+        // Local provenance only. wire() projects an explicit field list.
+        return { ...x, refs: [...refs] };
       }
       const current = await restore(j, c, events);
       async function finishCandidate(result) {
@@ -974,12 +1153,16 @@ export async function installEpisodeLearning(
             usable,
             restore,
             readEvidence,
+            checkAssociation,
           );
       const { old, targetId, baseVersion, prior } = evidence;
       let group;
       try {
         group = verificationPages(
-          wire(current),
+          {
+            ...wire(current),
+            reviewMode: unbound ? "semanticOnly" : "compare",
+          },
           old.map(wire),
           targetId,
           baseVersion,
@@ -1010,10 +1193,20 @@ export async function installEpisodeLearning(
         group.map((p) => hash(p.text)),
       );
       let verdicts = j.groupDigest === digest ? j.verdicts : [];
-      const page = group[verdicts.length];
-      if (page) {
-        const { patch, result } = await call(page.text, (v) =>
-          parseVerification(v, page),
+      const sources = new Map([
+        ["c", current.refs],
+        ...old.map((x) => [x.ref, x.refs]),
+      ]);
+      // Continue in the same abortable task. Each completed page has its
+      // own journal checkpoint, so preemption never resends accepted pages.
+      while (verdicts.length < group.length) {
+        const page = group[verdicts.length];
+        const refs = new Set(page.refs.flatMap((ref) => sources.get(ref)));
+        const { patch, result } = await call(
+          page.text,
+          (v) =>
+            parseVerification(v, page, ctx.analyzeLearning?.numbered === true),
+          refs,
         );
         verdicts = [...verdicts, result];
         await update({
@@ -1022,8 +1215,8 @@ export async function installEpisodeLearning(
           verdicts,
           pageCount: group.length,
         });
-        if (verdicts.length < group.length) return;
       }
+      if (group.length > 1) await recheck();
       // The last response cannot write through an intervening edit or another producer.
       const target =
         !unbound && store()?.detail ? await store().detail(targetId) : prior;
@@ -1034,22 +1227,30 @@ export async function installEpisodeLearning(
         fail("version");
       const verdict = adjudicate(current, old, verdicts);
       const deps = [...dependencies.values()];
+      const disagreement = verdict.reason === "typeDisagreement";
       if (
-        current.projectBasis &&
-        (verdict.operation === "unchanged" ||
-          verdicts.some((v) => v.basis !== current.projectBasis))
+        disagreement ||
+        verdicts.some((v) => v.complete === false) ||
+        (current.projectBasis && verdict.operation === "unchanged")
       ) {
         await finishCandidate({
           caseOnly: true,
           operation: "unchanged",
           caseId: c.caseId,
-          reason: "review",
+          reason: disagreement ? "typeDisagreement" : "notSupported",
           dependencies: deps.map((d) => d.jobId),
         });
         return;
       }
       let result = {
         operation: verdict.operation,
+        // An explicitly endorsed no-op may be compared later, even when
+        // it did not write a new version. It is never an independent vote.
+        ...(current.explicit &&
+          verdict.operation === "unchanged" &&
+          verdicts.every(
+            (v) => v.operation === "unchanged" && v.agrees && !v.oppose.length,
+          ) && { confirmedUnchanged: true }),
         reason:
           verdict.operation === "conflict"
             ? "conflict"
@@ -1715,14 +1916,28 @@ export async function installEpisodeLearning(
     for (const id of op.evidenceRefs) {
       const j = rows.get(id);
       if (!usable(j) || (j.scanner && !scanner.ready)) return false;
-      if (j.directoryBound && !j.projectId && op.scope?.startsWith("project/"))
-        return associations.verify(j, batches.get(j.batchId), op);
+      if (
+        j.directoryBound &&
+        !j.projectId &&
+        op.scope?.startsWith("project/")
+      ) {
+        const proof = proofFor(j, op);
+        if (
+          !proof ||
+          !(await associations.verify(j, batches.get(j.batchId), proof))
+        )
+          return false;
+        // Provisional association checks its own unpublished local intent.
+        if (proof === op) return op.evidenceRefs.length === 1;
+        continue;
+      }
       if (!verified.has(id)) {
         const events = await read(
           j,
           batches.get(j.batchId),
           null,
           new AbortController().signal,
+          { readOnly: workReference(j, op) },
         );
         remember(j, events);
       }
@@ -1885,7 +2100,8 @@ export async function installEpisodeLearning(
       if (!cache.has(j.jobId))
         cache.set(j.jobId, {
           batch,
-          events: await read(j, batch, null, timeout),
+          version: localReadVersion(j, batch, timeout),
+          events: await read(j, batch, null, timeout, { readOnly: true }),
         });
       return cache.get(j.jobId).events;
     }
@@ -1938,8 +2154,16 @@ export async function installEpisodeLearning(
         });
       }
     }
-    for (const [id, { batch }] of cache)
-      checkAccess(rows.get(id), batch, null, timeout);
+    for (const [id, { batch, version, events }] of cache) {
+      const job = rows.get(id);
+      requireThat(localReadVersion(job, batch, timeout) === version, "version");
+      if (job.directoryBound && job.projectId)
+        requireThat(
+          resolveDirectory(events[0].directory, db.all("project:")) ===
+            job.projectId,
+          "version",
+        );
+    }
     const latest = store().detail(item.id);
     requireThat(
       latest &&
@@ -1951,43 +2175,93 @@ export async function installEpisodeLearning(
     );
     return details;
   };
+  function localCase(entry, events) {
+    const { job, index, reason, quote } = entry;
+    const event = events?.[index];
+    const anchor = job.anchors[index];
+    if (
+      !event ||
+      !anchor.trusted ||
+      anchor.actor !== "owner" ||
+      anchor.excluded
+    )
+      return { reason: "unavailable" };
+    let text = event.text;
+    if (Object.hasOwn(entry, "quote")) {
+      // A corrupt byte range must never fall back to the entire message.
+      if (
+        !Array.isArray(quote) ||
+        quote.length !== 2 ||
+        !quote.every(Number.isSafeInteger) ||
+        quote[0] < 0 ||
+        quote[0] >= quote[1] ||
+        quote[1] > anchor.length
+      )
+        return { reason: "unavailable" };
+      const bytes = Buffer.from(text).subarray(...quote);
+      text = bytes.toString("utf8");
+      if (!Buffer.from(text).equals(bytes)) return { reason: "unavailable" };
+    }
+    return { text, reason, at: anchor.at };
+  }
   async function readLocalCases(id, offset) {
     const batch = batches.get(id);
     requireThat(
-      !closed(batch) && batch.state !== "cancelled" && !withheld.has(id),
+      !stopped &&
+        !db.error &&
+        batch?.state === "running" &&
+        !withheld.has(id) &&
+        batch.grant &&
+        (batch.grant.expiry == null || batch.grant.expiry > now()),
       "grant",
     );
     requireThat(Number.isSafeInteger(offset) && offset >= 0, "locator");
-    const timeout = AbortSignal.timeout(15000),
-      items = [],
-      loaded = new Map();
+    const timeout = AbortSignal.timeout(15000);
+    const jobs = members(id);
+    const page = [];
     let total = 0;
-    for (const entry of localCases(members(id))) {
-      if (total++ < offset || items.length >= 8) continue;
-      const { job, index, reason, quote } = entry;
+    for (const entry of localCases(jobs))
+      if (total++ >= offset && page.length < 8) page.push(entry);
+
+    // Pin the entire page before the first await. A failed job is also a
+    // dependency, both for sibling quotes and for the final access check.
+    const loaded = new Map();
+    for (const { job } of page)
       if (!loaded.has(job))
-        loaded.set(job, await read(job, batch, null, timeout));
-      const event = loaded.get(job)[index];
-      requireThat(
-        event &&
-          job.anchors[index].actor === "owner" &&
-          !job.anchors[index].excluded,
-        "source",
-      );
-      const text = quote
-        ? Buffer.from(event.text)
-            .subarray(...quote)
-            .toString("utf8")
-        : event.text;
-      items.push({ text, reason, at: job.anchors[index].at });
+        loaded.set(job, { version: localReadVersion(job, batch, timeout) });
+    for (const [job, record] of loaded) {
+      try {
+        record.events = await read(job, batch, null, timeout, {
+          readOnly: true,
+        });
+      } catch (error) {
+        if (error?.code !== "source") throw error;
+      }
     }
-    for (const job of loaded.keys()) {
-      checkAccess(job, batch, null, timeout);
-      requireThat(rows.get(job.jobId) === job, "source");
+    const items = page.map((entry) =>
+      localCase(entry, loaded.get(entry.job).events),
+    );
+    const current = members(id);
+    requireThat(
+      current.length === jobs.length && jobs.every((j, i) => current[i] === j),
+      "version",
+    );
+    for (const [job, { version, events }] of loaded) {
+      requireThat(localReadVersion(job, batch, timeout) === version, "version");
+      if (events && job.directoryBound && job.projectId)
+        requireThat(
+          resolveDirectory(events[0].directory, db.all("project:")) ===
+            job.projectId,
+          "version",
+        );
     }
     requireThat(
       batches.get(id) === batch && !closed(batch) && !withheld.has(id),
       "grant",
+    );
+    requireThat(
+      !items.length || items.some((item) => "text" in item),
+      "source",
     );
     const end = offset + items.length;
     return { total, next: end < total ? end : null, rows: items };
@@ -2031,117 +2305,6 @@ function wire(x) {
   };
 }
 
-const semanticId = (c) => fingerprint(c.caseId, c.kind, c.quote, c.action);
-async function compare(
-  ctx,
-  j,
-  c,
-  current,
-  rows,
-  usable,
-  restore,
-  readEvidence,
-) {
-  const store = ctx.cognitive ?? ctx.cognitiveStore;
-  const lookup =
-    (await store?.lookup?.({
-      scope: current.scope,
-      query: current.topic,
-      kind: current.kind,
-    })) ?? [];
-  const same = lookup.find(
-    (x) =>
-      x.topic === current.topic &&
-      (x.kind === "memory" ||
-        fingerprint(x.conditions) === fingerprint(current.conditions)),
-  );
-  const targetId = same?.itemId ?? targetIdFor(current);
-  const prior = same ?? (await store?.detail?.(targetId));
-  requireThat(
-    !prior || (prior.origin === "automatic" && prior.enabled && !prior.problem),
-    "edited",
-  );
-  const invalidVersion =
-    new Map(j.invalidVersions).get(targetId) ??
-    ctx.db.get("episodeInvalidVersion:" + targetId)?.version;
-  const baseVersion = prior?.version ?? invalidVersion ?? 0;
-  const old = [],
-    seen = new Set();
-  const relevant = new Set();
-  for (const x of lookup) {
-    if (
-      x.itemId !== targetId &&
-      !x.matched &&
-      !x.conflict &&
-      !x.exceptions?.length &&
-      !x.counterRefs?.length
-    )
-      continue;
-    requireThat(x.origin === "automatic" && x.evidenceRefs?.length, "blocked");
-    for (const id of x.evidenceRefs) {
-      requireThat(usable(rows.get(id)), "blocked");
-      relevant.add(id);
-    }
-  }
-  for (const o of rows.values()) {
-    if (
-      !usable(o) ||
-      !o.extracted ||
-      (o.jobId === j.jobId && !j.cursor) ||
-      ["skipped", "failed"].includes(o.state)
-    )
-      continue;
-    if (
-      !relevant.has(o.jobId) &&
-      !(
-        ((j.projectId && o.projectId === j.projectId) ||
-          (j.workId && o.workId === j.workId) ||
-          o.sessionKey === j.sessionKey ||
-          current.scope === "global") &&
-        o.candidates.some(
-          (candidate) =>
-            candidate.topicHash === c.topicHash ||
-            (candidate.kind === "choice" && c.kind === "choice"),
-        )
-      )
-    )
-      continue;
-    const candidates =
-      o.jobId === j.jobId ? o.candidates.slice(0, j.cursor) : o.candidates;
-    // Compare only within the effective scope. Do this with metadata before
-    // requesting any earlier text or asking for an irrelevant grant.
-    const related = candidates.filter((other) => {
-      const work = "work/" + (o.workId ?? o.sessionKey);
-      const comparable =
-        other.scope === "project" && o.projectId
-          ? current.scope === "project/" + o.projectId
-          : other.scope === "global"
-            ? current.scope === "global" || current.scope === work
-            : current.scope === work;
-      return (
-        comparable &&
-        (other.topicHash === c.topicHash ||
-          (other.kind === "choice" && c.kind === "choice") ||
-          (relevant.has(o.jobId) &&
-            o.results.some(
-              (r) => r.itemId === targetId && r.caseId === other.caseId,
-            )))
-      );
-    });
-    if (!related.length) continue;
-    const data = await readEvidence(o, "verify");
-    for (const other of related) {
-      const key = semanticId(other);
-      if (seen.has(key) || key === semanticId(c)) continue;
-      const x = await restore(o, other, data);
-      if (x.scope !== current.scope || x.kind !== current.kind || x.caseOnly)
-        continue;
-      old.push({ ...x, ref: "o" + old.length });
-      seen.add(key);
-    }
-  }
-  return { targetId, baseVersion, prior, old };
-}
 function contribution(j, b, x, c, v, { targetId, baseVersion, prior }, deps) {
   if (prior && (Date.parse(prior.validFrom) > x.at || !prior.enabled)) return;
   if (x.validUntil != null && !(x.validUntil > x.at)) return;

@@ -1,4 +1,31 @@
-import { fingerprint, requireThat } from "./learning-access.mjs";
+import { fail, fingerprint, requireThat } from "./learning-access.mjs";
+
+// SOURCE can mean that the entire library changed. An unclassified READ
+// error cannot establish that the failure is confined to one transcript.
+const localGaps = new Set([
+  "CHANGED",
+  "MOVED",
+  "ENOENT",
+  "IDENTITY",
+  "MALFORMED",
+  "CONFLICT",
+  "EMPTY",
+  "TAIL",
+  "CUTOFF",
+  "LIMIT",
+  "UNSUPPORTED",
+]);
+
+export function checkReadOnlyGaps(gaps) {
+  if (!gaps?.length) return;
+  if (gaps.some((g) => g.code === "ACCOUNT_CHANGED")) fail("ACCOUNT_CHANGED");
+  if (gaps.some((g) => ["SOURCE", "PERMISSION", "GRANT"].includes(g.code)))
+    fail("grant");
+  requireThat(
+    gaps.every((g) => localGaps.has(g.code)),
+    "failed",
+  );
+}
 
 export function scannerPlan(p) {
   if (!p?.extractModel) return p;
@@ -119,15 +146,23 @@ export function installLearningScanner(ctx, service) {
     async checkpoint(job, page) {
       await api().checkpoint({ ...input(job), page });
     },
-    async reread(job, signal) {
+    readOnlyVersion(job, batch, signal) {
+      requireThat(connected && api(), "grant");
+      return api().readOnlyVersion(job, batch, signal);
+    },
+    async reread(job, signal, { readOnly = false } = {}) {
       // reread() opens the entire page. For a multi-event page, read it
       // once and compare every ordered locator before exposing any event.
-      if (job.locators.length > 1 || job.gapDigest) {
-        const page = await api().readRange({
+      if (readOnly || job.locators.length > 1 || job.gapDigest) {
+        const request = {
           ...input(job),
           cursor: job.cursorToken,
           signal,
-        });
+        };
+        const page = readOnly
+          ? await api().readOnlyRange(request)
+          : await api().readRange(request);
+        if (readOnly) checkReadOnlyGaps(page.gaps);
         requireThat(
           (job.gapDigest
             ? fingerprint(page.gaps) === job.gapDigest

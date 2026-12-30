@@ -878,7 +878,7 @@ for (const outcome of ["success", "DISCONNECTED", "CODEX"]) {
       const ctx = { api: {}, dir: f.cwd, providers: { Codex: { probe, run } } };
       installLearningProviders(ctx);
       const [{ plan }] = await ctx.api.learningProviders();
-      const result = { coverage: ["e0"], candidates: [], missing: [] };
+      const result = { coverage: ["e0"], candidates: [], unreadableRefs: [] };
       f.events = [finish([message(JSON.stringify(result))])];
       f.intercept = ({ method, id }, send, child) => {
         if (method === "initialize" && f.launches.length === 2)
@@ -917,7 +917,12 @@ for (const outcome of ["success", "DISCONNECTED", "CODEX"]) {
         dispatch,
         check,
       });
-      if (outcome === "success") assert.deepEqual((await call).value, result);
+      if (outcome === "success")
+        assert.deepEqual((await call).value, {
+          coverage: ["e0"],
+          candidates: [],
+          missing: [],
+        });
       else
         await assert.rejects(
           call,

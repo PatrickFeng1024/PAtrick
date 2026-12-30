@@ -40,6 +40,7 @@ async function fixture(t, scope = "project") {
     const prompt = await req.openInput({ ...req, sessionId, isolated: true });
     const data = JSON.parse(prompt.split("\n").at(-1));
     f.calls.push(data);
+    await f.onReply?.(data);
     if (f.disconnect && data.candidate?.quote === f.disconnect) {
       f.disconnect = null;
       throw Error("connection lost after dispatch");
@@ -256,4 +257,76 @@ test("同项目不同工作中的同主题工作级规则，无旧例许可也�
     assert.equal(d.candidate.scope, "work");
     assert.deepEqual(d.old, []);
   }
+});
+
+test("T11 按本页发送的证据核验，56条旧证据的回读量随证据数线性增长", async (t) => {
+  const f = await fixture(t);
+  const count = 56;
+  for (let n = 0; n < count; n++) await f.work("before" + n, [rule], true);
+  let reads = 0;
+  const get = f.ctx.db.get;
+  f.ctx.db.get = (key) => {
+    if (key.startsWith("work:before")) reads++;
+    return get(key);
+  };
+  f.calls.length = 0;
+  let writes = 0;
+  f.ctx.cognitive = {
+    async commit(input, check) {
+      await check();
+      writes++;
+      assert.equal(input.evidenceRefs.length, count + 1);
+      return { version: 1 };
+    },
+  };
+  const last = await f.work("final", [rule], true);
+  assert.equal(writes, 1);
+  assert.equal(last.state, "done");
+  const pages = f.calls.filter((c) => c.candidate);
+  assert.equal(pages.length, 8);
+  assert.equal(pages.flatMap((c) => c.old).length, count);
+  assert.ok(
+    pages.every(
+      (p) => p.old.length === 7 && !JSON.stringify(p).includes("before"),
+    ),
+  );
+  const row = f.ctx.db.all("episodeJob:").find((j) => j.workId === "final");
+  assert.deepEqual(
+    row.audits.slice(1).map((a) => a.inputRefs.length),
+    pages.map((p) => p.old.length + 1),
+  );
+  assert.equal(
+    new Set(row.audits.slice(1).flatMap((a) => a.inputRefs)).size,
+    count + 1,
+  );
+  t.diagnostic("old work reads: " + reads);
+  assert.ok(reads >= 4 * count && reads <= 6 * count);
+});
+
+test("T11 已核实的第一页在第二页返回前被改写，不能沿用第一份复核", async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 8; i++) await f.work("old" + i, [rule], true);
+  let commits = 0;
+  f.ctx.cognitive = {
+    async commit() {
+      commits++;
+      return { version: 1 };
+    },
+    async invalidateSource() {
+      return {};
+    },
+  };
+  let changed = false;
+  f.onReply = (data) => {
+    if (data.page !== 2) return;
+    const job = f.ctx.db.all("episodeJob:").find((j) => j.workId === "current");
+    const dep = job.audits.at(-1).inputRefs.find((id) => id !== job.jobId);
+    const old = f.ctx.db.get("episodeJob:" + dep);
+    f.ctx.db.get("work:" + old.workId).messages[0].text = order;
+    changed = true;
+  };
+  const status = await f.work("current", [rule], true);
+  assert.ok(changed);
+  assert.equal(commits, 0);
+  assert.notEqual(status.state, "done");
 });

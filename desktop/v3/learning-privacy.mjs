@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { safe } from "./experience.mjs";
+import { numberUnits, selectedUnit } from "./learning-units.mjs";
 import { extractContract, verifyContract } from "./learning-contract.mjs";
 
 // Keep offsets in JS string units while matching and slicing. Only the public
@@ -357,6 +358,7 @@ function verification(data, mask, measuring) {
     shape(row, [
       "ref",
       "scope",
+      "reviewMode",
       "kind",
       "conditions",
       "owner",
@@ -376,6 +378,9 @@ function verification(data, mask, measuring) {
     check(
       (row.scope == null ||
         ["work", "project", "global"].includes(row.scope)) &&
+        (row.reviewMode === undefined ||
+          (row === data.candidate &&
+            ["semanticOnly", "compare"].includes(row.reviewMode))) &&
         (row.kind == null || ["memory", "standard"].includes(row.kind)) &&
         (row.recommendationSeen == null ||
           typeof row.recommendationSeen === "boolean") &&
@@ -400,7 +405,7 @@ function verification(data, mask, measuring) {
 const token = (digest) => "⟦P:" + digest + "⟧";
 const sample = token("0".repeat(43)); // SHA-256, unpadded base64url
 
-function prepare(prompt, stage, key, owners) {
+function prepare(prompt, stage, key, owners, numbered) {
   check(typeof prompt === "string" && prompt.isWellFormed());
   const split = prompt.lastIndexOf("\n");
   const header = prompt.slice(0, split + 1);
@@ -466,6 +471,12 @@ function prepare(prompt, stage, key, owners) {
           wholeSafe(combined),
       );
     }
+    // Always inspect whole fields and adjacent values before numbering.
+    if (numbered && actual === "extract") {
+      for (const row of data.events) {
+        if (row.actor === "owner") numberUnits(row, owners?.get(row.ref));
+      }
+    }
     return header + JSON.stringify(data);
   } finally {
     tokens.clear();
@@ -473,9 +484,11 @@ function prepare(prompt, stage, key, owners) {
 }
 
 // A withheld field must never fit, even if the caller is only planning pages.
-export function maskedPromptBytes(fullPrompt) {
+export function maskedPromptBytes(fullPrompt, numbered = false) {
   try {
-    return Buffer.byteLength(prepare(fullPrompt));
+    return Buffer.byteLength(
+      prepare(fullPrompt, undefined, undefined, undefined, numbered),
+    );
   } catch (err) {
     if (err.code === "private") return Infinity;
     throw err;
@@ -487,7 +500,7 @@ export function maskedPromptBytes(fullPrompt) {
 function locate(source, part, parent, punctuation = false) {
   if (typeof part !== "string" || !part.trim() || !part.isWellFormed())
     return null;
-  const { text, raw, positions } = source;
+  const { text, raw } = source;
   const lo = parent?.from ?? 0,
     hi = parent?.to ?? text.length;
   // A short plain action such as "A" can occur inside a random digest.
@@ -504,6 +517,20 @@ function locate(source, part, parent, punctuation = false) {
   if (at === -1 || at !== segment.lastIndexOf(part)) return null;
   const from = lo + at,
     to = from + part.length;
+  const span = originalSpan(source, from, to);
+  if (!span) return null;
+  const { start, value } = span;
+  const base = parent?.start ?? 0,
+    scope = raw.slice(base, parent?.end);
+  if (
+    scope.indexOf(value) !== start - base ||
+    scope.lastIndexOf(value) !== start - base
+  )
+    return null;
+  return span;
+}
+
+function originalSpan({ positions, raw }, from, to) {
   function original(offset) {
     let shift = 0;
     for (const p of positions) {
@@ -516,16 +543,13 @@ function locate(source, part, parent, punctuation = false) {
   const start = original(from),
     end = original(to);
   if (start < 0 || end < 0) return null;
-  const value = raw.slice(start, end);
-  const base = parent?.start ?? 0,
-    scope = raw.slice(base, parent?.end);
-  if (
-    scope.indexOf(value) !== start - base ||
-    scope.lastIndexOf(value) !== start - base
-  )
-    return null;
-  return { from, to, start, end, value };
+  return { from, to, start, end, value: raw.slice(start, end) };
 }
+
+// Only locally restored objects are keys. A JSON reply cannot supply these
+// byte positions. No original text or reversible private map is retained.
+const locations = new WeakMap();
+export const selectedLocation = (candidate) => locations.get(candidate);
 
 function restoreCandidate(c, owners, used) {
   if (!record(c)) return c;
@@ -543,26 +567,42 @@ function restoreCandidate(c, owners, used) {
     return reject();
   // Leave unmasked prose to parseExtraction, including its punctuation
   // alignment and bounded retry for a completely malformed model response.
-  if (!source.positions.length) {
+  if (!source.bounds && !source.positions.length) {
     return [c.ownerQuote, c.action, c.reason].some(
       (v) => typeof v === "string" && marker.test(v),
     )
       ? reject()
       : c;
   }
-  const quote = locate(source, c.ownerQuote, undefined, true);
+  let quote;
+  if (source.bounds) {
+    if (Object.hasOwn(c, "ownerQuote")) return reject();
+    const selection = selectedUnit(source, c.first, c.last);
+    if (!selection) return reject();
+    quote = originalSpan(source, selection.from, selection.to);
+  } else quote = locate(source, c.ownerQuote, undefined, true);
   if (!quote) return reject();
   const positions = source.positions.filter(
     (p) => p.from >= quote.from && p.to <= quote.to,
   );
   if (positions.some((p) => used.has(p))) return reject();
   const result = { ...c, ownerQuote: quote.value };
+  if (source.bounds) {
+    delete result.first;
+    delete result.last;
+    const start =
+      source.offset + Buffer.byteLength(source.raw.slice(0, quote.start));
+    locations.set(
+      result,
+      Object.freeze([start, start + Buffer.byteLength(quote.value)]),
+    );
+  }
   for (const field of ["action", "reason"]) {
     if (c[field] == null) continue;
     const item = locate(
       source,
       c[field],
-      field === "action" ? quote : undefined,
+      field === "action" || source.bounds ? quote : undefined,
       field === "action",
     );
     if (
@@ -576,13 +616,18 @@ function restoreCandidate(c, owners, used) {
   return result;
 }
 
-export function maskLearningPrompt(fullPrompt, stage, signal) {
+export function maskLearningPrompt(
+  fullPrompt,
+  stage,
+  signal,
+  numbered = false,
+) {
   signal?.throwIfAborted();
   const owners = new Map();
   const key = randomBytes(32);
   let text;
   try {
-    text = prepare(fullPrompt, stage, key, owners);
+    text = prepare(fullPrompt, stage, key, owners, numbered);
   } finally {
     key.fill(0);
   }
@@ -603,6 +648,16 @@ export function maskLearningPrompt(fullPrompt, stage, signal) {
         return value;
       // Reject a mixed or misattributed response before exposing any
       // original prose. parseExtraction handles malformed page coverage.
+      if (numbered) {
+        if (
+          Object.hasOwn(value, "missing") ||
+          !Object.hasOwn(value, "unreadableRefs") ||
+          !Array.isArray(value.unreadableRefs)
+        )
+          return null;
+        const { unreadableRefs, ...reply } = value;
+        value = { ...reply, missing: unreadableRefs };
+      }
       const missing = value.missing ?? [];
       if (
         Object.keys(value).some(

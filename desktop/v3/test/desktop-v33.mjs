@@ -47,16 +47,16 @@ function installFixture() {
       conflict: 1,
       unchanged: 1,
     },
-    caseOnly: 3,
+    caseOnly: 9,
     rev: 1,
     learningBreakdown: {
       inputs: 8,
       localOnly: 3,
       untrusted: 1,
       privacy: 2,
-      proposals: 10,
-      caseOnly: 2,
-      readableCases: 3,
+      proposals: 16,
+      caseOnly: 8,
+      readableCases: 9,
       unverified: 1,
       active: 4,
       emerging: 1,
@@ -64,6 +64,8 @@ function installFixture() {
       pending: 1,
       reasons: {
         once: 1,
+        typeDisagreement: 2,
+        notSupported: 4,
         awaitingProject: 1,
         unverified: 1,
         independence: 1,
@@ -114,6 +116,7 @@ function installFixture() {
   const handlers = new Set();
   const fixture = (globalThis.fixture = {
     calls: [],
+    lateReads: 0,
     data,
     nextRead: "ok",
     async update() {
@@ -171,11 +174,27 @@ function installFixture() {
       const mode = fixture.nextRead;
       fixture.nextRead = "ok";
       if (mode === "error") throw Error("PRIVATE-ERROR");
-      if (mode === "wait")
+      if (mode === "wait") {
         await new Promise((resolve) => {
           fixture.release = resolve;
         });
+        return {
+          total: 1,
+          next: null,
+          rows: [
+            {
+              reason: "once",
+              get text() {
+                fixture.lateReads++;
+                return "PRIVATE-LATE";
+              },
+            },
+          ],
+        };
+      }
       if (mode === "empty") return { total: 0, next: null, rows: [] };
+      if (mode === "unavailable" || mode === "notSupported")
+        return { total: 1, next: null, rows: [{ reason: mode }] };
       if (mode === "restricted")
         return {
           total: 8,
@@ -197,22 +216,28 @@ function installFixture() {
           next: null,
           rows: [{ text: "PRIVATE-LIVE", reason: "unverified", at }],
         };
-      if (d.offset === 2)
+      if (d.offset === 8)
         return {
-          total: 3,
+          total: 9,
           next: null,
           rows: [{ text: "PRIVATE-LAST", reason: "unverified", at }],
         };
       return {
-        total: 3,
-        next: 2,
+        total: 9,
+        next: 8,
         rows: [
+          { text: "PRIVATE-FIRST <img>\n设置", reason: "once", at },
+          { reason: "unavailable" },
+          { text: "PRIVATE-FACT", reason: "typeDisagreement", at },
+          { reason: "unavailable", text: "HIDDEN-FORGED", at },
+          { text: "PRIVATE-RULE", reason: "notSupported", at },
           {
-            text:
-              mode === "wait" ? "PRIVATE-LATE" : "PRIVATE-FIRST <img>\n设置",
-            reason: "once",
-            at,
+            reason: "unavailable",
+            get text() {
+              throw Error("A placeholder must never be read");
+            },
           },
+          { text: "PRIVATE-SECOND", reason: "notSupported", at },
           {
             text: "PRIVATE-LONG" + "x".repeat(500),
             reason: "awaitingProject",
@@ -284,8 +309,8 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
     page.evaluate((mode) => {
       globalThis.fixture.nextRead = mode;
     }, mode);
-  const release = () =>
-    page.evaluate(async () => {
+  const release = async () => {
+    await page.evaluate(async () => {
       globalThis.fixture.release();
       await new Promise((resolve) =>
         globalThis.requestAnimationFrame(() =>
@@ -293,6 +318,8 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         ),
       );
     });
+    assert.equal(await page.evaluate(() => globalThis.fixture.lateReads), 0);
+  };
   const cleared = async () => {
     await page.locator(".range-case").first().waitFor({ state: "detached" });
     assert.doesNotMatch(await page.locator("body").textContent(), /PRIVATE-/);
@@ -317,6 +344,11 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   const history = progress.last();
   const live = progress.first();
   const original = pane.locator("blockquote").first();
+  const focused = async (locator) =>
+    assert.equal(
+      await locator.evaluate((el) => el === el.ownerDocument.activeElement),
+      true,
+    );
 
   await t.test(
     "existing setup selectors and privacy before online or local access",
@@ -416,7 +448,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
     },
   );
   await t.test(
-    "only explicit reads, separate counts, keyboard paging, safe text and close",
+    "review outcomes and unavailable positions survive keyboard paging without exposing hidden text",
     async () => {
       await history.press("Enter");
       await button("仅作案例").waitFor();
@@ -426,14 +458,47 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await expanded.getByText("待关联项目", { exact: true }).waitFor();
       await expanded.getByText("事件与写入明细", { exact: true }).click();
       await expanded.getByText(/原始事件 12.*唯一事件 11/).waitFor();
-      assert.doesNotMatch(await expanded.innerText(), /仅作案例 3/);
+      assert.doesNotMatch(await expanded.innerText(), /仅作案例 9/);
+      const reasons = expanded.locator(".range-reasons");
+      for (const [why, count] of [
+        ["复核分类不一致", "2"],
+        ["复核未确认", "4"],
+      ])
+        assert.equal(
+          await reasons
+            .locator("div")
+            .filter({ hasText: why })
+            .locator("dd")
+            .innerText(),
+          count,
+        );
+      assert.equal(await reasons.getByText("原文暂不可核对").count(), 0);
       assert.deepEqual(await readCalls(), []);
       assert.deepEqual(
         await expanded.locator(".range-metrics dd").allTextContents(),
-        ["8", "3", "1", "10", "2", "1", "4", "2", "1"],
+        ["8", "3", "1", "16", "8", "1", "4", "2", "1"],
       );
       await button("仅作案例").press("Space");
       await original.waitFor();
+      await focused(button("关闭案例"));
+      const cases = pane.getByRole("region", { name: "案例原话" });
+      assert.equal(await cases.getByRole("status").innerText(), "1–8 / 9");
+      const rows = cases.locator(".range-case");
+      assert.deepEqual(await rows.locator("b").allTextContents(), [
+        "仅限本次",
+        "原文暂不可核对",
+        "复核分类不一致",
+        "原文暂不可核对",
+        "复核未确认",
+        "原文暂不可核对",
+        "复核未确认",
+        "待关联项目",
+      ]);
+      for (const i of [1, 3, 5])
+        assert.equal(await rows.nth(i).textContent(), "原文暂不可核对");
+      assert.match(await rows.nth(2).innerText(), /PRIVATE-FACT.*项目现状/s);
+      assert.match(await rows.nth(4).innerText(), /PRIVATE-RULE.*适用条件/s);
+      assert.doesNotMatch(await pane.textContent(), /HIDDEN-FORGED/);
       assert.equal(await original.textContent(), "PRIVATE-FIRST <img>\n设置");
       assert.equal(await original.locator("img").count(), 0);
       await pane.getByText(/若以后也适用/).waitFor();
@@ -445,15 +510,19 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await expanded.getByText(/若原授权已过期.*重新选择范围/).waitFor();
       assert.equal(await button("上一页").isDisabled(), true);
       await fits();
-      await button("下一页").press("Enter");
+      await page.keyboard.press("Tab");
+      await focused(button("下一页"));
+      await page.keyboard.press("Enter");
       await pane.getByText("PRIVATE-LAST").waitFor();
+      await focused(button("关闭案例"));
+      assert.equal(await cases.getByRole("status").innerText(), "9–9 / 9");
       assert.doesNotMatch(await pane.textContent(), /PRIVATE-FIRST/);
       assert.equal(await button("下一页").isDisabled(), true);
       await button("上一页").click();
       await pane.getByText(/PRIVATE-FIRST/).waitFor();
       assert.deepEqual(
         await readCalls(),
-        [0, 2, 0].map((offset) => ({
+        [0, 8, 0].map((offset) => ({
           action: "cases",
           batchId: "history",
           offset,
@@ -461,12 +530,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       );
       await page.keyboard.press("Escape");
       await cleared();
-      assert.equal(
-        await button("仅作案例").evaluate(
-          (b) => b === b.ownerDocument.activeElement,
-        ),
-        true,
-      );
+      await focused(button("仅作案例"));
     },
   );
   await t.test(
@@ -486,6 +550,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       });
       await pane.getByText(/原授权已过期或失效.*重新选择范围/).waitFor();
       await cleared();
+      await focused(history);
       assert.equal(await button("仅作案例").count(), 0);
       await page.evaluate(async () => {
         const f = globalThis.fixture;
@@ -497,10 +562,96 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       assert.equal(await button("仅作案例").count(), 0);
       await page.evaluate(async () => {
         const f = globalThis.fixture;
-        f.data.learningBatches[0].learningBreakdown.readableCases = 3;
+        f.data.learningBatches[0].learningBreakdown.readableCases = 9;
         await f.update();
       });
       await button("仅作案例").waitFor();
+      await cleared();
+      assert.equal(
+        await button("仅作案例").getAttribute("aria-expanded"),
+        "false",
+      );
+    },
+  );
+  await t.test(
+    "losing eligibility or revoking the batch clears the page even after access returns",
+    async () => {
+      const trigger = button("仅作案例");
+      const before = await page.evaluate(() => globalThis.fixture.calls.length);
+      const access = (kind, allowed) =>
+        page.evaluate(
+          async ({ kind, allowed }) => {
+            const f = globalThis.fixture;
+            if (kind === "counts")
+              f.data.learningBatches[0].learningBreakdown.readableCases =
+                allowed ? 9 : 0;
+            else
+              f.data.historyBatches[0].state = allowed ? "partial" : "revoked";
+            await f.update();
+          },
+          { kind, allowed },
+        );
+      for (const kind of ["counts", "revocation"]) {
+        await trigger.press("Enter");
+        await original.waitFor();
+        if (kind === "counts") await live.focus();
+        await access(kind, false);
+        await trigger.waitFor({ state: "detached" });
+        await cleared();
+        await focused(kind === "counts" ? live : history);
+        await access(kind, true);
+        await trigger.waitFor();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        await cleared();
+
+        await next("wait");
+        await trigger.press("Space");
+        await pane.getByText("正在本机核对原话…").waitFor();
+        await access(kind, false);
+        await trigger.waitFor({ state: "detached" });
+        await focused(history);
+        await access(kind, true);
+        await trigger.waitFor();
+        await release();
+        await cleared();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+        assert.equal(await pane.locator(".range-cases").count(), 0);
+      }
+      // A new revision may arrive without an intermediate revoked snapshot.
+      await trigger.press("Enter");
+      await original.waitFor();
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.learningBatches[0].rev++;
+        await f.update();
+      });
+      await cleared();
+      await focused(history);
+      assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+      assert.deepEqual(
+        await page.evaluate(
+          (start) => globalThis.fixture.calls.slice(start),
+          before,
+        ),
+        Array(5).fill({ action: "cases", batchId: "history", offset: 0 }),
+      );
+    },
+  );
+  await t.test(
+    "an entirely unavailable page or a missing ordinary quote uses the existing read error",
+    async () => {
+      for (const mode of ["unavailable", "notSupported"]) {
+        await next(mode);
+        await button("仅作案例").press("Enter");
+        await pane
+          .getByRole("alert")
+          .filter({ hasText: "无法读取案例" })
+          .waitFor();
+        await cleared();
+        await focused(button("关闭案例"));
+        await page.keyboard.press("Escape");
+        await focused(button("仅作案例"));
+      }
     },
   );
   await t.test(
@@ -675,8 +826,21 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await fits();
       await button("Back", scope).click();
       await button("Back", scope).click();
-      await button("Cases only").click();
+      await button("Cases only").press("Space");
       await original.waitFor();
+      await focused(button("Close cases"));
+      const cases = pane.getByRole("region", {
+        name: "Original case excerpts",
+      });
+      await cases.getByText("Classification mismatch").waitFor();
+      await cases.getByText(/classified your words differently/).waitFor();
+      assert.equal(await cases.getByText("Not confirmed in review").count(), 2);
+      assert.equal(await cases.getByText(/Specify when it applies/).count(), 2);
+      assert.equal(
+        await cases.getByText("Original temporarily unavailable").count(),
+        3,
+      );
+      assert.doesNotMatch(await cases.innerText(), /HIDDEN-|Unknown time/);
       assert.match(await original.textContent(), /设置/);
       await pane.getByText(/If this should apply again/).waitFor();
       await pane
@@ -692,8 +856,9 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         0,
       );
       await fits();
-      await button("Close cases").click();
+      await page.keyboard.press("Escape");
       await cleared();
+      await focused(button("Cases only"));
       assert.doesNotMatch(await pane.innerText(), /\p{Script=Han}/u);
       await next("wait");
       await button("Cases only").click();
@@ -723,6 +888,7 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       });
       await pane.getByText("Revoking", { exact: true }).waitFor();
       await cleared();
+      await focused(live);
       assert.equal(await button("Cases only").count(), 0);
       await button("Import files and legacy sources").click();
       await button("Back to chat selection").waitFor();

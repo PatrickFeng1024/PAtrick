@@ -1,4 +1,4 @@
-import { useId, useState, useRef } from "react";
+import { useId, useLayoutEffect, useState, useRef } from "react";
 import {
   ArrowRight,
   Check,
@@ -581,6 +581,15 @@ function estimate(eta) {
 const caseReasons = {
   once: ["仅限本次", "若以后也适用，请说明长期要求和范围。"],
   scope: ["未能确认项目或范围", "请指明适用的项目或工作范围。"],
+  typeDisagreement: [
+    "复核分类不一致",
+    "提取和复核对原话的分类不同。请说明这是项目现状还是长期要求。",
+  ],
+  notSupported: [
+    "复核未确认",
+    "复核未能从原话中确认这项判断。请补充适用条件和例外。",
+  ],
+  unavailable: ["原文暂不可核对"],
   awaitingProject: [
     "待关联项目",
     "在项目中保存相同工作目录后，PAtrick 只在本机核对归属。",
@@ -625,30 +634,44 @@ function hasAddress(text) {
 
 function Breakdown({ data, batchId, canRead, showProjectHint }) {
   const [page, show] = useState(null);
+  const activeRead = useRef(null);
+  const section = useRef(null);
   const trigger = useRef(null);
   const panelId = useId();
+  // Batch remounts this section when access or the batch revision changes.
+  useLayoutEffect(() => {
+    const root = section.current;
+    return () => {
+      activeRead.current = null;
+      if (root.contains(document.activeElement))
+        root.closest("details")?.querySelector("summary")?.focus();
+    };
+  }, []);
   const reasons = Object.entries(caseReasons).filter(
     ([code]) => data.reasons?.[code] > 0,
   );
   const close = () => {
+    activeRead.current = null;
     show(null);
     trigger.current?.focus();
   };
   async function read(offset, previous = []) {
-    // Keep only page positions. A late response cannot replace a newer read.
+    // Keep only page positions. Never cache earlier originals for navigation.
     const request = { offset, previous, loading: true };
+    activeRead.current = request;
     show(request);
-    const finish = (result) =>
-      show((current) =>
-        current === request ? { offset, previous, ...result } : current,
-      );
+    const fail = () => {
+      if (activeRead.current === request) show({ offset, error: true });
+    };
     try {
       // This read must not refresh the app snapshot or put IPC errors in its global notice.
-      const { total, next, rows } = await globalThis.patrick.learningTask({
+      const result = await globalThis.patrick.learningTask({
         action: "cases",
         batchId,
         offset,
       });
+      if (activeRead.current !== request) return;
+      const { total, next, rows } = result;
       if (
         !Number.isSafeInteger(total) ||
         total < 0 ||
@@ -657,13 +680,16 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
         !Array.isArray(rows) ||
         rows.some(
           (row) =>
-            typeof row?.text !== "string" || typeof row.reason !== "string",
-        )
+            typeof row?.reason !== "string" ||
+            (row.reason !== "unavailable" && typeof row.text !== "string"),
+        ) ||
+        (rows.length && rows.every((row) => row.reason === "unavailable"))
       )
-        return finish({ error: true });
+        return fail();
       // Older hosts may still include restricted rows. Keep their position
       // for paging, but never put their original text in component state.
       const cases = rows.map((row) => {
+        if (row.reason === "unavailable") return { reason: "unavailable" };
         if (row.trusted === false || row.reason === "author")
           return { reason: "author" };
         if (
@@ -676,13 +702,14 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
           ? row
           : { reason: "review" };
       });
-      finish({ total, next, rows: cases });
+      show({ offset, previous, total, next, rows: cases });
     } catch {
-      finish({ error: true });
+      fail();
     }
   }
   return (
     <div
+      ref={section}
       className="range-breakdown"
       onKeyDown={(e) => {
         if (page && e.key === "Escape") {
@@ -761,10 +788,12 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
                   <div key={index} className="range-case">
                     <div className="lr-line">
                       <b>{why}</b>
-                      <small>{at ? date(at) : "时间未知"}</small>
+                      {reason !== "unavailable" && (
+                        <small>{at ? date(at) : "时间未知"}</small>
+                      )}
                     </div>
                     {text && <blockquote dir="auto">{text}</blockquote>}
-                    <small>{hint}</small>
+                    {hint && <small>{hint}</small>}
                   </div>
                 );
               })}

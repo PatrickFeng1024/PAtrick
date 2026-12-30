@@ -1,7 +1,7 @@
 import { hash } from "./journal.mjs";
 import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.3.1";
+export const promptVersion = "episode-3.3.2";
 export const fingerprint = (...args) => hash(JSON.stringify(args));
 export const fail = (code) => {
   throw Object.assign(Error(code), { code });
@@ -169,7 +169,12 @@ export function inputLimit(plan, stage) {
 
 export async function isolatedAnalysis(opts) {
   const { prompt, stage, signal } = opts;
-  const masked = maskLearningPrompt(prompt, stage, signal);
+  const masked = maskLearningPrompt(
+    prompt,
+    stage,
+    signal,
+    opts.analyze?.numbered === true,
+  );
   try {
     const receipt = await isolatedTransport({ ...opts, prompt: masked.text });
     await opts.check();

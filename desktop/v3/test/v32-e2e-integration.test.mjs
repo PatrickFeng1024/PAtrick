@@ -83,11 +83,12 @@ for (const agent of ["Codex", "Antigravity"])
           const result = data.events
             ? {
                 coverage: data.events.map((x) => x.ref),
-                missing: [],
+                unreadableRefs: [],
                 candidates: [
                   {
                     kind: "standard",
-                    ownerQuote: input,
+                    first: Object.keys(data.events[0].units)[0],
+                    last: Object.keys(data.events[0].units).at(-1),
                     answerRef: data.events[0].ref,
                     stance: "affirm",
                     scope: "global",
@@ -105,6 +106,8 @@ for (const agent of ["Codex", "Antigravity"])
                 oppose: [],
                 unrelated: [],
                 agrees: true,
+                complete: true,
+                basis: "other",
               };
           return { session, model, text: JSON.stringify(result) };
         },

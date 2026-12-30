@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { codexHistorySource, nativeDirectory } from "./history-source.mjs";
 import { agyHistorySource } from "./agy-history.mjs";
-import { promptVersion } from "./learning-access.mjs";
-import { durableLocator } from "./learning-scanner.mjs";
+import { promptVersion, requireThat } from "./learning-access.mjs";
+import { checkReadOnlyGaps, durableLocator } from "./learning-scanner.mjs";
 import {
   historyProgress,
   historyRanges,
@@ -861,11 +861,11 @@ export function createTranscriptScanner(ctx) {
     tail = result.catch(() => {});
     return result;
   };
+  const grantPage = (id, ordinal) =>
+    db.get("rangeGrant:" + id + ":" + Math.floor(ordinal / PAGE_SIZE));
   function entryAt(id, ordinal) {
     requireValue(token(id) && Number.isSafeInteger(ordinal) && ordinal >= 0);
-    const page = db.get(
-      "rangeGrant:" + id + ":" + Math.floor(ordinal / PAGE_SIZE),
-    );
+    const page = grantPage(id, ordinal);
     const entry = page?.entries[ordinal % PAGE_SIZE];
     requireValue(entry && entry.ordinal === ordinal);
     return entry;
@@ -1176,19 +1176,20 @@ export function createTranscriptScanner(ctx) {
     const b = batch(id);
     return put(batchKey(id), { ...b, ...patch, updatedAt: now() }, b.rev);
   }
-  function allowed(b, e, signal) {
+  function allowed(b, e, signal, readOnly = false) {
     signal?.throwIfAborted();
     stop.signal.throwIfAborted();
     const live = batch(b.batchId);
-    requireValue(
+    const permitted =
       active(live) &&
-        b.epoch === live.epoch &&
-        !e.reused &&
-        !e.blocked &&
-        !excluded(e.source, e.id) &&
-        (!b.expiry || b.expiry > now()),
-      "读取已暂停或授权已变化",
-    );
+      b.epoch === live.epoch &&
+      !e.reused &&
+      !e.blocked &&
+      !excluded(e.source, e.id) &&
+      (!b.expiry || b.expiry > now());
+    if (readOnly)
+      requireThat(permitted && !db.error && b.rev === live.rev, "grant");
+    else requireValue(permitted, "读取已暂停或授权已变化");
   }
   async function invalidate(e, reason) {
     // T7 wraps T5 on the host. Calling both would retire the same evidence
@@ -1207,17 +1208,70 @@ export function createTranscriptScanner(ctx) {
     }
     await invalidations.get(key);
   }
-  async function readRange({
-    batchId,
-    source,
-    ordinal,
-    cursor = null,
-    signal,
-  }) {
+  // Check the original range independently of the learning queue. This also
+  // runs after other jobs on the same page have finished, without opening
+  // the transcript again or creating a checkpoint.
+  function readOnlyVersion(job, owner, signal) {
+    const { batchId, ordinal } = job;
+    const b = batch(batchId);
+    const entry = entryAt(batchId, ordinal);
+    requireThat(
+      b &&
+        ["running", "partial", "completed"].includes(b.state) &&
+        b.expiry > now(),
+      "grant",
+    );
+    allowed(b, entry, signal, true);
+    requireThat(
+      entry.accountRef === job.accountRef &&
+        b.sourceRefs.includes(job.accountRef) &&
+        b.processorPlan?.accountRef === owner.processorPlan?.accountRef,
+      "ACCOUNT_CHANGED",
+    );
+    const version = b.processorPlan?.contractVersion;
+    requireThat(
+      b.batchId === owner.batchId &&
+        b.epoch === owner.epoch &&
+        b.snapshotId === owner.snapshotId &&
+        b.selectionDigest === owner.selectionDigest &&
+        b.cutoff === owner.cutoff &&
+        b.processorPlan?.agent === owner.processorPlan?.agent &&
+        (version === job.extractorVersion ||
+          (version == null && job.extractorVersion === "episode-3.3.0")) &&
+        ordinal < b.selectedCount &&
+        b.sources.includes(entry.source) &&
+        b.grantRefs.includes(job.sourceRef) &&
+        hash(entry.source, entry.accountRef, entry.id) === job.sourceRef &&
+        entry.source === job.source &&
+        entry.sourceRef === job.sourceRef &&
+        entry.sourceRev === job.sourceRev &&
+        entry.end === job.range.end &&
+        ordinal === job.range.ordinal,
+      "grant",
+    );
+    return hash(
+      b.rev,
+      b.state,
+      b.expiry,
+      grantPage(batchId, ordinal).rev,
+      entry,
+      point(batchId, ordinal)?.rev,
+    );
+  }
+  async function readRange(
+    { batchId, source, ordinal, cursor = null, signal },
+    readOnly = false,
+  ) {
     const b = batch(batchId),
       entry = entryAt(batchId, ordinal);
     requireValue(b && source === entry.source);
-    allowed(b, entry, signal);
+    const grantRev = readOnly && grantPage(batchId, ordinal).rev;
+    const check = () => {
+      allowed(b, entry, signal, readOnly);
+      if (readOnly)
+        requireThat(grantPage(batchId, ordinal)?.rev === grantRev, "grant");
+    };
+    check();
     const binding = hash(batchId, ordinal, entry.sourceRev, entry.end);
     if (cursor) {
       cursor = durableLocator(cursor);
@@ -1227,7 +1281,7 @@ export function createTranscriptScanner(ctx) {
       );
     }
     return read(source + ":" + entry.accountRef, async () => {
-      allowed(b, entry, signal);
+      check();
       const current = point(batchId, ordinal);
       const prior = entry.previous;
       const old = prior && entryAt(prior.batchId, prior.ordinal);
@@ -1247,7 +1301,8 @@ export function createTranscriptScanner(ctx) {
       let appended = incremental;
       const proof =
         usableProof(current, entry) || (incremental && previous.proof);
-      if (old && !incremental && !current) await invalidate(old, "CHANGED");
+      if (!readOnly && old && !incremental && !current)
+        await invalidate(old, "CHANGED");
       const readSignal = signal
         ? AbortSignal.any([signal, stop.signal])
         : stop.signal;
@@ -1261,27 +1316,37 @@ export function createTranscriptScanner(ctx) {
         });
       let result;
       try {
-        allowed(b, entry, signal);
+        check();
         result = await load(
           cursor?.value ?? (incremental ? previous.resume : null),
           proof,
         );
       } catch (error) {
-        allowed(b, entry, signal);
-        if (incremental && !cursor && !current && error.code === "CHANGED") {
+        check();
+        // Never retire evidence, invalidate a prior revision or retry from
+        // the beginning while inspecting a pinned page.
+        if (
+          !readOnly &&
+          incremental &&
+          !cursor &&
+          !current &&
+          error.code === "CHANGED"
+        ) {
           appended = false;
           await invalidate(old, "CHANGED");
-          allowed(b, entry, signal);
+          check();
           result = await load(null, null);
         } else {
           const code = safeGap(error, source).code;
-          if (code !== "ACCOUNT_CHANGED") await invalidate(entry, code);
+          if (!readOnly && code !== "ACCOUNT_CHANGED")
+            await invalidate(entry, code);
           result = { rows: [], gaps: [{ code }] };
         }
       }
-      allowed(b, entry, signal);
+      check();
       const gaps = (result.gaps ?? []).map((g) => safeGap(g, source));
-      if (
+      if (readOnly) checkReadOnlyGaps(gaps);
+      else if (
         gaps.some((g) =>
           ["MOVED", "SOURCE", "CHANGED", "IDENTITY", "UNSAFE", "READ"].includes(
             g.code,
@@ -1321,7 +1386,8 @@ export function createTranscriptScanner(ctx) {
       const next =
         value == null ? null : { value, binding, check: hash(value, binding) };
       const page = { events, gaps, next, done: !next && !gaps.length };
-      allowed(b, entry, signal);
+      check();
+      if (readOnly) return page;
       pending.set(page, {
         batchId,
         ordinal,
@@ -1587,7 +1653,9 @@ export function createTranscriptScanner(ctx) {
     list: preview,
     historyRange,
     feeds,
-    readRange,
+    readRange: (input) => readRange(input),
+    readOnlyRange: (input) => readRange(input, true),
+    readOnlyVersion,
     reread,
     status,
     checkpoint: (input) => serial(() => checkpoint(input)),

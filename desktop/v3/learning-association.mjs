@@ -1,7 +1,12 @@
 import { realpathSync, statSync } from "node:fs";
 import { hash } from "./journal.mjs";
 import { resolveDirectory } from "./history-study.mjs";
-import { fingerprint, promptVersion, requireThat } from "./learning-access.mjs";
+import {
+  fingerprint,
+  permits,
+  promptVersion,
+  requireThat,
+} from "./learning-access.mjs";
 import { adjudicate, materialize } from "./episode-consolidator.mjs";
 import { cognitiveFiles, topicPath } from "./cognitive-files.mjs";
 
@@ -13,23 +18,34 @@ export const targetIdFor = (x) =>
     x.kind === "standard" ? x.conditions : null,
   );
 
-// The first digest attests the actual cwd. The remaining digests are only
-// useful for detecting overlapping registrations, never for choosing a root.
-export function unboundDirectory(j, directory) {
+const previousVersion = "episode-3.3.1";
+
+// This identifies the scanner's original cwd, without granting permission to
+// associate it. Ancestors only detect overlapping registrations.
+export function originalDirectory(j, directory) {
   const refs = directory?.rootRefs;
   if (
-    j.scanner &&
+    j?.scanner === true &&
     !j.live &&
-    j.directoryBound &&
-    !j.projectId &&
-    j.extractorVersion === promptVersion &&
+    j.directoryBound === true &&
+    j.projectId == null &&
+    ["episode-3.3.0", previousVersion, promptVersion].includes(
+      j.extractorVersion,
+    ) &&
     directory?.scope === "directory" &&
     Array.isArray(refs) &&
     refs.length &&
-    refs.length <= 16 &&
-    refs.every((r) => typeof r === "string" && /^[a-f0-9]{64}$/.test(r))
-  )
+    refs.length <= 16
+  ) {
+    for (const r of refs)
+      if (typeof r !== "string" || !/^[a-f0-9]{64}$/.test(r)) return;
     return refs;
+  }
+}
+
+export function unboundDirectory(j, directory) {
+  if (j?.extractorVersion === promptVersion)
+    return originalDirectory(j, directory);
 }
 
 function exactProject(rootRefs, projects) {
@@ -37,6 +53,8 @@ function exactProject(rootRefs, projects) {
   if (id && resolveDirectory({ rootRefs: [rootRefs[0]] }, projects) === id)
     return projects.find((p) => p.id === id);
 }
+
+const workScope = (j) => "work/" + (j.workId ?? j.sessionKey);
 
 function proof(j, b, { index, rootRefs, audit, review, subject, direction }) {
   return fingerprint(
@@ -62,6 +80,24 @@ function proof(j, b, { index, rootRefs, audit, review, subject, direction }) {
     review,
     subject,
     direction,
+    // Preserve the exact 3.3.1 digest. New proofs also bind the reviewed
+    // work scope, before the owner has registered any project.
+    ...(j.extractorVersion === promptVersion ? [workScope(j)] : []),
+  );
+}
+
+function supportedReview(version, review, basis) {
+  return (
+    review?.agrees === true &&
+    Array.isArray(review.support) &&
+    review.support.length === 1 &&
+    review.support[0] === "c" &&
+    (!basis || review.basis === basis) &&
+    (version === promptVersion
+      ? review.reviewMode === "semanticOnly" && review.complete === true
+      : version === previousVersion &&
+        review.reviewMode === undefined &&
+        review.complete === undefined)
   );
 }
 
@@ -86,10 +122,12 @@ export function awaitingProject(
   )
     return { ...local, reason: "limited" };
   if (
+    j.extractorVersion !== promptVersion ||
+    current.scope !== workScope(j) ||
     verdict.operation !== "support" ||
     verdict.maturity !== "emerging" ||
     verdicts.length !== 1 ||
-    (current.projectBasis && verdicts[0].basis !== current.projectBasis) ||
+    !supportedReview(promptVersion, verdicts[0], current.projectBasis) ||
     j.gap ||
     j.recompute ||
     result.dependencies.length !== 1 ||
@@ -130,11 +168,76 @@ export function projectAssociations(
   let files;
   const operation = (id) => db.get("cognitive:op:" + hash(id));
   const projectFor = (a) => exactProject(a.rootRefs, db.all("project:"));
-  const resultFor = (j, op) =>
-    j.results.find((r) => r.association?.opId === op.opId);
-  function guard(j, b, a, project, signal) {
-    checkAccess(j, b, "extract", signal);
-    checkAccess(j, b, "verify", signal);
+  // remember() covers a whole scanner page. Only the individual confirmed
+  // operation that passed the read-only check may use that page's directory.
+  const verified331 = new WeakMap();
+
+  // The current protocol may recover an intent. For 3.3.1 both the
+  // operation and the corresponding result must already be final.
+  function associationFor(j, op) {
+    if (!op?.opId) return;
+    const r = j.results.find((r) => r.association?.opId === op.opId);
+    const a = r?.association;
+    if (!a || op.scope !== "project/" + a.projectId) return;
+    if (j.extractorVersion === promptVersion) return a;
+    if (
+      j.extractorVersion === previousVersion &&
+      j.scanner === true &&
+      !j.live &&
+      op.state === "confirmed" &&
+      typeof op.inputDigest === "string" &&
+      j.results[a.index] === r &&
+      !r.caseOnly &&
+      !r.reason &&
+      r.operation === "created" &&
+      r.maturity === "active" &&
+      r.opId === op.opId &&
+      r.itemId === op.itemId &&
+      r.version === op.version &&
+      r.dependencies?.length === 1 &&
+      r.dependencies[0] === j.jobId &&
+      op.maturity === "active" &&
+      op.relation === "create" &&
+      op.batchId === j.batchId &&
+      op.grantRev === j.grantRev &&
+      op.evidenceRefs?.length === 1 &&
+      op.evidenceRefs[0] === j.jobId &&
+      op.caseIds?.length === 1 &&
+      op.caseIds[0] === r.caseId &&
+      op.sources?.length === 1 &&
+      op.sources[0]?.sourceRef === j.sourceRef &&
+      op.sources[0].sourceRev === j.sourceRev
+    )
+      return a;
+  }
+  function guard(j, b, a, project, signal, op) {
+    const version = j.extractorVersion;
+    if (version === promptVersion) {
+      checkAccess(j, b, "extract", signal);
+      checkAccess(j, b, "verify", signal);
+    } else {
+      const saved = op && operation(a.opId);
+      requireThat(
+        version === previousVersion &&
+          saved?.state === "confirmed" &&
+          saved.rev === op.rev &&
+          saved.inputDigest === op.inputDigest,
+        "protocol",
+      );
+      // Check the original grants locally. Never request an online stage
+      // for the retired protocol or substitute the current processor plan.
+      checkAccess(j, b, null, signal);
+      const account = ctx.quota?.[b.processorPlan.agent]?.account;
+      requireThat(
+        account == null || account === b.processorPlan.accountRef,
+        "ACCOUNT_CHANGED",
+      );
+      for (const stage of ["extract", "verify"])
+        requireThat(
+          permits(b.grant, j, b.processorPlan, stage, now()),
+          "grant",
+        );
+    }
     const latest = projectFor(a);
     const range = db.get("rangeBatch:" + b.batchId);
     const withdrawal = db.get("episodeWithdrawn:" + fingerprint(j.sourceRef));
@@ -144,13 +247,14 @@ export function projectAssociations(
         !j.gap &&
         !j.projectId &&
         j.grantRev === b.grant.grantRev &&
+        b.processorPlan?.promptVersion === version &&
         b.scanner &&
         b.state === "running" &&
         ((!range && !b.snapshotId) ||
           (range?.epoch === b.epoch &&
             range.snapshotId === b.snapshotId &&
             range.selectionDigest === b.selectionDigest &&
-            range.processorPlan?.contractVersion === promptVersion &&
+            range.processorPlan?.contractVersion === version &&
             ["running", "partial", "completed"].includes(range.state) &&
             range.expiry > now())) &&
         (!withdrawal || (b.relearn && withdrawal.withdrawnAt <= b.createdAt)) &&
@@ -173,16 +277,17 @@ export function projectAssociations(
   // Bind only this result. Other results, even in the same message, retain
   // the scope and evidence of the original job.
   function active(j, b, op, directory) {
-    const a = resultFor(j, op)?.association;
+    const a = associationFor(j, op);
     if (
       !a ||
-      op.scope !== "project/" + a.projectId ||
-      fingerprint(unboundDirectory(j, directory)) !== fingerprint(a.rootRefs)
+      (j.extractorVersion === previousVersion &&
+        verified331.get(a) !== op.inputDigest) ||
+      fingerprint(originalDirectory(j, directory)) !== fingerprint(a.rootRefs)
     )
       return false;
     try {
       const project = projectFor(a);
-      guard(j, b, a, project);
+      guard(j, b, a, project, undefined, op);
       // The scanner rereads cwd at each write boundary. Between writes a
       // synchronous lookup must also reject a replaced or redirected root.
       const root = project.roots.find(
@@ -199,17 +304,21 @@ export function projectAssociations(
     }
   }
 
-  async function prepare(j, b, a, project, signal) {
-    guard(j, b, a, project, signal);
+  async function prepare(j, b, a, project, signal, op) {
+    guard(j, b, a, project, signal, op);
+    const c = j.candidates[a.index];
     requireThat(
       proof(j, b, a) === a.proof &&
         j.audits[a.audit]?.stage === "verify" &&
+        j.audits[a.audit].promptVersion === j.extractorVersion &&
+        supportedReview(j.extractorVersion, a.review, c.projectBasis) &&
         fingerprint(j.anchors) === j.eventDigest,
       "source",
     );
-    const events = await read(j, b, null, signal);
-    guard(j, b, a, project, signal);
-    const c = j.candidates[a.index];
+    const events = await read(j, b, null, signal, {
+      readOnly: j.extractorVersion === previousVersion,
+    });
+    guard(j, b, a, project, signal, op);
     const event = events[c.index];
     requireThat(
       c.caseId === j.results[a.index].caseId &&
@@ -218,7 +327,7 @@ export function projectAssociations(
         event.sourceRev === j.sourceRev &&
         [event, events[0]].every(
           (e) =>
-            fingerprint(unboundDirectory(j, e.directory)) ===
+            fingerprint(originalDirectory(j, e.directory)) ===
             fingerprint(a.rootRefs),
         ),
       "source",
@@ -247,7 +356,14 @@ export function projectAssociations(
       { targetId: targetIdFor(x), baseVersion: 0 },
       [j],
     );
-    requireThat(input && (!a.opId || a.opId === input.opId), "source");
+    requireThat(
+      input &&
+        (!a.opId || a.opId === input.opId) &&
+        (!op ||
+          (op.itemId === input.item.itemId &&
+            op.inputDigest === fingerprint(input))),
+      "source",
+    );
     remember(j, events);
     return input;
   }
@@ -293,20 +409,27 @@ export function projectAssociations(
   // The store can ask for verification after rename but before the original
   // result was settled. Only the exact, durable local intent may confirm it.
   async function verify(j, b, op) {
-    const a = resultFor(j, op)?.association;
-    const project = a && projectFor(a);
-    if (
-      !project ||
-      project.id !== a.projectId ||
-      op.scope !== "project/" + a.projectId ||
-      op.evidenceRefs.length !== 1
-    )
-      return false;
-    const input = await prepare(j, b, a, project, AbortSignal.timeout(15000));
+    const a = associationFor(j, op);
+    if (!a || op.evidenceRefs.length !== 1) return false;
+    const legacy = j.extractorVersion === previousVersion;
+    if (legacy) verified331.delete(a);
+    const project = projectFor(a);
+    if (!project || project.id !== a.projectId) return false;
+    const input = await prepare(
+      j,
+      b,
+      a,
+      project,
+      AbortSignal.timeout(15000),
+      op,
+    );
+    if (legacy) {
+      verified331.set(a, op.inputDigest);
+      return true;
+    }
     return (
-      op.inputDigest === fingerprint(input) &&
-      (op.state === "confirmed" ||
-        (a.projectRev === project.rev && vacant(input)))
+      op.state === "confirmed" ||
+      (a.projectRev === project.rev && vacant(input))
     );
   }
 
@@ -363,8 +486,13 @@ export function projectAssociations(
     // Check the entire set before its first write. Otherwise iteration order
     // would decide which of two opposing, equally reviewed rules wins.
     const directions = new Map();
-    for (const j of rows.values()) {
-      if (j.state !== "done" || j.invalid) continue;
+    const eligible = [...rows.values()].filter(
+      (j) =>
+        j.extractorVersion === promptVersion &&
+        j.state === "done" &&
+        !j.invalid,
+    );
+    for (const j of eligible) {
       for (const r of j.results) {
         const a = r.association;
         if (!a || !r.caseOnly) continue;
@@ -375,8 +503,7 @@ export function projectAssociations(
         else if (directions.get(key) !== a.direction) directions.set(key, null);
       }
     }
-    for (const row of rows.values()) {
-      if (row.state !== "done" || row.invalid) continue;
+    for (const row of eligible) {
       for (const [index, result] of row.results.entries()) {
         const a = result.association;
         if (

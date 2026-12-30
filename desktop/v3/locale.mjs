@@ -432,6 +432,11 @@ Markdown 原文|Markdown source
 若以后也适用，请说明长期要求和范围。|If this should apply again, state the ongoing requirement and its scope.
 未能确认项目或范围|Project or scope unclear
 请指明适用的项目或工作范围。|Specify the project or tasks this applies to.
+复核分类不一致|Classification mismatch
+提取和复核对原话的分类不同。请说明这是项目现状还是长期要求。|Extraction and review classified your words differently. Clarify whether you described current project behavior or set an ongoing requirement.
+复核未确认|Not confirmed in review
+复核未能从原话中确认这项判断。请补充适用条件和例外。|The review could not confirm this decision from your original words. Specify when it applies and any exceptions.
+原文暂不可核对|Original temporarily unavailable
 待关联项目|Awaiting project link
 在项目中保存相同工作目录后，PAtrick 只在本机核对归属。|Save the same working folder in a project. PAtrick checks the match on this device only.
 若原授权已过期，请在「设置 → 学习」重新选择范围并授权。|If the original authorization has expired, select the scope again in Settings → Learning and renew authorization.

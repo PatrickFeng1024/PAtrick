@@ -748,3 +748,54 @@ test("T9 · explicit quota receipt stays separate from delivery loss", async (t)
   assert.equal(f.service.deliveryBlocked("s"), false);
   assert.equal(f.calls.length, 1);
 });
+
+test("T11 补新批许可不能恢复已到期的旧复核用途许可", async (t) => {
+  const f = await fixture(t);
+  await f.run("first", { grant: grant(["first"], f.clock + 50) });
+  const limited = await f.run("next");
+  assert.equal(limited.reasonCode, "blocked");
+  f.clock += 100;
+  await f.service.supplement(
+    "next",
+    grant(["first", "next"], f.clock + 10000, 2),
+  );
+  await f.service.idle();
+  const status = await f.service.control({ batchId: "next", action: "status" });
+  assert.equal(status.reasonCode, "blocked");
+  assert.equal(f.calls.length, 3);
+  assert.equal(
+    f.calls.some((c) => c.data.old?.length),
+    false,
+  );
+});
+
+test("T10 未知回答引用留下缺口，同页可核实的标准仍复核并保存", async (t) => {
+  const f = await fixture(t);
+  f.answer = (d) => {
+    const out = answer(d);
+    if (d.events)
+      out.candidates.push({ ...out.candidates[0], answerRef: "e913" });
+    return out;
+  };
+  const status = await f.run();
+  assert.equal(status.processed, 0);
+  assert.equal(status.reasonCode, "missing");
+  assert.equal(status.learningBreakdown.active, 1);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.store.list().length, 1);
+});
+test("T11 普通标准被独立复核为项目事实时不得写入或充当旧票", async (t) => {
+  const f = await fixture(t);
+  f.answer = (d) =>
+    d.events
+      ? answer(d)
+      : { ...answer(d), basis: "projectFact", complete: true };
+  const status = await f.run();
+  assert.equal(status.processed, 1);
+  assert.equal(f.store.list().length, 0);
+  const row = f.ctx.db.all("episodeJob:")[0];
+  assert.equal(row.results[0].reason, "typeDisagreement");
+  assert.equal(row.results[0].caseOnly, true);
+  assert.equal(row.results[0].confirmedUnchanged, undefined);
+  assert.equal(row.results[0].association, undefined);
+});

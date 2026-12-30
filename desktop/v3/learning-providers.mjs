@@ -25,7 +25,8 @@ const schemas = {
       type: "array",
       items: object({
         answerRef: string,
-        ownerQuote: string,
+        first: string,
+        last: string,
         kind: enumeration(
           "fact",
           "projectFact",
@@ -47,7 +48,10 @@ const schemas = {
         recommendationSeen: { type: "boolean" },
       }),
     },
-    missing: refs,
+    unreadableRefs: {
+      type: "array",
+      items: { type: "string", pattern: "^e[0-9]{1,8}$" },
+    },
   }),
   verify: object({
     targetId: string,
@@ -66,6 +70,7 @@ const schemas = {
     oppose: refs,
     unrelated: refs,
     agrees: { type: "boolean" },
+    complete: { type: "boolean" },
     basis: enumeration("projectFact", "projectRule", "other"),
     difference: nullable,
   }),
@@ -253,7 +258,8 @@ export function installLearningProviders(ctx) {
     await ctx.episodeLearning.observeWork(work);
     return true;
   };
-  ctx.analyzeLearning ??= async ({
+  if (ctx.analyzeLearning) return bindHistory;
+  ctx.analyzeLearning = async ({
     stage,
     agent,
     accountRef,
@@ -304,5 +310,7 @@ export function installLearningProviders(ctx) {
       await rm(cwd, { recursive: true, force: true });
     }
   };
+  // The trusted adapter selects the wire format, never a model response.
+  ctx.analyzeLearning.numbered = true;
   return bindHistory;
 }

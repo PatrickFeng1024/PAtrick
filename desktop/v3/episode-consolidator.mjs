@@ -7,6 +7,7 @@ import {
   learningOptionId,
   privacyRanges,
   maskedPromptBytes,
+  selectedLocation,
 } from "./learning-privacy.mjs";
 import {
   core,
@@ -358,7 +359,7 @@ export function extractionPrompt(events, anchors, page, context = []) {
     );
   }
   const text = buildExtraction(events, anchors, page, context);
-  requireThat(Number.isFinite(maskedPromptBytes(text)), "private");
+  requireThat(Number.isFinite(maskedPromptBytes(text, true)), "private");
   return text;
 }
 
@@ -373,7 +374,7 @@ export function splitExtraction(
     withheld = [];
   let page = [];
   const measure = (rows) =>
-    maskedPromptBytes(buildExtraction(events, anchors, rows, context));
+    maskedPromptBytes(buildExtraction(events, anchors, rows, context), true);
   for (const [index, a] of anchors.entries()) {
     const e = events[index];
     if (a.excluded || a.actor === "other" || !a.length) continue;
@@ -395,6 +396,12 @@ export function splitExtraction(
       !linkedQuestions.has(index)
     )
       continue;
+    // Budget short answers by output capacity, not just input bytes. Flush
+    // before a question so it stays with its owner answer where possible.
+    if (page.filter((r) => anchors[r.index].actor === "owner").length >= 6) {
+      pages.push(page);
+      page = [];
+    }
     const range = { index, start: 0, end: a.length };
     if (measure([...page, range]) <= limit) {
       page.push(range);
@@ -482,6 +489,10 @@ export function parseExtraction(value, job, events, page) {
   );
   const missing = value.missing ?? [];
   requireThat(Array.isArray(missing) && missing.every((x) => refs.includes(x)));
+  const owners = new Map();
+  for (const row of page)
+    if (job.anchors[row.index].actor === "owner")
+      owners.set("e" + row.index, row);
   function decode(c) {
     shape(c, [
       "kind",
@@ -496,10 +507,9 @@ export function parseExtraction(value, job, events, page) {
       "recommendationSeen",
       "action",
     ]);
-    const row = page.find((r) => "e" + r.index === c.answerRef);
+    const row = owners.get(c.answerRef);
     requireThat(
       row &&
-        job.anchors[row.index].actor === "owner" &&
         [
           "fact",
           "projectRule",
@@ -528,13 +538,26 @@ export function parseExtraction(value, job, events, page) {
         !cutsRange(ranges, start) &&
         !cutsRange(ranges, end),
     );
-    const quote = excerpt(text, c.ownerQuote, ranges, start, end, true);
+    const selected = selectedLocation(c);
+    if (selected)
+      requireThat(
+        selected[0] >= start &&
+          selected[1] <= end &&
+          selected[0] < selected[1] &&
+          !cutsRange(ranges, selected[0]) &&
+          !cutsRange(ranges, selected[1]) &&
+          slice(text, ...selected) === c.ownerQuote,
+      );
+    const quote =
+      selected ?? excerpt(text, c.ownerQuote, ranges, start, end, true);
     const action =
       c.action == null
         ? quote
         : excerpt(text, c.action, ranges, ...quote, true);
     const reason =
-      c.reason == null ? null : excerpt(text, c.reason, ranges, start, end);
+      c.reason == null
+        ? null
+        : excerpt(text, c.reason, ranges, ...(selected ?? [start, end]));
     const projectBasis = ["projectFact", "projectRule"].includes(c.kind)
       ? c.kind
       : undefined;
@@ -585,7 +608,8 @@ export function parseExtraction(value, job, events, page) {
   // from the same answer. Coverage and explicit missing refs remain strict.
   const rejected = new Set(missing),
     decoded = new Map();
-  let retry = false;
+  let retry = false,
+    invalidRef = false;
   for (const c of value.candidates) {
     try {
       const d = decode(c);
@@ -606,15 +630,20 @@ export function parseExtraction(value, job, events, page) {
           "optionHash",
           "influenced",
           "projectBasis",
-        ].some((k) => prior[k] !== d[k])
+        ].some((k) => prior[k] !== d[k]) ||
+        fingerprint(prior.action, prior.reason) !==
+          fingerprint(d.action, d.reason)
       )
         prior.ambiguous = true;
     } catch (err) {
-      if (err.code !== "format" || !refs.includes(c?.answerRef)) throw err;
-      rejected.add(c.answerRef);
+      if (err.code !== "format") throw err;
+      // Only page-local owner refs can identify a source. Report a gap
+      // separately when there is no safe event to attach the failure to.
+      if (owners.has(c?.answerRef)) rejected.add(c.answerRef);
+      else invalidRef = true;
       // Empty quotes are the explicit per-proposal rejection sentinel of
       // isolatedAnalysis. Other all-malformed responses still get a retry.
-      if (c.ownerQuote !== "") retry = true;
+      if (c?.ownerQuote !== "") retry = true;
     }
   }
   const candidates = [...decoded.values()];
@@ -625,7 +654,8 @@ export function parseExtraction(value, job, events, page) {
           o.index === d.index &&
           o !== d &&
           o.quote[0] === d.quote[0] &&
-          o.stance !== d.stance,
+          (o.stance !== d.stance ||
+            (o.quote[1] === d.quote[1] && o.kind !== d.kind)),
       )
     )
       d.ambiguous = true;
@@ -634,9 +664,9 @@ export function parseExtraction(value, job, events, page) {
   // An attributable bad quote is a local case, not a missing source.
   // Store only indexes into the original evidence, never the invented text.
   const unverified = [...rejected]
-    .map((ref) => Number(ref.slice(1)))
-    .filter((i) => job.anchors[i].actor === "owner");
-  return { candidates, missing, unverified };
+    .filter((ref) => owners.has(ref))
+    .map((ref) => owners.get(ref).index);
+  return { candidates, missing, unverified, ...(invalidRef && { invalidRef }) };
 }
 
 function decision(link, question, answer, c, job) {
@@ -882,7 +912,10 @@ export function materialize(job, c, events, question, proofs = []) {
     caseId: c.caseId,
     quote,
     action,
-    owner: c.pageRange ? slice(text, ...c.pageRange) : text,
+    owner:
+      c.pageRange && (caseReason || !part.needsContext)
+        ? slice(text, ...c.pageRange)
+        : text,
     question: shareable ? q.text : undefined,
     options: shareable
       ? options.map((o) => ({ id: o.id, title: o.title }))
@@ -950,10 +983,11 @@ export function verificationPages(current, old, targetId, baseVersion, limit) {
       page: i + 1,
       targetId,
       baseVersion,
+      reviewMode: current.reviewMode,
     };
   });
 }
-export function parseVerification(value, page) {
+export function parseVerification(value, page, native = false) {
   shape(value, [
     "targetId",
     "baseVersion",
@@ -964,6 +998,7 @@ export function parseVerification(value, page) {
     "unrelated",
     "agrees",
     "basis",
+    "complete",
     "difference",
   ]);
   const {
@@ -993,6 +1028,7 @@ export function parseVerification(value, page) {
       Array.isArray(oppose) &&
       Array.isArray(unrelated) &&
       typeof agrees === "boolean" &&
+      (value.complete === undefined || typeof value.complete === "boolean") &&
       (value.basis == null ||
         ["projectFact", "projectRule", "other"].includes(value.basis)) &&
       (difference == null || typeof difference === "string"),
@@ -1010,7 +1046,13 @@ export function parseVerification(value, page) {
     support,
     unrelated,
     agrees: agrees && support.includes("c"),
-    ...(value.basis && { basis: value.basis }),
+    // Only legacy local adapters may omit the classification. Preserve a
+    // missing native classification as null across a checkpoint.
+    ...((native || value.basis) && { basis: value.basis ?? null }),
+    ...(page.reviewMode && { reviewMode: page.reviewMode }),
+    ...(native || value.complete !== undefined
+      ? { complete: value.complete === true }
+      : {}),
     difference: difference ? hash(difference) : null,
   };
 }
@@ -1054,12 +1096,14 @@ const failed = (x) => x.proofs?.some((p) => p.result !== "passed");
 export function adjudicate(current, others, verdicts) {
   requireThat(verdicts.length, "missing");
   const unchanged = { operation: "unchanged" };
+  const expected = current.projectBasis ?? "other";
+  if (verdicts.some(({ basis = "other" }) => basis !== expected))
+    return { ...unchanged, reason: "typeDisagreement" };
   // A rejected candidate cannot turn into a counterexample against an
   // existing rule. Likewise "limit" cannot invent a structured condition.
   if (
     current.caseOnly ||
-    (current.projectBasis &&
-      verdicts.some((v) => v.basis !== current.projectBasis)) ||
+    verdicts.some((v) => v.complete === false) ||
     current.once ||
     current.recommendation ||
     verdicts.some(
