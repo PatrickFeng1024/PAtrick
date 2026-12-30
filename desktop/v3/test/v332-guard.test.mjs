@@ -134,6 +134,7 @@ function review(basis, page = 1, reviewMode = "compare") {
       basis,
       complete: true,
       relation: "independent",
+      horizon: "ongoing",
       agrees: true,
       support: ["c"],
       oppose: [],

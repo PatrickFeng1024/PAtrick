@@ -70,6 +70,7 @@ function numberedCandidates({ ref, units }, proposals) {
           kind,
           stance: "affirm",
           duration,
+          recommendationSeen: false,
           scope: "project",
           action,
         },
@@ -152,6 +153,7 @@ async function fixture(t, texts, proposals = defaults) {
           agrees: true,
           basis: ["projectRule", "projectFact"].includes(kind) ? kind : "other",
           relation: "independent",
+          horizon: "ongoing",
           complete: true,
           difference: null,
         };
@@ -1184,4 +1186,125 @@ test("T16 · 保存后写入前的撤权保留草稿，只能取消未发送的�
   assert.equal(ctx.db.get("work:" + w.id).decisions.length, 0);
   assert.equal(editor.snapshot().text, text);
   assert.equal(chat.sent.length, 1);
+});
+
+test("T17 真实编号、整段复核和项目写入，届时仍需本人回答", async (t) => {
+  const receipt = "巡检记录的保存期限为3年。";
+  const second = "装车单显示库区和货架。";
+  const message = "图标采用你推荐的配色。" + receipt + second;
+  const { ctx, status, requests } = await fixture(
+    t,
+    [message, message],
+    [receipt, second].map((text) => [text, "projectRule", null, "long"]),
+  );
+  assert.equal(status.processed, 1, JSON.stringify(status.learningBreakdown));
+  const reviews = requests
+    .map((t) => JSON.parse(t.split("\n").at(-1)))
+    .filter((p) => p.candidate);
+  assert.deepEqual(
+    reviews.map((p) => p.candidate.quote),
+    [receipt, second],
+  );
+  assert.ok(reviews.every((p) => p.candidate.owner === message));
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(refs.length, 2);
+  for (const x of refs) {
+    assert.equal(x.maturity, "active");
+    assert.equal(x.trigger, x.action);
+    assert.equal(x.version, 1);
+    assert.equal(x.conditions.audience, "unknown");
+    assert.equal(x.conditions.workType, "unknown");
+    const raw = ctx.cognitive.detail(x.itemId);
+    assert.ok(raw.text.includes(x.trigger));
+    assert.ok(!raw.text.includes("推荐的配色"));
+  }
+  assert.equal(status.learningBreakdown.caseOnly, 2);
+  assert.equal(ctx.cognitive.lookup({ projectId: "elsewhere" }).length, 0);
+  const ask = await desktop(t, ctx);
+  for (const [goal, title] of [
+    ["核对巡检记录", "巡检记录保存多久？"],
+    ["核对装车单", "装车单要显示哪些字段？"],
+  ]) {
+    const chat = await ask({ goal, title, refs });
+    const w = chat.current;
+    assert.equal(w.status, "waiting");
+    assert.equal(activeQuestion(w)?.q.title, title);
+    assert.equal(!!w.question.manualOnly, title === "巡检记录保存多久？");
+    assert.notEqual(cognitivePolicy(ctx, w, chat.question)?.status, "apply");
+    assert.deepEqual(
+      chat.sent.map((x) => x.text),
+      [goal],
+    );
+    const reply = "本次先保留现状，之后另行核对。";
+    const opts = w.question.manualOnly
+      ? linked(w)
+      : { versioned: true, grantRev: ctx.settings().rev };
+    assert.equal(await typeReply(ctx, w, reply).send(w, false, opts), true);
+    const done = await chat.finish();
+    assert.equal(done.sessionId, w.sessionId);
+    assert.equal(done.decisions[0].channel, "desktop");
+    assert.deepEqual(
+      chat.sent.map((x) => x.text),
+      [goal, reply],
+    );
+  }
+});
+
+test("T17 只出现一次试用与范围标题时不登记长期标准", async (t) => {
+  const quote = "巡检记录的保存期限为3年。";
+  const { ctx, status, requests } = await fixture(
+    t,
+    ["以下仅为夜班试行。" + quote, quote + "本次演示除外。"],
+    [[quote, "projectRule", null, "long"]],
+  );
+  assert.equal(status.processed, 1, JSON.stringify(status.learningBreakdown));
+  assert.equal(status.learningBreakdown.caseOnly, 2);
+  assert.equal(ctx.cognitive.lookup({ projectId: "p" }).length, 0);
+  assert.ok(!requests.some((t) => JSON.parse(t.split("\n").at(-1)).candidate));
+});
+
+test("T17 同项目有明确的记录留存参数，独立的文档语言和库存排序仍按授权回答", async (t) => {
+  const receipt = "巡检记录的保存期限为3年。";
+  const { ctx } = await fixture(
+    t,
+    [rule, inventory, receipt],
+    [...defaults, [receipt, "projectRule", null, "long"]],
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(refs.length, 3);
+  const ask = await desktop(t, ctx);
+  for (const [goal, title, expected] of [
+    ["起草内部文档", languageQuestion, rule],
+    ["核对库存列表导出", inventoryQuestion, inventory],
+  ]) {
+    const chat = await ask({ goal, title });
+    await chat.permit();
+    checkSent(
+      await chat.finish(),
+      chat,
+      refs.find((r) => r.trigger === expected),
+    );
+  }
+});
+
+test("T17 留存参数对象与待导出列表可能重合时交还本人", async (t) => {
+  const receipt = "库存记录的保存期限为3年。";
+  const { ctx } = await fixture(
+    t,
+    [inventory, receipt],
+    [...defaults, [receipt, "projectRule", null, "long"]],
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(refs.length, 2);
+  const ask = await desktop(t, ctx);
+  const chat = await ask({
+    goal: "核对库存列表导出",
+    title: inventoryQuestion,
+    refs,
+  });
+  chat.expectQuestion();
+  assert.notEqual(
+    cognitivePolicy(ctx, chat.current, chat.question)?.status,
+    "apply",
+  );
 });

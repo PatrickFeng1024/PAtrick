@@ -125,11 +125,18 @@ export function manualFollowup(text) {
   const body = questionBody(text);
   if (!body?.last) return;
   const last = body.line;
+  // Retention is a duration, not the lifetime of a standing instruction.
+  // Keep this short literal question on the optional desktop-only route.
+  const duration =
+    /^(?!.*(?:据说|传闻|已经|了多久|提到|复述|说过|问过|谁|曾经|有人|原来|过去|例子|示例|反例|刚才))[\p{Script=Han}A-Za-z0-9][\p{Script=Han}A-Za-z0-9 ]{1,48}(?:保留|保存|留存|归档)(?:多久|多长时间|几年|几周)[?？]$/u.test(
+      last,
+    );
   if (
     last.length > 86 ||
-    !/^[\p{Script=Han}A-Za-z0-9][\p{Script=Han}A-Za-z0-9 ]*吗[？?]$/u.test(
-      last,
-    ) ||
+    (!duration &&
+      !/^[\p{Script=Han}A-Za-z0-9][\p{Script=Han}A-Za-z0-9 ]*吗[？?]$/u.test(
+        last,
+      )) ||
     /工具输出|日志|进度|正在|(?<!其)[他她]还?(?:需|要|应该)|无需|不用|不需|不应该/u.test(
       last,
     ) ||
@@ -142,6 +149,7 @@ export function manualFollowup(text) {
   )
     return;
 
+  if (duration) return last;
   // Distinguish modal verbs from compounds such as 纪要, 要素 and 需求.
   if (
     /(?:需要|应该|(?<![重主摘必概纲纪提简次首只不需])要(?![求点素旨紧领件])|(?<![刚供])需(?![要求]))\p{Script=Han}.*吗[？?]$/u.test(

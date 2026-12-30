@@ -139,6 +139,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
   const top = useRef(null);
   const range = view?.ranges.find((r) => kind === r.rangeKind);
   const batches = state.historyBatches ?? [];
+  const en = state.settings?.language === "en";
   const online = new Map(
     (state.learningBatches ?? []).map((v) => [v.batchId, v]),
   );
@@ -482,6 +483,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
                 {...{
                   b,
                   stats,
+                  en,
                   call,
                   run,
                   pending,
@@ -500,6 +502,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
             b={b}
             stats={online.get(b.batchId)}
             {...{
+              en,
               history,
               call,
               run,
@@ -857,9 +860,27 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
   );
 }
 
+function NoProposal({ count, en }) {
+  const verified = Number.isSafeInteger(count) && count >= 0;
+  return (
+    <p>
+      <strong>
+        {en ? "Analyzed inputs without proposals" : "已完成分析但无提议的输入"}{" "}
+        {verified ? count : en ? "Unverified" : "未核实"}
+      </strong>{" "}
+      <small>
+        {en
+          ? "Only inputs with complete receipts count. This includes routine tasks and does not measure missed requirements. Add missing details in the current chat. To correct the scope, disable the rule in Twin before editing it."
+          : "只统计回执完整的输入。普通任务也在其中，这个数字不等于漏学数。发现遗漏，可在当前对话补充“本项目以后……”。范围有误，可在「分身」先停用，再编辑。"}
+      </small>
+    </p>
+  );
+}
+
 function Batch({
   b,
   stats,
+  en,
   history,
   call,
   run,
@@ -1016,6 +1037,7 @@ function Batch({
               查看进程 · {labels[stats?.stage] ?? labels[state] ?? "等待调度"}
             </span>
           </summary>
+          <NoProposal count={breakdown?.noProposal} en={en} />
           {breakdown && (
             <Breakdown
               key={[

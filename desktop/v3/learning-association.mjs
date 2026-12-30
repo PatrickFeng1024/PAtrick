@@ -20,8 +20,9 @@ export const targetIdFor = (x) =>
 
 const version331 = "episode-3.3.1";
 const version332 = "episode-3.3.2";
+const version333 = "episode-3.3.3";
 const retiredAssociation = (version) =>
-  version === version331 || version === version332;
+  version === version331 || version === version332 || version === version333;
 
 // This identifies the scanner's original cwd, without granting permission to
 // associate it. Ancestors only detect overlapping registrations.
@@ -32,9 +33,9 @@ export function originalDirectory(j, directory) {
     !j.live &&
     j.directoryBound === true &&
     j.projectId == null &&
-    ["episode-3.3.0", version331, version332, promptVersion].includes(
-      j.extractorVersion,
-    ) &&
+    (j.extractorVersion === "episode-3.3.0" ||
+      retiredAssociation(j.extractorVersion) ||
+      j.extractorVersion === promptVersion) &&
     directory?.scope === "directory" &&
     Array.isArray(refs) &&
     refs.length &&
@@ -83,8 +84,8 @@ function proof(j, b, { index, rootRefs, audit, review, subject, direction }) {
     review,
     subject,
     direction,
-    // 3.3.2 added the original work scope. 3.3.3 adds relation inside
-    // the full review above. Never normalize a historical receipt.
+    // 3.3.2 added the work scope. The original review carries relation
+    // from 3.3.3 and horizon from 3.3.5. Never normalize a receipt.
     ...(j.extractorVersion === version331 ? [] : [workScope(j)]),
   );
 }
@@ -110,9 +111,16 @@ function supportedReview(version, review, basis) {
   if (!["projectFact", "projectRule", "other"].includes(expected)) return false;
   const complete =
     review.reviewMode === "semanticOnly" && review.complete === true;
-  if (version === promptVersion)
+  if (version !== promptVersion && Object.hasOwn(review, "horizon"))
+    return false;
+  if (version === promptVersion || version === version333)
     return (
-      complete && review.relation === "independent" && review.basis === expected
+      complete &&
+      review.relation === "independent" &&
+      review.basis === expected &&
+      (version === version333 ||
+        expected === "other" ||
+        review.horizon === "ongoing")
     );
   // Only historical local adapters could omit the ordinary classification.
   const { basis: recorded = "other" } = review;
@@ -127,6 +135,22 @@ function supportedReview(version, review, basis) {
     : !Object.hasOwn(review, "reviewMode") &&
         !Object.hasOwn(review, "complete");
 }
+
+// Only 3.3.3 could have confirmed a rule using the full owner context.
+// A historical receipt cannot authorize the new per-item interpretation.
+function historicalReview(version, x) {
+  if (x.requireHorizon || x.projectReviewOnly) return false;
+  if (version === version333 && x.projectBasis === "projectRule")
+    return x.requireRelation === true;
+  return !x.requireRelation && !x.contextReview;
+}
+
+const creationOnly = (value) =>
+  value?.baseVersion === 0 &&
+  value.relation === "create" &&
+  value.conflict === false &&
+  Array.isArray(value.counterRefs) &&
+  value.counterRefs.length === 0;
 
 // Product defaults can have different literal topics for different actions
 // on the same object. Ordinary rules still distinguish topic and conditions.
@@ -209,7 +233,7 @@ export function projectAssociations(
   // The current protocol may recover an intent. For retired versions both the
   // operation and the corresponding result must already be final.
   function associationFor(j, op) {
-    if (!op?.opId) return;
+    if (!op?.opId || !creationOnly(op) || op.version !== 1) return;
     const r = j.results.find((r) => r.association?.opId === op.opId);
     const a = r?.association;
     if (!a || op.scope !== "project/" + a.projectId) return;
@@ -231,7 +255,6 @@ export function projectAssociations(
       r.dependencies?.length === 1 &&
       r.dependencies[0] === j.jobId &&
       op.maturity === "active" &&
-      op.relation === "create" &&
       op.batchId === j.batchId &&
       op.grantRev === j.grantRev &&
       op.evidenceRefs?.length === 1 &&
@@ -389,7 +412,7 @@ export function projectAssociations(
         safeConclusion(x) &&
         x.projectBasis === c.projectBasis &&
         (readOnly
-          ? x.contextReview !== true
+          ? historicalReview(j.extractorVersion, x)
           : verdict.operation === "support") &&
         verdict.maturity === "active" &&
         x.at <= now() &&
@@ -406,7 +429,7 @@ export function projectAssociations(
       [j],
     );
     requireThat(
-      input &&
+      creationOnly(input) &&
         (!a.opId || a.opId === input.opId) &&
         (!op ||
           (op.itemId === input.item.itemId &&
@@ -420,8 +443,10 @@ export function projectAssociations(
   // Never merge into an existing item, even a disabled, edited or withdrawn
   // one that the normal ranked lookup would omit. Check again inside commit.
   function vacant(input) {
+    if (!creationOnly(input)) return false;
     const { item, opId } = input;
     const { itemId, scope, topic } = item;
+    if (db.get("episodeInvalidVersion:" + itemId)?.version) return false;
     const s = store();
     const path = topicPath(item);
     // A manually added, unconfirmed section has neither a ledger entry nor
@@ -497,7 +522,11 @@ export function projectAssociations(
     const input = await prepare(j, b, a, project, signal);
     const { opId, item } = input;
     let op = operation(opId);
-    if (op && (!a.opId || op.inputDigest !== fingerprint(input))) return;
+    if (
+      op &&
+      (!a.opId || !creationOnly(op) || op.inputDigest !== fingerprint(input))
+    )
+      return;
     if (!op || op.state === "requeue") {
       if ((a.opId && a.projectRev !== project.rev) || !vacant(input)) return;
       if (!a.opId) {
@@ -514,7 +543,12 @@ export function projectAssociations(
       );
       op = operation(opId);
     }
-    if (op?.state !== "confirmed" || op.inputDigest !== fingerprint(input))
+    if (
+      op?.state !== "confirmed" ||
+      !creationOnly(op) ||
+      op.version !== 1 ||
+      op.inputDigest !== fingerprint(input)
+    )
       return;
     const saved = store().detail(item.itemId);
     if (!saved || saved.problem || saved.opId !== opId || saved.external)
@@ -581,5 +615,5 @@ export function projectAssociations(
         rows.get(id)?.results.some((r) => r.association?.opId === op.opId),
       ),
     );
-  return { run, active, verify, hasPendingIntent };
+  return { run, active, verify, hasPendingIntent, vacant };
 }

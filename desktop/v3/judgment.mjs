@@ -806,6 +806,11 @@ function productQuestion(known, question) {
 // only the subject of this rule. Never infer the truth of the premise.
 const componentAction =
   /^(?:如果|若|当)[\p{L}\d_-]{2,18}[，,]\s*(?:则)?[\p{L}\d_-]{2,12}(?:组件|模块|服务|系统|任务|引擎|网关|面板|队列|进程)(?:必须|禁止|应当|不得|一律)(?:开启|关闭|启用|禁用|暂停|停止|恢复|取消|缓存|保存|记录|清理|清空|写入|生成|显示|隐藏|发送)[\p{L}\d_-]{2,12}[。！!]?$/u;
+// A retention parameter only states the lifetime of named data. It
+// cannot change a separate export order or writing language. Keep the
+// entire object and all policy exclusions below for overlap checks.
+const retentionParameter =
+  /^[\p{L}\d_-]{2,14}(?:记录|日志|档案|凭证)的?(?:保存|保留|留存)期限(?:设为|应为|为|是)\s*(?:[1-9]\d{0,2}|[一二三四五六七八九十百]{1,4})\s*(?:个?月|年|日|天)[。！!]?$/u;
 function independentOperation(r, protectedTerms) {
   const c = r.conditions;
   return (
@@ -817,7 +822,11 @@ function independentOperation(r, protectedTerms) {
     c.object === r.topic &&
     !["unknown", "any"].includes(c.object) &&
     r.trigger === r.action &&
-    componentAction.test(r.trigger) &&
+    (componentAction.test(r.trigger) ||
+      (retentionParameter.test(r.trigger) &&
+        !/(?:所有|之前|之后|若|如果|当|预设|取消|这|该|只|仅|除|全部|必须|不得|不|在|任何|有效期|前提|导出|文档|报告|外部|内部|按)/u.test(
+          r.trigger,
+        ))) &&
     !/它|该|其|此|这|那|相关|上述|并|同时|或者|以及|否则|例外|默认|列表|清单|排序|顺序|排列|[升降倒正]序|优先|置顶|语言|语种|翻译/u.test(
       r.trigger,
     ) &&

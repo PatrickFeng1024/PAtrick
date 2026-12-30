@@ -46,14 +46,26 @@ const place = (x, projects) =>
           ? "仅本工作"
           : "待认领";
 const term = (x) => (x.until != null ? `至 ${x.validUntil}` : "长期");
-function status(x, mode) {
+function status(x, { judgmentMode: mode, language } = {}) {
   if (x.problem) return x.problem;
   if (x.status === "disabled") return "已停用";
   if (x.expired) return "已到期";
   if (x.status === "candidate") return "待核对";
   if (x.future) return "未生效";
   if (x.blocked) return x.blocked;
+  if (x.conflict) return "与已有内容冲突";
   if (x.kind === "standard") {
+    if (
+      x.status === "active" &&
+      x.cognitive &&
+      x.automatic &&
+      x.scope?.startsWith("project/") &&
+      x.trigger &&
+      x.trigger === x.action &&
+      x.conditions?.audience === "unknown" &&
+      x.conditions.workType === "unknown"
+    )
+      return language === "en" ? "Saved · Reference only" : "已收录 · 仅供参考";
     if (mode === "blind") return "独立作答";
     if (x.cognitive) return "生效中 · 使用前核对授权";
     if (!x.agents?.length) return "不向 Agent 分享";
@@ -69,6 +81,7 @@ function filterItem(x, f) {
         !x.expired &&
         !x.future &&
         !x.blocked &&
+        !x.conflict &&
         !x.problem
       );
     case "revised":
@@ -84,7 +97,7 @@ function filterItem(x, f) {
         x.until != null && !x.expired && x.until - Date.now() <= 7 * 86400000
       );
     case "problem":
-      return x.blocked || x.problem;
+      return x.blocked || x.conflict || x.problem;
     default:
       return f === "all" || x.status === f;
   }
@@ -901,7 +914,7 @@ export default function Twin({ state, call, projectId, close }) {
                 </small>
                 <small>
                   {drafts[x.id] ? "有草稿 · " : ""}
-                  {status(x, state.settings?.judgmentMode)}
+                  {status(x, state.settings)}
                 </small>
               </button>
             ))}
@@ -929,9 +942,7 @@ export default function Twin({ state, call, projectId, close }) {
           {item ? (
             <>
               <div className="tw-line">
-                <span className="tw-badge">
-                  {status(item, state.settings?.judgmentMode)}
-                </span>
+                <span className="tw-badge">{status(item, state.settings)}</span>
                 <small>
                   v{item.version} · {place(item, projects)} ·{" "}
                   {item.topic || "未归类"}

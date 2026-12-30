@@ -54,6 +54,7 @@ function installFixture() {
       localOnly: 3,
       untrusted: 1,
       privacy: 2,
+      noProposal: 2,
       proposals: 16,
       caseOnly: 8,
       readableCases: 9,
@@ -82,6 +83,7 @@ function installFixture() {
     caseOnly: 1,
     learningBreakdown: {
       ...stats.learningBreakdown,
+      noProposal: undefined,
       caseOnly: 0,
       readableCases: 1,
       proposals: 8,
@@ -167,6 +169,10 @@ function installFixture() {
     },
     async workStudy(d) {
       fixture.calls.push(d);
+    },
+    async item(d) {
+      fixture.calls.push(d);
+      throw Error("Unexpected item request");
     },
     async learningTask(d) {
       fixture.calls.push(d);
@@ -460,6 +466,14 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await history.press("Enter");
       await button("仅作案例").waitFor();
       const expanded = pane.locator("details[name][open]");
+      await expanded.getByText("已完成分析但无提议的输入 2").waitFor();
+      await expanded
+        .getByText(/普通任务.*漏学数.*当前对话.*分身.*停用.*编辑/)
+        .waitFor();
+      assert.equal(
+        await expanded.getByRole("button", { name: /无提议/ }).count(),
+        0,
+      );
       await expanded.getByText("作者未核实 1").waitFor();
       await expanded.getByText("隐私保留 2").waitFor();
       await expanded.getByText("待关联项目", { exact: true }).waitFor();
@@ -697,6 +711,15 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await button("仅作案例").click();
       await live.press("Enter");
       await pane.locator(".range-cases").waitFor({ state: "detached" });
+      await pane.getByText("已完成分析但无提议的输入 未核实").waitFor();
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.learningBatches.find(
+          (b) => b.batchId === "live",
+        ).learningBreakdown.noProposal = 0;
+        await f.update();
+      });
+      await pane.getByText("已完成分析但无提议的输入 0").waitFor();
       await button("仅作案例").click();
       await pane.getByText("PRIVATE-LIVE").waitFor();
       await release();
@@ -882,6 +905,11 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await fits();
       await button("Back", scope).click();
       await button("Back", scope).click();
+      await pane.getByText("Analyzed inputs without proposals 2").waitFor();
+      await pane
+        .locator("details[name][open]")
+        .getByText(/routine tasks.*current chat.*disable.*Twin/)
+        .waitFor();
       await button("Cases only").press("Space");
       await original.waitFor();
       await focused(button("Close cases"));
@@ -952,6 +980,112 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       await button("Import files and legacy sources").click();
       await button("Back to chat selection").waitFor();
       assert.doesNotMatch(await pane.innerText(), /\p{Script=Han}/u);
+    },
+  );
+  await t.test(
+    "T17b · 分身列表与详情同步标明参考用途，停用、过期和冲突优先",
+    async () => {
+      await page.setViewportSize({ width: 1280, height: 840 });
+      const rule = {
+        kind: "standard",
+        cognitive: true,
+        automatic: true,
+        status: "active",
+        maturity: "active",
+        projectId: "p",
+        scope: "project/p",
+        trigger: "设备离线时，巡检台显示上次上报时间。",
+        action: "设备离线时，巡检台显示上次上报时间。",
+        conditions: { audience: "unknown", workType: "unknown" },
+        agents: [],
+        aliases: [],
+        shared: [],
+        cases: [],
+        versions: [],
+        recordedAt: 1700000000000,
+        version: 1,
+        rev: 1,
+      };
+      const active = "生效中 · 使用前核对授权";
+      const reference = "已收录 · 仅供参考";
+      const tests = [
+        [{}, reference],
+        [{ status: "disabled" }, "已停用"],
+        [{ expired: true }, "已到期"],
+        [{ future: true }, "未生效"],
+        [{ status: "candidate", maturity: "emerging" }, "待核对"],
+        [{ problem: "原稿冲突" }, "原稿冲突"],
+        [{ blocked: "项目已覆盖" }, "项目已覆盖"],
+        [{ conflict: true }, "与已有内容冲突"],
+        [{ automatic: false }, active],
+        [{ scope: "work/w", projectId: null }, active],
+        [{ scope: "global", global: true, projectId: null }, active],
+        [{ action: "显示上次上报时间" }, active],
+        [{ trigger: undefined, action: undefined }, active],
+        [{ conditions: { ...rule.conditions, audience: "any" } }, active],
+        [{ conditions: { ...rule.conditions, workType: "any" } }, active],
+        [{ cognitive: false }, "不向 Agent 分享"],
+      ];
+      const items = tests.map(([patch], i) => ({
+        ...rule,
+        ...patch,
+        id: "rule-" + i,
+        text: "合成条目 " + i,
+      }));
+      const before = await page.evaluate(async (items) => {
+        const f = globalThis.fixture;
+        f.data.settings.language = "zh";
+        f.data.settings.judgmentMode = "auto";
+        f.data.projects = [
+          { id: "p", name: "巡检" },
+          { id: "other", name: "其他" },
+        ];
+        f.data.items = items;
+        await f.update();
+        return f.calls.length;
+      }, items);
+      await button("分身").click();
+      await button("判断标准").click();
+      const rows = page.locator(".tw-list button");
+      const badge = page.locator(".tw-detail .tw-badge");
+      for (const [i, [, expected]] of tests.entries()) {
+        const row = rows.nth(i);
+        await row.click();
+        assert.equal(await row.getAttribute("aria-pressed"), "true");
+        assert.equal(await row.locator("small").last().textContent(), expected);
+        assert.equal(await badge.textContent(), expected);
+      }
+      const filter = page.getByLabel("筛选状态");
+      await filter.selectOption("problem");
+      assert.deepEqual(
+        await rows.locator("small:last-child").allTextContents(),
+        ["原稿冲突", "项目已覆盖", "与已有内容冲突"],
+      );
+      await filter.selectOption("active");
+      assert.equal(await rows.getByText(reference).count(), 1);
+      assert.equal(await rows.getByText("与已有内容冲突").count(), 0);
+      await filter.selectOption("all");
+      const scope = page.getByLabel("范围", { exact: true });
+      await scope.selectOption("other");
+      assert.equal(await rows.count(), 1);
+      assert.equal(await badge.textContent(), active);
+      await scope.selectOption("p");
+      await rows.first().click();
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.settings.language = "en";
+        f.data.settings.judgmentMode = "blind";
+        await f.update();
+      });
+      await badge.getByText("Saved · Reference only").waitFor();
+      assert.equal(
+        await rows.first().locator("small").last().textContent(),
+        "Saved · Reference only",
+      );
+      assert.equal(
+        await page.evaluate(() => globalThis.fixture.calls.length),
+        before,
+      );
     },
   );
   assert.deepEqual(errors, []);

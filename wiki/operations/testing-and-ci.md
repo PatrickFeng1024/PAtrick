@@ -3,6 +3,9 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v335-project.test.mjs
+  - desktop/v3/test/v335-metrics.test.mjs
+  - docs/plans/PAtrick-V3.3/历史学习验收.md
   - desktop/v3/test/composer-state.test.mjs
   - desktop/v3/test/desktop-composer.mjs
   - desktop/v3/test/manual-followup.test.mjs
@@ -187,3 +190,5 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 T23 的已安装控制器在可迁移包内实际打开随包的原生数据库驱动。升级演练使用已批准的来源修订来验证恢复写入门禁。T25 演练先验证采集仅产生建议，再由本人确认生成唯一工作。Mac 测试须使用可独立迁移的 Node 26。该要求仅涉及旧控制器。
 
 **3.3.4 回归**　在 `desktop/v3` 下运行 `node --test test/manual-followup.test.mjs test/composer-state.test.mjs test/native-chat.test.mjs test/v33-history-to-decision.test.mjs`。固定四个应答和八个应询问，合成原生接收端逐条核对。`node test/desktop-composer.mjs` 在已构建的 Electron 或指定的 `APP_BIN` 内验证键盘、切换工作、带图片关联与取消。真实测评按协议和来源分组，已完成的历史不因界面变化而重发。
+
+**3.3.5 回归**　在桌面目录执行 `node --test test/v335-*.test.mjs test/v331-associate.test.mjs test/v33-history-to-decision.test.mjs` 和 `npm run test:learning:ui`。检查限制和撤回、登记和旧证明、无提议和仅供参考、相同对象与无关规则的手答和代答。独立留出事先封存，诊断、随机组和定向组分别报告。

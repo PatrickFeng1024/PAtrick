@@ -188,6 +188,77 @@ function caseAccess(job) {
   return { withheld, rejected, unverified, readable };
 }
 
+function noProposalCount(job, withheld) {
+  if (
+    job.state !== "done" ||
+    job.extracted !== true ||
+    job.gap ||
+    job.gaps?.length ||
+    job.gapDigest ||
+    job.input?.damaged ||
+    !Array.isArray(job.pages) ||
+    !job.pages.length ||
+    !Array.isArray(job.audits) ||
+    !Array.isArray(job.unverified)
+  )
+    return;
+
+  // The pipeline appends one receipt per accepted page, in order. A local
+  // oversize rejection skips the call, so a short log cannot identify pages.
+  const sessions = new Set();
+  for (const audit of job.audits) {
+    if (audit?.stage !== "extract") continue;
+    if (
+      typeof audit.session !== "string" ||
+      !audit.session ||
+      sessions.has(audit.session)
+    )
+      return;
+    sessions.add(audit.session);
+  }
+  if (sessions.size !== job.pages.length) return;
+
+  const validIndex = (i) => Number.isSafeInteger(i) && !!job.anchors[i];
+  const proposed = new Set(job.candidates.map((c) => c?.index));
+  const rejected = new Set(job.unverified);
+  for (const i of proposed) if (!validIndex(i)) return;
+  for (const i of rejected) if (!validIndex(i)) return;
+
+  // Page offsets and anchor lengths are bytes. A gap or overlap permanently
+  // disqualifies that input, without suppressing complete siblings.
+  const ends = new Map();
+  for (const page of job.pages) {
+    if (!Array.isArray(page) || !page.length) return;
+    for (const part of page) {
+      if (!validIndex(part?.index)) return;
+      const { index, start, end } = part;
+      const anchor = job.anchors[index];
+      if (
+        !ownerInput(anchor) ||
+        anchor.trusted !== true ||
+        withheld.has(index) ||
+        rejected.has(index)
+      )
+        continue;
+      if (
+        start !== (ends.get(index) ?? 0) ||
+        !Number.isSafeInteger(end) ||
+        end <= start ||
+        end > anchor.length
+      )
+        rejected.add(index);
+      else ends.set(index, end);
+    }
+  }
+  let count;
+  for (const [i, end] of ends) {
+    if (rejected.has(i) || end !== job.anchors[i].length) continue;
+    count ??= 0;
+    if (!proposed.has(i)) count++;
+  }
+  return count;
+}
+
 // The three denominators are intentionally separate. A conversation can have
 // many inputs; a single input can have several decisions or no proposal at all.
 export function learningBreakdown(jobs) {
@@ -212,6 +283,9 @@ export function learningBreakdown(jobs) {
   for (const j of jobs) {
     if (j.invalid || j.reuse) continue;
     const { withheld, rejected, unverified, readable } = caseAccess(j);
+    const count = noProposalCount(j, withheld);
+    // Leave the field absent for legacy batches without a verified denominator.
+    if (count != null) out.noProposal = (out.noProposal ?? 0) + count;
     for (const [i, anchor] of j.anchors.entries()) {
       if (!ownerInput(anchor)) continue;
       out.inputs++;

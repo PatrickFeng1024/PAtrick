@@ -35,6 +35,13 @@ export async function compare(
   );
   const targetId = same?.itemId ?? targetIdFor(current);
   const prior = same ?? (await store?.detail?.(targetId));
+  // A project reference is creation-only. Even a manual draft on this
+  // subject must not be sent for comparison or changed by a model.
+  if (
+    current.projectReviewOnly &&
+    (prior || lookup.some((row) => row.topic === current.topic))
+  )
+    return { occupied: true };
   requireThat(
     !prior || (prior.origin === "automatic" && prior.enabled && !prior.problem),
     "edited",

@@ -945,3 +945,266 @@ export function contextReviewEligible(text, candidate, part, spec) {
     spans(right, [], false, hi).every((row) => allows(row, false))
   );
 }
+
+// Keep the raw, open-ended reading of confirmed proofs from older
+// protocols. A new project fact must describe an existing state. An
+// implementation plan or a title is not evidence of that state.
+export function presentProjectFact(quote) {
+  const claim = core(quote).replace(heading, "").replace(ordering, "");
+  return (
+    !/(?:计划(?:在|将|做|把|于|使用|推出|采用)|我(?:们)?想|想要|想在|想通过|打算|希望|准备|拟(?:在|用|做|增加|采用)|预计|要(?:在|做|用|把|增加|完成)|将(?:要|会|在|于|使用|采用)|需要(?:在|做|用|把|增加|完成)|^需(?:要)?|^要|^(?:wish|plan)|\b(?:want|planning|hope|would like) to\b)/iu.test(
+      claim,
+    ) &&
+    /(?:是|用于|面向|服务于|定位|负责|采用|使用|基于|运行|属于|已有|支持|包含|包括|由|在用|设在|设有|现有|现在|目前|当前|默认|主要|提供|分为|构成|组成|搭建|部署|叫作|名为|名称为|为.{1,24}(?:系统|工具|项目|平台|产品)|\b(?:is|are|uses|provides|supports|targets)\b)/iu.test(
+      claim,
+    )
+  );
+}
+
+// A parameter of the product is not a lifetime for the owner's statement.
+// Do not remove a calendar value or an expiry elsewhere in the sentence.
+function sharesName(claim, other) {
+  for (const { segment, isWordLike } of segmenter.segment(other)) {
+    if (
+      isWordLike &&
+      segment.length > 1 &&
+      !filler.has(segment) &&
+      claim.includes(segment)
+    )
+      return true;
+  }
+  return false;
+}
+const periodSetting =
+  /(?:保存|保留|归档|留存)(?:期限|周期|时长)(?:设为|应为|为|是)\s*(?:[1-9]\d{0,2}|[一二三四五六七八九十百]{1,4})\s*(?:个?月|年|日|天)(?=[，,。；;！!.\s]|$)/gu;
+const ordering = /^\s*(?:\d{1,2}[.、）)]|[-*] )\s*/u;
+const provisional =
+  /例子|比如|示例|没定|还没|另定|待讨论|示意|演示|设想|试验|打算|准备|先做|考虑|说过|听说|建议如下|按建议|以下均|以上均|限用|限在|用于测试|范围为|从未|原先|曾经|原来|旧版|已经|当前默认|例外|除外|撤回|不成立|不想|不学/u;
+const detached =
+  /^(?:只|限|也|还|或|再|和|跟|并|且|则|而|其次|接着|所以|另外|此外|因此|那么|此时|这时|以便|从而|以及|以下|下列|同样|同理|对此|这种|那种|这个|这类|其[他它]|该(?:组件|功能|模块|列表|页面|界面|服务|任务|操作)|如上|如前|[，,：:])/u;
+
+// A neutral introduction may contain presentation words, never a free-form
+// audience, speaker, date or condition. Inspect all text again in the review.
+function listHeading(raw) {
+  const line = raw.trim();
+  if (line.length > 45 || !/[：:，,]$/u.test(line)) return false;
+  const atoms = line
+    .slice(0, -1)
+    .replace(
+      /补充|新增|增加|优化|改动|更新|修改|调整|改进|更改|变更|完善|实现|变动|具体|详细|主要|一下|内容|功能|业务|用户界面|项目|系统|产品|设计|文档|界面|页面|需要|如下|下列|以下|这些|下面|新的|相关|要求|需求|规则|约定|规范|说明|意见|方面|问题|细节|任务|事项|作出|做出|提出|[0-9一二三四五六七八九十几两]+[个项条点]|再|我|有|的|做|请|还有|还|另外|以及|点|些|个|\s/gu,
+      "",
+    );
+  return (
+    !atoms &&
+    /调整|改动|修改|更改|变更|增加|新增|优化|要求|需求|规则|规范|约定|如下|补充|另外|还有/u.test(
+      line,
+    )
+  );
+}
+
+// Independent enumerated siblings need not all use the same modality.
+// Keep common headings and the complete current item under strict checks.
+// A withdrawal, shared limit, or reference across items still wins.
+function itemContext(text, at, end) {
+  const items = [];
+  let previous = 0,
+    offset = 0;
+  for (const m of text.matchAll(/^[ \t]*(?:\d{1,2}[.、）)]|[-*] )[ \t]*/gmu)) {
+    if (items.length >= 40) return null;
+    offset += bytes(text.slice(previous, m.index));
+    items.push(offset);
+    previous = m.index;
+  }
+  if (items.length < 2) return;
+  const i = items.findLastIndex((start) => start <= at);
+  if (i < 0) return;
+  const next = items[i + 1] ?? bytes(text);
+  if (end > next) return null;
+  const b = Buffer.from(text);
+  const head = b.subarray(0, items[0]).toString();
+  if (head.trim() && !listHeading(head)) return null;
+  const others = [
+    b.subarray(items[0], items[i]).toString(),
+    b.subarray(next).toString(),
+  ].join("\n");
+  if (
+    /(?:以上|以下|下列|前面|所有|上述|这[些几]|其[他它余]|前[一两]条|每条|均|整[组段]|一概|一律|各项|另外还|例外|除外|不适用|撤回|撤销|作废|取消|否决|不算|记住|学[习会]|忘记|试用期|试行期|整[体个]|全部|同样|同上|适用于|适用范围|仅限|只对|仅对|并非|全局|统一要求|第[一二三四五六七八九十0-9]+[条项点])/u.test(
+      others,
+    ) ||
+    reported.test(others) ||
+    sharedLimit.test(others) ||
+    denial.test(others) ||
+    reserved(others) ||
+    /(?:试行|截止|有效期|为止|施行|设想|演示|以下仅|暂不|举例|暂时|不再|不确定|没定|不定|待定|另定|还没|不同意|不采纳|反悔|不接受|另议|建议如下|确认过)/u.test(
+      others,
+    ) ||
+    /^(?:按|根据|采用|听)[^\n。]{0,12}(?:推荐|建议)[^\n。]*[：:]$/mu.test(
+      others,
+    )
+  )
+    return null;
+  const focus = b.subarray(at, end).toString();
+  for (const line of others.split("\n")) {
+    if (suggestion.test(line) && sharesName(focus, line)) return null;
+    if (
+      /^(?:但|例外|暂|只有|仅|除|针对|并非|不同意|从现在|以上|这些|前述|本组|这个|这条|前者|后者|前面|此项|刚才|前一|按你|听你|你的建议)/u.test(
+        line.trim().replace(ordering, ""),
+      )
+    )
+      return null;
+  }
+  return {
+    before: b.subarray(items[i], at).toString(),
+    after: b.subarray(end, next).toString(),
+  };
+}
+
+// The extractor already classified a project behaviour. Here the host
+// decides only whether it is safe to request a second, independent reading.
+// This path never takes a vote, infers a default action or joins subspans.
+export function projectReviewEligible(text, candidate, part, spec) {
+  if (
+    !part.complete ||
+    part.private ||
+    spec.suggested ||
+    spec.validUntil != null
+  )
+    return false;
+  const source = Buffer.from(text);
+  const [lo, hi] = candidate.quote;
+  const quote = source.subarray(lo, hi).toString();
+  const left = source.subarray(0, lo).toString();
+  const right = source.subarray(hi).toString();
+  const s = core(quote.replace(ordering, ""));
+  const sibling = itemContext(text, lo, hi);
+  if (sibling === null) return false;
+  const bad = (v) =>
+    provisional.test(v) ||
+    oneOff.test(v) ||
+    reported.test(v) ||
+    reserved(v) ||
+    denial.test(v) ||
+    sharedLimit.test(v) ||
+    prerequisite.test(v) ||
+    crossProject.test(v);
+  if (
+    quote !== part.text ||
+    !publishable(quote) ||
+    s.length < 5 ||
+    s.length > 256 ||
+    /[\r\n：“”:"「」]/u.test(quote) ||
+    /[，,]$/u.test(s) ||
+    /^\s*[？?，,]/u.test(right) ||
+    (left.trim() &&
+      !/[。；;.!！?？\n]\s*$/u.test(left) &&
+      !listHeading(left) &&
+      !/^\s*(?:\d{1,2}[.、）)]|[-*] )\s*$/u.test(sibling?.before ?? "X")) ||
+    (right.trim() &&
+      !/[。；;.!！]\s*$/u.test(quote) &&
+      !/^\s*[。；;.!！]/u.test(right) &&
+      !/^\s*\n/u.test(right)) ||
+    bad(s) ||
+    continuation.test(s) ||
+    question.test(quote) ||
+    suggestion.test(s) ||
+    request.test(s) ||
+    pureTask.test(s) ||
+    detached.test(s) ||
+    reference.test(s) ||
+    preference.test(s) ||
+    personalFact.test(s) ||
+    /^(?:我|你|请|能否|想|建议|先|帮|把|将|修改|调整|改为|设置|更新|查看|增加|新增|创建|生成|设计|优化|重写|执行|打开|选择|点击|按照|现在|确认|同意|采用|用|给出)|(?:想要|计划|准备|希望|打算|原来|之前|已改|试试|讨论|改一下|一下吧)/u.test(
+      s,
+    )
+  )
+    return false;
+  if (spec.once) {
+    const residual = s.replace(periodSetting, "");
+    if (residual === s || expiry(residual) !== null) return false;
+  }
+  // No guessing missing subjects after an exception, command or trigger.
+  if (
+    /(?:除非|只有|除了|不适用|除.*外|以下简称|仅当|仅在|仅限|否则|例外)/u.test(
+      s,
+    )
+  )
+    return false;
+  const triggered =
+    /^(?:(?:如果|若|当)|[^，,]+(?:时|前|后|期间|状态下)[，,])/u.test(s);
+  const outcome = triggered ? s.replace(/^[^，,]+?[，,]\s*则?\s*/u, "") : s;
+  if (
+    (triggered && outcome === s) ||
+    detached.test(outcome) ||
+    pureTask.test(outcome) ||
+    request.test(outcome) ||
+    /^(?:必须|不能|不可|不得|应当|要|请|不|需|显示|展示|默认|隐藏|支持|提供|返回|新增|打开|记录|保存|按|以|可|采用)/u.test(
+      outcome,
+    )
+  )
+    return false;
+  // Test for a subject plus a predicate. Domain words stay in the source;
+  // the reviewer, not a string substitution, must identify the obligation.
+  const predicate =
+    /显示|展示|隐藏|支持|返回|保留|记录|导出|导入|保存|允许|禁止|提供|生成|采用|包含|按|为|以|使用|不|是|由|用|可|会|有|将|需|应|要|分组|排序/u;
+  if (
+    !continuingBehavior.test(outcome) &&
+    !predicate.test(core(outcome).slice(2, -1))
+  )
+    return false;
+  const context = (row) => {
+    const v = row.text.trim().replace(heading, "");
+    if (!v || listHeading(v)) return true;
+    // A complete postponement with its own named object is local to
+    // that object. A bare time heading or a shared subject still blocks.
+    const deferred =
+      /^([\p{L}\d_-]{2,16})暂时不(?:做|改|处理|调整|上线)$/u.exec(core(v))?.[1];
+    if (
+      deferred &&
+      !bad(deferred) &&
+      !detached.test(deferred) &&
+      !reference.test(deferred) &&
+      !/^(?:本|这|该|其|所有|全部|以上|以下|相关)/u.test(deferred) &&
+      !s.includes(deferred) &&
+      !sharesName(s, deferred)
+    )
+      return true;
+    if (
+      bad(v) ||
+      timeHeading(core(v)) ||
+      continuation.test(v) ||
+      detached.test(v) ||
+      /(?:设想|示例|试用|期间|截至|截止|以后再说|以下|下列|以上|如上|说[：:]|[：:]$)/u.test(
+        v,
+      ) ||
+      (row.ownLine && !/[，,]/u.test(v)) ||
+      bareContext.test(core(v))
+    )
+      return false;
+    if (question.test(v)) return independentQuestion(s, v);
+    if (suggestion.test(v)) {
+      // "按你推荐的方案" is never an independent object. Require a
+      // specific separate subject or a numbered sibling, not an assent.
+      if (
+        /(?:如下|按此|上面|上述|下面|以下|全部|这些|方案|同样|都按|都用)/u.test(
+          v,
+        )
+      )
+        return false;
+      const other = core(v)
+        .replace(suggestion, "")
+        .replace(
+          /(?:你|的|采纳|同意|采用|听|按|照|说|就用|建议|推荐|方式|就行|好|是|了|这个)/gu,
+          "",
+        );
+      if (other.length < 2 || !distinctTopic(s, other) || sharesName(s, other))
+        return false;
+    }
+    return !/^[^，,]{1,32}(?:设置|场景|模式|条件|环境|阶段|地区|范围|要求|版本|适用|用户|人群|方案|说明|如下)[。；;]*$/u.test(
+      v,
+    );
+  };
+  return (
+    spans(sibling?.before ?? left, [], false).every(context) &&
+    spans(sibling?.after ?? right, [], false, hi).every(context)
+  );
+}

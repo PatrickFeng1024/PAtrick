@@ -28,6 +28,8 @@ import {
 
 const version331 = "episode-3.3.1";
 const version332 = "episode-3.3.2";
+const version333 = "episode-3.3.3";
+const previousVersions = [version331, version332, version333];
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
 const product = "定下来，以后列表导出默认按创建时间排序。";
@@ -103,7 +105,7 @@ async function fixture(t, texts = [rule], originalVersion) {
     const data = JSON.parse(wire.split("\n").at(-1));
     if (data.candidate) await f.onReview?.(data);
     const value = data.events
-      ? {
+      ? (f.extract?.(data.events) ?? {
           coverage: data.events.map((e) => e.ref),
           missing: [],
           candidates: data.events.flatMap((e) =>
@@ -116,7 +118,7 @@ async function fixture(t, texts = [rule], originalVersion) {
               ownerQuote,
             })),
           ),
-        }
+        })
       : {
           targetId: data.targetId,
           baseVersion: data.baseVersion,
@@ -128,6 +130,7 @@ async function fixture(t, texts = [rule], originalVersion) {
           agrees: true,
           complete: true,
           relation: "independent",
+          horizon: "ongoing",
           basis:
             kind(data.candidate.quote) === "standard"
               ? "other"
@@ -165,12 +168,12 @@ async function fixture(t, texts = [rule], originalVersion) {
       save(key, row, ...args) {
         // Seed the historical job ID before the host derives case addresses,
         // evidence references, operation IDs and the committed input digest.
-        if (originalVersion && !row.rev && key.startsWith("episodeJob:")) {
+        if (f.originalVersion && !row.rev && key.startsWith("episodeJob:")) {
           const signature = fingerprint(
             row.sourceRef,
             row.sourceRev,
             { end: row.range.end, cursor: row.range.cursor },
-            originalVersion,
+            f.originalVersion,
           );
           const jobId = fingerprint(row.batchId, signature);
           return db.save(
@@ -234,6 +237,15 @@ async function fixture(t, texts = [rule], originalVersion) {
     f.ctx.db.all("episodeJob:").find((j) => j.batchId === f.batchId);
   f.items = (id = "p") => f.store.lookup({ scope: "project/" + id });
   f.ops = () => f.ctx.db.all("cognitive:op:");
+  f.blockDelivery = () =>
+    f.ctx.db.save("episodeJob:blocked", {
+      jobId: "blocked",
+      batchId: "other",
+      invalid: true,
+      state: "skipped",
+      unresolvedSource: fingerprint(f.job().sourceRef),
+      results: [],
+    });
   f.revoke = () =>
     f.ctx.api.learningTask({
       action: "revoke",
@@ -278,7 +290,7 @@ function signedProof(j, b, a) {
 
 async function persistPrevious(f) {
   const version = f.originalVersion;
-  assert.ok([version331, version332].includes(version));
+  assert.ok(previousVersions.includes(version));
   const { db } = f.ctx;
   const j = structuredClone(f.job());
   const b = structuredClone(db.get("episodeBatch:" + j.batchId));
@@ -293,15 +305,19 @@ async function persistPrevious(f) {
     if (!a) continue;
     const audit = j.audits[a.audit];
     const output = structuredClone(f.reviews.get(audit.outputDigest));
-    delete output.relation;
-    delete a.review.relation;
+    delete output.horizon;
+    delete a.review.horizon;
+    if (version !== version333) {
+      delete output.relation;
+      delete a.review.relation;
+    }
     if (version === version331) {
       delete output.complete;
       delete a.review.reviewMode;
       delete a.review.complete;
     }
     // Some ordinary standards came from adapters without basis.
-    if (a.review.basis === "other") {
+    if (version !== version333 && a.review.basis === "other") {
       delete output.basis;
       delete a.review.basis;
     }
@@ -319,8 +335,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
   const job = { scanner: true, directoryBound: true, projectId: null };
   for (const extractorVersion of [
     "episode-3.3.0",
-    version331,
-    version332,
+    ...previousVersions,
     promptVersion,
   ]) {
     const j = { ...job, extractorVersion };
@@ -349,7 +364,8 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
   }
 });
 
-test("T14 待关联只接受当前协议完整回执，普通标准也须明确分类和相邻关系", () => {
+test("T17 待关联只接受当前协议完整回执，项目事实和规则还须明确持续适用", () => {
+  assert.equal(promptVersion, "episode-3.3.5");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -373,7 +389,15 @@ test("T14 待关联只接受当前协议完整回执，普通标准也须明确�
   };
   const pending = (patch, job = j) =>
     awaitingProject(job, b, {
-      current: { at, kind: "standard", scope: "work/session" },
+      current: {
+        at,
+        kind:
+          job.candidates[0].projectBasis === "projectFact"
+            ? "memory"
+            : "standard",
+        scope: "work/session",
+        projectBasis: job.candidates[0].projectBasis,
+      },
       rootRefs: ["a".repeat(64)],
       result: { dependencies: [j.jobId] },
       verdict: { operation: "support", maturity: "emerging" },
@@ -410,8 +434,24 @@ test("T14 待关联只接受当前协议完整回执，普通标准也须明确�
     { difference: undefined },
   ])
     assert.equal(pending(patch), undefined);
-  for (const extractorVersion of ["episode-3.3.0", version331, version332])
+  for (const extractorVersion of ["episode-3.3.0", ...previousVersions])
     assert.equal(pending({}, { ...j, extractorVersion }), undefined);
+  for (const basis of ["projectFact", "projectRule"]) {
+    const job = {
+      ...j,
+      candidates: [{ scope: "project", projectBasis: basis }],
+    };
+    const supported = { basis, horizon: "ongoing" };
+    assert.equal(pending(supported, job).review.horizon, "ongoing");
+    for (const patch of [
+      { horizon: undefined },
+      { horizon: "single" },
+      { horizon: "unclear" },
+      { complete: false },
+      { relation: "limited" },
+    ])
+      assert.equal(pending({ ...supported, ...patch }, job), undefined);
+  }
 });
 
 test("T14 相邻操作有独立条件时，补关联沿用整段复核，重启后仍只保留原选段", async (t) => {
@@ -428,6 +468,7 @@ test("T14 相邻操作有独立条件时，补关联沿用整段复核，重启�
   assert.equal(reviewed.reviewMode, "semanticOnly");
   const { association } = f.job().results[0];
   assert.equal(association.review.relation, "independent");
+  assert.equal(association.review.horizon, "ongoing");
   await f.boot();
   await f.project();
   await f.boot();
@@ -450,6 +491,7 @@ test("T8 新旧明确表达只留案例，精确登记后沿用同一原批、�
   );
   for (const { association } of j.results) {
     assert.equal(association.review.relation, "independent");
+    assert.equal(association.review.horizon, "ongoing");
     assert.equal(association.review.complete, true);
     assert.equal(association.review.reviewMode, "semanticOnly");
     assert.equal(
@@ -522,6 +564,9 @@ test("T8 两次判读须一致且支持原句，拒绝或缺分类不会被后�
     { complete: undefined },
     { relation: undefined },
     { relation: "limited" },
+    { horizon: undefined },
+    { horizon: "unclear" },
+    { horizon: "single" },
     { support: [], unrelated: ["c"] },
     { operation: "reject" },
     { operation: "conflict" },
@@ -566,11 +611,15 @@ async function checkPreviousAccess(t, version) {
   const old = f.job();
   assert.equal(old.extractorVersion, version);
   for (const { association: a } of old.results) {
-    assert.equal(Object.hasOwn(a.review, "relation"), false);
-    assert.equal(a.review.complete, version === version332 ? true : undefined);
+    assert.equal(Object.hasOwn(a.review, "horizon"), false);
+    assert.equal(
+      a.review.relation,
+      version === version333 ? "independent" : undefined,
+    );
+    assert.equal(a.review.complete, version === version331 ? undefined : true);
     assert.equal(
       a.review.reviewMode,
-      version === version332 ? "semanticOnly" : undefined,
+      version === version331 ? undefined : "semanticOnly",
     );
   }
   await f.boot();
@@ -604,14 +653,100 @@ async function checkPreviousAccess(t, version) {
   assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
 }
 
-for (const version of [version331, version332])
+for (const version of previousVersions)
   test(
     "T14 升级后按原操作查看和引用，引用权到期不续，撤回后不复活 " + version,
     (t) => checkPreviousAccess(t, version),
   );
 
+test("T17 已确认的 3.3.3 复杂要求按原语境只读，邻句变化后失效", async (t) => {
+  const owner = invoiceRule + "当库存不足时，补货页面必须显示原因。";
+  const f = await fixture(t, [owner], version333);
+  f.quotes = [invoiceRule];
+  f.verdict = { operation: "create" };
+  await f.scan();
+  await f.project();
+  const [item] = f.items();
+  assert.equal(item.trigger, invoiceRule);
+  assert.equal(item.action, invoiceRule);
+  assert.equal(item.conditions.workType, "unknown");
+  assert.equal(item.conditions.audience, "unknown");
+  const ops = f.ops();
+  const path = join(f.dir, ops[0].path);
+  const bytes = await readFile(path);
+  await persistPrevious(f);
+  const old = f.job();
+  const { association } = old.results[0];
+  assert.equal(association.review.basis, "projectRule");
+  assert.equal(association.review.relation, "independent");
+  assert.equal(Object.hasOwn(association.review, "horizon"), false);
+  await f.boot();
+  await f.project();
+  assert.deepEqual(f.items(), [item]);
+  const cases = await f.ctx.readItemCases(f.store.detail(item.itemId));
+  assert.equal(cases[0].quote, invoiceRule);
+  assert.equal(cases[0].action, invoiceRule);
+
+  f.texts = [owner.replace("补货页面", "发票列表")];
+  await f.boot();
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.job(), old);
+  assert.deepEqual(f.ops(), ops);
+  assert.deepEqual(await readFile(path), bytes);
+  assert.deepEqual(f.ctx.db.all("cognitive:invalid:"), []);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+test("T17 3.3.3 逐项拒绝补造的持续性、错误关系、缺分类和摘要篡改", async (t) => {
+  const f = await fixture(t, [fact, product, rule], version333);
+  await f.scan();
+  await f.project();
+  await persistPrevious(f);
+  const ops = f.ops();
+  await f.boot();
+  assert.equal(f.items().length, 3);
+  for (const patch of [
+    { baseVersion: 1 },
+    { relation: "replace" },
+    { conflict: true },
+    { counterRefs: ["other"] },
+  ])
+    assert.equal(f.ctx.cognitiveSourceActive({ ...ops[0], ...patch }), false);
+  const j = structuredClone(f.job());
+  const b = f.ctx.db.get("episodeBatch:" + j.batchId);
+  const [first, second, third] = j.results.map((r) => r.association);
+  first.review.horizon = "ongoing";
+  first.proof = signedProof(j, b, first);
+  second.review.relation = "limited";
+  second.proof = signedProof(j, b, second);
+  const saved = await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
+  await f.boot();
+  assert.deepEqual(
+    f.items().map((x) => x.trigger),
+    [rule],
+  );
+  for (const op of ops)
+    assert.equal(f.ctx.cognitiveSourceActive(op), op.opId === third.opId);
+
+  delete first.review.horizon;
+  first.proof = signedProof(j, b, first);
+  first.review.difference = hash("changed");
+  delete second.review.relation;
+  second.proof = signedProof(j, b, second);
+  delete third.review.basis;
+  third.proof = signedProof(j, b, third);
+  const changed = await f.ctx.save("episodeJob:" + j.jobId, j, saved.rev);
+  const reads = f.reads;
+  await f.boot();
+  await f.project();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.job(), changed);
+  assert.deepEqual(f.ops(), ops);
+  assert.deepEqual(f.calls, ["extract", "verify", "verify", "verify"]);
+});
+
 test("T14 3.3.2 升级后逐项核验完整回执和原工作范围，不接受补造的相邻关系", async (t) => {
-  assert.equal(promptVersion, "episode-3.3.3");
   const f = await fixture(t, [fact, product, rule], version332);
   f.verdict = { operation: "create" };
   await f.scan();
@@ -648,6 +783,26 @@ test("T14 3.3.2 升级后逐项核验完整回执和原工作范围，不接受�
   assert.deepEqual(f.job(), changed);
   assert.deepEqual(f.ops(), ops);
   assert.deepEqual(f.calls, ["extract", "verify", "verify", "verify"]);
+});
+
+test("T17 当前协议重启后复验项目事实和规则的持续性，即使摘要一致也不补权", async (t) => {
+  const f = await fixture(t, [fact, product]);
+  await f.scan();
+  const j = structuredClone(f.job());
+  const b = f.ctx.db.get("episodeBatch:" + j.batchId);
+  const [first, second] = j.results.map((r) => r.association);
+  delete first.review.horizon;
+  second.review.horizon = "single";
+  for (const a of [first, second]) a.proof = signedProof(j, b, a);
+  const saved = await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
+  const reads = f.reads;
+  await f.boot();
+  await f.project();
+  await f.boot();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.job(), saved);
+  assert.deepEqual(f.ops(), []);
+  assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
 });
 
 test("T14 当前协议重启后拒绝回执缺项、否决和未重新核实的改动", async (t) => {
@@ -838,7 +993,29 @@ async function checkPreviousPending(t, version, stage) {
   assert.deepEqual(f.calls, ["extract", "verify"]);
 }
 
-for (const version of [version331, version332])
+test("T17 已确认的 3.3.3 来源有送达未决时不回读，撤权后不恢复", async (t) => {
+  const f = await fixture(t, [product], version333);
+  await f.scan();
+  await f.project();
+  await persistPrevious(f);
+  const old = f.job();
+  const ops = f.ops();
+  await f.blockDelivery();
+  const reads = f.reads;
+  await f.boot();
+  await f.project();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.job(), old);
+  assert.deepEqual(f.ops(), ops);
+  await f.revoke();
+  await f.boot();
+  assert.deepEqual(f.job().results, []);
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
+});
+
+for (const version of previousVersions)
   for (const stage of ["pending", "replaced", "confirmed"]) {
     test("T14 未结算的关联不恢复、不重放 " + version + " " + stage, (t) =>
       checkPreviousPending(t, version, stage),
@@ -999,14 +1176,7 @@ for (const reason of [
         await f.revoke();
         break;
       case "unknown":
-        await f.ctx.save("episodeJob:blocked", {
-          jobId: "blocked",
-          batchId: "old",
-          invalid: true,
-          state: "skipped",
-          unresolvedSource: fingerprint(j.sourceRef),
-          results: [],
-        });
+        await f.blockDelivery();
         break;
       case "proof":
         await f.ctx.save(
@@ -1112,6 +1282,99 @@ const ownerRule = {
   maturity: "active",
   conditions: { object: "document", audience: "internal", workType: "writing" },
 };
+
+// Select one complete numbered event, exactly as it appeared in the scan.
+function selectRule(f, index) {
+  f.ctx.analyzeLearning.numbered = true;
+  f.extract = (events) => {
+    const { ref, units } = events[index];
+    const keys = Object.keys(units);
+    return {
+      coverage: events.map((e) => e.ref),
+      unreadableRefs: [],
+      candidates: [
+        {
+          answerRef: ref,
+          first: keys[0],
+          last: keys.at(-1),
+          kind: "projectRule",
+          scope: "project",
+          duration: "long",
+          stance: "affirm",
+          ...(!f.originalVersion && { recommendationSeen: false }),
+        },
+      ],
+    };
+  };
+  f.verdict = { basis: "projectRule" };
+}
+
+const retention = "检索日志的保存期限为 3 年。";
+test("T17 新参考只在空闲项目目标新增一次，登记前后沿用同一原话", async (t) => {
+  for (const registered of [false, true]) {
+    const f = await fixture(t, [retention]);
+    selectRule(f, 0);
+    if (registered) await f.project();
+    await f.scan();
+    assert.equal(f.job().candidates[0].perItem, true);
+    if (!registered) {
+      assert.equal(f.job().results[0].reason, "awaitingProject");
+      assert.deepEqual(f.ops(), []);
+      await f.project();
+    }
+    await f.boot();
+    await f.project();
+    const [item] = f.items();
+    assert.equal(item.trigger, retention);
+    assert.equal(item.action, retention);
+    assert.equal(item.conditions.workType, "unknown");
+    assert.equal(item.conditions.audience, "unknown");
+    assert.equal(f.ops().length, 1);
+    const [op] = f.ops();
+    assert.equal(op.relation, "create");
+    assert.equal(op.baseVersion, 0);
+    assert.equal(op.version, 1);
+    assert.deepEqual(op.counterRefs, []);
+    assert.deepEqual(op.caseIds, [f.job().results[0].caseId]);
+    assert.deepEqual(f.calls, ["extract", "verify"]);
+  }
+});
+
+test("T17 同一目录的新待关联参考不能修改已确认的 3.3.3 同主题版本", async (t) => {
+  const previous = "检索列表默认按创建日期排序。";
+  const f = await fixture(t, [previous, retention], version333);
+  selectRule(f, 0);
+  await f.scan();
+  await f.project();
+  await persistPrevious(f);
+  await f.boot();
+  const old = f.job();
+  const ops = f.ops();
+  const path = join(f.dir, ops[0].path);
+  const bytes = await readFile(path);
+  assert.equal(f.items()[0].trigger, previous);
+
+  // A separate, explicitly requested scan proposes a different rule for
+  // the same topic while the original directory is unregistered.
+  await f.project("p", [f.other]);
+  f.originalVersion = undefined;
+  selectRule(f, 1);
+  await f.scan();
+  assert.equal(f.job().results[0].reason, "awaitingProject");
+  await f.project();
+  await f.boot();
+  assert.equal(f.job().results[0].reason, "awaitingProject");
+  assert.equal(f.job().results[0].association.opId, undefined);
+  assert.deepEqual(
+    f.items().map((x) => x.trigger),
+    [previous],
+  );
+  assert.deepEqual(f.ctx.db.get("episodeJob:" + old.jobId), old);
+  assert.deepEqual(f.ops(), ops);
+  assert.deepEqual(await readFile(path), bytes);
+  assert.deepEqual(f.calls, ["extract", "verify", "extract", "verify"]);
+});
+
 test("T8 未经确认的手写原稿也不追加", async (t) => {
   const f = await fixture(t);
   await f.scan();

@@ -108,6 +108,7 @@ for (const agent of ["Codex", "Antigravity"])
                 agrees: true,
                 complete: true,
                 relation: "independent",
+                horizon: "ongoing",
                 basis: "other",
               };
           return { session, model, text: JSON.stringify(result) };

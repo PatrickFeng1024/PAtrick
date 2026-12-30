@@ -1,4 +1,4 @@
-import { relations } from "./learning-contract.mjs";
+import { horizons, relations } from "./learning-contract.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -74,6 +74,7 @@ const schemas = {
     complete: { type: "boolean" },
     basis: enumeration("projectFact", "projectRule", "other"),
     relation: enumeration(...relations),
+    horizon: enumeration(...horizons),
     difference: nullable,
   }),
 };

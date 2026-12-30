@@ -335,3 +335,33 @@ test("a repeat must match the whole question or its own final line", () => {
   assert.equal(repeatsQuestion("要更新 A 1 吗？", "要更新 A1 吗？"), false);
   assert.equal(repeatsQuestion("要更新 A1 吗？", "要更新 a1 吗？"), false);
 });
+
+test("T17 记录保存时长只交还本人，不扩大自动路由", () => {
+  assert.equal(
+    terminalQuestion("报表需要保留几个月？"),
+    "报表需要保留几个月？",
+  );
+  for (const question of [
+    "巡检记录保存多久？",
+    "报表需要保留几周？",
+    "工单留存几年?",
+    "备份应归档多长时间？",
+  ]) {
+    assert.equal(terminalQuestion(question), undefined);
+    assert.equal(manualFollowup(question), question);
+  }
+  for (const text of [
+    "密码记录保存多久？",
+    "授权信息保存多久？",
+    "日志：巡检记录保存多久？",
+    "巡检记录保存多久？三年。",
+    "他说巡检记录保存多久？",
+    "示例\n巡检记录保存多久？",
+    "工具输出\n巡检记录保存多久？",
+    "难道要保存多久？",
+    "删除之后保留多久？",
+    "巡检记录已经保存多久？",
+    "    巡检记录保存多久？",
+  ])
+    ignored(text);
+});

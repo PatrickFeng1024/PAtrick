@@ -1183,6 +1183,21 @@ export async function installEpisodeLearning(
         });
         return;
       }
+      if (
+        current.projectReviewOnly &&
+        (evidence.occupied ||
+          evidence.baseVersion !== 0 ||
+          (!unbound && !j.projectId))
+      ) {
+        await finishCandidate({
+          caseOnly: true,
+          operation: "unchanged",
+          reason: "contextUnclear",
+          caseId: c.caseId,
+          dependencies: [...dependencies.keys()],
+        });
+        return;
+      }
       const { old, targetId, baseVersion, prior } = evidence;
       let group;
       try {
@@ -1305,6 +1320,18 @@ export async function installEpisodeLearning(
       }
       if (verdict.operation !== "unchanged") {
         const input = contribution(j, b, current, c, verdict, evidence, deps);
+        if (
+          current.projectReviewOnly &&
+          (!input || !associations.vacant(input))
+        ) {
+          await finishCandidate({
+            ...result,
+            caseOnly: true,
+            reason: "contextUnclear",
+            operation: "unchanged",
+          });
+          return;
+        }
         if (input) {
           await recheck();
           await update({ state: "committing", opId: input.opId });
@@ -1313,7 +1340,7 @@ export async function installEpisodeLearning(
           const saved = await withStore(() =>
             store().commit(input, async () => {
               await recheck();
-              return true;
+              return !current.projectReviewOnly || associations.vacant(input);
             }),
           );
           guard();
@@ -2355,6 +2382,21 @@ function wire(x) {
 }
 
 function contribution(j, b, x, c, v, { targetId, baseVersion, prior }, deps) {
+  if (
+    x.projectReviewOnly &&
+    (prior ||
+      baseVersion !== 0 ||
+      j.recompute ||
+      !x.explicit ||
+      !x.scope.startsWith("project/") ||
+      x.independent ||
+      x.correction ||
+      v.operation !== "support" ||
+      v.maturity !== "active" ||
+      v.caseIds?.length !== 1 ||
+      v.caseIds[0] !== c.caseId)
+  )
+    return;
   if (prior && (Date.parse(prior.validFrom) > x.at || !prior.enabled)) return;
   if (x.validUntil != null && !(x.validUntil > x.at)) return;
   const conflict =

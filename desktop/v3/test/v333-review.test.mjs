@@ -61,6 +61,7 @@ function review(changes = {}) {
       basis: "projectRule",
       complete: true,
       relation: "independent",
+      horizon: "ongoing",
       operation: "support",
       support: ["c"],
       oppose: [],

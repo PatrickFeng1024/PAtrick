@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - docs/plans/PAtrick-V3.3/历史学习验收.md
+  - desktop/v3/learning-metrics.mjs
   - desktop/v3/chat-flow.mjs
   - desktop/v3/question-router.mjs
   - desktop/v3/learning-contract.mjs
@@ -222,3 +224,5 @@ flowchart TB
 - [V3 桌面应用实现与验证范围](modules/desktop-v3.md)
 
 **3.3.4**　中文行动追问支持在原处手答，普通消息和手动关联分开。按原生接收回执判断发送是否完成。历史学习仍沿用 3.3.3 协议。
+
+**3.3.5**　按项目逐项核对原句与持续性，将可查看的复杂要求与可自动回答的规则分开。用可验证回执说明有多少输入没有形成提议。产品目标和实测结果分别见产品设计和[历史学习验收](../docs/plans/PAtrick-V3.3/历史学习验收.md)。
