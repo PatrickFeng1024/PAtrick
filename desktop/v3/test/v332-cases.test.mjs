@@ -19,7 +19,7 @@ const plan = {
 
 // Locate synthetic pages with the real scanner. Seed the already-reviewed
 // journal directly, so opening an old case never needs an extraction request.
-async function fixture(t, sizes, version = promptVersion, jobFields) {
+async function fixture(t, sizes, version = promptVersion, jobFields, source) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "v332-cases-")));
   const cwd = join(dir, "project");
   await mkdir(cwd);
@@ -45,7 +45,7 @@ async function fixture(t, sizes, version = promptVersion, jobFields) {
         rows: Array.from({ length: end }, (_, index) => ({
           actor: "user",
           origin: "owner",
-          text: "这次先给摘要。" + ordinal + "-" + index,
+          text: source?.(index) ?? "这次先给摘要。" + ordinal + "-" + index,
           at: at + index,
           itemId: "m" + index,
           index,
@@ -536,3 +536,29 @@ for (const mixed of [false, true])
       assert.deepEqual(f.effects, []);
     },
   );
+
+test("T29 旧引用未包含末尾拒绝，整页只给原因，后页仍可读", async (t) => {
+  const safe = "这次先给摘要。";
+  const f = await fixture(
+    t,
+    [9],
+    "episode-3.3.13",
+    (_n, anchors) => ({
+      candidates: anchors.map((_a, index) => ({
+        index,
+        quote: [0, Buffer.byteLength(safe)],
+      })),
+    }),
+    (index) => safe + (index < 8 ? "此消息严禁用于学习。" : "照常执行。"),
+  );
+  const first = await f.cases();
+  assert.deepEqual(
+    first.rows,
+    Array.from({ length: 8 }, () => ({ reason: "privacy" })),
+  );
+  assert.equal(first.next, 8);
+  const second = await f.cases(first.next);
+  assert.equal(second.rows[0].text, safe);
+  assert.equal(second.next, null);
+  assert.deepEqual(f.effects, []);
+});

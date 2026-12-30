@@ -1,3 +1,4 @@
+import { privacyRanges } from "./learning-privacy.mjs";
 import { randomUUID } from "node:crypto";
 import { stat, realpath, access, constants } from "node:fs/promises";
 import { relative, isAbsolute, sep, basename } from "node:path";
@@ -34,6 +35,21 @@ export async function roots(paths, dir) {
 export function installProjects(ctx) {
   const { api, db, dir, save } = ctx;
   const chosen = new Map();
+  // Cache only a display title on this immutable work revision. Never use it
+  // as permission to learn or disclose the work. Raw goals stay in Work.
+  const titles = new WeakMap();
+  function studyTitle(w) {
+    if (!titles.has(w)) {
+      const label =
+        typeof w.goal === "string" &&
+        w.goal.trim() &&
+        privacyRanges(w.goal)?.length === 0
+          ? w.goal.slice(0, 100)
+          : "#" + w.id.slice(0, 8);
+      titles.set(w, label);
+    }
+    return titles.get(w);
+  }
   api.pick = async ({ scope = "project:new" } = {}) => {
     const ids = await roots(await ctx.pick(), dir);
     const grant = chosen.get(scope) ?? new Map();
@@ -142,6 +158,7 @@ export function installProjects(ctx) {
         const { copy, ...view } = w;
         delete view.forecast;
         delete view.independentAnswer;
+        view.learningTitle = studyTitle(w);
         if (copy) view.copy = { cwd: copy.cwd };
         if (w.question && !w.question.manualOnly && w.status === "waiting")
           view.advice = ctx.advise?.(w, w.question);

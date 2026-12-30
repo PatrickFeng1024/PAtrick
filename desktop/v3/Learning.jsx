@@ -31,6 +31,7 @@ const parts = {
 const types = { decision: "本人决定", receipt: "验收回执", owner: "本人发言" };
 const labels = {
   queued: "排队中",
+  renew: "需重新授权",
   running: "正在整理",
   waiting: "等待空闲",
   paused: "已暂停",
@@ -55,8 +56,9 @@ const scopeName = (s, state) =>
     ? "全局共享"
     : s?.projectId
       ? state.projects?.find((p) => p.id === s.projectId)?.name || "原项目"
-      : state.works?.find((w) => w.id === s?.workId)?.goal?.slice(0, 36) ||
-        "独立工作";
+      : state.works
+          ?.find((w) => w.id === s?.workId)
+          ?.learningTitle?.slice(0, 36) || "独立工作";
 
 function Consent({ run, pending, welcome, close, call, projects = [], en }) {
   const [states, set] = useState({});
@@ -489,7 +491,8 @@ function Candidate({ state, c, j, act, disabled }) {
               ?.filter((w) => !w.projectId)
               .map((w) => (
                 <option key={w.id} value={"work:" + w.id}>
-                  独立工作 · {w.goal?.slice(0, 30)}
+                  独立工作 ·{" "}
+                  {w.learningTitle?.slice(0, 30) || "#" + w.id.slice(0, 8)}
                 </option>
               ))}
             <option value="global">全局共享 · 所有工作</option>
@@ -773,6 +776,8 @@ function Job({ j, state, call, run, pending }) {
             {j.agent}
             {en ? "." : "。"}
           </p>
+        ) : j.status === "renew" ? (
+          <p className="lr-warn">学习规则已更新，请重新选择范围并授权</p>
         ) : (
           j.reason && <p className="lr-warn">{j.reason}</p>
         )}

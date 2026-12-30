@@ -203,16 +203,20 @@ test("T25b 固定说明不能跨阶段、范围、版本、候选类型或旧依
     "episode-3.3.10",
     "episode-3.3.11",
     "episode-3.3.12",
+    "episode-3.3.13",
     promptVersion,
-    "episode-3.3.14",
+    "episode-3.3.15",
   ]) {
     assert.equal(
       usesAdditive(v),
-      v === promptVersion || v === "episode-3.3.12" || v === "episode-3.3.11",
+      v === promptVersion ||
+        v === "episode-3.3.13" ||
+        v === "episode-3.3.12" ||
+        v === "episode-3.3.11",
     );
     assert.equal(
       usesAdditionalSubject(v),
-      v === promptVersion || v === "episode-3.3.12",
+      v === promptVersion || v === "episode-3.3.13" || v === "episode-3.3.12",
     );
   }
 });

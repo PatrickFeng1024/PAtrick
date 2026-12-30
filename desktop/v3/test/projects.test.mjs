@@ -103,3 +103,26 @@ test("revoking a directory during a native request aborts the lease and forbids 
   assert.equal(read().status, "paused");
   await assert.rejects(api.chat({ action: "resume", id: "native" }), /项目/);
 });
+
+test("T29 learning titles check the entire goal while preserving the work text", async (t) => {
+  const dir = mkdtempSync(tmpdir() + "/title-");
+  const h = await runtime({ dir, changed() {}, pick: async () => [] });
+  t.after(async () => {
+    await h.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (const [id, text, safe] of [
+    [
+      "abcdefghi",
+      "本项目周报先写风险。".repeat(20) + "这条消息严禁用于学习。",
+      false,
+    ],
+    ["abcdef12", "联系人为范例甲。", false],
+    ["abcdef13", "整理本周安排", true],
+  ]) {
+    await h.api.draft({ id, text });
+    const work = h.api.snapshot().works.find((w) => w.id === id);
+    assert.equal(work.goal, text);
+    assert.equal(work.learningTitle, safe ? text : "#" + id.slice(0, 8));
+  }
+});

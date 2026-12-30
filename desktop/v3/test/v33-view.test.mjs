@@ -105,6 +105,10 @@ test("first run and settings explain privacy before any authorization", () => {
     assert.equal(zh.match(/临时代号/g)?.length, 1);
     assert.match(
       zh,
+      /拒绝学习或外发.*整条输入.*下一条仍按原授权处理.*即使写了「不要上传」/s,
+    );
+    assert.match(
+      zh,
       /保存相同工作目录.*只在本机核对.*不会再次在线分析.*允许统计会话/s,
     );
     assert.doesNotMatch(zh, /checked=""/);
@@ -114,6 +118,7 @@ test("first run and settings explain privacy before any authorization", () => {
       /temporary aliases.*stays on this device.*may be missed.*context.*identity.*“Process on this device only”.*selected agent exactly as written.*Allow chat count/s,
     );
     assert.equal(en.match(/temporary aliases/g)?.length, 1);
+    assert.match(en, /skips that entire message.*next one.*Even if you write/s);
     assert.doesNotMatch(en, /\p{Script=Han}/u);
     assert.match(
       en,
@@ -187,11 +192,14 @@ test("withheld inputs count once by author or privacy, separately from rejected 
   const state = { learningBatches: [{ ...batch, learningBreakdown: data }] };
   const zh = render("jobs", "zh", state);
   assert.match(zh, /用户输入<\/dt><dd>4.*仅本机保留<\/dt><dd>3/s);
-  assert.match(zh, /作者未核实.*1.*隐私保留.*2/s);
+  assert.match(zh, /作者未核实.*1.*隐私保留.*2.*可能误拦.*手动添加判断标准/s);
   assert.match(zh, /待关联项目<\/dt><dd>1/);
   assert.match(zh, /若原授权已过期.*重新选择范围/);
   const en = render("jobs", "en", state);
-  assert.match(en, /Unverified author.*1.*Kept for privacy.*2/s);
+  assert.match(
+    en,
+    /Unverified author.*1.*Kept for privacy.*2.*possible false positives.*add a decision criterion/s,
+  );
   assert.match(en, /Awaiting project link<\/dt><dd>1/);
   assert.match(
     en,
@@ -535,4 +543,50 @@ test("a new selection blocked by another task's unknown delivery cannot resume o
   });
   assert.match(html, /送达不明.*原任务.*不能换版重试/);
   assert.doesNotMatch(html, /继续|重试待补|确认重试/);
+});
+
+test("T29 定位完成不能让用户误以为联网后会自动开始分析", () => {
+  const state = {
+    historyBatches: [
+      {
+        ...historyBatch,
+        processorPlan: null,
+        state: "located",
+        progress: { ...batch, state: "located", processorPlan: null },
+      },
+    ],
+  };
+  const zh = render("history", "zh", state);
+  const en = render("history", "en", state);
+  assert.match(zh, /已完成本机整理.*未授权在线分析.*如需在线学习，请另行授权/s);
+  assert.match(
+    en,
+    /Indexed locally.*Online analysis not authorized.*Authorize online learning separately/s,
+  );
+  assert.doesNotMatch(zh + en, /待在线分析|Awaiting online analysis/);
+  assert.doesNotMatch(en, /\p{Script=Han}/u);
+});
+
+test("T29 learning views never fall back to a raw work goal or batch title", () => {
+  const hidden = "HIDDEN-REQUEST 此消息严禁用于学习。";
+  const workId = "abcdefghijkl";
+  const s = {
+    works: [
+      {
+        id: workId,
+        agent: "Codex",
+        status: "done",
+        goal: hidden,
+        learningTitle: "#abcdefgh",
+        native: true,
+      },
+    ],
+    workStudies: [{ workId, agent: "Codex", expiry: batch.createdAt }],
+    learningBatches: [{ ...batch, liveWorkId: workId, title: hidden }],
+  };
+  for (const language of ["zh", "en"]) {
+    const html = render("jobs", language, s);
+    assert.match(html, /#abcdefgh/);
+    assert.doesNotMatch(html, /HIDDEN-REQUEST|严禁用于学习/);
+  }
 });

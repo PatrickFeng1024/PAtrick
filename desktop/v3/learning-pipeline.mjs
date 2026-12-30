@@ -401,7 +401,7 @@ export async function installEpisodeLearning(
   ctx.cognitiveRuleRestricted = (opId) => incompleteRules.has(opId);
   function checkLegacyScope(j, events) {
     const checkScope = !usesRuleBoundaries(j.extractorVersion);
-    const checkOffer = j.scanner && j.extractorVersion !== promptVersion;
+    const checkOffer = j.scanner && !usesOfferBoundary(j.extractorVersion);
     if (!checkScope && !checkOffer) return;
     for (const [i, candidate] of j.candidates.entries()) {
       if (candidate.kind !== "standard" || !matchesAnswer(j, candidate))
@@ -2563,10 +2563,11 @@ export async function installEpisodeLearning(
           j.audits.some((a) => a?.stage === stage),
         )
       );
+    const plan = batches.get(j.batchId)?.processorPlan;
     if (matchesCommit(j, op))
       return (
         matchesAnswer(j, j.candidates[j.cursor]) &&
-        hasLearningReceipts(j, j.cursor)
+        hasLearningReceipts(j, j.cursor, plan)
       );
     return j.results.some((r, i) => {
       const c = j.candidates[i];
@@ -2574,7 +2575,7 @@ export async function installEpisodeLearning(
         !matchesAnswer(j, c) ||
         !op.caseIds?.includes(c.caseId) ||
         r.caseId !== c.caseId ||
-        !hasLearningReceipts(j, i)
+        !hasLearningReceipts(j, i, plan)
       )
         return false;
       if (
@@ -2651,7 +2652,9 @@ export async function installEpisodeLearning(
     );
     if (
       !pages.length ||
-      !pages.every((page) => hasLearningReceipts(j, i, hash(page.text)))
+      !pages.every((page) =>
+        hasLearningReceipts(j, i, owner.processorPlan, hash(page.text)),
+      )
     )
       return false;
     const input = contribution(
@@ -3105,6 +3108,9 @@ export async function installEpisodeLearning(
       anchor.excluded
     )
       return { reason: "unavailable" };
+    // The recorded quote may predate the current privacy rule. Inspect
+    // its complete source again before returning any part through IPC.
+    if (privacyRanges(event.text)?.length !== 0) return { reason: "privacy" };
     let text = event.text;
     if (Object.hasOwn(entry, "quote")) {
       // A corrupt byte range must never fall back to the entire message.
@@ -3180,7 +3186,8 @@ export async function installEpisodeLearning(
       "grant",
     );
     requireThat(
-      !items.length || items.some((item) => "text" in item),
+      !items.length ||
+        items.some((item) => "text" in item || item.reason === "privacy"),
       "source",
     );
     const end = offset + items.length;

@@ -48,13 +48,14 @@ export function LearningPrivacy({ history = false, work = false }) {
     <p className="range-privacy">
       <LockKeyhole size={16} aria-hidden="true" />
       <span>
+        {"识别到你拒绝学习或外发时，后台会跳过整条输入。下一条仍按原授权处理。"}
         后台学习会用临时代号遮盖识别出的个人信息，不能安全分开的内容只留本机。仍可能漏识别部分信息，上下文也可能透露你的身份。普通要求也可能被误拦而漏学。
         {history
           ? " 如有会话不想外发，请选「仅本机整理」。"
           : work
             ? " 不想外发这些片段，请勿授权分析这项工作。"
             : " 如有会话不想外发，请选「仅在本机整理」。"}
-        {" 你主动发送的工作消息仍按原文交给所选智能体。"}
+        {" 即使写了「不要上传」，你主动发送的工作消息仍按原文交给所选智能体。"}
         {history &&
           " 以后在项目中保存相同工作目录时，只在本机核对归属，不会再次在线分析。"}
       </span>
@@ -481,7 +482,7 @@ export function LearningRange({ state, call, welcome, close, legacy }) {
               cutoff: stats.createdAt,
               selectedCount: stats.total,
               sources: work?.agent ? [work.agent] : [],
-              title: work?.goal,
+              learningTitle: work?.learningTitle,
             };
             return (
               <Batch
@@ -530,14 +531,14 @@ const labels = {
   waiting: "等待恢复",
   pausing: "正在暂停",
   locate: "定位中",
-  local: "待在线分析",
+  local: "未授权在线分析",
   foreground: "等待前台工作完成",
   paused: "已暂停",
   cancelled: "已取消",
   revoked: "已撤回",
   revoking: "正在撤回",
   partial: "部分未完成",
-  located: "已定位 · 待在线分析",
+  located: "已完成本机整理 · 未授权在线分析",
   done: "已完成",
   completed: "已完成",
   pending: "待补",
@@ -730,7 +731,8 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
         rows.some(
           (row) =>
             typeof row?.reason !== "string" ||
-            (row.reason !== "unavailable" && typeof row.text !== "string"),
+            (!["unavailable", "privacy"].includes(row.reason) &&
+              typeof row.text !== "string"),
         ) ||
         (rows.length && rows.every((row) => row.reason === "unavailable"))
       )
@@ -788,6 +790,11 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
         <small className="range-inline">
           <span>作者未核实 {data.untrusted}</span>
           <span>隐私保留 {data.privacy}</span>
+          {data.privacy > 0 && (
+            <span>
+              隐私保留包括拒绝学习、不能安全遮盖和可能误拦的输入。普通要求若漏学，可在「分身」手动添加判断标准并核对适用范围。
+            </span>
+          )}
         </small>
       )}
       {[inputLabels, proposalLabels].map((group) => (
@@ -1070,7 +1077,11 @@ function Batch({
       <small>
         截止 {date(b.cutoff)}　
         {local ? (
-          "仅本机整理"
+          <>
+            仅本机整理
+            {["located", "local"].includes(state) &&
+              " 如需在线学习，请另行授权。"}
+          </>
         ) : (
           <>
             <AgentIcon agent={plan.agent} decorative /> {plan.agent} ·{" "}
@@ -1079,8 +1090,8 @@ function Batch({
           </>
         )}
       </small>
-      {(b.liveWorkId || b.title) && (
-        <small>{b.title?.slice(0, 100) || "本机工作"}</small>
+      {b.liveWorkId && (
+        <small>{b.learningTitle || "#" + b.liveWorkId.slice(0, 8)}</small>
       )}
       <progress
         max={b.selectedCount || 1}
@@ -1351,7 +1362,7 @@ function Ongoing({ state, call, run, pending }) {
           <div key={s.workId} className="lr-line">
             <span>
               {icons([s.agent])}
-              {state.works.find((w) => w.id === s.workId)?.goal?.slice(0, 36)} ·
+              {state.works.find((w) => w.id === s.workId)?.learningTitle?.slice(0, 36) || "#" + s.workId.slice(0,8)} ·
               至 {date(s.expiry)}
             </span>
             <button
@@ -1382,7 +1393,7 @@ function Ongoing({ state, call, run, pending }) {
               <option value="">选择要学习的工作</option>
               {works.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.goal?.slice(0, 66) || "工作 " + w.id.slice(0, 8)}
+                  {w.learningTitle?.slice(0, 66) || "#" + w.id.slice(0, 8)}
                 </option>
               ))}
             </select>

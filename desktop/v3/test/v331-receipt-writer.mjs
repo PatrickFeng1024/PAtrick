@@ -11,6 +11,7 @@ export const version339 = "episode-3.3.9";
 export const version3310 = "episode-3.3.10";
 export const version3311 = "episode-3.3.11";
 export const version3312 = "episode-3.3.12";
+export const version3313 = "episode-3.3.13";
 export const withHorizon = [
   version335,
   version336,
@@ -19,6 +20,7 @@ export const withHorizon = [
   version3310,
   version3311,
   version3312,
+  version3313,
 ];
 export const previousVersions = [
   version331,
@@ -52,6 +54,17 @@ export async function receiptWriter(version) {
       const result = next(url, context);
       // The synthetic writer uses the current receipt machinery. Restore
       // the text rules its release actually applied, never patch the reader.
+      // Earlier hosts had no retroactive T26 rule for their own writes.
+      if (url.endsWith("/learning-pipeline.mjs" + suffix))
+        return {
+          ...result,
+          source: result.source
+            .toString()
+            .replace(
+              "j.scanner && !usesOfferBoundary(j.extractorVersion)",
+              "j.scanner && j.extractorVersion !== promptVersion",
+            ),
+        };
       if (url.endsWith("/episode-consolidator.mjs" + suffix))
         return {
           ...result,
@@ -59,13 +72,15 @@ export async function receiptWriter(version) {
             .toString()
             .replace(
               "usesAdditive(job.extractorVersion) &&",
-              [version3311, version3312].includes(version)
+              [version3311, version3312, version3313].includes(version)
                 ? "true &&"
                 : "false &&",
             )
             .replace(
               "usesRuleBoundaries(job.extractorVersion) &&",
-              [version3310, version3311, version3312].includes(version)
+              [version3310, version3311, version3312, version3313].includes(
+                version,
+              )
                 ? "true &&"
                 : "false &&",
             ),

@@ -1,3 +1,4 @@
+import { matchesProtocol, promptVersion } from "./learning-access.mjs";
 import { installEpisodeLearning } from "./learning-pipeline.mjs";
 export { installEpisodeLearning };
 export { recommendLearningPlan } from "./learning-access.mjs";
@@ -426,7 +427,12 @@ async function extract(ctx, job, rows, signal, verify) {
       skipped += group.length;
       continue;
     }
-    if (ctx.busy?.() || !ctx.reason || ctx.quota?.[job.agent]?.blocked) {
+    if (
+      stalePermission(job) ||
+      ctx.busy?.() ||
+      !ctx.reason ||
+      ctx.quota?.[job.agent]?.blocked
+    ) {
       fallback = true;
       skipped += group.length;
       continue;
@@ -543,6 +549,10 @@ function newJob(source, partition, options = {}) {
   };
 }
 const current = (j) => j.source === "PAtrick";
+// Historical online jobs also have to be created by the current consent UI.
+// Cancelling or opening an old record must never upgrade its permission.
+const stalePermission = (j) => !!j.agent && !matchesProtocol(j, promptVersion);
+const renewMessage = "学习规则已更新，请重新选择范围并授权";
 function workRef(source) {
   if (typeof source === "object") return source?.workId;
   return validId(source) ? source : null;
@@ -927,6 +937,7 @@ export async function installLearning(ctx) {
       if (texts.length) {
         signal.throwIfAborted();
         check(read(j.id)?.rev === j.rev);
+        check(!stalePermission(j), renewMessage);
         if (ctx.busy?.() || ctx.quota?.[j.agent]?.blocked)
           return retry("等待处理方空闲，未清除待办");
         attempted = 1;
@@ -1099,13 +1110,14 @@ export async function installLearning(ctx) {
   }
   const shouldStudy = (j) =>
     j.agent && j.inbox?.length && ["partial", "done"].includes(j.status);
-  const queued = (j) =>
+  const pendingWork = (j) =>
     shouldStudy(j) ||
     j.status === "queued" ||
     (j.autoApply &&
       (["partial", "done"].includes(j.status) ||
         (j.status === "paused" && j.budgetPaused)) &&
       j.candidates.some((c) => c.pending));
+  const queued = (j) => !stalePermission(j) && pendingWork(j);
   function wake(delay = 0) {
     if (stopped || db.error || worker || storageError) return;
     if (timer) {
@@ -1845,6 +1857,7 @@ export async function installLearning(ctx) {
           batch,
           cutoff,
           used: 0,
+          ...(j.agent && { promptVersion }),
           allBatches: !!(j.agent && study && d.allBatches === true),
           grantRev: 1,
           orphanProject:
@@ -2177,6 +2190,8 @@ export async function installLearning(ctx) {
     }
     return serial(async () => {
       const j = matching(d);
+      if (["retry", "resume", "extend"].includes(d.action))
+        check(!stalePermission(j), renewMessage);
       if (
         d.action === "retry" ||
         (d.action === "resume" && j.status === "partial")
@@ -2408,15 +2423,21 @@ export async function installLearning(ctx) {
             end: c.end,
           });
         }
-        const status = queued(j)
-          ? storageError
-            ? "failed"
-            : running === j.id
-              ? "running"
-              : ctx.busy?.()
-                ? "waiting"
-                : "queued"
-          : j.status;
+        const renew =
+          stalePermission(j) &&
+          (pendingWork(j) ||
+            ["paused", "failed", "partial"].includes(j.status));
+        const status = renew
+          ? "renew"
+          : queued(j)
+            ? storageError
+              ? "failed"
+              : running === j.id
+                ? "running"
+                : ctx.busy?.()
+                  ? "waiting"
+                  : "queued"
+            : j.status;
         return {
           id: j.id,
           rev: j.rev,

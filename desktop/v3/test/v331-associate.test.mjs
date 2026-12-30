@@ -12,6 +12,7 @@ import {
   version3310,
   version3311,
   version3312,
+  version3313,
   withHorizon,
   previousVersions,
 } from "./v331-receipt-writer.mjs";
@@ -326,7 +327,8 @@ async function persistPrevious(f) {
     version === version339 ||
     version === version3310 ||
     version === version3311 ||
-    version === version3312
+    version === version3312 ||
+    version === version3313
   ) {
     for (const { association: a } of j.results)
       if (a) assert.equal(a.proof, signedProof(j, b, a));
@@ -399,7 +401,7 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
 });
 
 test("T18c 待关联只接受当前协议完整回执，只有补证入口要求严格为真的本机核验", () => {
-  assert.equal(promptVersion, "episode-3.3.13");
+  assert.equal(promptVersion, "episode-3.3.14");
   const j = {
     jobId: "job",
     sessionKey: "session",
@@ -973,6 +975,7 @@ for (const version of [
   version3310,
   version3311,
   version3312,
+  version3313,
 ])
   for (const purpose of ["extract", "verify"]) {
     test("T12 升级不延长原处理授权 " + version + " " + purpose, async (t) => {
@@ -2812,7 +2815,7 @@ test("T26c 缺失回执或提议与已确认操作错位时不能从同页借用
   }
 });
 
-for (const version of [version3312, undefined]) {
+for (const version of [version3312, version3313, undefined]) {
   test(
     "T26d 逐项恢复不能挪用同页另一条的原句、回执和操作 " +
       (version ?? promptVersion),
@@ -2827,6 +2830,12 @@ for (const version of [version3312, undefined]) {
         "interrupt",
         "digest",
         "audit",
+        "processor",
+        "accountRef",
+        "model",
+        "actualModel",
+        "initializedModel",
+        "effort",
       ]) {
         const f = await fixture(t, [invoiceRule, other], version);
         selectAllReferences(f);
@@ -2849,6 +2858,17 @@ for (const version of [version3312, undefined]) {
             op.rev,
           );
         }
+        if (
+          [
+            "processor",
+            "accountRef",
+            "model",
+            "actualModel",
+            "initializedModel",
+            "effort",
+          ].includes(change)
+        )
+          v2[change] = "unrelated";
         if (change === "audit") v2.inputDigest = "a".repeat(64);
         if (change === "duplicate") Object.assign(v2, v1);
         if (change === "first") j.audits = j.audits.filter((x) => x !== v1);
@@ -2891,7 +2911,7 @@ test("T26d 交换临时协作和长期分工的来源时两项都不能借用，
   assert(ops.every((op) => !f.store.isRestricted(op.opId)));
 });
 
-for (const version of [version3312, undefined]) {
+for (const version of [version3312, version3313, undefined]) {
   test(
     "T26e 同一来源中的不同受众在逐项复核后重启仍有效 " +
       (version ?? promptVersion),

@@ -30,13 +30,35 @@ export function reviewKey(job, index, audit) {
   );
 }
 
-export function hasLearningReceipts(job, index, inputDigest) {
+// A version-consistent receipt can still belong to another processor.
+// Validate each candidate separately so a bad sibling cannot remove a
+// different, correctly reviewed rule. Never infer a model from the output.
+const digest = (x) => typeof x === "string" && /^[0-9a-f]{64}$/u.test(x);
+export function hasLearningReceipts(job, index, plan, inputDigest) {
+  if (!matchesProtocol(plan, job.extractorVersion)) return false;
+  const accepts = (a, stage) => {
+    if (!receipt(job, a, stage)) return false;
+    const binding = plan[stage];
+    return (
+      !!binding &&
+      a.processor === plan.agent &&
+      a.accountRef === plan.accountRef &&
+      a.model === binding.model &&
+      a.effort === binding.effort &&
+      a.initializedModel === binding.model &&
+      (a.actualModel == null || a.actualModel === binding.model) &&
+      digest(a.inputDigest) &&
+      digest(a.outputDigest) &&
+      digest(a.session) &&
+      Array.isArray(a.inputRefs)
+    );
+  };
   return (
     Array.isArray(job.audits) &&
-    job.audits.some((a) => receipt(job, a, "extract")) &&
+    job.audits.some((a) => accepts(a, "extract")) &&
     job.audits.some(
       (a) =>
-        receipt(job, a, "verify") &&
+        accepts(a, "verify") &&
         (inputDigest === undefined || a.inputDigest === inputDigest) &&
         (!usesOfferBoundary(job.extractorVersion) ||
           a.reviewKey === reviewKey(job, index, a)),
@@ -117,6 +139,10 @@ export function confirmedProjectEnding(db, r, projectId) {
     c.quote[1] === anchor.length &&
     c.quote[1] - c.quote[0] === Buffer.byteLength(r.trigger) &&
     matchesAnswer(job, c) &&
-    hasLearningReceipts(job, i)
+    hasLearningReceipts(
+      job,
+      i,
+      db.get("episodeBatch:" + job.batchId)?.processorPlan,
+    )
   );
 }

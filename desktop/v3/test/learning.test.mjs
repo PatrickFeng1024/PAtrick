@@ -244,6 +244,27 @@ test("busy queue, CAS pause, restart, archive move, independent grant and final 
   await f.done();
   assert.equal(f.jobs().flatMap((j) => j.candidates).length, 0);
 });
+test("T29 legacy online learning withholds the whole refusal but still sends its independent neighbour", async (t) => {
+  const f = await fixture(t);
+  const safe = "说明文档要带图例";
+  f.items = [
+    item("以后按季度归档报告。此消息严禁用于学习。"),
+    item(safe, "b"),
+    item("这条消息我不同意上传。临时请人代班。", "c"),
+  ];
+  f.reason = () => "[]";
+  await f.start({ agent: "Antigravity", allowOnline: true });
+  await f.done();
+  assert.equal(f.agentCalls.length, 1);
+  assert.deepEqual(JSON.parse(f.agentCalls[0].prompt.split("\n").at(-1)), [
+    safe,
+  ]);
+  assert.deepEqual(
+    f.jobs().flatMap((j) => j.candidates),
+    [],
+  );
+});
+
 test("separate online consent, grouped strict quote validation, late revocation", async (t) => {
   const f = await fixture(t);
   const sentence = "写报告时我习惯于先列风险".replace("习惯于", "会");
@@ -443,4 +464,48 @@ test("restart resumes a committed page without replaying it", async (t) => {
   assert.equal(j.read, 25);
   assert.equal(j.duplicates, 0);
   assert.equal(j.candidates.length, 25);
+});
+
+test("T29 old pending legacy jobs cannot resume, retry, extend or start on reboot", async (t) => {
+  const f = await fixture(t);
+  f.busy = true;
+  const { ids } = await f.start({ agent: "Codex", allowOnline: true });
+  for (const id of ids) {
+    const j = f.records.get("learning:" + id);
+    assert.equal(j.promptVersion, "episode-3.3.14");
+    delete j.promptVersion;
+  }
+  const count = f.requests.length;
+  f.busy = false;
+  const patches = [
+    { status: "queued" },
+    { status: "paused", promptVersion: "episode-3.3.13" },
+    {
+      status: "done",
+      inbox: [{}],
+      promptVersion: "episode-3.3.14",
+      contractVersion: "episode-3.3.13",
+    },
+    { status: "partial", inbox: [{}], promptVersion: "episode-3.3.15" },
+    { status: "paused", budgetPaused: true, inbox: [{}] },
+  ];
+  for (const patch of patches) {
+    const j = f.records.get("learning:" + ids[0]);
+    Object.assign(
+      j,
+      { inbox: [], promptVersion: undefined, contractVersion: undefined },
+      patch,
+    );
+    await f.restart();
+    await f.done();
+    assert.equal(f.job(j.id).status, "renew");
+    for (const a of ["resume", "retry", "extend"])
+      await assert.rejects(f.action(f.job(j.id), a), /学习规则已更新/);
+    assert.equal(f.requests.length, count);
+    assert.equal(f.agentCalls.length, 0);
+  }
+  for (const id of ids) {
+    await f.action(f.job(id), "revoke");
+    assert.equal(f.job(id).status, "revoked");
+  }
 });

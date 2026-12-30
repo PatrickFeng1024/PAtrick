@@ -3,6 +3,10 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-31
 sources:
+  - desktop/v3/test/projects.test.mjs
+  - desktop/v3/test/v3314-consent.test.mjs
+  - desktop/v3/test/fixtures/v3314-consent.json
+  - desktop/v3/test/learning.test.mjs
   - desktop/v3/test/v33-view.test.mjs
   - desktop/v3/test/v3313-disjoint.test.mjs
   - desktop/v3/test/v3313-offers.test.mjs
@@ -268,3 +272,7 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.13 复测**　核对两个语言版本都标清「本批曾生效」包含仅供参考的条目。跨页检查的旧操作样例要带版本与独立复核证据。在虚构副本中跳过跨页核对时，两种写入状态均须测试失败，确保真实的保护逻辑确实受测。
 
 **3.3.13 最终核对**　[真实留出、对照试验与打包结果](../../docs/plans/PAtrick-V3.3/3.3.13-原文核对与改进试验.md)按完整原句、类别、作用域和当前版本评分。单列模型事后分歧和未核实项。本人选择与交付证据仍不足，不能用未发生代答当作正确。默认分支与例外合并、持续词过滤均未启用。实包用虚构数据验收，真实记录另用隔离运行时检查。复审另发现 3.3.13 对两种拒绝措辞漏拦，234 条原有题通过不能代表新表达也安全。
+
+**3.3.14**　在桌面目录运行 `node --test test/v3314-consent.test.mjs test/v339-privacy.test.mjs test/learning.test.mjs test/v332-cases.test.mjs test/v33-view.test.mjs test/v331-associate.test.mjs`。两组虚构数据按首次测试和修订后回归分开统计，按整条输入检查提取及复核的可见内容。额外验证普通要求误拦、整页隐私占位、跨版回执与新授权边界。
+
+另测重启不重复调用、逐条拒绝错账号复核、换行和紧邻否定问答。工作标题必须先检查完整输入，再决定是否显示。

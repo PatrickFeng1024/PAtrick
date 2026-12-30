@@ -19,7 +19,7 @@ const models = {
 };
 
 test("T22 编号和补证分别按原协议解释，未知版没有资格", () => {
-  assert.equal(promptVersion, "episode-3.3.13");
+  assert.equal(promptVersion, "episode-3.3.14");
   for (const [version, numbered, witness] of [
     [promptVersion, true, true],
     [previous, true, true],
@@ -29,7 +29,8 @@ test("T22 编号和补证分别按原协议解释，未知版没有资格", () =
     ["episode-3.3.10", true, true],
     ["episode-3.3.11", true, true],
     ["episode-3.3.12", true, true],
-    ["episode-3.3.14", false, false],
+    ["episode-3.3.13", true, true],
+    ["episode-3.3.15", false, false],
     [undefined, false, false],
   ]) {
     assert.equal(usesNumberedItems(version), numbered);
@@ -55,6 +56,14 @@ test("T22 任务、计划和范围各自必须有主版本，旁路字段不能�
     }
   }
   assert.equal(matchesProtocol({}, undefined), false);
+  for (const v of [
+    "episode-3.3.15",
+    "episode-3.3.7",
+    "episode-3.3.4",
+    "unknown",
+  ]) {
+    assert.equal(matchesProtocol({ promptVersion: v }, v), false);
+  }
 });
 
 test("T22 旧版、缺版和混版的已存计划在解析输入和调用处理方之前拒绝", async (t) => {
@@ -66,6 +75,7 @@ test("T22 旧版、缺版和混版的已存计划在解析输入和调用处理�
   );
   const analyze = t.mock.fn();
   for (const patch of [
+    { promptVersion: "episode-3.3.13" },
     { promptVersion: previous },
     { promptVersion: undefined },
     { promptVersion: undefined, contractVersion: promptVersion },

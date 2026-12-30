@@ -110,7 +110,8 @@ function installFixture() {
     quota: {},
     works: ["a", "b"].map((id) => ({
       id,
-      goal: "Task " + id,
+      goal: "Hidden-Request " + id + " — Do not upload.",
+      learningTitle: id === "a" ? "Task a" : "#b",
       status: "done",
       agent: "Codex",
       rev: 2,
@@ -352,7 +353,10 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
   };
   const cleared = async () => {
     await page.locator(".range-case").first().waitFor({ state: "detached" });
-    assert.doesNotMatch(await page.locator("body").textContent(), /PRIVATE-/);
+    assert.doesNotMatch(
+      await page.locator("body").textContent(),
+      /PRIVATE-|Hidden-Request/,
+    );
   };
   const fits = async () => {
     const bad = await page

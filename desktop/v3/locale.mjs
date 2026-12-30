@@ -328,11 +328,12 @@ Markdown 原文|Markdown source
 · 无法读取|· Unreadable
 · 升级后需重新分析|· Reanalysis after upgrade
 · 送达不明，不重发|· Delivery unknown, no resend
+识别到你拒绝学习或外发时，后台会跳过整条输入。下一条仍按原授权处理。|If we detect a request not to learn or share, background learning skips that entire message. Your existing permission still applies to the next one.
 后台学习会用临时代号遮盖识别出的个人信息，不能安全分开的内容只留本机。仍可能漏识别部分信息，上下文也可能透露你的身份。普通要求也可能被误拦而漏学。|Background learning masks detected personal information with temporary aliases. Anything that can’t be safely separated stays on this device. Some details may be missed, and context may reveal your identity. Some ordinary requests may also be excluded by mistake.
 如有会话不想外发，请选「仅本机整理」。|If you don’t want to share a chat, choose “Process on this device only”.
 如有会话不想外发，请选「仅在本机整理」。|If you don’t want to share a chat, choose “Process locally only”.
 不想外发这些片段，请勿授权分析这项工作。|If you don’t want to share these excerpts, don’t authorize analysis of this task.
-你主动发送的工作消息仍按原文交给所选智能体。|Work messages you send directly still go to the selected agent exactly as written.
+即使写了「不要上传」，你主动发送的工作消息仍按原文交给所选智能体。|Even if you write “do not upload”, messages you send directly still go to the selected agent exactly as written.
 以后在项目中保存相同工作目录时，只在本机核对归属，不会再次在线分析。|If you later save the same working folder in a project, PAtrick checks the match on this device only. There’s no further online analysis.
 允许复核其他批次的相关旧证据|Allow review of relevant evidence from earlier batches
 默认关闭。仅限同一处理端、同一账号和相同用途，且原授权仍有效的证据。|Off by default. Only evidence still authorized for the same processor, account and purpose is eligible.
@@ -392,11 +393,12 @@ Markdown 原文|Markdown source
 等待恢复|Waiting to resume
 正在暂停|Pausing
 定位中|Indexing
-待在线分析|Awaiting online analysis
+未授权在线分析|Online analysis not authorized
 等待前台工作完成|Waiting for foreground work
 正在撤回|Revoking
 部分未完成|Partially complete
-已定位 · 待在线分析|Indexed · Awaiting online analysis
+已完成本机整理 · 未授权在线分析|Indexed locally · Online analysis not authorized
+如需在线学习，请另行授权。|Authorize online learning separately if you want to use it.
 待补|Pending
 提取中|Extracting
 核对中|Verifying
@@ -495,6 +497,7 @@ Markdown 原文|Markdown source
 用户输入|User inputs
 作者未核实|Unverified author
 隐私保留|Kept for privacy
+隐私保留包括拒绝学习、不能安全遮盖和可能误拦的输入。普通要求若漏学，可在「分身」手动添加判断标准并核对适用范围。|This includes opt-outs, details that cannot be safely masked and possible false positives. For missed requests, add a decision criterion in Twin and check its scope.
 仅本机保留|Local only
 引用未核验的输入|Inputs with unverified quotes
 提议|Proposals

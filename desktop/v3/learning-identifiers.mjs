@@ -1,3 +1,5 @@
+import { consentCopy, restrictsProcessing } from "./learning-consent.mjs";
+
 // Search a normalized copy for refusals. Never compute a source range on it.
 // A request not to remember applies even without a first-person pronoun.
 // Keep the negative cue local to its clause. Do not generalize "save a file"
@@ -69,13 +71,15 @@ export function declined(text) {
       "$1",
     );
 
+  const checked = consentCopy(plain);
   return (
-    refused.test(plain) ||
-    briefRefusal.test(plain) ||
-    exclude.test(plain) ||
-    localOnly.test(plain) ||
-    forget.test(plain) ||
-    refusesInEnglish(plain)
+    restrictsProcessing(checked) ||
+    refused.test(checked) ||
+    briefRefusal.test(checked) ||
+    exclude.test(checked) ||
+    localOnly.test(checked) ||
+    forget.test(checked) ||
+    refusesInEnglish(checked)
   );
 }
 

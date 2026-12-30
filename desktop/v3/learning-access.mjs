@@ -1,8 +1,9 @@
 import { hash } from "./journal.mjs";
 import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.3.13";
-export const usesOfferBoundary = (version) => version === "episode-3.3.13";
+export const promptVersion = "episode-3.3.14";
+export const usesOfferBoundary = (version) =>
+  version === "episode-3.3.14" || version === "episode-3.3.13";
 // A new instruction never reinterprets previously confirmed operations.
 export const usesAdditionalSubject = (version) =>
   usesOfferBoundary(version) || version === "episode-3.3.12";
@@ -18,6 +19,17 @@ export const usesNumberedItems = (version) =>
 // 3.3.7 changed only the transport and kept the 3.3.6 protocol.
 export const usesWitness = (version) =>
   usesNumberedItems(version) || version === "episode-3.3.6";
+// Accept only issued protocols. Desktop releases 3.3.4 and 3.3.7 kept
+// the preceding protocol; an arbitrary self-consistent version cannot opt in.
+export const knownProtocol = (version) =>
+  usesWitness(version) ||
+  [
+    "episode-3.3.0",
+    "episode-3.3.1",
+    "episode-3.3.2",
+    "episode-3.3.3",
+    "episode-3.3.5",
+  ].includes(version);
 export const fingerprint = (...args) => hash(JSON.stringify(args));
 export const fail = (code) => {
   throw Object.assign(Error(code), { code });
@@ -33,8 +45,7 @@ const consistentVersions = (record, version) =>
   );
 export function matchesProtocol(record, version, field = "promptVersion") {
   return (
-    typeof version === "string" &&
-    version.length > 0 &&
+    knownProtocol(version) &&
     record?.[field] === version &&
     consistentVersions(record, version)
   );

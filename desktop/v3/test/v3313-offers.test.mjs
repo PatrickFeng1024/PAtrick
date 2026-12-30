@@ -13,7 +13,8 @@ const rule = "以后交样都要标版号。";
 test("T26a 许可不等于长期分工，即使复核同意也不采纳", () => {
   assert.equal(usesOfferBoundary(old), false);
   assert.equal(usesOfferBoundary(promptVersion), true);
-  assert.equal(usesOfferBoundary("episode-3.3.14"), false);
+  assert.equal(usesOfferBoundary("episode-3.3.13"), true);
+  assert.equal(usesOfferBoundary("episode-3.3.15"), false);
   for (const s of [
     "如果需要我复核，可以直接找我。",
     "有签收单需要我检查的，可以直接让我看。",

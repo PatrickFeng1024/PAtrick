@@ -112,6 +112,8 @@ V3.1 的问答回查和在线归纳独立授权。`desktop/v3/test/local-pairs.m
 
 V3.3 后台学习统一由 `learning-access.mjs` 的 `isolatedAnalysis` 执行脱敏、授权和响应校验。禁止直接把会话传给底层传输。真实盲测先锁定样本，原话、代号映射及会话清单只留本机。合成界面回归另跑 `npm run test:learning:ui`。学习请求先核作者和宿主协议版本。换版不重放送达不明的请求。项目关联只复用原批次证据，在本机完成。原生提取在脱敏后编号，字节位置仅由宿主确认。查看历史原话不能重排学习或激活旧提议。未获逐页支持的新提议不得影响旧标准，当次本人指令优先。
 
+V3.3.14 拒绝先于后台学习脱敏和分页。进程页返回原话前重验整条输入，保留 3.3.13 逐项证据要求。在桌面目录运行 `node --test test/v3314-consent.test.mjs test/v339-privacy.test.mjs test/v332-cases.test.mjs test/v331-associate.test.mjs`。
+
 V3.3.13 扫描协作表述须核对原句中的说话者、条件与持续依据。旧自动条目暂停使用时保留原稿，不得借用同一页的其他复核回执。运行 `node --test test/v3313-*.test.mjs test/v331-associate.test.mjs test/v339-receipts.test.mjs`。新增的参考不得影响已证实无关的独立判断。
 
 V3.3.12 后半句对象的说明仅可用于已有补证资格的新项目参考，按脱敏后字节计量。不得裁剪原话、放宽补证或续写旧协议。运行 `node --test test/v3312-postposed.test.mjs test/v331-associate.test.mjs test/v339-receipts.test.mjs`，核对旧协议 3.3.11。
