@@ -39,7 +39,8 @@ const retiredAssociation = (version) =>
   version === version336 ||
   version === version338 ||
   version === version339 ||
-  version === version3310;
+  version === version3310 ||
+  version === "episode-3.3.11";
 
 // This identifies the scanner's original cwd, without granting permission to
 // associate it. Ancestors only detect overlapping registrations.

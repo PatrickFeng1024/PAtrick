@@ -3,6 +3,7 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v3312-postposed.test.mjs
   - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
   - docs/plans/PAtrick-V3.3/历史学习实施细节.md
   - desktop/v3/learning-deadline.mjs
@@ -246,3 +247,5 @@ flowchart TB
 **3.3.11**　记录表既要记数值，又要标单位。能核实同条追加的义务后，把整句留作项目参考，不能用它代答。见[产品场景](../docs/requirements/PAtrick产品设计-V3.3.md)与[技术约束](../docs/plans/PAtrick技术设计-V3.3.md)。
 
 **实测限制**　3.3.11 诊断命中一条项目背景。诊断和第十一组重跑各三条标准均未生效。第十二组与定向七没有一致长期正例，详见[学习验收](../docs/plans/PAtrick-V3.3/历史学习验收.md)。
+
+**3.3.12**　[产品设计 P25](../docs/requirements/PAtrick产品设计-V3.3.md)以明细表与季度汇总表的追加要求说明怎样看原句和纠正漏学。[技术设计 T25](../docs/plans/PAtrick技术设计-V3.3.md)说明如何核对新增对象与字节上限。

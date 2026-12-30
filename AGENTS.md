@@ -112,6 +112,8 @@ V3.1 的问答回查和在线归纳独立授权。`desktop/v3/test/local-pairs.m
 
 V3.3 后台学习统一由 `learning-access.mjs` 的 `isolatedAnalysis` 执行脱敏、授权和响应校验。禁止直接把会话传给底层传输。真实盲测先锁定样本，原话、代号映射及会话清单只留本机。合成界面回归另跑 `npm run test:learning:ui`。学习请求先核作者和宿主协议版本。换版不重放送达不明的请求。项目关联只复用原批次证据，在本机完成。原生提取在脱敏后编号，字节位置仅由宿主确认。查看历史原话不能重排学习或激活旧提议。未获逐页支持的新提议不得影响旧标准，当次本人指令优先。
 
+V3.3.12 后半句对象的说明仅可用于已有补证资格的新项目参考，按脱敏后字节计量。不得裁剪原话、放宽补证或续写旧协议。运行 `node --test test/v3312-postposed.test.mjs test/v331-associate.test.mjs test/v339-receipts.test.mjs`，核对旧协议 3.3.11。
+
 V3.3.11 追加的项目义务必须完整核实原句与第二项证据。只可新增项目参考，不得阻断已证实无关的规则或从参考获得代答权。保留 3.3.10 已确认的原协议回执。在桌面目录运行 `node --test test/v3311-*.test.mjs test/v331-associate.test.mjs test/v339-receipts.test.mjs`。
 
 V3.3.10 复核按有回执的完成会话计，已生效按实际条目去重。原句限定不完整时，编号或模型判读不能扩大使用。升级后对已知截断的旧依据单独停用，保留原文件和独立更正。改动时在桌面目录运行 `node --test test/v3310-*.test.mjs test/v331-associate.test.mjs test/v333-review.test.mjs test/v336-witness.test.mjs`、历史到代答与学习界面测试。

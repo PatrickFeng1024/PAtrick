@@ -3,6 +3,13 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/episode-consolidator.mjs
+  - desktop/v3/learning-access.mjs
+  - desktop/v3/learning-association.mjs
+  - desktop/v3/learning-contract.mjs
+  - desktop/v3/learning-pipeline.mjs
+  - desktop/v3/learning-privacy.mjs
+  - desktop/v3/test/v3312-postposed.test.mjs
   - desktop/v3/test/v3311-fixture.mjs
   - desktop/v3/learning-metrics.mjs
   - desktop/v3/test/v3311-additive.test.mjs
@@ -243,3 +250,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.11 追加要求**　在桌面目录运行 `node --test test/v3311-*.test.mjs test/v331-associate.test.mjs test/v339-receipts.test.mjs test/v3310-*.test.mjs`。736 条虚构输入检查原句的两部分、邻句限制和原有表达。分别测试能进入复核、复核成功、实际收录及后续使用。参见[同题对照和验收](../../docs/plans/PAtrick-V3.3/历史学习验收.md)。
 
 **第十二组与实包**　3.3.11 合并后通过桌面 1,329、界面 17、验收 121、实包 29 项。新留出 7 个会话没有一致长期正例，上一组回归从零次到一次复核但未实际收录。参考[分组对照和反例](../../docs/plans/PAtrick-V3.3/历史学习验收.md)。
+
+**3.3.12 逐字补证**　在桌面目录运行 `node --test test/v3312-postposed.test.mjs test/v331-associate.test.mjs test/v339-receipts.test.mjs test/v3311-*.test.mjs`。覆盖固定说明适用范围、一个字节的差距、混版、代号、完整义务、已登记与补登记、两次重启和撤回。真实客户端的虚构输入按两端、批次、实际送达次数与原话逐条核对。新增要求和整条消息分别评分，末句丢失不能算整条成功。

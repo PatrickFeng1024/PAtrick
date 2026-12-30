@@ -1,3 +1,4 @@
+import { postposedClaim } from "./learning-contract.mjs";
 import { learningDeadline } from "./learning-deadline.mjs";
 import {
   compare,
@@ -63,6 +64,7 @@ import {
   inputLimit,
   isolatedAnalysis,
   promptVersion,
+  usesAdditionalSubject,
   usesRuleBoundaries,
   usesWitness,
   fail,
@@ -199,12 +201,12 @@ const safeConclusion = (x) =>
     x.conditions?.object,
   ].every((s) => s == null || publishable(s));
 const finished = (j) => j.state === "done";
-const jobSignature = (j) =>
+const jobSignature = (j, version = promptVersion) =>
   fingerprint(
     j.sourceRef,
     j.sourceRev,
     j.scanner ? { end: j.range.end, cursor: j.range.cursor } : j.range,
-    promptVersion,
+    version,
   );
 const retryable = (err) =>
   err?.code === "transient" ||
@@ -498,25 +500,26 @@ export async function installEpisodeLearning(
   };
   // A request's plan never upgrades its evidence. Each source belongs to
   // its own batch and, for history, a separately confirmed scanner range.
-  function currentProtocol(j, owner) {
+  function sourceProtocol(j, owner, version) {
     return (
       j.batchId === owner.batchId &&
       !!j.scanner === !!owner.scanner &&
       !!j.live === !!owner.live &&
-      matchesProtocol(j, promptVersion, "extractorVersion") &&
-      matchesProtocol(owner.processorPlan, promptVersion) &&
+      matchesProtocol(j, version, "extractorVersion") &&
+      matchesProtocol(owner.processorPlan, version) &&
       Array.isArray(j.audits) &&
-      j.audits.every((audit) => matchesProtocol(audit, promptVersion)) &&
-      j.signature === jobSignature(j) &&
+      j.audits.every((audit) => matchesProtocol(audit, version)) &&
+      j.signature === jobSignature(j, version) &&
       j.jobId === fingerprint(owner.batchId, j.signature) &&
       (!j.scanner ||
         matchesProtocol(
           db.get("rangeBatch:" + j.batchId)?.processorPlan,
-          promptVersion,
+          version,
           "contractVersion",
         ))
     );
   }
+  const currentProtocol = (j, owner) => sourceProtocol(j, owner, promptVersion);
   function currentGeneration(j, owner) {
     if (
       !Number.isSafeInteger(j.grantRev) ||
@@ -1529,6 +1532,16 @@ export async function installEpisodeLearning(
       const { old, targetId, baseVersion, prior } = evidence;
       let group;
       try {
+        // Only the host can request a different instruction. No new field
+        // goes to the processor, and receipt or answer rules stay identical.
+        const additionalSubject =
+          usesAdditionalSubject(j.extractorVersion) &&
+          current.requireWitness === true &&
+          current.projectReviewOnly === true &&
+          current.kind === "standard" &&
+          baseVersion === 0 &&
+          old.length === 0 &&
+          postposedClaim(current.quote);
         group = verificationPages(
           {
             ...wire(current),
@@ -1538,6 +1551,7 @@ export async function installEpisodeLearning(
           targetId,
           baseVersion,
           inputLimit(plan, "verify"),
+          additionalSubject,
         );
       } catch (error) {
         if (error.code !== "oversize" && error.code !== "private") throw error;
@@ -2530,6 +2544,7 @@ export async function installEpisodeLearning(
       // Cached source bytes cannot authorize a write. Check every dependency
       // under the committing batch as well as its own original grant.
       if (!confirmed) checkAccess(j, batch, "verify", signal);
+      else if (!sourceProtocol(j, owner, j.extractorVersion)) return false;
       if (
         j.directoryBound &&
         !j.projectId &&
@@ -2556,11 +2571,6 @@ export async function installEpisodeLearning(
             );
       }
       const retired = confirmed && j.extractorVersion !== promptVersion;
-      if (
-        confirmed &&
-        !matchesProtocol(owner.processorPlan, j.extractorVersion)
-      )
-        return false;
       // A verified sibling cannot authorize a different candidate on this
       // page. Recheck the precise cases cited by a saved receipt or intent.
       const cross = hasScanQuestions(j);

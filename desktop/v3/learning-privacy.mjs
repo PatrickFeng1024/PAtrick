@@ -8,7 +8,12 @@ import {
 } from "./learning-identifiers.mjs";
 import { safe } from "./experience.mjs";
 import { numberUnits, selectedUnit } from "./learning-units.mjs";
-import { extractContract, verifyContract } from "./learning-contract.mjs";
+import {
+  extractContract,
+  verifyContract,
+  additionalSubjectContract,
+  additionalSubjectPage,
+} from "./learning-contract.mjs";
 
 // Keep offsets in JS string units while matching and slicing. Only the public
 // page planner uses byte offsets, always relative to the unmodified UTF-8.
@@ -547,7 +552,11 @@ function prepare(prompt, stage, key, owners, numbered) {
   const actual = Object.hasOwn(data, "events") ? "extract" : "verify";
   check(stage === actual || !key);
   check(
-    header === (actual === "extract" ? extractContract : verifyContract) + "\n",
+    actual === "extract"
+      ? header === extractContract + "\n"
+      : header === verifyContract + "\n" ||
+          (header === additionalSubjectContract + "\n" &&
+            additionalSubjectPage(data)),
   );
   const tokens = new Map();
   const fields = [];

@@ -12,7 +12,8 @@ import {
   requireThat,
   ref,
   timeOf,
-  promptVersion,
+  usesAdditive,
+  usesAdditionalSubject,
   usesNumberedItems,
   usesRuleBoundaries,
   usesWitness,
@@ -49,6 +50,9 @@ import {
 import {
   extractContract,
   verifyContract,
+  additionalSubjectContract,
+  additionalSubjectPage,
+  postposedClaim,
   relations,
   horizons,
 } from "./learning-contract.mjs";
@@ -892,7 +896,7 @@ export function materialize(job, c, events, question, proofs = []) {
     !ranges || part.private || overlaps(ranges, c.quote) || !publishable(raw);
   const quote = privateQuote ? "" : raw;
   const additive =
-    job.extractorVersion === promptVersion &&
+    usesAdditive(job.extractorVersion) &&
     c.kind === "standard" &&
     c.projectBasis === "projectRule" &&
     c.perItem === true &&
@@ -979,6 +983,12 @@ export function materialize(job, c, events, question, proofs = []) {
       ranges?.length === 0 &&
       originalNumber(text, c.quote)
     )
+  )
+    caseReason = "contextUnclear";
+  else if (
+    usesAdditionalSubject(job.extractorVersion) &&
+    quote.trimStart().startsWith("不只是") &&
+    !postposedClaim(quote)
   )
     caseReason = "contextUnclear";
   else if (current && !choosing && statementVeto(text, c, additive))
@@ -1190,7 +1200,14 @@ export function materialize(job, c, events, question, proofs = []) {
   };
 }
 
-export function verificationPages(current, old, targetId, baseVersion, limit) {
+export function verificationPages(
+  current,
+  old,
+  targetId,
+  baseVersion,
+  limit,
+  additionalSubject = false,
+) {
   const data = { targetId, baseVersion, candidate: current };
   const groups = [];
   let rows = [];
@@ -1216,10 +1233,18 @@ export function verificationPages(current, old, targetId, baseVersion, limit) {
   }
   groups.push(rows);
   return groups.map((old, i) => {
-    const text = build(old, i + 1, groups.length);
+    const payload = { ...data, page: i + 1, total: groups.length, old };
+    let text = prompt(verifyContract, payload);
     const size = maskedPromptBytes(text);
     requireThat(Number.isFinite(size), "private");
     requireThat(size <= limit, "oversize");
+    // Never repaginate, truncate evidence or retry to fit the optional hint.
+    if (additionalSubject && additionalSubjectPage(payload)) {
+      const guided = prompt(additionalSubjectContract, payload);
+      const bytes = maskedPromptBytes(guided);
+      requireThat(Number.isFinite(bytes), "private");
+      if (bytes <= limit) text = guided;
+    }
     return {
       text,
       refs: ["c", ...old.map((x) => x.ref)],

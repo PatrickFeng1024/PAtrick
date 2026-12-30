@@ -1,10 +1,13 @@
 import { hash } from "./journal.mjs";
 import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.3.11";
-// Interpret confirmed operations with their original scope checks.
+export const promptVersion = "episode-3.3.12";
+// A new instruction never reinterprets previously confirmed operations.
+export const usesAdditionalSubject = (version) => version === "episode-3.3.12";
+export const usesAdditive = (version) =>
+  version === promptVersion || version === "episode-3.3.11";
 export const usesRuleBoundaries = (version) =>
-  version === promptVersion || version === "episode-3.3.10";
+  usesAdditive(version) || version === "episode-3.3.10";
 // Keep the numbered item protocol when reading previously confirmed entries.
 export const usesNumberedItems = (version) =>
   usesRuleBoundaries(version) ||
