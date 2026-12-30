@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-31
 sources:
+  - docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md
+  - desktop/v3/test/diagnose-conditions.mjs
+  - desktop/v3/test/fixtures/v3314-conditions.json
   - desktop/v3/learning-consent.mjs
   - desktop/v3/learning-receipts.mjs
   - desktop/v3/test/v331-receipt-writer.mjs
@@ -581,3 +584,5 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 旧版在线整理同样核对协议。暂停中的旧任务不再给出继续或补读入口，可撤回。工作标题在宿主检查全文后才给学习页，不能沿用已截断的文字作为授权。
 
 “报告不得自动外发”有明确操作对象，仅从缺省对象的拒绝检查中排除该动作。原话有拒绝处理本人消息的表述时仍保留整条输入。
+
+**3.3.14 条件诊断**　[新增验收](../../docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md)区分正确的例外、不同对象、短期限时和自相矛盾。测试显式替换历史源和处理端，重启后按案例标识、出处、原话、动作、版本与日志交叉核对。临时项目不连接日常资料库。

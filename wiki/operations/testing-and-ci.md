@@ -3,6 +3,9 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-31
 sources:
+  - docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md
+  - desktop/v3/test/diagnose-conditions.mjs
+  - desktop/v3/test/fixtures/v3314-conditions.json
   - docs/plans/PAtrick-V3.3/3.3.14-拒绝保护与原文核对.md
   - desktop/v3/test/projects.test.mjs
   - desktop/v3/test/v3314-consent.test.mjs
@@ -281,3 +284,5 @@ T23 的已安装控制器在可迁移包内实际打开随包的原生数据库�
 **3.3.14 全量回归**　在同一来源的两个操作中分别核实安全项和有风险项。测试传入原批次处理计划，另断言错账号不能通过。业务规则中“离线时报告不得自动外发”必须保留为禁止性条件，不能与拒绝学习混为一谈。
 
 **3.3.14 结果**　[原话差异、打包和独立试验](../../docs/plans/PAtrick-V3.3/3.3.14-拒绝保护与原文核对.md)将真实运行、只读回放及虚构判读分列。新增学习调用 23 次均确认，送达不明的旧请求仍未补发。两组共 192 条拒绝均通过最终回归，另有 18/192 条普通话语没有按原文通过。安全改进不能由新增提议数验收。
+
+**3.3.14 条件与例外**　在根目录执行 `node desktop/v3/test/diagnose-conditions.mjs`，加 `--json` 可逐项比较原始提议、解析后候选、复核和实际生效。命令只运行模拟处理端的压力测试。正常退出表示完成测量。保留全部错误、未出现提议和多个失败标记，不把写入数量当作正确率。详见[分组结果](../../docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md)。
