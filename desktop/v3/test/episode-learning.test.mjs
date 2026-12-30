@@ -88,6 +88,8 @@ function answer(data) {
 async function fixture(t, scanner = false) {
   const dir = await mkdtemp(join(import.meta.dirname, ".episodes-"));
   const f = { calls: [], data: new Map(), reads: 0, clock: Date.now() };
+  // Advancing the queue clock must not rewrite a frozen source timestamp.
+  const sourceAt = f.clock - 100000;
   let sequence = 0;
   async function close() {
     await f.ctx?.episodeLearning?.close();
@@ -142,7 +144,7 @@ async function fixture(t, scanner = false) {
                 accountRef: "a",
                 archived: false,
                 end: 1,
-                at: f.clock - 100000,
+                at: sourceAt,
               },
             ],
             stamp: "1",
@@ -155,7 +157,7 @@ async function fixture(t, scanner = false) {
                 text,
                 itemId: "a",
                 index: 0,
-                at: f.clock - 100000,
+                at: sourceAt,
               },
             ],
           }),
@@ -798,4 +800,278 @@ test("T11 普通标准被独立复核为项目事实时不得写入或充当旧�
   assert.equal(row.results[0].caseOnly, true);
   assert.equal(row.results[0].confirmedUnchanged, undefined);
   assert.equal(row.results[0].association, undefined);
+});
+
+test("T14 依赖旧协议的判断挂起，其他独立信息仍可生效，不重发旧依据", async (t) => {
+  const f = await fixture(t);
+  await f.run("previous");
+  const [row] = f.ctx.db.all("episodeJob:");
+  const b = f.ctx.db.get("episodeBatch:previous");
+  const version = "episode-3.3.2";
+  await f.ctx.db.save(
+    "episodeJob:" + row.jobId,
+    { ...row, extractorVersion: version },
+    row.rev,
+  );
+  await f.ctx.db.save(
+    "episodeBatch:previous",
+    { ...b, processorPlan: { ...b.processorPlan, promptVersion: version } },
+    b.rev,
+  );
+  await f.boot();
+  const duty = "我负责车站排班。";
+  f.data.set("now", [event("new-rule", text), event("new-duty", duty)]);
+  f.answer = (d) => {
+    const result = answer(d);
+    if (d.events)
+      for (const v of result.candidates)
+        if (v.ownerQuote === duty)
+          Object.assign(v, { kind: "fact", action: null });
+    return result;
+  };
+  const out = await f.run("now", {
+    processorPlan: { ...plan, allowPrevious: true },
+  });
+  assert.equal(out.processed, 1, JSON.stringify(out));
+  assert.equal(out.learningBreakdown.reasons.previousProtocol, 1);
+  assert.equal(out.learningBreakdown.active, 1);
+  assert.deepEqual(
+    f.calls.slice(2).map(({ stage }) => stage),
+    ["extract", "verify"],
+  );
+  assert.equal(f.calls.at(-1).data.candidate.quote, duty);
+  assert.deepEqual(f.calls.at(-1).data.old, []);
+  const cases = await f.ctx.api.learningTask({
+    batchId: "now",
+    action: "cases",
+    offset: 0,
+  });
+  assert.equal(cases.rows[0].reason, "previousProtocol");
+});
+
+test("T14 未能确认条件的候选留在案例，不能阻止下一条独立生效", async (t) => {
+  const f = await fixture(t);
+  const duty = "我负责场馆排班。";
+  f.data.set("s", [event("rule", text), event("duty", duty)]);
+  f.answer = (d) => {
+    const result = answer(d);
+    if (d.events) {
+      Object.assign(result.candidates[1], { kind: "fact", action: null });
+    } else {
+      Object.assign(result, {
+        basis: "other",
+        complete: true,
+        relation: d.candidate.quote === duty ? "independent" : "limited",
+      });
+    }
+    return result;
+  };
+  const out = await f.run();
+  assert.equal(out.processed, 1);
+  assert.equal(out.learningBreakdown.reasons.contextUnclear, 1);
+  assert.equal(out.learningBreakdown.active, 1);
+  const [row] = f.ctx.db.all("episodeJob:");
+  assert.equal(row.results[0].caseOnly, true);
+  assert.equal(row.results[0].confirmedUnchanged, undefined);
+  assert.equal(row.results[0].association, undefined);
+  assert.equal(f.store.list().length, 1);
+  assert.equal(f.store.list()[0].kind, "memory");
+});
+
+const loginTimeout = () =>
+  Object.assign(Error("Synthetic transient sign-in"), { code: "AUTH_TIMEOUT" });
+async function afterBackoff(f, out) {
+  assert.ok(out.retryAt > f.clock && out.retryAt - f.clock <= 30000);
+  f.clock = out.retryAt + 1;
+  f.service.wake();
+  await f.service.idle();
+  return f.service.control({ action: "status", batchId: "s" });
+}
+test("T9 · expiry of sign-in retries is durable and explicit retry keeps finished pages", async (t) => {
+  const f = await fixture(t);
+  const valid = f.ctx.analyzeLearning;
+  let count = 0;
+  f.ctx.analyzeLearning = async (req) => {
+    if (req.stage === "verify") {
+      count++;
+      throw loginTimeout();
+    }
+    return valid(req);
+  };
+  let out = await f.run();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(out.reasonCode, "authWaiting");
+    out = await afterBackoff(f, out);
+  }
+  assert.equal(count, 4);
+  assert.equal(out.retryAt, null);
+  assert.equal(out.failed, 1);
+  assert.equal(out.reasonCode, "authTimeout");
+  assert.match(out.reasonText, /登录核验未完成/);
+  f.clock += 1000;
+  await f.boot();
+  await f.service.idle();
+  assert.equal(
+    (await f.service.control({ action: "status", batchId: "s" })).reasonCode,
+    "authTimeout",
+  );
+  await f.service.control({ action: "retry", batchId: "s" });
+  await f.service.idle();
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract"],
+  );
+  await f.ctx.api.learningTask({ action: "retryAuth", batchId: "s" });
+  await f.service.idle();
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "verify"],
+  );
+  assert.equal(f.store.list().length, 1);
+  await assert.rejects(
+    f.ctx.api.learningTask({ action: "retryAuth", batchId: "s" }),
+  );
+});
+
+test("T9 · unavailable after bounded retries is not shown as waiting forever", async (t) => {
+  const f = await fixture(t);
+  f.ctx.analyzeLearning = async () => {
+    throw Object.assign(Error("offline"), { code: "UNAVAILABLE" });
+  };
+  let out = await f.run();
+  for (let i = 0; i < 3; i++) out = await afterBackoff(f, out);
+  assert.equal(out.reasonCode, "unavailable");
+  assert.equal(out.retryAt, null);
+  assert.equal(out.failed, 1);
+  assert.match(out.reasonText, /暂时不可用/);
+});
+test("T9 · sign-in timeout after releasing a page is an ambiguous send", async (t) => {
+  const f = await fixture(t);
+  f.answer = () => {
+    throw loginTimeout();
+  };
+  const result = await f.run();
+  assert.equal(result.reasonCode, "unknown");
+  assert.equal(result.retryAt, null);
+  await assert.rejects(
+    f.ctx.api.learningTask({
+      action: "retryAuth",
+      batchId: "s",
+      confirm: true,
+    }),
+  );
+  assert.equal(f.calls.length, 1);
+});
+test("T9 · sign-in timeout retries recheck the account, grant and stop signals", async (t) => {
+  for (const action of ["revoke", "cancel", "expiry", "account", "recover"]) {
+    await t.test(action, async (t) => {
+      const f = await fixture(t);
+      const valid = f.ctx.analyzeLearning;
+      f.ctx.analyzeLearning = async () => {
+        throw loginTimeout();
+      };
+      const out = await f.run("s", {
+        grant: grant(["s"], f.clock + (action === "expiry" ? 3000 : 90000)),
+      });
+      assert.equal(out.reasonCode, "authWaiting");
+      f.ctx.analyzeLearning = valid;
+      if (action === "account") f.ctx.quota = { Codex: { account: "changed" } };
+      if (["cancel", "revoke"].includes(action))
+        await f.service.control({ action, batchId: "s", confirm: true });
+      const status = await afterBackoff(f, out);
+      if (action === "expiry") assert.equal(status.reasonCode, "grant");
+      if (action === "account") assert.equal(status.reasonCode, "binding");
+      if (action === "recover") assert.equal(status.processed, 1);
+      assert.equal(f.calls.length, action === "recover" ? 2 : 0);
+    });
+  }
+});
+
+test("T9 · scanner retains its cursor after login retries and resumes from Settings", async (t) => {
+  const f = await fixture(t, true);
+  const valid = f.ctx.analyzeLearning;
+  f.ctx.analyzeLearning = async (req) => {
+    if (req.stage === "verify") throw loginTimeout();
+    return valid(req);
+  };
+  const history = f.ctx.api.historyRange;
+  const preview = await history({
+    action: "preview",
+    sources: ["Codex"],
+    processorPlan: plan,
+  });
+  const { batchId } = await history({
+    action: "confirm",
+    snapshotId: preview.snapshotId,
+    ...preview.ranges[0],
+    processorPlan: plan,
+    allowOnline: true,
+  });
+  for (let i = 0; i < 100 && !f.service.has(batchId); i++) await delay(10);
+  const status = async () => {
+    await f.service.idle();
+    return f.ctx.api.learningTask({ batchId, action: "status" });
+  };
+  let out = await status();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(out.reasonCode, "authWaiting");
+    f.clock = out.retryAt + 1;
+    f.service.wake();
+    out = await status();
+  }
+  assert.equal(out.reasonCode, "authTimeout");
+  assert.equal(out.failed, 1);
+  f.ctx.analyzeLearning = valid;
+  await f.ctx.api.learningTask({ batchId, action: "retryAuth" });
+  out = await status();
+  assert.equal(out.processed, 1, JSON.stringify(out));
+  assert.deepEqual(
+    f.calls.map((c) => c.stage),
+    ["extract", "verify"],
+  );
+  const scanner = await history({ batchId, action: "status" });
+  assert.equal(scanner.progress.processed, 1);
+});
+test("T9 · retrying a login page leaves an unrelated unknown delivery and a blocked quota untouched", async (t) => {
+  const f = await fixture(t);
+  f.data.set("other", [event("other", "以后所有报告一律用英文。")]);
+  const valid = f.ctx.analyzeLearning;
+  f.ctx.analyzeLearning = async (req) => {
+    if (req.stage === "verify") throw loginTimeout();
+    return valid(req);
+  };
+  f.answer = (data) => {
+    if (JSON.stringify(data).includes("英文"))
+      throw Object.assign(Error(), { code: "transient" });
+    return answer(data);
+  };
+  let out = await f.run("s", {
+    jobs: [job("s"), job("other")],
+    grant: grant(["s", "other"]),
+  });
+  for (let i = 0; i < 3; i++) {
+    const row = out.issues.find((q) => q.reason === "authWaiting");
+    assert.ok(row?.retryAt, JSON.stringify(out));
+    out = await afterBackoff(f, row);
+  }
+  assert.deepEqual(out.issues.map((q) => q.reason).sort(), [
+    "authTimeout",
+    "unknown",
+  ]);
+  f.ctx.analyzeLearning = async () => {
+    throw Object.assign(Error(), { code: "QUOTA" });
+  };
+  await f.run("blocked");
+  const [quota] = f.ctx.db.all("episodeQuota:");
+  assert.equal(quota.blocked, true);
+  f.ctx.analyzeLearning = valid;
+  await f.ctx.api.learningTask({ batchId: "s", action: "retryAuth" });
+  await f.service.idle();
+  out = await f.ctx.api.learningTask({ batchId: "s", action: "status" });
+  assert.deepEqual(out.issues.map((q) => q.reason).sort(), [
+    "quota",
+    "unknown",
+  ]);
+  assert.equal(f.ctx.db.all("episodeQuota:")[0].blocked, true);
+  assert.equal(f.calls.length, 2);
 });

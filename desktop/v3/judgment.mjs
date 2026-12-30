@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { productDefault } from "./learning-statements.mjs";
 import { writingObject } from "./cognitive-index.mjs";
+import { ownerInput } from "./experience.mjs";
 import { matchesGrant } from "./delivery.mjs";
 import { parsed } from "./routing.mjs";
 
@@ -533,8 +534,70 @@ export function interventions(work) {
   return count;
 }
 
+// A manual answer adds constraints to the latest ordinary input. It does
+// not start another task or reset the automatic intervention limit.
+function ownerInstructions(work) {
+  const instructions = [];
+  for (let i = work.messages.length - 1; i >= 0; i--) {
+    const m = work.messages[i];
+    if (m.approval || m.autoReply || m.internal || !ownerInput(m)) continue;
+    if (m.by === "你") {
+      if (m.text) instructions.push(m.text);
+      if (!m.questionId) break;
+    } else if (
+      m.by === "PAtrick" &&
+      m.id &&
+      m.questionId &&
+      m.automatic === false
+    ) {
+      // A picked option is sent as PAtrick. Use the title the owner chose,
+      // not an instruction supplied by the model for that option.
+      const choice = work.decisions?.findLast(
+        (d) =>
+          d.answerId === m.id &&
+          d.id === m.questionId &&
+          d.kind === "question" &&
+          d.channel === m.channel &&
+          d.selectedOptionId != null,
+      );
+      if (choice) instructions.push(choice.answer);
+    }
+  }
+  return instructions.length ? instructions.reverse() : [work.goal];
+}
+
 const sortingQuestion =
-  /^(?:请问[，, ]*)?[\p{Script=Han}a-z0-9_-]{2,36}默认(?:按什么排序|按哪个字段排序|怎么排序|如何排序|排序(?:方式|规则|字段)?是什么)[？?。]?$/iu;
+  /^(?:请问[，, ]*|本项目|这个项目)?([\p{Script=Han}a-z0-9_-]{2,36}?)的?默认(?:按什么排序|按哪个字段排序|怎么排序|如何排序|排序(?:方式|规则|字段)?是什么)[？?。]?$/iu;
+const settingQuestion =
+  /^(?:请问[，, ]*|本项目|这个项目)?([\p{Script=Han}a-z0-9_-]{2,32}?)的?默认(?:值|做法|设置|选项)是什么[？?。]?$/iu;
+const languageValue =
+  /中文|英文|汉语|英语|日语|法语|德语|日文|法文|德文|双语|(?:用|写成|写为|译成|译为|语种[是为：:])\s*[\p{Script=Han}]{1,8}(?:文(?!档)|语(?!言))|chinese|english|bilingual|language\s*[:=]/iu;
+// A literal trigger or a safe operation cannot override the current task.
+// Options are alternatives, not instructions for this task.
+function currentConstraint(instructions, q, answer) {
+  const language =
+    /语言|language/iu.test(q.title) || languageValue.test(answer);
+  const product =
+    sortingQuestion.exec(q.title) ?? settingQuestion.exec(q.title);
+  if (
+    language &&
+    [...instructions, q.title].some(
+      (s) =>
+        languageValue.test(s) ||
+        /例外|不沿用|不用默认|不要用|另行指定/u.test(s),
+    )
+  )
+    return true;
+  if (
+    (language || /默认/u.test(q.title)) &&
+    q.detail &&
+    (typeof q.detail !== "string" || q.detail.trim() !== q.title.trim())
+  )
+    return true;
+  if (!product)
+    return /默认.*排序/u.test(q.title) || /^(?:按|以).+排序$/u.test(answer);
+  return instructions.some((s) => !neutralProductContext(s, product[1]));
+}
 export function lowRisk(work, q, answer = "") {
   if (
     q.kind !== "question" ||
@@ -555,9 +618,8 @@ export function lowRisk(work, q, answer = "") {
     !matchesGrant(work)
   )
     return false;
-  const intent =
-    work.messages.findLast((m) => m.by === "你" && !m.questionId)?.text ??
-    work.goal;
+  const intents = ownerInstructions(work);
+  const instructions = [work.goal, ...intents];
   const content = [
     q.title,
     q.detail,
@@ -570,9 +632,13 @@ export function lowRisk(work, q, answer = "") {
     ]),
   ].join("\n");
   if (
-    requiresOwner(intent) ||
-    /这次.{0,12}(?:用|改|只|不要)|指定|改为|必须使用|写成|请用|改用|一律|不要使用|改成|instead|must use/iu.test(
-      intent,
+    currentConstraint(instructions, q, answer) ||
+    instructions.some(
+      (s) =>
+        requiresOwner(s) ||
+        /这次.{0,12}(?:用|改|只|不要)|指定|改为|必须使用|写成|请用|改用|一律|不要使用|改成|instead|must use/iu.test(
+          s,
+        ),
     ) ||
     riskyContent(content) ||
     /生产(?:环境|配置)|对外发送|上线|扣款|转账|删库|扩权|(?:production|push|release|sudo|transfer)\b/iu.test(
@@ -597,8 +663,10 @@ export function lowRisk(work, q, answer = "") {
     );
   }
   if (
-    /上线|部署|发布到|生产环境|支付|删除|发送给|(?:deploy|production|publish|delete|send to)\b/iu.test(
-      intent,
+    intents.some((s) =>
+      /上线|部署|发布到|生产环境|支付|删除|发送给|(?:deploy|production|publish|delete|send to)\b/iu.test(
+        s,
+      ),
     )
   )
     return false;
@@ -644,7 +712,9 @@ export function evaluatePolicyForQuestion(ctx, work, q) {
 // An exact, complete language rule can answer a phrased language question.
 // Reject any extra modifier (exceptions, quoted text, narrower sub-types).
 // A topical search hit alone is never sufficient evidence for a reply.
-function explicitLanguage(rule, question) {
+const languageQuestion =
+  /^(?:请问|本次|这次|本项目|这个项目|[，, ])*(内部|外部|对外|自用)(文档|报告|周报|月报|日报)(?:应该|应|要|使用|采用|用|的|是什么|是|选|哪种|什么|选择|写作|撰写|[，, ])*语言[？?。 ]*$/u;
+function languageSource(rule) {
   if (
     rule.origin !== "automatic" ||
     !["document", "report"].includes(rule.conditions?.object)
@@ -654,27 +724,53 @@ function explicitLanguage(rule, question) {
     /^(?:(?:这个|该|本)项目|所有项目|以后|今后|默认|从今起|的|[，, ])*(内部|外部|对外|自用)(文档|报告|周报|月报|日报)(?:以后|今后|都|默认|一律|统一|必须|应当|使用|采用|写成|用|以|[，, ])+(简体中文|繁体中文|中文|英文|双语)(?:撰写|编写)?[。！! ]*$/u.exec(
       rule.trigger,
     );
-  if (!source || source[3] !== rule.action) return false;
-  const target =
-    /^(?:请问|本次|这次|本项目|这个项目|[，, ])*(内部|外部|对外|自用)(文档|报告|周报|月报|日报)(?:应该|应|要|使用|采用|用|的|是什么|是|选|哪种|什么|选择|写作|撰写|[，, ])*语言[？?。 ]*$/u.exec(
-      question,
-    );
-  return !!target && source[1] === target[1] && source[2] === target[2];
+  return source?.[3] === rule.action ? source : null;
 }
 // Keep the entire project object in the comparison. A substring such as
 // "list" is not the same target as "refund list". Scope is checked upstream.
-function neutralProductContext(text, known) {
+const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
+// ICU can join 按 to the start of a field (按序|号, 按时|长, 按键|值).
+// A UI noun or a separate mention of 默认排序 does not supply a field.
+const sortByField =
+  /(?:按|使用)[\p{L}\d _-]{1,36}(?<!默认|[的和与及]|按钮|按键|按需加载)(?:排序|排列|排好)/u;
+function productDirective(clause, name) {
+  if (
+    clause.includes("默认") &&
+    (productDefault(clause) ||
+      /默认(?:值|设置|做法|选项|排序(?:方式|字段)?)?[是为：:]/u.test(clause))
+  )
+    return true;
+  if (!/[按用]/u.test(clause)) return false;
+  if (clause.split(name).some((part) => sortByField.test(part))) return true;
+  for (const { segment, index } of segmenter.segment(clause)) {
+    if (!/^(?:按|按照|用|使用)$/u.test(segment)) continue;
+    const rest = clause.slice(index + segment.length).trim();
+    if (segment === "使用" && /^(?:说明|情况|方法|指南)/u.test(rest)) continue;
+    if (/排序|排列|排[列序]?好/u.test(rest)) return true;
+    // Ellipsis after a subject or at the start of a new instruction.
+    if (
+      /^(?:这份|这回|此次|直接|请|只|就|先|\s)*$/u.test(
+        clause.slice(0, index).split(name).at(-1),
+      ) &&
+      /^[\p{L}\d_ -]{1,24}$/u.test(rest)
+    )
+      return true;
+  }
+  return false;
+}
+function neutralProductContext(text, name) {
   if (!text) return true;
   if (
-    /(?:另外|仅限|除外|例外|特殊|本次|这次|只用|不要|不按|另行|相反|跳过|按[照]?[^，,。！？\n]{1,36}(?:排序|排列|排[列序]?好|升序|降序)|以.{1,24}为(?:准|主|序)|升序|降序|正序|倒序|优先|排在|排到|从[高低小大早晚新旧]|改成|改为|指定|必须|不用|选用|切换|采用|改用|order by|sort by|descend|ascend)/iu.test(
+    /(?:另外|仅限|除外|例外|特殊|本次|这次|只用|不要|不按|另行|相反|跳过|以.{1,24}为(?:准|主|序)|升序|降序|正序|倒序|优先|排在|排到|从[高低小大早晚新旧]|改成|改为|指定|必须|不用|选用|切换|采用|改用|order by|sort by|descend|ascend)/iu.test(
       text,
     )
   )
     return false;
   // If the object is qualified in the task, do not remove that qualifier
   // just because the follow-up question has a shorter name.
-  const name = known.object;
   const pieces = text.split(name);
+  if (text.split(/[，,。！？；;\n]/u).some((s) => productDirective(s, name)))
+    return false;
   if (pieces.length === 1) return !/排序|排列|顺序|默认/u.test(text);
   return pieces
     .slice(0, -1)
@@ -684,7 +780,7 @@ function neutralProductContext(text, known) {
       ),
     );
 }
-function productQuestion(rule, question, intent, detail, goal) {
+function productRule(rule) {
   if (rule.origin !== "automatic" || !rule.scope?.startsWith("project/"))
     return;
   const known = productDefault(rule.trigger ?? "");
@@ -693,33 +789,98 @@ function productQuestion(rule, question, intent, detail, goal) {
     known.object !== rule.conditions?.object ||
     known.action !== rule.action ||
     rule.conditions?.audience !== "any" ||
-    rule.conditions?.workType !== "any" ||
-    (detail && detail.trim() !== question.trim()) ||
-    !neutralProductContext(intent, known) ||
-    !neutralProductContext(goal, known)
+    rule.conditions?.workType !== "any"
   )
     return false;
-  const title = question
-    .trim()
-    .replace(/^(?:请问[，, ]*|本项目|这个项目)/u, "")
-    .replace(/[？?。]$/u, "");
-  if (!title.startsWith(known.object)) return false;
-  const rest = title.slice(known.object.length);
-  if (/^(?:按|以).+排序$/u.test(known.action))
-    return /^的?默认(?:按什么排序|按哪个字段排序|怎么排序|如何排序|排序(?:方式|规则|字段)?是什么)$/u.test(
-      rest,
-    );
-  return /^的?默认(?:值|做法|设置|选项)是什么$/u.test(rest);
+  return known;
+}
+function productQuestion(known, question) {
+  if (!known) return false;
+  const pattern = /^(?:按|以).+排序$/u.test(known.action)
+    ? sortingQuestion
+    : settingQuestion;
+  return pattern.exec(question)?.[1] === known.object;
 }
 
-// T5 deliberately returns *all* possible rules. A literal trigger is a
-// positive proof, while unrelated words are never proof of exclusion.
+// A short premise, named component and one transitive obligation prove
+// only the subject of this rule. Never infer the truth of the premise.
+const componentAction =
+  /^(?:如果|若|当)[\p{L}\d_-]{2,18}[，,]\s*(?:则)?[\p{L}\d_-]{2,12}(?:组件|模块|服务|系统|任务|引擎|网关|面板|队列|进程)(?:必须|禁止|应当|不得|一律)(?:开启|关闭|启用|禁用|暂停|停止|恢复|取消|缓存|保存|记录|清理|清空|写入|生成|显示|隐藏|发送)[\p{L}\d_-]{2,12}[。！!]?$/u;
+function independentOperation(r, protectedTerms) {
+  const c = r.conditions;
+  return (
+    r.origin === "automatic" &&
+    r.scope?.startsWith("project/") &&
+    c?.workType === "unknown" &&
+    c.audience === "unknown" &&
+    !!c.object &&
+    c.object === r.topic &&
+    !["unknown", "any"].includes(c.object) &&
+    r.trigger === r.action &&
+    componentAction.test(r.trigger) &&
+    !/它|该|其|此|这|那|相关|上述|并|同时|或者|以及|否则|例外|默认|列表|清单|排序|顺序|排列|[升降倒正]序|优先|置顶|语言|语种|翻译/u.test(
+      r.trigger,
+    ) &&
+    !languageValue.test(r.trigger) &&
+    !protectedTerms.some(
+      (term) =>
+        normalize(r.trigger).includes(term) ||
+        normalize(r.topic).includes(term),
+    )
+  );
+}
+
+// T5 deliberately returns *all* possible rules. A search miss or a different
+// topic is never evidence of exclusion. Keep ambiguous and overlapping names.
+// An unqualified export identifies a list operation, but it cannot separate
+// two lists. Only distinct, explicit names can establish that distinction.
+const namedList =
+  /^(?!(?:所有|全部|相关|其他|同类|各类|当前|默认|这|那|某|该|此))(?:([\p{L}\d_-]{2,30}?)(列表|清单)(?:导出)?|(?:列表|清单)导出)$/u;
+function separateObject(r, target, source, product) {
+  const { writing, list, protectedTerms } = target;
+  if (
+    (!writing && !list) ||
+    r.conflict ||
+    r.counterRefs?.length ||
+    r.applicableExceptions?.length ||
+    r.exceptions?.length ||
+    r.exception !== "无"
+  )
+    return false;
+  if (
+    writing &&
+    /文档|报告|周报|月报|日报|汇报|语言|document|report/iu.test(r.trigger)
+  )
+    return false;
+  if (independentOperation(r, protectedTerms)) return true;
+  if (
+    list &&
+    r.conditions?.workType === "writing" &&
+    ["document", "report"].includes(r.conditions.object) &&
+    r.conditions.object === writingObject(r.trigger)
+  )
+    return (
+      !!source ||
+      (languageQuestion.test(r.trigger) &&
+        /^(?:简体中文|繁体中文|中文|英文|双语)$/u.test(r.action))
+    );
+  const other = product && namedList.exec(normalize(product.object));
+  if (!other) return false;
+  return (
+    !!writing ||
+    (list[1] &&
+      other[1] &&
+      list[2] === other[2] &&
+      !list[1].includes(other[1]) &&
+      !other[1].includes(list[1]))
+  );
+}
+
 export function cognitivePolicy(ctx, w, q) {
   if (!ctx.cognitive?.policyCandidates || !ctx.evaluatePolicyForQuestion)
     return;
   const text = q.title;
-  const intent =
-    w.messages.findLast((m) => m.by === "你" && !m.questionId)?.text ?? w.goal;
+  const intent = ownerInstructions(w).join("\n");
   const audience = [
     ["internal", /内部|内网|internal/iu],
     ["external", /外部|客户|对外|官网|external/iu],
@@ -746,16 +907,43 @@ export function cognitivePolicy(ctx, w, q) {
   const set = ctx.cognitive.policyCandidates(query);
   if (!set.complete) return { status: "conflict" };
   if (!set.possible.length) return;
+  const writing = languageQuestion.exec(text);
+  // Fold names only to test independence. Applying a rule still requires
+  // literal evidence for its object, action and conditions.
+  const list =
+    conditions.workType !== "writing" &&
+    namedList.exec(normalize(sortingQuestion.exec(text)?.[1] ?? ""));
+  const protectedTerms = list ? [list[1] ?? list[0]] : [];
+  if (list) {
+    for (const r of set.possible) {
+      if (normalize(r.conditions?.object ?? "") !== list[0]) continue;
+      const field = /^(?:按|以)(.+)排序$/u.exec(r.action)?.[1];
+      if (field) protectedTerms.push(normalize(field));
+    }
+  }
+  const target = { writing, list, protectedTerms };
   const checks = [];
   for (const r of set.possible) {
+    const source = languageSource(r);
+    const product = productRule(r);
+    if (separateObject(r, target, source, product)) {
+      checks.push({ itemId: r.itemId, version: r.version, result: "excluded" });
+      continue;
+    }
     const exact =
-      productQuestion(r, text, intent, q.detail, w.goal) ??
-      (explicitLanguage(r, text) ||
-        r.trigger === text ||
-        r.topic === text ||
-        (r.trigger?.length >= 3 &&
-          text.includes(r.trigger) &&
-          !/不要|不按|无需|例外|除外|忽略|否定/u.test(text)));
+      product !== undefined
+        ? productQuestion(product, text)
+        : (source &&
+            writing &&
+            source[1] === writing[1] &&
+            source[2] === writing[2]) ||
+          r.trigger === text ||
+          r.topic === text ||
+          (r.trigger?.length >= 3 &&
+            !/[？?]/u.test(r.trigger) &&
+            !list &&
+            text.includes(r.trigger) &&
+            !/不要|不按|无需|例外|除外|忽略|否定/u.test(text));
     if (
       !exact ||
       r.unknown ||

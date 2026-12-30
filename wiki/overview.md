@@ -3,6 +3,11 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-contract.mjs
+  - desktop/v3/learning-privacy.mjs
+  - desktop/v3/learning-statements.mjs
+  - desktop/v3/episode-consolidator.mjs
+  - desktop/v3/judgment.mjs
   - desktop/v3/learning-units.mjs
   - desktop/v3/learning-comparison.mjs
   - desktop/v3/learning-association.mjs
@@ -71,6 +76,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+**3.3.3**　学习时核对限制条件约束的具体要求。工作时优先遵从本人当次要求，未核实的适用条件只作参考。
 
 **3.3.2**　智能体选出连续原话，本机核实前提、例外和项目归属。学习页区分语义分歧、待关联及实际生效。原文只读查阅不触发新分析。
 

@@ -18,7 +18,10 @@ export const targetIdFor = (x) =>
     x.kind === "standard" ? x.conditions : null,
   );
 
-const previousVersion = "episode-3.3.1";
+const version331 = "episode-3.3.1";
+const version332 = "episode-3.3.2";
+const retiredAssociation = (version) =>
+  version === version331 || version === version332;
 
 // This identifies the scanner's original cwd, without granting permission to
 // associate it. Ancestors only detect overlapping registrations.
@@ -29,7 +32,7 @@ export function originalDirectory(j, directory) {
     !j.live &&
     j.directoryBound === true &&
     j.projectId == null &&
-    ["episode-3.3.0", previousVersion, promptVersion].includes(
+    ["episode-3.3.0", version331, version332, promptVersion].includes(
       j.extractorVersion,
     ) &&
     directory?.scope === "directory" &&
@@ -80,25 +83,49 @@ function proof(j, b, { index, rootRefs, audit, review, subject, direction }) {
     review,
     subject,
     direction,
-    // Preserve the exact 3.3.1 digest. New proofs also bind the reviewed
-    // work scope, before the owner has registered any project.
-    ...(j.extractorVersion === promptVersion ? [workScope(j)] : []),
+    // 3.3.2 added the original work scope. 3.3.3 adds relation inside
+    // the full review above. Never normalize a historical receipt.
+    ...(j.extractorVersion === version331 ? [] : [workScope(j)]),
   );
 }
 
 function supportedReview(version, review, basis) {
-  return (
-    review?.agrees === true &&
-    Array.isArray(review.support) &&
-    review.support.length === 1 &&
-    review.support[0] === "c" &&
-    (!basis || review.basis === basis) &&
-    (version === promptVersion
-      ? review.reviewMode === "semanticOnly" && review.complete === true
-      : version === previousVersion &&
-        review.reviewMode === undefined &&
-        review.complete === undefined)
-  );
+  // A semantic-only page has just one reference and no prior item to alter.
+  if (
+    review?.agrees !== true ||
+    !["create", "support"].includes(review.operation) ||
+    !Array.isArray(review.support) ||
+    review.support.length !== 1 ||
+    review.support[0] !== "c" ||
+    !Array.isArray(review.oppose) ||
+    review.oppose.length !== 0 ||
+    !Array.isArray(review.unrelated) ||
+    review.unrelated.length !== 0 ||
+    (review.difference !== null &&
+      (typeof review.difference !== "string" ||
+        !/^[a-f0-9]{64}$/.test(review.difference)))
+  )
+    return false;
+  const expected = basis ?? "other";
+  if (!["projectFact", "projectRule", "other"].includes(expected)) return false;
+  const complete =
+    review.reviewMode === "semanticOnly" && review.complete === true;
+  if (version === promptVersion)
+    return (
+      complete && review.relation === "independent" && review.basis === expected
+    );
+  // Only historical local adapters could omit the ordinary classification.
+  const { basis: recorded = "other" } = review;
+  if (
+    !retiredAssociation(version) ||
+    Object.hasOwn(review, "relation") ||
+    recorded !== expected
+  )
+    return false;
+  return version === version332
+    ? complete
+    : !Object.hasOwn(review, "reviewMode") &&
+        !Object.hasOwn(review, "complete");
 }
 
 // Product defaults can have different literal topics for different actions
@@ -116,6 +143,7 @@ export function awaitingProject(
   { current, result, rootRefs, verdict, verdicts, now },
 ) {
   const local = { ...result, caseOnly: true, operation: "unchanged" };
+  const audit = j.audits?.at(-1);
   if (
     current.at > now ||
     (current.validUntil != null && now >= current.validUntil)
@@ -123,9 +151,15 @@ export function awaitingProject(
     return { ...local, reason: "limited" };
   if (
     j.extractorVersion !== promptVersion ||
+    b.processorPlan?.promptVersion !== promptVersion ||
+    audit?.stage !== "verify" ||
+    audit.promptVersion !== promptVersion ||
+    j.candidates[j.cursor]?.scope !== "project" ||
+    j.candidates[j.cursor].projectBasis !== current.projectBasis ||
     current.scope !== workScope(j) ||
-    verdict.operation !== "support" ||
+    verdict?.operation !== "support" ||
     verdict.maturity !== "emerging" ||
+    !Array.isArray(verdicts) ||
     verdicts.length !== 1 ||
     !supportedReview(promptVersion, verdicts[0], current.projectBasis) ||
     j.gap ||
@@ -170,9 +204,9 @@ export function projectAssociations(
   const projectFor = (a) => exactProject(a.rootRefs, db.all("project:"));
   // remember() covers a whole scanner page. Only the individual confirmed
   // operation that passed the read-only check may use that page's directory.
-  const verified331 = new WeakMap();
+  const verifiedLegacy = new WeakMap();
 
-  // The current protocol may recover an intent. For 3.3.1 both the
+  // The current protocol may recover an intent. For retired versions both the
   // operation and the corresponding result must already be final.
   function associationFor(j, op) {
     if (!op?.opId) return;
@@ -181,7 +215,7 @@ export function projectAssociations(
     if (!a || op.scope !== "project/" + a.projectId) return;
     if (j.extractorVersion === promptVersion) return a;
     if (
-      j.extractorVersion === previousVersion &&
+      retiredAssociation(j.extractorVersion) &&
       j.scanner === true &&
       !j.live &&
       op.state === "confirmed" &&
@@ -218,7 +252,7 @@ export function projectAssociations(
     } else {
       const saved = op && operation(a.opId);
       requireThat(
-        version === previousVersion &&
+        retiredAssociation(version) &&
           saved?.state === "confirmed" &&
           saved.rev === op.rev &&
           saved.inputDigest === op.inputDigest,
@@ -227,24 +261,36 @@ export function projectAssociations(
       // Check the original grants locally. Never request an online stage
       // for the retired protocol or substitute the current processor plan.
       checkAccess(j, b, null, signal);
-      const account = ctx.quota?.[b.processorPlan.agent]?.account;
-      requireThat(
-        account == null || account === b.processorPlan.accountRef,
-        "ACCOUNT_CHANGED",
-      );
       for (const stage of ["extract", "verify"])
         requireThat(
           permits(b.grant, j, b.processorPlan, stage, now()),
           "grant",
         );
     }
+    const audit = j.audits[a.audit];
+    const candidate = j.candidates[a.index];
+    requireThat(
+      candidate?.scope === "project" &&
+        audit?.stage === "verify" &&
+        audit.promptVersion === version &&
+        supportedReview(version, a.review, candidate.projectBasis) &&
+        proof(j, b, a) === a.proof,
+      "source",
+    );
+    const account = ctx.quota?.[b.processorPlan.agent]?.account;
+    requireThat(
+      account == null || account === b.processorPlan.accountRef,
+      "ACCOUNT_CHANGED",
+    );
     const latest = projectFor(a);
     const range = db.get("rangeBatch:" + b.batchId);
     const withdrawal = db.get("episodeWithdrawn:" + fingerprint(j.sourceRef));
     requireThat(
       j.state === "done" &&
+        j.batchId === b.batchId &&
         !j.reason &&
         !j.gap &&
+        !j.recompute &&
         !j.projectId &&
         j.grantRev === b.grant.grantRev &&
         b.processorPlan?.promptVersion === version &&
@@ -255,6 +301,8 @@ export function projectAssociations(
             range.snapshotId === b.snapshotId &&
             range.selectionDigest === b.selectionDigest &&
             range.processorPlan?.contractVersion === version &&
+            range.processorPlan.agent === b.processorPlan.agent &&
+            range.processorPlan.accountRef === b.processorPlan.accountRef &&
             ["running", "partial", "completed"].includes(range.state) &&
             range.expiry > now())) &&
         (!withdrawal || (b.relearn && withdrawal.withdrawnAt <= b.createdAt)) &&
@@ -280,8 +328,8 @@ export function projectAssociations(
     const a = associationFor(j, op);
     if (
       !a ||
-      (j.extractorVersion === previousVersion &&
-        verified331.get(a) !== op.inputDigest) ||
+      (retiredAssociation(j.extractorVersion) &&
+        verifiedLegacy.get(a) !== op.inputDigest) ||
       fingerprint(originalDirectory(j, directory)) !== fingerprint(a.rootRefs)
     )
       return false;
@@ -307,22 +355,13 @@ export function projectAssociations(
   async function prepare(j, b, a, project, signal, op) {
     guard(j, b, a, project, signal, op);
     const c = j.candidates[a.index];
-    requireThat(
-      proof(j, b, a) === a.proof &&
-        j.audits[a.audit]?.stage === "verify" &&
-        j.audits[a.audit].promptVersion === j.extractorVersion &&
-        supportedReview(j.extractorVersion, a.review, c.projectBasis) &&
-        fingerprint(j.anchors) === j.eventDigest,
-      "source",
-    );
-    const events = await read(j, b, null, signal, {
-      readOnly: j.extractorVersion === previousVersion,
-    });
+    const readOnly = retiredAssociation(j.extractorVersion);
+    requireThat(fingerprint(j.anchors) === j.eventDigest, "source");
+    const events = await read(j, b, null, signal, { readOnly });
     guard(j, b, a, project, signal, op);
     const event = events[c.index];
     requireThat(
       c.caseId === j.results[a.index].caseId &&
-        c.scope === "project" &&
         event.sourceRef === j.sourceRef &&
         event.sourceRev === j.sourceRev &&
         [event, events[0]].every(
@@ -333,15 +372,25 @@ export function projectAssociations(
       "source",
     );
     const x = materialize({ ...j, projectId: project.id }, c, events);
-    const verdict = adjudicate(x, [], [a.review]);
+    // Reconstruct the confirmed input from its recorded outcome. A retired
+    // receipt cannot answer a new context review or authorize a new verdict.
+    const verdict = readOnly
+      ? {
+          operation: a.review.operation,
+          maturity: op.maturity,
+          caseIds: op.caseIds,
+        }
+      : adjudicate(x, [], [a.review]);
     requireThat(
       x.explicit &&
         x.scope === "project/" + project.id &&
         subjectFor(x) === a.subject &&
         x.direction === a.direction &&
         safeConclusion(x) &&
-        (!x.projectBasis || a.review.basis === x.projectBasis) &&
-        verdict.operation === "support" &&
+        x.projectBasis === c.projectBasis &&
+        (readOnly
+          ? x.contextReview !== true
+          : verdict.operation === "support") &&
         verdict.maturity === "active" &&
         x.at <= now() &&
         (x.validUntil == null || now() < x.validUntil),
@@ -411,8 +460,8 @@ export function projectAssociations(
   async function verify(j, b, op) {
     const a = associationFor(j, op);
     if (!a || op.evidenceRefs.length !== 1) return false;
-    const legacy = j.extractorVersion === previousVersion;
-    if (legacy) verified331.delete(a);
+    const legacy = retiredAssociation(j.extractorVersion);
+    if (legacy) verifiedLegacy.delete(a);
     const project = projectFor(a);
     if (!project || project.id !== a.projectId) return false;
     const input = await prepare(
@@ -424,7 +473,7 @@ export function projectAssociations(
       op,
     );
     if (legacy) {
-      verified331.set(a, op.inputDigest);
+      verifiedLegacy.set(a, op.inputDigest);
       return true;
     }
     return (

@@ -1,4 +1,8 @@
-import { compare, semanticId } from "./learning-comparison.mjs";
+import {
+  compare,
+  semanticId,
+  RetiredEvidence,
+} from "./learning-comparison.mjs";
 import { resolveDirectory } from "./history-study.mjs";
 import {
   originalDirectory,
@@ -10,6 +14,7 @@ import {
 import { publishable, noDecision } from "./learning-statements.mjs";
 import {
   learningOptionId,
+  occurrenceOf,
   privacyRanges,
   maskedPromptBytes,
 } from "./learning-privacy.mjs";
@@ -79,6 +84,9 @@ const reasonText = {
   quota: "等待额度",
   unknown: "送达不明，重试可能重复消耗",
   transient: "等待重试",
+  unavailable: "处理端暂时不可用，请稍后重试",
+  authWaiting: "等待重试",
+  authTimeout: "登录核验未完成，请检查登录后重试",
   unsupported: "处理端不支持隔离分析",
   storage: "保存失败，请检查磁盘",
   oversize: "片段超出可核对范围",
@@ -158,6 +166,8 @@ const errorCode = (err, sent) => {
       ["TIMEOUT", "UNAVAILABLE", "DISCONNECTED"].includes(err?.code))
   )
     return "unknown";
+  if (err?.code === "AUTH_TIMEOUT") return sent ? "unknown" : "authTimeout";
+  if (err?.code === "ACCOUNT_CHANGED") return sent ? "unknown" : "binding";
   if (Object.hasOwn(reasonText, err?.code)) return err.code;
   if (["ENOSPC", "CAPACITY_FULL"].includes(err?.code)) return "storage";
   if (err?.message?.includes("VERSION_CONFLICT")) return "version";
@@ -410,6 +420,11 @@ export async function installEpisodeLearning(
     );
     if (stage) {
       requireThat(b.processorPlan?.promptVersion === promptVersion, "protocol");
+      const account = ctx.quota?.[b.processorPlan.agent]?.account;
+      requireThat(
+        account == null || account === b.processorPlan.accountRef,
+        "ACCOUNT_CHANGED",
+      );
       const granted = permits(b.grant, j, b.processorPlan, stage, now());
       if (previous)
         requireThat(
@@ -1142,19 +1157,32 @@ export async function installEpisodeLearning(
       // permissions cannot establish a future project's target or version.
       const unbound =
         current.referenceOnly && unboundDirectory(j, events[c.index].directory);
-      const evidence = unbound
-        ? { old: [], targetId: targetIdFor(current), baseVersion: 0 }
-        : await compare(
-            ctx,
-            j,
-            c,
-            current,
-            rows,
-            usable,
-            restore,
-            readEvidence,
-            checkAssociation,
-          );
+      let evidence;
+      try {
+        evidence = unbound
+          ? { old: [], targetId: targetIdFor(current), baseVersion: 0 }
+          : await compare(
+              ctx,
+              j,
+              c,
+              current,
+              rows,
+              usable,
+              restore,
+              readEvidence,
+              checkAssociation,
+            );
+      } catch (error) {
+        if (!(error instanceof RetiredEvidence)) throw error;
+        await finishCandidate({
+          operation: "unchanged",
+          caseOnly: true,
+          caseId: c.caseId,
+          reason: "previousProtocol",
+          dependencies: [...dependencies.keys()],
+        });
+        return;
+      }
       const { old, targetId, baseVersion, prior } = evidence;
       let group;
       try {
@@ -1227,9 +1255,11 @@ export async function installEpisodeLearning(
         fail("version");
       const verdict = adjudicate(current, old, verdicts);
       const deps = [...dependencies.values()];
-      const disagreement = verdict.reason === "typeDisagreement";
+      const refused = ["typeDisagreement", "contextUnclear"].includes(
+        verdict.reason,
+      );
       if (
-        disagreement ||
+        refused ||
         verdicts.some((v) => v.complete === false) ||
         (current.projectBasis && verdict.operation === "unchanged")
       ) {
@@ -1237,7 +1267,7 @@ export async function installEpisodeLearning(
           caseOnly: true,
           operation: "unchanged",
           caseId: c.caseId,
-          reason: disagreement ? "typeDisagreement" : "notSupported",
+          reason: refused ? verdict.reason : "notSupported",
           dependencies: deps.map((d) => d.jobId),
         });
         return;
@@ -1335,10 +1365,12 @@ export async function installEpisodeLearning(
         reason === "quota"
           ? Number(err.resetAt ?? err.retryAt)
           : (reason === "transient" ||
+                reason === "authTimeout" ||
                 (reason === "format" && formatErrors < 2) ||
                 reason === "version") &&
               Math.max(j.attempts, j.failures ?? 0) < 3
-            ? now() + (j.attempts <= 1 ? 5000 : 30000)
+            ? now() +
+              (Math.max(j.attempts, j.failures ?? 0) <= 1 ? 5000 : 30000)
             : 0;
       const retryAt = retry > now() && Number.isFinite(retry) ? retry : null;
       if (reason === "quota" && plan) {
@@ -1367,7 +1399,12 @@ export async function installEpisodeLearning(
       await saveJob({
         ...j,
         state,
-        reason,
+        reason:
+          retryAt && reason === "authTimeout"
+            ? "authWaiting"
+            : !retryAt && reason === "transient"
+              ? "unavailable"
+              : reason,
         formatErrors,
         retryAt,
         failures: (j.failures ?? 0) + 1,
@@ -1587,11 +1624,17 @@ export async function installEpisodeLearning(
             reason: "cancelled",
             unresolvedSource: pendingDispatch(j),
           });
-    } else if (action === "resume" || action === "retry") {
-      if (action === "retry") {
-        const list = members(id).filter(
-          (j) => ["pending", "failed"].includes(j.state) || j.retryAt,
+    } else if (["resume", "retry", "retryAuth"].includes(action)) {
+      if (action !== "resume") {
+        const onlyAuth = action === "retryAuth";
+        if (onlyAuth) requireThat(b.state === "running", "grant");
+        const list = members(id).filter((j) =>
+          onlyAuth
+            ? j.reason === "authTimeout" && j.state === "failed" && !j.retryAt
+            : !["authWaiting", "authTimeout"].includes(j.reason) &&
+              (["pending", "failed"].includes(j.state) || j.retryAt),
         );
+        if (onlyAuth) requireThat(list.length > 0, "missing");
         requireThat(
           confirm === true || !list.some((j) => j.reason === "unknown"),
           "unknown",
@@ -1615,6 +1658,10 @@ export async function installEpisodeLearning(
               retryAt: null,
               reason: null,
             });
+        if (onlyAuth) {
+          wake();
+          return true;
+        }
         storageError = "";
       }
       await saveBatch({ ...b, state: "running", epoch: epoch ?? b.epoch });
@@ -2202,7 +2249,8 @@ export async function installEpisodeLearning(
       text = bytes.toString("utf8");
       if (!Buffer.from(text).equals(bytes)) return { reason: "unavailable" };
     }
-    return { text, reason, at: anchor.at };
+    const occurrence = quote && occurrenceOf(event.text, quote);
+    return { text, reason, at: anchor.at, ...(occurrence && { occurrence }) };
   }
   async function readLocalCases(id, offset) {
     const batch = batches.get(id);
@@ -2294,6 +2342,7 @@ function wire(x) {
     kind: x.kind,
     conditions: x.conditions,
     owner: x.owner,
+    occurrence: x.occurrence,
     quote: x.quote,
     action: x.action,
     reason: x.reason,

@@ -1,26 +1,38 @@
 import { hash } from "./journal.mjs";
 import { episode, ownerInput, topicFor, meaning } from "./experience.mjs";
 import { choiceLabel, pairRisk, resolveChoice } from "./decisions.mjs";
-import { fingerprint, requireThat, ref, timeOf } from "./learning-access.mjs";
+import {
+  fingerprint,
+  requireThat,
+  ref,
+  timeOf,
+  promptVersion,
+} from "./learning-access.mjs";
 
 import {
   learningOptionId,
   privacyRanges,
   maskedPromptBytes,
   selectedLocation,
+  occurrenceOf,
 } from "./learning-privacy.mjs";
 import {
   core,
   cutsRange,
   interpret,
   locateStatement,
+  contextReviewEligible,
   productDefault,
   overlaps,
   publishable,
   qualified,
 } from "./learning-statements.mjs";
 
-import { extractContract, verifyContract } from "./learning-contract.mjs";
+import {
+  extractContract,
+  verifyContract,
+  relations,
+} from "./learning-contract.mjs";
 const prompt = (contract, data) => contract + "\n" + JSON.stringify(data);
 const shape = (v, keys) =>
   requireThat(
@@ -799,6 +811,11 @@ export function materialize(job, c, events, question, proofs = []) {
     : c.scope === "project" && job.projectId
       ? "project/" + job.projectId
       : "work/" + (job.workId ?? job.sessionKey);
+  const currentProtocol = job.extractorVersion === promptVersion;
+  const multiline =
+    currentProtocol &&
+    /[\r\n]/u.test(raw) &&
+    publishable(raw.replace(/[\r\n]+/gu, " "));
   const privateQuote =
     !ranges || part.private || overlaps(ranges, c.quote) || !publishable(raw);
   const quote = privateQuote ? "" : raw;
@@ -856,6 +873,8 @@ export function materialize(job, c, events, question, proofs = []) {
     fingerprint(a) !== fingerprint(anchorEvent(e))
   )
     caseReason = "author";
+  else if (multiline && ranges && !part.private && !overlaps(ranges, c.quote))
+    caseReason = "contextUnclear";
   else if (
     privateQuote ||
     !action ||
@@ -900,6 +919,32 @@ export function materialize(job, c, events, question, proofs = []) {
   )
     caseReason = "unverified";
 
+  // Only a full, single owner event may resolve a possible neighbouring
+  // constraint. The verifier still has to confirm every page. Never apply
+  // this new interpretation to a proof created with a retired contract.
+  const contextReview =
+    currentProtocol &&
+    (caseReason === "ambiguous" || caseReason === "unverified") &&
+    c.projectBasis === "projectRule" &&
+    c.kind === "standard" &&
+    c.scope === "project" &&
+    c.duration === "long" &&
+    c.stance === "affirm" &&
+    !c.ambiguous &&
+    !c.pageRange &&
+    !!topic &&
+    !a.choice &&
+    !a.questionId &&
+    !a.influenced &&
+    !c.questionLinked &&
+    !c.optionHash &&
+    !link.question &&
+    !link.influenced &&
+    !privateQuote &&
+    contextReviewEligible(text, c, part, spec);
+  if (contextReview) caseReason = undefined;
+  const occurrence =
+    currentProtocol && !privateQuote ? occurrenceOf(text, c.quote) : undefined;
   // An unassigned archive may retain a local, emerging reference in
   // its original session. It cannot establish a project rule or vote.
   const explicit = !caseReason && !choosing && !narrow;
@@ -908,12 +953,22 @@ export function materialize(job, c, events, question, proofs = []) {
     scope,
     topic,
     kind,
-    conditions,
+    conditions: contextReview
+      ? { object: topic, audience: "unknown", workType: "unknown" }
+      : conditions,
     caseId: c.caseId,
     quote,
-    action,
+    action: contextReview ? quote : action,
+    ...(contextReview && { contextReview: true }),
+    ...(currentProtocol &&
+      c.projectBasis === "projectRule" && { requireRelation: true }),
+    ...(occurrence && { occurrence }),
     owner:
-      c.pageRange && (caseReason || !part.needsContext)
+      // Extraction may be paged. A live verification must see the whole
+      // utterance (including other pages), or fail closed at the byte limit.
+      c.pageRange &&
+      !occurrence &&
+      (caseReason || (!currentProtocol && !part.needsContext))
         ? slice(text, ...c.pageRange)
         : text,
     question: shareable ? q.text : undefined,
@@ -933,8 +988,14 @@ export function materialize(job, c, events, question, proofs = []) {
     eventId: a.eventId,
     sourceKey: job.sourceRef ? fingerprint(job.sourceRef) : undefined,
     key: choice?.questionKey,
-    direction: choice?.value ?? fingerprint(meaning(action)),
-    correction: !!(explicit && spec.correction && a.correction),
+    direction:
+      choice?.value ?? fingerprint(meaning(contextReview ? quote : action)),
+    correction: !!(
+      explicit &&
+      !contextReview &&
+      spec.correction &&
+      a.correction
+    ),
     validUntil: spec.validUntil,
     proofs: independent
       ? proofs.filter(
@@ -998,6 +1059,7 @@ export function parseVerification(value, page, native = false) {
     "unrelated",
     "agrees",
     "basis",
+    "relation",
     "complete",
     "difference",
   ]);
@@ -1028,6 +1090,7 @@ export function parseVerification(value, page, native = false) {
       Array.isArray(oppose) &&
       Array.isArray(unrelated) &&
       typeof agrees === "boolean" &&
+      (value.relation === undefined || relations.includes(value.relation)) &&
       (value.complete === undefined || typeof value.complete === "boolean") &&
       (value.basis == null ||
         ["projectFact", "projectRule", "other"].includes(value.basis)) &&
@@ -1049,6 +1112,7 @@ export function parseVerification(value, page, native = false) {
     // Only legacy local adapters may omit the classification. Preserve a
     // missing native classification as null across a checkpoint.
     ...((native || value.basis) && { basis: value.basis ?? null }),
+    ...((native || value.relation) && { relation: value.relation ?? null }),
     ...(page.reviewMode && { reviewMode: page.reviewMode }),
     ...(native || value.complete !== undefined
       ? { complete: value.complete === true }
@@ -1099,6 +1163,18 @@ export function adjudicate(current, others, verdicts) {
   const expected = current.projectBasis ?? "other";
   if (verdicts.some(({ basis = "other" }) => basis !== expected))
     return { ...unchanged, reason: "typeDisagreement" };
+  // Evaluate the current evidence on *every* page before allowing any
+  // opposition to affect an existing, potentially unrelated rule.
+  if (
+    verdicts.some(
+      (v) =>
+        (current.requireRelation ||
+          current.contextReview ||
+          Object.hasOwn(v, "relation")) &&
+        (v.relation !== "independent" || v.complete !== true),
+    )
+  )
+    return { ...unchanged, reason: "contextUnclear" };
   // A rejected candidate cannot turn into a counterexample against an
   // existing rule. Likewise "limit" cannot invent a structured condition.
   if (
@@ -1112,6 +1188,11 @@ export function adjudicate(current, others, verdicts) {
         v.operation === "limit" ||
         v.oppose?.includes("c"),
     )
+  )
+    return unchanged;
+  if (
+    verdicts.some((v) => !v.agrees || !v.support?.includes("c")) ||
+    verdicts.every((v) => v.operation === "unchanged")
   )
     return unchanged;
   const opposed = new Set(verdicts.flatMap((v) => v.oppose ?? []));
@@ -1137,11 +1218,6 @@ export function adjudicate(current, others, verdicts) {
     (opposed.size && !correction)
   )
     return { operation: "conflict" };
-  if (
-    verdicts.some((v) => !v.agrees || !v.support?.includes("c")) ||
-    verdicts.every((v) => v.operation === "unchanged")
-  )
-    return unchanged;
   const covered = new Set(
     verdicts.flatMap((v) => [
       ...v.support,

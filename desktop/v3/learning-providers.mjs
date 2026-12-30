@@ -1,3 +1,4 @@
+import { relations } from "./learning-contract.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -72,6 +73,7 @@ const schemas = {
     agrees: { type: "boolean" },
     complete: { type: "boolean" },
     basis: enumeration("projectFact", "projectRule", "other"),
+    relation: enumeration(...relations),
     difference: nullable,
   }),
 };

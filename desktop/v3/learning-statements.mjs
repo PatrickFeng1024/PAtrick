@@ -53,6 +53,13 @@ const negative =
 const heading =
   /^(?:新增|增加|新的?|具体|产品|项目|功能|详细|主要|补充)?(?:功能|要求|需求|背景|规则|说明|约定|设计)\s*[：:]\s*/u;
 const suggestion = /建议|推荐|你说|按你|听你|提议|recommend|suggest/iu;
+// These are someone else's decision or a withheld decision. No semantic
+// receipt can substitute for the owner's assent. Match assertions, not a
+// named product operation such as "客户确认按钮默认隐藏".
+const reported =
+  /(?:客户|甲方|乙方|同事|他人|对方|用户|领导|老板|团队|经理|第三方)(?:已经?|刚刚?|曾经|刚才|明确|仍未|尚未|还没|没有)?(?:确认|批准|同意|认可|决定|要求|表示|说)(?=了|过|如下|使用|采用|我们|将|要|应|默认|[，,。.！!：:；;“”\s]|$)|(?:我|本人)?(?:并|还|暂|尚)?(?:没(?:有)?|未|不)(?:正式|明确|亲自)?(?:确认|批准|认可|同意)|(?:我|本人)(?:暂|尚|还)?不确定|\b(?:the (?:client|customer) (?:approved|confirmed|said)|I (?:have not|did not|haven't|didn't) (?:approve|confirm)(?:d|ed)?)\b/iu;
+const sharedLimit =
+  /(?:下列|以下|这些|上述|以上|本组|本节|本段).{0,18}(?:仅|只|适用|限于|限用)|(?:仅|只)(?:用(?:于|在)|适用|允许|限于|供)/u;
 const reservation =
   /撤回|撤掉|撤消|驳回|反对|否认|不认同|不成立|不生效|没同意|未确认|仅供|只是|为例|当然要|草案|草稿(?=[，,：:。]|$)|可选|举例|尚未|先不|试用|试运行|还有待|还没有|他的|他说/u;
 // A named secondary field can be informational without making the
@@ -166,6 +173,8 @@ function distinctTopic(claim, neighbor) {
 
 function constrained(s, title = false) {
   return (
+    reported.test(s) ||
+    sharedLimit.test(s) ||
     denial.test(s) ||
     reserved(s) ||
     dependency.test(s) ||
@@ -242,6 +251,7 @@ function limitsNext(claim, raw, adjacent, ownLine) {
   const title = ownLine && !pureTask.test(lead) && !request.test(lead);
   const scoped =
     title || /以下|下列|这些|[：:]|仅|只限|有效|为止|截至|截止/u.test(lead);
+  if (reported.test(lead) || sharedLimit.test(lead)) return true;
   if ((adjacent || scoped) && (constrained(lead, title) || negative.test(lead)))
     return true;
   if (adjacent && (bareContext.test(core(lead)) || reference.test(lead)))
@@ -458,6 +468,7 @@ export function interpret(part, candidate, at) {
     !part.complete ||
     bareContext.test(core(s)) ||
     part.qualified ||
+    reported.test(s) ||
     question.test(s) ||
     denial.test(s) ||
     reserved(s) ||
@@ -724,5 +735,213 @@ function projectIntent(s, basis) {
     !/(?:原来|原本|当前是|现在|现有|现状|之前|此前|上次|曾经|目前|目前是|已经|本来|当前默认|当前的|旧版|之前版本|检查默认|使用默认(?:值|参数|设置)|默认配置是什么)/u.test(
       s,
     )
+  );
+}
+
+export function contextReviewEligible(text, candidate, part, spec) {
+  if (!part.complete || part.private || spec.once || spec.suggested)
+    return false;
+  const buffer = Buffer.from(text);
+  const [lo, hi] = candidate.quote;
+  const left = buffer.subarray(0, lo).toString();
+  const right = buffer.subarray(hi).toString();
+  // Only unscoped labels can be omitted. A suffix like “要求” on its
+  // own says nothing about the scope or speaker of the preceding words.
+  const neutral =
+    /^(?:产品|项目|系统|业务|研发|开发|设计|功能|需求){0,2}(?:描述|说明|要求|需求|规则|规范|约定|概述)\s*[：:]\s*/u;
+  const body = (s) => s.trim().replace(heading, "").replace(neutral, "");
+  const claim = body(part.text);
+  const veto = (s) =>
+    reported.test(s) ||
+    sharedLimit.test(s) ||
+    denial.test(s) ||
+    reserved(s) ||
+    prerequisite.test(s) ||
+    oneOff.test(s) ||
+    /设想|如下|尚待|例外|除外|截至|截止|有效期|为止|再定|别定|说[，,：:]|^(?:限|只供|仅供)/u.test(
+      s,
+    );
+  const dependent = /^(?:该项|并|且|也|再|然后|因此|那么|此时)/u;
+  if (
+    buffer.subarray(lo, hi).toString() !== part.text ||
+    /[\r\n]/u.test(part.text) ||
+    !safe(claim) ||
+    /^\s*[?？]/u.test(right) ||
+    /[，,]$|[：:“”"'「」]/u.test(claim) ||
+    dependent.test(claim) ||
+    veto(claim) ||
+    question.test(claim) ||
+    suggestion.test(claim) ||
+    (dependency.test(claim) && !completeConditional(claim)) ||
+    reference.test(claim) ||
+    request.test(claim) ||
+    crossProject.test(claim)
+  )
+    return false;
+
+  // A trigger cannot supply a missing subject for its consequence.
+  function consequence(s) {
+    const [first] = s.split(/[，,]/u, 1);
+    if (!/^(?:如果|若)/u.test(first) && !circumstance.test(first + "，"))
+      return s;
+    return s.replace(/^[^，,]+?(?:[，,]\s*则?|则)/u, "");
+  }
+  function subject(s) {
+    const [main] = core(s).split(/[，,]/u, 1);
+    if (
+      !main ||
+      pureTask.test(main) ||
+      request.test(main) ||
+      continuation.test(main)
+    )
+      return;
+    const verb =
+      continuingBehavior.exec(main) ??
+      /禁止|不允许|不能|不可|显示|展示|包含|保留|保存|生成|支持|提供|允许|返回|出现|需要|应该|可以|按(?=.+(?:排序|分组|汇总))/u.exec(
+        main,
+      );
+    if (
+      !verb ||
+      verb.index < 2 ||
+      !/^[^的]/u.test(main.slice(verb.index + verb[0].length))
+    )
+      return;
+    const name = main.slice(0, verb.index).trim();
+    if (
+      bareContext.test(name) ||
+      addition.test(name) ||
+      reference.test(name) ||
+      dependent.test(name) ||
+      /^(?:我|你|请|先|把|将|需要|调整|修改|更新|设置|整理|输出|生成|使用|按|用)|已经|现有|原本|现在|考虑|尝试|一下/u.test(
+        name,
+      )
+    )
+      return;
+    return name;
+  }
+  const action = consequence(claim);
+  const own = subject(action);
+  // Preserve rejections of commands and descriptions of the current default.
+  if (continuingBehavior.test(action)) {
+    if (
+      !namedBehavior(action) ||
+      (!spec.explicit &&
+        (claim === action || !projectIntent(action, "projectRule")))
+    )
+      return false;
+  } else if (!own) {
+    // Some recurring behaviours describe a complete interaction and its
+    // outcome instead of using a word like "always". The first classifier
+    // already selected a long-lived product obligation. Only defer complete,
+    // declarative cases to the independent semantic check.
+    const [object, ...outcome] = core(action).split(/[，,]/u);
+    if (
+      !/[。！!.]$/u.test(action) ||
+      !outcome.length ||
+      !outcome.every((clause) => clause.trim().length >= 2) ||
+      object.length < 4 ||
+      bareContext.test(object) ||
+      pureTask.test(action) ||
+      continuation.test(action) ||
+      /^(?:请|先|帮|你|我|把|将|修改|调整|设置|生成|创建|打开|选择|执行|添加|新增)|目前|已经|原来|之前|现有|过去|考虑|尝试|计划|一下/u.test(
+        action,
+      ) ||
+      !/(?:需要|应该|允许|可以|支持|必须|不得|显示|展示|返回|保存|提供|记录|禁止)/u.test(
+        action,
+      )
+    )
+      return false;
+  }
+
+  // Recheck every other row at the verified occurrence. Only a complete
+  // action on a separate subject can own its own trigger or subfield.
+  function allows(row, preceding) {
+    const s = body(row.text.replace(/^[，,\s]+/u, ""));
+    if (!s) return true;
+    if (question.test(s)) return independentQuestion(claim, s);
+    if (veto(s) || dependent.test(s) || /以下|下列/u.test(s)) return false;
+    // A short change heading can name a different feature. It stays in
+    // owner for a mandatory scope check, never in a rule inferred locally.
+    if (
+      preceding &&
+      /^(?:新增|增加|修改|更改|调整|更新|优化|删除|添加)[\p{L}]{1,16}[：:，,]$/u.test(
+        s,
+      ) &&
+      !constrained(s, true) &&
+      !suggestion.test(s) &&
+      !negative.test(s)
+    )
+      return true;
+    if (/[：:]$/u.test(s)) return false;
+    if (
+      preceding &&
+      row.ownLine &&
+      body(s + "：") &&
+      !pureTask.test(s) &&
+      !request.test(s) &&
+      !subject(s)
+    )
+      return false;
+    if (suggestion.test(s)) {
+      const target = core(s).split(suggestion).at(-1);
+      if (target && !distinctTopic(claim, target)) return false;
+    }
+    if (
+      preceding
+        ? !limitsNext(claim, s, true, row.ownLine)
+        : !inspectContext({ text: claim }, [], [row], []).qualified
+    )
+      return true;
+    if (
+      preceding &&
+      separateScene(claim, s) &&
+      /[。！!.]$/u.test(s) &&
+      !suggestion.test(s) &&
+      !negative.test(s) &&
+      !reference.test(s)
+    )
+      return true;
+    if (
+      suggestion.test(s) ||
+      continuation.test(s) ||
+      reference.test(s.split(/[，,]/u, 1)[0]) ||
+      (dependency.test(s) && !completeConditional(s)) ||
+      (own && s.includes(own))
+    )
+      return false;
+    const clauses = core(s)
+      .split(/[，,]/u)
+      .map((v) => v.trim())
+      .filter(Boolean);
+    const last = clauses.at(-1);
+    if (
+      !last ||
+      bareContext.test(last) ||
+      circumstance.test(last + "，") ||
+      /[：:]$/u.test(last)
+    )
+      return false;
+    if (
+      preceding &&
+      /[，,]$/u.test(s) &&
+      !last.startsWith("其中") &&
+      limitsNext(claim, last + "，", true, false)
+    )
+      return false;
+    const other = subject(consequence(s));
+    if (other) return distinctTopic(claim, other);
+    return (
+      clauses.length >= 2 &&
+      !dependency.test(s) &&
+      !pureTask.test(last) &&
+      !negative.test(last) &&
+      (preceding || !/^[，,]/u.test(row.text)) &&
+      distinctTopic(claim, last) &&
+      last.length >= 4
+    );
+  }
+  return (
+    spans(left, [], false).every((row) => allows(row, true)) &&
+    spans(right, [], false, hi).every((row) => allows(row, false))
   );
 }

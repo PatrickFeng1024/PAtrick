@@ -1,6 +1,12 @@
 import { fingerprint, requireThat } from "./learning-access.mjs";
 import { targetIdFor } from "./learning-association.mjs";
 
+// Only this incompatibility is local to one candidate. An access, source
+// or delivery failure must still block the task at the original boundary.
+export class RetiredEvidence extends Error {
+  code = "protocol";
+}
+
 export const semanticId = (c) =>
   fingerprint(c.caseId, c.kind, c.quote, c.action);
 export async function compare(
@@ -105,7 +111,8 @@ export async function compare(
     }
     if (!related.length) continue;
     // A retired projection is not permission to re-analyse its source.
-    requireThat(o.extractorVersion === j.extractorVersion, "protocol");
+    if (o.extractorVersion !== j.extractorVersion)
+      throw new RetiredEvidence("protocol");
     const data = await readEvidence(o, "verify");
     for (const { other, result, key } of related) {
       if (seen.has(key)) continue;

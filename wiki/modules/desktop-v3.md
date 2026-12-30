@@ -3,6 +3,9 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/v333-statements.test.mjs
+  - desktop/v3/test/v333-review.test.mjs
+  - desktop/v3/test/v333-policy.test.mjs
   - desktop/v3/learning-units.mjs
   - desktop/v3/learning-comparison.mjs
   - desktop/v3/test/v332-units.test.mjs
@@ -243,6 +246,8 @@ tags: [desktop, electron, v3]
 **对话定位**　回到底部按钮的占位与负边距使用同一个高度，按钮切换时滚动区高度不变。实包测试比较含小数的边界框，并保留悬停前后逐像素核对。
 
 **Mac 安装包**　构建时用锁定的 Electron 依赖所附清单验证相同版本与架构的 ZIP，缺少对应摘要即中止。已缓存正确的 ZIP 时无需联网另取清单。首次下载运行时仍需网络。
+
+**3.3.3 条件归属**　认证服务超时只重试确认未放行的学习页。耗尽后单独恢复，保留其他页的限额与警告。提取可以分页，核对必须包含完整的本人输入或仅保留案例。转述和本人否认不能改变旧标准。原生复核按完整输入核对连续引文。遇到重复文字，由本机核验选中次序。每页都需判定该项可以独立成立，才允许它改变原标准。相邻条件经核对只约束其他对象时，完整的长期项目规则可用于原项目参考。不可验证的条件不用于自动发送。当次本人要求优先。
 
 **3.3.2 连续引文**　先检查完整输入，再分配[原文编号](../../desktop/v3/learning-units.mjs)。原生分析端只选同一回答内的首尾编号，宿主将它们对应到真实字节并核验限定。一次最多 6 个本人输入片段。复核区分是否完整与归属，未绑定项目不能取得使用权限。[比较旧依据](../../desktop/v3/learning-comparison.mjs)按条目生效范围进行。撤回、过期和已拒绝的内容不能支持新判断。
 

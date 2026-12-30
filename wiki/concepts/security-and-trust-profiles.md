@@ -3,6 +3,10 @@ title: "安全、信任边界与无虚拟机门禁"
 category: concepts
 updated: 2026-12-30
 sources:
+  - desktop/v3/learning-contract.mjs
+  - desktop/v3/learning-statements.mjs
+  - desktop/v3/episode-consolidator.mjs
+  - desktop/v3/judgment.mjs
   - desktop/v3/learning-units.mjs
   - desktop/v3/learning-comparison.mjs
   - desktop/v3/learning-scanner.mjs
@@ -43,6 +47,8 @@ tags: [security, auth, credentials, zero-vm, origin]
 ---
 
 # 安全、信任边界与无虚拟机门禁
+
+**3.3.3 复核**　完整性、类别和适用条件分别核对。每页都明确支持了本项，才允许它参与旧证据的冲突或替换裁决。3.3.1、3.3.2 的已确认关联按原摘要和原权限只读核验。待定关联不补权。新提议若需要重新分析旧协议证据，原话不自动重发，本机只搁置受影响的提议。
 
 **3.3.2 本机回看**　隐私代号在同一原句内按位置还原，禁止由模型指定指针或跨回答查表。已确认的旧版证据仅按原许可和范围核对。查看不重排任务、不恢复撤回权限。来源单独变化时位置保留且无正文，换号或授权变化拒绝整页。在途结果及已显示的原话均失效。
 

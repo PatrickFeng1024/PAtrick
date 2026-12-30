@@ -780,7 +780,7 @@ const initialize = async (call) => {
   const init = await call("initialize", {
     protocolVersion: 1,
     clientCapabilities: { elicitation: { form: {} } },
-    clientInfo: { name: "PAtrick", version: "3.3.2" },
+    clientInfo: { name: "PAtrick", version: "3.3.3" },
   });
   if (
     init?.protocolVersion !== 1 ||

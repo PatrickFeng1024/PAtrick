@@ -281,6 +281,26 @@ const record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const shape = (v, keys) =>
   check(record(v) && Object.keys(v).every((k) => keys.includes(k)));
 const index = (v) => Number.isSafeInteger(v) && v >= 0;
+// Bind the exact duplicate picked by the numbered extractor without
+// exposing original byte offsets. Count overlaps too, in source order.
+function matches(text, quote, before = text.length) {
+  if (!quote.length) return 0;
+  let count = 0;
+  for (
+    let pos = text.indexOf(quote);
+    pos >= 0 && pos < before;
+    pos = text.indexOf(quote, pos + 1)
+  )
+    count++;
+  return count;
+}
+export function occurrenceOf(text, [start, end]) {
+  const source = Buffer.from(text);
+  const quote = source.subarray(start, end).toString();
+  if (!quote || text.indexOf(quote) === text.lastIndexOf(quote)) return;
+  return 1 + matches(text, quote, source.subarray(0, start).toString().length);
+}
+
 const ref = (v, pattern) => typeof v === "string" && pattern.test(v);
 const optionId =
   /^(?:[a-z]|(?:opt)?\d{1,5}|\d{1,6}\.\d{1,6}\.\d{1,6}|[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/i;
@@ -359,6 +379,7 @@ function verification(data, mask, measuring) {
       "ref",
       "scope",
       "reviewMode",
+      "occurrence",
       "kind",
       "conditions",
       "owner",
@@ -391,8 +412,20 @@ function verification(data, mask, measuring) {
               ["passed", "failed", "rework"].includes(x),
             ))),
     );
+    let count;
+    if (row.occurrence !== undefined) {
+      check(
+        index(row.occurrence) &&
+          row.occurrence > 0 &&
+          typeof row.owner === "string" &&
+          typeof row.quote === "string",
+      );
+      count = matches(row.owner, row.quote);
+      check(count > 1 && row.occurrence <= count);
+    }
     for (const k of ["owner", "quote", "action", "reason", "question"])
       if (row[k] != null) row[k] = mask(row[k]);
+    if (count) check(matches(row.owner, row.quote) === count);
     if (row.conditions != null) {
       shape(row.conditions, ["object", "audience", "workType"]);
       for (const k of Object.keys(row.conditions))

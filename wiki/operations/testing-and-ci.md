@@ -3,6 +3,11 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/agy.mjs
+  - desktop/v3/test/agy.test.mjs
+  - desktop/v3/test/v333-statements.test.mjs
+  - desktop/v3/test/v333-review.test.mjs
+  - desktop/v3/test/v333-policy.test.mjs
   - desktop/v3/test/v332-units.test.mjs
   - desktop/v3/test/v332-statements.test.mjs
   - desktop/v3/test/v332-comparison.test.mjs
@@ -83,6 +88,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 # 测试矩阵、发布证据与双平台 CI
 
 **Mac 构建复验**　已安装锁定的依赖且缓存 Electron 运行包时，断网运行桌面端的 `npm run pack:mac`。核对产物 SHA-256、挂载卷、应用签名与 `app.asar`，再对主程序运行实包验收。缺少对应架构的校验值应中止。
+
+**3.3.3 回归**　在桌面目录执行 `node --test test/agy.test.mjs test/v333-*.test.mjs test/v33-history-to-decision.test.mjs test/v331-associate.test.mjs test/episode-learning.test.mjs` 和 `npm run test:learning:ui`。验证认证超时只恢复未发页、限额不绕过、转述不改旧标准、整条脱敏复核、多页拒绝、重复位置、升级重开、旧依据隔离、当前要求优先、多条规则共存和跨项目拦截。按消息与产物分开验收代答、交还和交付。该对照不添加本人证据。
 
 **3.3.2 回归**　在桌面目录执行 `node --test test/v332-*.test.mjs test/v331-associate.test.mjs test/v32-e2e-integration.test.mjs` 及 `npm run test:learning:ui`。覆盖重复位置、多字节、隐私代号、作用范围、旧版证据、本机查看、并发撤权和迟到响应。随机组与按线索抽样分报，模型输出仅作参照，不能代表本人盲评。
 

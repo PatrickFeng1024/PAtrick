@@ -133,7 +133,8 @@ async function setup(t) {
           tools: ["run_command", "finish"],
           ...state.init,
         };
-        send({ event: "init", conversation_id: session, init });
+        if (!state.noInit)
+          send({ event: "init", conversation_id: session, init });
         state.afterInit?.();
         if (state.waitForInput && !call.data && !proc.stdin.destroyed)
           await new Promise((resolve) => {
@@ -775,4 +776,69 @@ test("a foreground turn stays independent of interleaved learning releases and c
       .sort(),
     ["excerpt 0", "excerpt 2", "excerpt 4", "excerpt 6", "foreground"],
   );
+});
+
+test("T9 · only isolated pre-init authentication timeouts with zero turns can return to the queue", async (t) => {
+  const s = await setup(t);
+  const { account } = await probe({ learning: true });
+  const openInput = t.mock.fn(async () => "authorized");
+  const req = { ...s.request, accountRef: account, model, openInput };
+  const fail = {
+    status: "ERROR",
+    num_turns: 0,
+    error: "Authentication failed (timed out).",
+    conversation_id: "",
+    response: "",
+  };
+  s.noInit = true;
+  function receipt(extra = {}) {
+    s.events = [{ event: "result", result: { ...fail, ...extra } }];
+  }
+  receipt();
+  await assert.rejects(run(req), {
+    code: "AUTH_TIMEOUT",
+    message: "Antigravity 登录核验未完成",
+  });
+  assert.equal(s.calls.filter((c) => c.cmd === "--agent").length, 1);
+  await assert.rejects(run(s.request), { code: "PROTOCOL" });
+  receipt({ error: "Authentication failed or timed out" });
+  await assert.rejects(run(req), { code: "AUTH_TIMEOUT" });
+  for (const bad of [
+    { num_turns: 1 },
+    { num_turns: undefined },
+    { status: "SUCCESS" },
+    { conversation_id: session },
+    { response: "ok" },
+    { structured_output: {} },
+    { json_schema: schema },
+    { error_code: "AUTH_FAILED" },
+    { error: "timed out" },
+    { error: "invalid authentication timed out" },
+    { error: "authentication failed: timed out, expired" },
+    { error: "authentication failed or timed out: access denied" },
+    { error: "authentication failed" },
+    { error: "authentication timed out private" },
+    { response: false },
+    { model: other },
+    { error: "authentication quota timed out" },
+    { error: "permission denied authentication timed out" },
+  ]) {
+    receipt(bad);
+    await assert.rejects(run(req), { code: "PROTOCOL" });
+  }
+  receipt({ error_code: "QUOTA_EXCEEDED" });
+  await assert.rejects(run(req), { code: "QUOTA" });
+  assert.equal(openInput.mock.callCount(), 0);
+  receipt();
+  s.noInit = false;
+  s.waitForInput = true;
+  await assert.rejects(run(req), { code: "PROTOCOL" });
+  assert.equal(openInput.mock.callCount(), 1);
+  s.waitForInput = false;
+  const delayed = Promise.withResolvers();
+  await assert.rejects(run({ ...req, openInput: () => delayed.promise }), {
+    code: "PROTOCOL",
+  });
+  delayed.resolve("never-sent");
+  assert.ok(!s.calls.at(-1).data);
 });

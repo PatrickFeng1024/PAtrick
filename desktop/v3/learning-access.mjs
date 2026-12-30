@@ -1,7 +1,7 @@
 import { hash } from "./journal.mjs";
 import { maskLearningPrompt } from "./learning-privacy.mjs";
 
-export const promptVersion = "episode-3.3.2";
+export const promptVersion = "episode-3.3.3";
 export const fingerprint = (...args) => hash(JSON.stringify(args));
 export const fail = (code) => {
   throw Object.assign(Error(code), { code });

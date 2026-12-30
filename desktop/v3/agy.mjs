@@ -48,6 +48,31 @@ const error = (code, message) =>
   Object.assign(new AdapterError(message), { code });
 const invalid = () => error("PROTOCOL", "Antigravity 返回的执行回执无法核验");
 const quota = Symbol("confirmed quota");
+const authTimeout = Symbol("pre-init authentication timeout");
+
+// Only the isolated learning stream holds its input until a validated init.
+// Free text alone (or a failed turn with a session) is never a retry receipt.
+function beforeLoginTimeout(event, result, model) {
+  const text = result.error;
+  return (
+    result.status === "ERROR" &&
+    result.num_turns === 0 &&
+    [
+      event.conversation_id,
+      result.conversation_id,
+      result.error_code,
+      result.response,
+    ].every((v) => v == null || v === "") &&
+    result.structured_output == null &&
+    result.json_schema == null &&
+    (result.model == null || result.model === model) &&
+    typeof text === "string" &&
+    text.length <= 96 &&
+    /^authentication (?:failed (?:or )?)?timed out$/i.test(
+      text.replace(/[\s.():;,\-!]+/gu, " ").trim(),
+    )
+  );
+}
 const object = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 const aborted = () =>
   Object.assign(error("ABORT_ERR", "已停止 Antigravity"), {
@@ -193,7 +218,9 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
           fail(
             e === quota
               ? error("QUOTA", "Antigravity 已确认额度耗尽")
-              : invalid(),
+              : e === authTimeout
+                ? error("AUTH_TIMEOUT", "Antigravity 登录核验未完成")
+                : invalid(),
           );
           break;
         }
@@ -541,6 +568,8 @@ function stream(ctx, model, prompt, schema, onText, web, release) {
           ))
       )
         throw quota;
+      if (release && !session && beforeLoginTimeout(event, r, model))
+        throw authTimeout;
       if (
         !session ||
         r.conversation_id !== session ||

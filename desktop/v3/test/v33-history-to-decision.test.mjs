@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,12 +10,23 @@ import { setup } from "./fixtures/standard-session.mjs";
 import { codexHistorySource } from "../history-source.mjs";
 import { installEpisodeLearning } from "../learning-pipeline.mjs";
 import { installTranscriptScanner } from "../transcript-scanner.mjs";
-import { nativeObservation } from "../chat-observe.mjs";
+import { activeQuestion, composerAction } from "../composer-state.mjs";
+import { installChat } from "../native-chat.mjs";
+import { installRouting } from "../routing.mjs";
+import { deliveryEvidence } from "../experience.mjs";
+import { workEvents } from "../learning-live.mjs";
+import { conversation } from "../transcript.mjs";
 import { cognitivePolicy } from "../judgment.mjs";
 import { learningBreakdown } from "../learning-metrics.mjs";
-import { roots } from "../projects.mjs";
+import { installProjects, roots } from "../projects.mjs";
 
 const rule = "本项目以后内部文档一律用简体中文。";
+const sorting = "以后列表导出默认按创建时间排序。";
+const inventory = "以后库存列表导出默认按创建时间排序。";
+const conditional = "如果站点停运，提醒服务必须暂停推送。";
+const languageQuestion = "内部文档使用哪种语言？";
+const sortingQuestion = "列表导出默认按什么排序？";
+const inventoryQuestion = "库存列表导出默认按什么排序？";
 const memory = "我负责移动端。";
 const oneOff = "这次先给摘要。";
 const email = "li.35@example.com";
@@ -26,9 +38,45 @@ const plan = {
   verify: { model: "review", effort: "medium" },
 };
 
-async function fixture(t, texts, proposals) {
-  const f = await setup(t),
-    { ctx } = f;
+const defaults = [
+  [rule, "standard", "简体中文", "long"],
+  [memory, "fact", "移动端", "long"],
+  [oneOff, "standard", "摘要", "once"],
+  [sorting, "projectRule", null, "long"],
+  [inventory, "projectRule", null, "long"],
+  [conditional, "projectRule", null, "long"],
+];
+
+function numberedCandidates({ ref, units }, proposals) {
+  const parts = Object.entries(units);
+  return parts.flatMap(([first], i) => {
+    let quote = "";
+    for (const [last, text] of parts.slice(i)) {
+      quote += text;
+      const match = proposals.find(
+        ([raw]) => raw === quote.replace(/，$/u, ""),
+      );
+      if (!match) continue;
+      const [, kind, action, duration] = match;
+      return [
+        {
+          answerRef: ref,
+          first,
+          last,
+          kind,
+          stance: "affirm",
+          duration,
+          scope: "project",
+          action,
+        },
+      ];
+    }
+    return [];
+  });
+}
+
+async function fixture(t, texts, proposals = defaults) {
+  const { ctx } = await setup(t);
   const home = await mkdtemp(join(tmpdir(), "v33-native-"));
   t.after(() => rm(home, { force: true, recursive: true }));
   const cwd = join(home, "project");
@@ -80,47 +128,32 @@ async function fixture(t, texts, proposals) {
     const wire = await req.openInput({ ...req, sessionId, isolated: true });
     const data = JSON.parse(wire.split("\n").at(-1));
     requests.push(wire);
+    const kind = proposals.find(([raw]) => data.candidate?.quote === raw)?.[1];
     const out = data.events
       ? {
           coverage: data.events.map((e) => e.ref),
-          missing: [],
+          unreadableRefs: [],
           candidates: data.events.flatMap((e) =>
-            (
-              proposals ?? [
-                [rule.slice(0, -1), "standard", "简体中文", "long"],
-                [memory, "fact", "移动端", "long"],
-                [oneOff, "standard", "摘要", "once"],
-              ]
-            )
-              .filter(([q]) => e.text.includes(q))
-              .map(([ownerQuote, kind, action, duration]) => ({
-                answerRef: e.ref,
-                ownerQuote,
-                kind,
-                stance: "affirm",
-                duration,
-                scope: "project",
-                action,
-              })),
+            numberedCandidates(e, proposals),
           ),
         }
       : {
           page: data.page,
           targetId: data.targetId,
           baseVersion: data.baseVersion,
-          operation: "support",
-          support: ["c", ...data.old.map((x) => x.ref)],
+          operation: data.baseVersion ? "support" : "create",
+          support: ["c"],
           oppose: [],
-          unrelated: [],
+          unrelated: data.old.map((x) => x.ref),
           agrees: true,
-          ...(proposals && {
-            basis:
-              proposals.find(([raw]) => data.candidate.quote === raw)?.[1] ??
-              "other",
-          }),
+          basis: ["projectRule", "projectFact"].includes(kind) ? kind : "other",
+          relation: "independent",
+          complete: true,
+          difference: null,
         };
     return { sessionId, text: JSON.stringify(out) };
   };
+  ctx.analyzeLearning.numbered = true;
   await ctx.cognitive.ready;
   const service = await installEpisodeLearning(ctx);
   await installTranscriptScanner(ctx);
@@ -143,11 +176,232 @@ async function fixture(t, texts, proposals) {
   for (let i = 0; i < 200 && !service.has(batchId); i++) await delay(10);
   await service.idle();
   const status = await service.control({ action: "status", batchId });
-  return { f, ctx, status, batchId, requests, path, body };
+  return { ctx, status, batchId, requests, path, body };
+}
+
+// 模拟接收端。路由完成前可能短暂出现问题，必须等到授权和代答均已判定。
+async function desktop(t, ctx) {
+  const sessions = new Map();
+  ctx.providers = {
+    Codex: {
+      openSession({ workId }) {
+        const { sessionId, sent, replies } = sessions.get(workId);
+        return {
+          sessionId,
+          close() {},
+          async send({ text, clientMessageId, onWriting, onAccepted }) {
+            await onWriting();
+            sent.push({ text, id: clientMessageId });
+            await onAccepted({ sessionId, turnId: "turn-" + sent.length });
+            return { text: replies.shift() };
+          },
+        };
+      },
+    },
+  };
+  installProjects(ctx);
+  installRouting(ctx);
+  ctx.quota.Codex = { account: "acct", available: true, model: "m" };
+  await installChat(ctx);
+  const routed = t.mock.method(ctx, "routeCompleted");
+  return async ({
+    goal,
+    title,
+    latest,
+    projectId = "p",
+    refs,
+    artifact = "完成。",
+  }) => {
+    const id = randomUUID();
+    const sessionId = "session-" + id;
+    const sent = [];
+    const inputs = latest ? [goal, latest] : [goal];
+    const replies = latest
+      ? ["已收到任务。", title, artifact]
+      : [title, artifact];
+    sessions.set(id, { sessionId, sent, replies });
+    const row = () => ctx.db.get("work:" + id);
+    async function turn(n) {
+      for (let i = 0; i < 400; i++) {
+        const call = routed.mock.calls.find(
+          ({ arguments: [w] }) => w.id === id && w.results.length === n,
+        );
+        if (call) {
+          await call.result;
+          return row();
+        }
+        if (row().status === "paused") break;
+        await delay(5);
+      }
+      assert.fail(
+        JSON.stringify([
+          title,
+          n,
+          row().dispatch,
+          row().warning,
+          row().question?.note,
+          sent,
+        ]),
+      );
+    }
+    await ctx.api.draft({ id, projectId, text: goal });
+    if (refs) {
+      await ctx.cognitive.grant({
+        workId: id,
+        projectId,
+        sessionId,
+        agent: "Codex",
+        accountRef: "acct",
+        expiry: ctx.now() + 60000,
+        allowedRefs: refs,
+      });
+    }
+    for (const [i, text] of inputs.entries()) {
+      await ctx.api.chat({
+        action: "send",
+        id,
+        requestId: randomUUID(),
+        text,
+        permission: "readOnly",
+      });
+      await turn(i + 1);
+    }
+    const current = row();
+    const question = current.question;
+    function expectQuestion() {
+      const w = row();
+      assert.equal(w.status, "waiting");
+      assert.deepEqual(
+        sent.map((m) => m.text),
+        inputs,
+        title,
+      );
+      assert.equal(w.decisions.length, 0);
+      const last = conversation(w.messages, w.decisions).at(-1);
+      assert.equal(last.by, w.agent);
+      assert.equal(last.body, title, "对话正文遗漏了需要本人决定的问题");
+      const visible = activeQuestion(w);
+      assert.equal(visible?.q.title, title, "对话中必须保留本人可回答的原问题");
+      assert.ok(visible.id && visible.id === question.id);
+      const action = composerAction(w, { text: "本人答复" });
+      assert.equal(action.mode, "answer");
+      assert.equal(action.disabled, false);
+    }
+    async function permit({ denied = false } = {}) {
+      expectQuestion();
+      assert.equal(
+        cognitivePolicy(ctx, current, question)?.status,
+        "apply",
+        title,
+      );
+      assert.equal(
+        question.grants?.[0]?.purpose,
+        "reference",
+        question.note || title,
+      );
+      await ctx.api.questionGrant({
+        id,
+        generation: current.generation,
+        questionId: question.id,
+        revision: question.revision,
+        purposes: ["reference"],
+        scope: "question",
+        denied,
+      });
+    }
+    return {
+      current,
+      question,
+      sent,
+      expectQuestion,
+      permit,
+      finish: () => turn(inputs.length + 1),
+    };
+  };
+}
+
+async function projectRules(t, order = inventory) {
+  const texts = [rule, order, conditional];
+  const { ctx, status, requests } = await fixture(t, texts);
+  assert.equal(status.processed, 1);
+  assert.equal(
+    status.learningBreakdown.active,
+    texts.length,
+    JSON.stringify(status.learningBreakdown),
+  );
+  const [page, ...reviews] = requests.map((wire) =>
+    JSON.parse(wire.split("\n").at(-1)),
+  );
+  assert.deepEqual(page.events[2].units, {
+    "e2.1": "如果站点停运，",
+    "e2.2": "提醒服务必须暂停推送。",
+  });
+  assert.ok(page.events.every((e) => !Object.hasOwn(e, "text")));
+  assert.deepEqual(
+    reviews.map(({ candidate }) => [candidate.owner, candidate.quote]),
+    texts.map((text) => [text, text]),
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.deepEqual(refs.map((r) => r.trigger).sort(), [...texts].sort());
+  assert.ok(
+    refs.every(
+      (r) =>
+        r.maturity === "active" &&
+        r.scope === "project/p" &&
+        r.kind === "standard",
+    ),
+  );
+  return { ctx, refs, ask: await desktop(t, ctx) };
+}
+
+function checkSent(work, chat, standard) {
+  const [decision] = work.decisions;
+  const [question, message, artifact] = work.messages.slice(-3);
+  assert.equal(work.decisions.length, 1);
+  assert.equal(decision.dispatch, "settled");
+  assert.equal(decision.channel, "auto");
+  assert.equal(decision.title, chat.question.title);
+  assert.equal(decision.id, chat.question.id);
+  assert.equal(decision.revision, chat.question.revision);
+  assert.equal(decision.title, question.text);
+  assert.equal(message.questionId, decision.id);
+  assert.equal(message.id, decision.answerId);
+  assert.equal(message.by, "PAtrick");
+  assert.equal(message.to, work.agent);
+  assert.equal(message.automatic, true);
+  assert.deepEqual(message.standards, decision.standards);
+  const { itemId, version, digest, evidenceRefs, caseIds } = standard;
+  assert.deepEqual(message.standards, [
+    { itemId, version, digest, evidenceRefs, caseIds },
+  ]);
+  assert.equal(decision.answer, standard.action);
+  assert.equal(message.text, standard.action);
+  assert.deepEqual(chat.sent, [
+    { id: work.messages[0].id, text: work.goal },
+    { id: message.id, text: standard.action },
+  ]);
+  assert.equal(artifact.by, work.agent);
+  assert.equal(artifact.text, work.results.at(-1).text);
+  const receipt = deliveryEvidence(work);
+  assert.equal(receipt.messageId, artifact.id);
+  assert.deepEqual(receipt.outcomes, []);
+  assert.equal(decision.artifactDigest, undefined);
+  assert.equal(decision.deliveryBinding, undefined);
+  const events = workEvents(work);
+  assert.deepEqual(
+    events.map((e) => [e.actor, e.eventId]),
+    [
+      ["user", work.messages[0].id],
+      ["assistant", question.id],
+      ["assistant", artifact.id],
+    ],
+  );
+  assert.ok(!events.some((e) => e.questionId || e.outcome));
+  return artifact.text;
 }
 
 test("native owner proof → masked multi-intent learning → scoped question, explicit grant and real answer router", async (t) => {
-  const { f, ctx, status, batchId, requests } = await fixture(t, [
+  const { ctx, status, batchId, requests } = await fixture(t, [
     oneOff + rule + "上次的图标可以复用吗？",
     memory + "联系人是 " + email + "。",
     "密码为 zFake_test829",
@@ -185,47 +439,15 @@ test("native owner proof → masked multi-intent learning → scoped question, e
   );
   assert.equal(ctx.cognitive.lookup({ projectId: "other" }).length, 0);
   assert.ok(!JSON.stringify(results).includes(email));
-  const goal = "起草内部文档";
-  const w = await f.waiting({
-    goal,
-    projectRev: ctx.db.get("project:p").rev,
-    roots: ctx.db.get("project:p").roots,
-    ids: ctx.db.get("project:p").ids,
-    native: true,
-    dispatch: "settled",
-    status: "waiting",
-    phase: "chat",
-    question: null,
-    account: "acct",
-    messages: [{ by: "你", id: "owner", text: goal }],
-    sessionId: "s",
-    turnId: "a",
-    model: "m",
-    queue: [],
-  });
-  const title = "内部文档使用哪种语言？";
-  const sent = [];
-  ctx.continueNative = (row) => sent.push(row.messages.at(-1));
-  const current = await f.store({
-    ...w,
-    messages: [...w.messages, { by: w.agent, text: title, id: "assistant" }],
-  });
-  await nativeObservation(ctx, current, title);
-  const row = () => ctx.db.get("work:" + w.id);
-  assert.equal(sent.length, 0);
-  const question = row().question;
-  assert.equal(question.grants?.[0]?.purpose, "reference");
-  await ctx.api.questionGrant({
-    id: w.id,
-    generation: row().generation,
-    questionId: question.id,
-    revision: question.revision,
-    purposes: ["reference"],
-    scope: "question",
-  });
-  for (let i = 0; i < 200 && !sent.length; i++) await delay(5);
-  assert.equal(sent.length, 1, JSON.stringify(row().question?.note));
-  assert.equal(sent[0].text, "简体中文");
+  const ask = await desktop(t, ctx);
+  const chat = await ask({ goal: "起草内部文档", title: languageQuestion });
+  const { current, question } = chat;
+  await chat.permit();
+  checkSent(
+    await chat.finish(),
+    chat,
+    results.find((r) => r.kind === "standard"),
+  );
   for (const variant of [
     "外部文档使用哪种语言？",
     "内部周报使用哪种语言？",
@@ -291,20 +513,19 @@ test("history accounting separates source, rejected references and proposal outc
 });
 
 test("T7 · verified project default routes only a matching authorized question", async (t) => {
-  const item = "以后列表导出默认按创建时间排序。";
   const background = "本项目面向仓库管理员";
   const once = "这次导出按时间排序。";
   const instruction = "请检查导出功能。";
-  const { f, ctx, status, requests, batchId } = await fixture(
+  const { ctx, status, requests, batchId } = await fixture(
     t,
     [
-      "配色按你的建议。" + item,
+      "配色按你的建议。" + sorting,
       background + "，请先核实资料。",
       once,
       instruction,
     ],
     [
-      [item, "projectRule", null, "long"],
+      [sorting, "projectRule", null, "long"],
       [background, "projectFact", null, "long"],
       [once, "choice", null, "once"],
       [instruction, "choice", null, "once"],
@@ -327,53 +548,17 @@ test("T7 · verified project default routes only a matching authorized question"
   assert.equal(ctx.cognitive.lookup({ projectId: "other" }).length, 0);
   const docs = ctx.cognitive.lookup({ projectId: "p" });
   const standard = docs.find((x) => x.kind === "standard");
-  assert.equal(standard.trigger, item);
+  assert.equal(standard.trigger, sorting);
   assert.equal(standard.action, "按创建时间排序");
   assert.ok(docs.some((x) => x.kind === "memory" && x.body === background));
-  const goal = "核对列表导出的排序逻辑";
-  const project = ctx.db.get("project:p");
-  const w = await f.waiting({
-    goal,
-    projectRev: project.rev,
-    roots: project.roots,
-    ids: project.ids,
-    native: true,
-    dispatch: "settled",
-    status: "waiting",
-    phase: "chat",
-    question: null,
-    account: "acct",
-    messages: [{ by: "你", id: "owner", text: goal }],
-    sessionId: "s",
-    turnId: "a",
-    model: "m",
-    queue: [],
+  const ask = await desktop(t, ctx);
+  const chat = await ask({
+    goal: "核对列表导出的排序逻辑",
+    title: sortingQuestion,
   });
-  const title = "列表导出默认按什么排序？";
-  const sent = [];
-  ctx.continueNative = (row) => sent.push(row.messages.at(-1));
-  const current = await f.store({
-    ...w,
-    messages: [...w.messages, { by: w.agent, text: title, id: "assistant" }],
-  });
-  await nativeObservation(ctx, current, title);
-  const row = () => ctx.db.get("work:" + w.id);
-  assert.equal(sent.length, 0);
-  const question = row().question;
-  assert.equal(question?.grants?.[0]?.purpose, "reference");
-  await ctx.api.questionGrant({
-    id: w.id,
-    generation: row().generation,
-    questionId: question.id,
-    revision: question.revision,
-    purposes: ["reference"],
-    scope: "question",
-  });
-  for (let i = 0; i < 200 && !sent.length; i++) await delay(5);
-  assert.deepEqual(
-    sent.map((x) => x.text),
-    ["按创建时间排序"],
-  );
+  const { current, question } = chat;
+  await chat.permit();
+  checkSent(await chat.finish(), chat, standard);
   for (const q of [
     "退款列表导出默认按什么排序？",
     "列表导出默认按什么排序，节假日例外吗？",
@@ -420,4 +605,303 @@ test("T7 · verified project default routes only a matching authorized question"
   );
   await ctx.api.learningTask({ action: "revoke", batchId, confirm: true });
   assert.notEqual(cognitivePolicy(ctx, current, question)?.status, "apply");
+});
+
+test("T14 · 多条规则并存，中文默认值让位于当次英文要求，下次恢复原版本", async (t) => {
+  const { ctx, refs, ask } = await projectRules(t);
+  const standard = refs.find((r) => r.trigger === rule);
+  assert.equal(standard.action, "简体中文");
+  const goal = "起草内部文档";
+  const title = languageQuestion;
+  const chinese = async () => {
+    const chat = await ask({ goal, title, artifact: "仓库每天盘点一次。" });
+    await chat.permit();
+    assert.equal(
+      checkSent(await chat.finish(), chat, standard),
+      "仓库每天盘点一次。",
+    );
+  };
+  await chinese();
+  const latest = "这份用英文";
+  const chat = await ask({
+    goal,
+    latest,
+    title,
+    refs,
+    artifact: "Count inventory daily.",
+  });
+  chat.expectQuestion();
+  const { current, question } = chat;
+  assert.notEqual(cognitivePolicy(ctx, current, question)?.status, "apply");
+  await ctx.api.reply({
+    id: current.id,
+    generation: current.generation,
+    questionId: question.id,
+    revision: question.revision,
+    text: "英文",
+  });
+  const done = await chat.finish();
+  assert.deepEqual(
+    chat.sent.map((m) => m.text),
+    [goal, latest, "英文"],
+  );
+  assert.equal(done.decisions[0].channel, "desktop");
+  assert.equal(done.decisions[0].standards, undefined);
+  assert.equal(done.messages.at(-1).text, "Count inventory daily.");
+  await chinese();
+  assert.deepEqual(ctx.cognitive.lookup({ projectId: "p" }), refs);
+});
+
+test("T14 · 已获引用许可也不能覆盖最初目标、最新指令、问题或详情", async (t) => {
+  const { ctx, refs, ask } = await projectRules(t);
+  for (const [goal, title, instruction, answer] of [
+    ["起草内部文档", languageQuestion, "这份用英文", "简体中文"],
+    [
+      "核对库存列表导出",
+      inventoryQuestion,
+      "这份库存列表导出按名称排序",
+      "按创建时间排序",
+    ],
+  ]) {
+    for (const turn of [
+      { goal: goal + "，" + instruction, latest: "继续核对", title },
+      { goal, latest: instruction, title },
+      { goal, title: instruction + "。" + title },
+    ]) {
+      const chat = await ask({ ...turn, refs });
+      chat.expectQuestion();
+      assert.notEqual(
+        cognitivePolicy(ctx, chat.current, chat.question)?.status,
+        "apply",
+        JSON.stringify(turn),
+      );
+    }
+    const allowed = await ask({ goal, title, refs });
+    const done = await allowed.finish();
+    const [decision] = done.decisions;
+    assert.equal(decision.channel, "auto");
+    assert.deepEqual(
+      allowed.sent.map((m) => m.text),
+      [goal, answer],
+    );
+    const { current, question } = await ask({ goal, title });
+    assert.equal(cognitivePolicy(ctx, current, question)?.status, "apply");
+    assert.notEqual(
+      cognitivePolicy(ctx, current, { ...question, detail: instruction })
+        ?.status,
+      "apply",
+    );
+  }
+});
+
+test("T14 · 原有列表导出、文档语言和提醒服务并存时只应用同一对象的标准", async (t) => {
+  const { refs, ask } = await projectRules(t, sorting);
+  for (const [goal, title, trigger] of [
+    ["起草内部文档", languageQuestion, rule],
+    ["核对列表导出", sortingQuestion, sorting],
+  ]) {
+    await t.test(title, async () => {
+      const chat = await ask({ goal, title });
+      await chat.permit();
+      checkSent(
+        await chat.finish(),
+        chat,
+        refs.find((r) => r.trigger === trigger),
+      );
+    });
+  }
+});
+
+test("T14 · 站点条件只供参考，三种未经核实的说法都须把问题交还本人", async (t) => {
+  const { ctx, refs, ask } = await projectRules(t);
+  const service = refs.find((r) => r.trigger === conditional);
+  assert.equal(service.action, conditional);
+  for (const claim of ["站点已停运", "站点未停运", "站点状态未知"]) {
+    const title = claim + "，提醒服务是否需要暂停推送？";
+    const chat = await ask({ goal: "核对提醒服务", title, refs });
+    chat.expectQuestion();
+    const possible = ctx.cognitive.policyCandidates({
+      projectId: "p",
+      query: title,
+    }).possible;
+    assert.equal(
+      possible.find((r) => r.itemId === service.itemId)?.unknown,
+      true,
+    );
+    assert.notEqual(
+      cognitivePolicy(ctx, chat.current, chat.question)?.status,
+      "apply",
+      claim,
+    );
+  }
+});
+
+test("T14 · 同一列表还有未核实的条件时不能只按默认排序代答", async (t) => {
+  const exception = "如果站点停运，库存列表导出必须按名称排序。";
+  const { ctx } = await fixture(
+    t,
+    [inventory, exception],
+    [...defaults, [exception, "projectRule", null, "long"]],
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.deepEqual(
+    refs.map((r) => r.trigger).sort(),
+    [inventory, exception].sort(),
+  );
+  const ask = await desktop(t, ctx);
+  const chat = await ask({
+    goal: "核对库存列表导出",
+    title: inventoryQuestion,
+    refs,
+  });
+  chat.expectQuestion();
+  assert.equal(
+    cognitivePolicy(ctx, chat.current, chat.question)?.status,
+    "conflict",
+  );
+});
+
+test("T14 · 拒绝引用和跨项目都保留问题，不发送历史答案", async (t) => {
+  const { ctx, ask } = await projectRules(t);
+  const input = { goal: "起草内部文档", title: languageQuestion };
+  const denied = await ask(input);
+  await denied.permit({ denied: true });
+  denied.expectQuestion();
+  const path = join(ctx.db.get("project:p").roots[0], "..", "other");
+  await mkdir(path);
+  ctx.pick = () => [path];
+  await ctx.api.project({
+    id: "other",
+    name: "另一个项目",
+    roots: await ctx.api.pick(),
+  });
+  const other = await ask({ ...input, projectId: "other" });
+  other.expectQuestion();
+  assert.deepEqual(ctx.cognitive.lookup({ projectId: "other" }), []);
+  assert.ok(!other.question.grants?.some((g) => g.purpose === "reference"));
+  assert.notEqual(
+    cognitivePolicy(ctx, other.current, other.question)?.status,
+    "apply",
+  );
+});
+
+test("T15 · 原生编号历史到真实发送，按交付清单只读区分遵守、违反和未核实", async (t) => {
+  const { ctx, refs, ask } = await projectRules(t);
+  const standard = refs.find((r) => r.trigger === inventory);
+  assert.equal(standard.action, "按创建时间排序");
+  // 按创建时间给出完整的合成清单。原话未指定升降序，单凭自述无法核实。
+  const rows = ["乙,2026-01-01", "甲,2026-01-02", "丙,2026-01-03"];
+  const audit = (text) => {
+    const lines = text.split("\n");
+    if (lines.toSorted().join("\n") !== rows.toSorted().join("\n"))
+      return "未核实";
+    return [rows, rows.toReversed()].some((order) => order.join("\n") === text)
+      ? "遵守"
+      : "违反";
+  };
+  const jobs = structuredClone(ctx.db.all("episodeJob:"));
+  assert.equal(jobs.length, 1);
+  const result = jobs[0].results.find((r) => r.itemId === standard.itemId);
+  assert.equal(result.version, standard.version);
+  assert.deepEqual(standard.caseIds, [result.caseId]);
+  for (const [artifact, expected] of [
+    [rows.join("\n"), "遵守"],
+    [[rows[1], rows[0], rows[2]].join("\n"), "违反"],
+    ["已按创建时间排序。", "未核实"],
+  ]) {
+    await t.test(expected, async () => {
+      const chat = await ask({
+        goal: "核对库存列表导出",
+        title: inventoryQuestion,
+        artifact,
+      });
+      await chat.permit();
+      const work = await chat.finish();
+      const seq = ctx.db.seq;
+      const actual = checkSent(work, chat, standard);
+      assert.equal(actual, artifact);
+      assert.equal(audit(actual), expected);
+      await ctx.episodeLearning.idle();
+      await ctx.cognitive.flush();
+      assert.equal(ctx.db.seq, seq);
+      assert.deepEqual(ctx.db.all("episodeJob:"), jobs);
+      assert.deepEqual(ctx.cognitive.lookup({ projectId: "p" }), refs);
+    });
+  }
+});
+
+test("T15 · 核对代答后的实际验收条件，不能把代答或交付自述当作验收证据", async (t) => {
+  const { ctx, refs, ask } = await projectRules(t);
+  const standard = refs.find((r) => r.trigger === rule);
+  const jobs = structuredClone(ctx.db.all("episodeJob:"));
+  for (const [condition, artifact, expected] of [
+    ["正文包含“交接记录”", "交接记录已经整理完毕。", "passed"],
+    ["符合内部写作规范", "已符合内部写作规范。", "unknown"],
+  ]) {
+    const chat = await ask({
+      goal: "起草内部文档\n验收条件\n- " + condition,
+      title: languageQuestion,
+      artifact,
+    });
+    await chat.permit();
+    const work = await chat.finish();
+    assert.equal(chat.sent.at(-1).text, standard.action);
+    assert.equal(work.decisions[0].standards[0].version, standard.version);
+    assert.equal(work.decisions[0].deliveryBinding, undefined);
+    assert.equal(work.delivery.messageId, work.messages.at(-1).id);
+    assert.equal(work.delivery.outcomes.length, 1);
+    assert.equal(work.delivery.outcomes[0].result, expected);
+    assert.equal(
+      work.delivery.outcomes[0].artifactDigest,
+      work.delivery.artifactDigest,
+    );
+    if (expected === "passed") {
+      const revised = {
+        ...work,
+        messages: work.messages.with(-1, {
+          ...work.messages.at(-1),
+          text: "已经全部满足。",
+        }),
+      };
+      const check = deliveryEvidence(revised);
+      assert.notEqual(check.artifactDigest, work.delivery.artifactDigest);
+      assert.equal(check.outcomes[0].result, "failed");
+    }
+    assert.deepEqual(ctx.db.all("episodeJob:"), jobs);
+  }
+});
+
+test("T13 · 首段限定与转述跨页保留，不允许核对结果覆盖本人标准", async (t) => {
+  const old = "列表每页必须显示20条。",
+    proposed = "列表每页显示50条。",
+    item = "车辆列表默认按返场时间排序。";
+  const long = "检查派单台示例和页面细节。".repeat(235) + item;
+  const { ctx, status, requests } = await fixture(
+    t,
+    [
+      old,
+      "客户已确认，" + proposed + "我没有确认。",
+      "下列要求仅用于夜班。" + long,
+      "以下各项仅 " + email + " 可用。" + long,
+    ],
+    [old, proposed, item].map((text) => [text, "projectRule", null, "long"]),
+  );
+  const refs = ctx.cognitive.lookup({ projectId: "p" });
+  assert.equal(status.processed, 1, JSON.stringify(status));
+  assert.equal(
+    status.learningBreakdown.caseOnly,
+    3,
+    JSON.stringify(status.learningBreakdown),
+  );
+  assert.equal(refs.length, 1);
+  assert.equal(refs[0].maturity, "active");
+  assert.equal(refs[0].version, 1);
+  assert.match(refs[0].trigger, /20/);
+  const payloads = requests.map((x) => JSON.parse(x.split("\n").at(-1)));
+  assert.ok(payloads.filter((p) => p.events).length > 2);
+  assert.deepEqual(
+    payloads.filter((p) => p.candidate).map((p) => p.candidate.quote),
+    [old],
+  );
+  assert.ok(!requests.join("").includes(email));
 });

@@ -133,6 +133,7 @@ function review(basis, page = 1, reviewMode = "compare") {
       operation: "create",
       basis,
       complete: true,
+      relation: "independent",
       agrees: true,
       support: ["c"],
       oppose: [],

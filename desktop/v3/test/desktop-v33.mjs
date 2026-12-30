@@ -65,7 +65,9 @@ function installFixture() {
       reasons: {
         once: 1,
         typeDisagreement: 2,
-        notSupported: 4,
+        notSupported: 2,
+        contextUnclear: 1,
+        previousProtocol: 1,
         awaitingProject: 1,
         unverified: 1,
         independence: 1,
@@ -169,7 +171,7 @@ function installFixture() {
     async learningTask(d) {
       fixture.calls.push(d);
       if (d.action === "impact") return { affected: 2 };
-      if (d.action === "retry") return true;
+      if (["retry", "retryAuth"].includes(d.action)) return true;
       if (d.action !== "cases") throw Error("Unexpected learning action");
       const mode = fixture.nextRead;
       fixture.nextRead = "ok";
@@ -237,7 +239,12 @@ function installFixture() {
               throw Error("A placeholder must never be read");
             },
           },
-          { text: "PRIVATE-SECOND", reason: "notSupported", at },
+          {
+            text: "PRIVATE-SECOND",
+            reason: "contextUnclear",
+            occurrence: 2,
+            at,
+          },
           {
             text: "PRIVATE-LONG" + "x".repeat(500),
             reason: "awaitingProject",
@@ -462,7 +469,9 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       const reasons = expanded.locator(".range-reasons");
       for (const [why, count] of [
         ["复核分类不一致", "2"],
-        ["复核未确认", "4"],
+        ["复核未确认", "2"],
+        ["适用条件待核实", "1"],
+        ["旧依据需重新核对", "1"],
       ])
         assert.equal(
           await reasons
@@ -491,13 +500,17 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
         "原文暂不可核对",
         "复核未确认",
         "原文暂不可核对",
-        "复核未确认",
+        "适用条件待核实",
         "待关联项目",
       ]);
       for (const i of [1, 3, 5])
         assert.equal(await rows.nth(i).textContent(), "原文暂不可核对");
       assert.match(await rows.nth(2).innerText(), /PRIVATE-FACT.*项目现状/s);
       assert.match(await rows.nth(4).innerText(), /PRIVATE-RULE.*适用条件/s);
+      assert.match(
+        await rows.nth(6).innerText(),
+        /相同原话出现次序 2.*PRIVATE-SECOND.*前提和例外/s,
+      );
       assert.doesNotMatch(await pane.textContent(), /HIDDEN-FORGED/);
       assert.equal(await original.textContent(), "PRIVATE-FIRST <img>\n设置");
       assert.equal(await original.locator("img").count(), 0);
@@ -735,6 +748,49 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
     },
   );
   await t.test(
+    "an exhausted pre-login failure has an isolated retry action",
+    async () => {
+      const card = pane
+        .locator("fieldset.range-batch")
+        .filter({ hasText: "Task a" });
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        f.data.learningBatches.find((b) => b.batchId === "live").reason =
+          "authTimeout";
+        await f.update();
+      });
+      await card.getByText("登录核验未完成，请检查登录后重试").waitFor();
+      assert.equal(await button("重试待补", card).count(), 0);
+      await button("重试登录异常页", card).press("Enter");
+      await page.waitForFunction(() =>
+        globalThis.fixture.calls.some((c) => c.action === "retryAuth"),
+      );
+      assert.deepEqual(
+        await page.evaluate(() =>
+          globalThis.fixture.calls.filter((c) => c.action === "retryAuth"),
+        ),
+        [{ batchId: "live", action: "retryAuth", confirm: false }],
+      );
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        const row = f.data.learningBatches.find((b) => b.batchId === "live");
+        row.reason = "unknown";
+        row.issues = [{ reason: "authTimeout" }, { reason: "unknown" }];
+        await f.update();
+      });
+      await card.getByText(/送达不明.*原任务/).waitFor();
+      await button("重试登录异常页", card).waitFor();
+      await button("重试待补", card).press("Enter");
+      await card.getByText(/可能重复消耗额度/).waitFor();
+      await button("返回", card).press("Enter");
+      await page.evaluate(async () => {
+        const f = globalThis.fixture;
+        delete f.data.learningBatches.find((b) => b.batchId === "live").issues;
+        await f.update();
+      });
+    },
+  );
+  await t.test(
     "updated rules require fresh authorization but keep the history scope action",
     async () => {
       const card = pane
@@ -834,8 +890,11 @@ test("V3.3 offline learning UI", { timeout: 45000 }, async (t) => {
       });
       await cases.getByText("Classification mismatch").waitFor();
       await cases.getByText(/classified your words differently/).waitFor();
-      assert.equal(await cases.getByText("Not confirmed in review").count(), 2);
-      assert.equal(await cases.getByText(/Specify when it applies/).count(), 2);
+      assert.equal(await cases.getByText("Not confirmed in review").count(), 1);
+      assert.equal(await cases.getByText(/Specify when it applies/).count(), 1);
+      await cases.getByText("Conditions need verification").waitFor();
+      await cases.getByText(/Occurrence of the same quote 2/).waitFor();
+      await cases.getByText(/its conditions and any exceptions/).waitFor();
       assert.equal(
         await cases.getByText("Original temporarily unavailable").count(),
         3,

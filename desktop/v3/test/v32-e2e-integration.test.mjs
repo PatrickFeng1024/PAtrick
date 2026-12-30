@@ -107,6 +107,7 @@ for (const agent of ["Codex", "Antigravity"])
                 unrelated: [],
                 agrees: true,
                 complete: true,
+                relation: "independent",
                 basis: "other",
               };
           return { session, model, text: JSON.stringify(result) };

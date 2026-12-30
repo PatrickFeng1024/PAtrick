@@ -26,10 +26,12 @@ import {
   unboundDirectory,
 } from "../learning-association.mjs";
 
-const previousVersion = "episode-3.3.1";
+const version331 = "episode-3.3.1";
+const version332 = "episode-3.3.2";
 const rule = "本项目以后内部文档一律用简体中文。";
 const fact = "本项目面向仓库管理员。";
 const product = "定下来，以后列表导出默认按创建时间排序。";
+const invoiceRule = "发票列表默认按创建日期排序。";
 const at = Date.UTC(2026, 11, 29);
 const plan = {
   agent: "Codex",
@@ -40,14 +42,14 @@ const plan = {
 function kind(text) {
   return text === fact
     ? "projectFact"
-    : text === product
+    : text === product || text === invoiceRule
       ? "projectRule"
       : "standard";
 }
 
 // Recreate the full host from a temporary journal on restart. No native
 // history, provider, default home or persisted permissions enter the fixture.
-async function fixture(t, texts = [rule]) {
+async function fixture(t, texts = [rule], originalVersion) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "v331-associate-")));
   const dir = join(root, "data");
   const parent = join(root, "container");
@@ -60,8 +62,10 @@ async function fixture(t, texts = [rule]) {
     other,
     dir,
     texts,
+    originalVersion,
     clock: at + 1000,
     calls: [],
+    reviews: new Map(),
     reads: 0,
   };
   const adapter = {
@@ -123,12 +127,16 @@ async function fixture(t, texts = [rule]) {
           unrelated: [],
           agrees: true,
           complete: true,
-          ...(kind(data.candidate.quote) !== "standard" && {
-            basis: kind(data.candidate.quote),
-          }),
+          relation: "independent",
+          basis:
+            kind(data.candidate.quote) === "standard"
+              ? "other"
+              : kind(data.candidate.quote),
           ...f.verdict,
         };
-    return { sessionId, text: JSON.stringify(value) };
+    const text = JSON.stringify(value);
+    if (data.candidate) f.reviews.set(hash(text), value);
+    return { sessionId, text };
   }
   async function close() {
     if (!f.ctx) return;
@@ -154,7 +162,25 @@ async function fixture(t, texts = [rule]) {
       api: {},
       now: () => f.clock,
       pick: async () => f.paths,
-      save: (...args) => db.save(...args),
+      save(key, row, ...args) {
+        // Seed the historical job ID before the host derives case addresses,
+        // evidence references, operation IDs and the committed input digest.
+        if (originalVersion && !row.rev && key.startsWith("episodeJob:")) {
+          const signature = fingerprint(
+            row.sourceRef,
+            row.sourceRev,
+            { end: row.range.end, cursor: row.range.cursor },
+            originalVersion,
+          );
+          const jobId = fingerprint(row.batchId, signature);
+          return db.save(
+            "episodeJob:" + jobId,
+            { ...row, signature, jobId },
+            ...args,
+          );
+        }
+        return db.save(key, row, ...args);
+      },
       historyAdapters: { Codex: adapter },
       rereadLearning: f.rereadLearning,
       analyzeLearning,
@@ -218,48 +244,69 @@ async function fixture(t, texts = [rule]) {
   return f;
 }
 
-// Rebuild the 3.3.1 wire evidence on the synthetic journal. Keep the actual
-// item, operation and input digest untouched. The old digest never included
-// complete, reviewMode or the extra work scope.
-async function persist331(f) {
+// Sign the original ordered fields independently of the production reader.
+// The host's item, operation and input digest stay intact across the upgrade.
+function signedProof(j, b, a) {
+  return fingerprint(
+    j.jobId,
+    j.batchId,
+    j.sourceRef,
+    j.sourceRev,
+    j.accountRef,
+    j.sessionKey,
+    j.range,
+    j.locators,
+    j.eventDigest,
+    j.grantRev,
+    j.extractorVersion,
+    b.snapshotId,
+    b.selectionDigest,
+    b.processorPlan.key,
+    b.epoch,
+    a.rootRefs,
+    a.index,
+    j.candidates[a.index],
+    j.audits[a.audit],
+    a.review,
+    a.subject,
+    a.direction,
+    ...(j.extractorVersion === version331
+      ? []
+      : ["work/" + (j.workId ?? j.sessionKey)]),
+  );
+}
+
+async function persistPrevious(f) {
+  const version = f.originalVersion;
+  assert.ok([version331, version332].includes(version));
   const { db } = f.ctx;
   const j = structuredClone(f.job());
   const b = structuredClone(db.get("episodeBatch:" + j.batchId));
   const range = structuredClone(db.get("rangeBatch:" + j.batchId));
-  range.processorPlan.contractVersion = previousVersion;
-  b.processorPlan.promptVersion = previousVersion;
+  range.processorPlan.contractVersion = version;
+  b.processorPlan.promptVersion = version;
   delete b.processorPlan.key;
   b.processorPlan.key = fingerprint(b.processorPlan);
-  j.extractorVersion = previousVersion;
-  for (const audit of j.audits) audit.promptVersion = previousVersion;
+  j.extractorVersion = version;
+  for (const audit of j.audits) audit.promptVersion = version;
   for (const { association: a } of j.results) {
     if (!a) continue;
-    delete a.review.reviewMode;
-    delete a.review.complete;
-    a.proof = fingerprint(
-      j.jobId,
-      j.batchId,
-      j.sourceRef,
-      j.sourceRev,
-      j.accountRef,
-      j.sessionKey,
-      j.range,
-      j.locators,
-      j.eventDigest,
-      j.grantRev,
-      j.extractorVersion,
-      b.snapshotId,
-      b.selectionDigest,
-      b.processorPlan.key,
-      b.epoch,
-      a.rootRefs,
-      a.index,
-      j.candidates[a.index],
-      j.audits[a.audit],
-      a.review,
-      a.subject,
-      a.direction,
-    );
+    const audit = j.audits[a.audit];
+    const output = structuredClone(f.reviews.get(audit.outputDigest));
+    delete output.relation;
+    delete a.review.relation;
+    if (version === version331) {
+      delete output.complete;
+      delete a.review.reviewMode;
+      delete a.review.complete;
+    }
+    // Some ordinary standards came from adapters without basis.
+    if (a.review.basis === "other") {
+      delete output.basis;
+      delete a.review.basis;
+    }
+    audit.outputDigest = hash(JSON.stringify(output));
+    a.proof = signedProof(j, b, a);
   }
   await db.save("rangeBatch:" + j.batchId, range, range.rev);
   await db.save("episodeBatch:" + j.batchId, b, b.rev);
@@ -272,7 +319,8 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
   const job = { scanner: true, directoryBound: true, projectId: null };
   for (const extractorVersion of [
     "episode-3.3.0",
-    previousVersion,
+    version331,
+    version332,
     promptVersion,
   ]) {
     const j = { ...job, extractorVersion };
@@ -301,21 +349,27 @@ test("T12 原目录只接受已知协议的未绑定 scanner 身份，只有当�
   }
 });
 
-test("T11 待关联须为当前协议完整的语义复核，普通标准无需项目类别", () => {
+test("T14 待关联只接受当前协议完整回执，普通标准也须明确分类和相邻关系", () => {
   const j = {
     jobId: "job",
     sessionKey: "session",
     extractorVersion: promptVersion,
     cursor: 0,
     candidates: [{ scope: "project" }],
-    audits: [{ stage: "verify" }],
+    audits: [{ stage: "verify", promptVersion }],
   };
-  const b = { processorPlan: { key: "plan" } };
+  const b = { processorPlan: { key: "plan", promptVersion } };
   const review = {
+    operation: "create",
     agrees: true,
     support: ["c"],
+    oppose: [],
+    unrelated: [],
+    basis: "other",
     complete: true,
+    relation: "independent",
     reviewMode: "semanticOnly",
+    difference: null,
   };
   const pending = (patch, job = j) =>
     awaitingProject(job, b, {
@@ -327,19 +381,62 @@ test("T11 待关联须为当前协议完整的语义复核，普通标准无需�
       now: at,
     }).association;
   assert.deepEqual(pending({}).review, review);
+  assert.equal(pending({ operation: "support" }).review.operation, "support");
   for (const patch of [
+    { basis: undefined },
+    { basis: "projectRule" },
+    { relation: undefined },
+    { relation: "limited" },
+    { relation: "suggested" },
+    { relation: "denied" },
+    { relation: "unclear" },
+    { operation: undefined },
+    { operation: "conflict" },
+    { operation: "limit" },
+    { operation: "replace" },
+    { operation: "unchanged" },
+    { operation: "reject" },
     { reviewMode: "compare" },
     { reviewMode: undefined },
     { complete: undefined },
     { complete: false },
+    { agrees: undefined },
     { agrees: false },
     { support: [] },
+    { support: ["c", "o1"] },
+    { oppose: ["c"] },
+    { unrelated: ["c"] },
+    { difference: "free text" },
+    { difference: undefined },
   ])
     assert.equal(pending(patch), undefined);
-  assert.equal(
-    pending({}, { ...j, extractorVersion: previousVersion }),
-    undefined,
-  );
+  for (const extractorVersion of ["episode-3.3.0", version331, version332])
+    assert.equal(pending({}, { ...j, extractorVersion }), undefined);
+});
+
+test("T14 相邻操作有独立条件时，补关联沿用整段复核，重启后仍只保留原选段", async (t) => {
+  const owner = invoiceRule + "当库存不足时，补货页面必须显示原因。";
+  const f = await fixture(t, [owner]);
+  f.quotes = [invoiceRule];
+  let reviewed;
+  f.onReview = ({ candidate }) => {
+    reviewed = candidate;
+  };
+  await f.scan();
+  assert.equal(reviewed.owner, owner);
+  assert.equal(reviewed.quote, invoiceRule);
+  assert.equal(reviewed.reviewMode, "semanticOnly");
+  const { association } = f.job().results[0];
+  assert.equal(association.review.relation, "independent");
+  await f.boot();
+  await f.project();
+  await f.boot();
+  assert.equal(f.items().length, 1);
+  const [item] = f.items();
+  assert.equal(item.trigger, invoiceRule);
+  assert.equal(item.conditions.workType, "unknown");
+  assert.equal(f.job().results[0].association.proof, association.proof);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
 });
 
 test("T8 新旧明确表达只留案例，精确登记后沿用同一原批、原决定与复核", async (t) => {
@@ -352,10 +449,15 @@ test("T8 新旧明确表达只留案例，精确登记后沿用同一原批、�
     j.results.every((r) => r.caseOnly && r.reason === "awaitingProject"),
   );
   for (const { association } of j.results) {
+    assert.equal(association.review.relation, "independent");
     assert.equal(association.review.complete, true);
     assert.equal(association.review.reviewMode, "semanticOnly");
+    assert.equal(
+      association.proof,
+      signedProof(j, f.ctx.db.get("episodeBatch:" + j.batchId), association),
+    );
   }
-  assert.equal(j.results[0].association.review.basis, undefined);
+  assert.equal(j.results[0].association.review.basis, "other");
   assert.equal(f.ops().length, 0);
   assert.deepEqual(f.store.list(), []);
   assert.doesNotMatch(
@@ -418,6 +520,9 @@ test("T8 两次判读须一致且支持原句，拒绝或缺分类不会被后�
     { agrees: false },
     { complete: false },
     { complete: undefined },
+    { relation: undefined },
+    { relation: "limited" },
+    { support: [], unrelated: ["c"] },
     { operation: "reject" },
     { operation: "conflict" },
   ]) {
@@ -434,8 +539,8 @@ test("T8 两次判读须一致且支持原句，拒绝或缺分类不会被后�
   }
 });
 
-test("T12 升级后按 3.3.1 原操作查看和引用，引用权到期不续，撤回后不复活", async (t) => {
-  const f = await fixture(t, [fact, product]);
+async function checkPreviousAccess(t, version) {
+  const f = await fixture(t, [fact, product], version);
   await f.scan();
   await f.project();
   const q = {
@@ -457,8 +562,17 @@ test("T12 升级后按 3.3.1 原操作查看和引用，引用权到期不续，
   assert.equal(before.versions.length, 1);
   const ops = f.ops();
   const grants = f.ctx.db.all("cognitive:grant:");
-  await persist331(f);
+  await persistPrevious(f);
   const old = f.job();
+  assert.equal(old.extractorVersion, version);
+  for (const { association: a } of old.results) {
+    assert.equal(Object.hasOwn(a.review, "relation"), false);
+    assert.equal(a.review.complete, version === version332 ? true : undefined);
+    assert.equal(
+      a.review.reviewMode,
+      version === version332 ? "semanticOnly" : undefined,
+    );
+  }
   await f.boot();
   assert.equal(f.items().length, 2);
   for (const item of f.items()) {
@@ -488,13 +602,105 @@ test("T12 升级后按 3.3.1 原操作查看和引用，引用权到期不续，
   assert.deepEqual(f.items(), []);
   assert.deepEqual(f.job().results, []);
   assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
+}
+
+for (const version of [version331, version332])
+  test(
+    "T14 升级后按原操作查看和引用，引用权到期不续，撤回后不复活 " + version,
+    (t) => checkPreviousAccess(t, version),
+  );
+
+test("T14 3.3.2 升级后逐项核验完整回执和原工作范围，不接受补造的相邻关系", async (t) => {
+  assert.equal(promptVersion, "episode-3.3.3");
+  const f = await fixture(t, [fact, product, rule], version332);
+  f.verdict = { operation: "create" };
+  await f.scan();
+  await f.project();
+  await persistPrevious(f);
+  const ops = f.ops();
+  await f.boot();
+  assert.equal(f.items().length, 3);
+
+  const j = structuredClone(f.job());
+  const b = f.ctx.db.get("episodeBatch:" + j.batchId);
+  const [first, second, third] = j.results.map((r) => r.association);
+  first.review.difference = hash("changed");
+  second.review.relation = "independent";
+  second.proof = signedProof(j, b, second);
+  const saved = await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
+  await f.boot();
+  assert.deepEqual(
+    f.items().map((x) => x.trigger),
+    [rule],
+  );
+  for (const op of ops)
+    assert.equal(f.ctx.cognitiveSourceActive(op), op.opId === third.opId);
+
+  const reads = f.reads;
+  const changed = await f.ctx.save(
+    "episodeJob:" + j.jobId,
+    { ...saved, workId: "different" },
+    saved.rev,
+  );
+  await f.boot();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.job(), changed);
+  assert.deepEqual(f.ops(), ops);
+  assert.deepEqual(f.calls, ["extract", "verify", "verify", "verify"]);
+});
+
+test("T14 当前协议重启后拒绝回执缺项、否决和未重新核实的改动", async (t) => {
+  const f = await fixture(t, [fact, product, rule]);
+  await f.scan();
+  const j = structuredClone(f.job());
+  const b = f.ctx.db.get("episodeBatch:" + j.batchId);
+  const [first, second, third] = j.results.map((r) => r.association);
+  delete first.review.relation;
+  first.proof = signedProof(j, b, first);
+  second.review.operation = "reject";
+  second.proof = signedProof(j, b, second);
+  third.review.difference = hash("changed");
+  const saved = await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
+  const reads = f.reads;
+  await f.boot();
+  await f.project();
+  await f.boot();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.job(), saved);
+  assert.deepEqual(f.ops(), []);
+  assert.deepEqual(f.calls, ["extract", "verify", "verify", "verify"]);
+});
+
+test("T14 当前协议补关联在复读前后及引用时核对处理账号", async (t) => {
+  const f = await fixture(t);
+  await f.scan();
+  const reads = f.reads;
+  f.ctx.quota = { Codex: { account: "different" } };
+  await f.project();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.ops(), []);
+  f.ctx.quota.Codex.account = plan.accountRef;
+  f.onRead = () => {
+    f.ctx.quota.Codex.account = "different";
+  };
+  await f.project();
+  assert.ok(f.reads > reads);
+  assert.deepEqual(f.ops(), []);
+  f.onRead = undefined;
+  f.ctx.quota.Codex.account = plan.accountRef;
+  await f.project();
+  assert.equal(f.items().length, 1);
+  f.ctx.quota.Codex.account = "different";
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.calls, ["extract", "verify"]);
 });
 
 test("T12 已确认的 3.3.1 只跟随原根目录和原项目，移交不改绑", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, [rule], version331);
   await f.scan();
   await f.project();
-  await persist331(f);
+  await persistPrevious(f);
   await f.boot();
   assert.equal(f.items()[0]?.trigger, rule);
   const ops = f.ops();
@@ -510,10 +716,10 @@ test("T12 已确认的 3.3.1 只跟随原根目录和原项目，移交不改绑
 
 for (const purpose of ["extract", "verify"]) {
   test("T12 升级不延长 3.3.1 原处理授权 " + purpose, async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, [rule], version331);
     await f.scan();
     await f.project();
-    await persist331(f);
+    await persistPrevious(f);
     const key = "episodeBatch:" + f.batchId;
     const b = structuredClone(f.ctx.db.get(key));
     b.grant.processors.find((p) => p.purpose === purpose).expiry = f.clock + 1;
@@ -533,10 +739,10 @@ for (const purpose of ["extract", "verify"]) {
 }
 
 test("T12 旧关联逐项核对证明与操作，原文或作者变化时只读失败", async (t) => {
-  const f = await fixture(t, [fact, product, rule]);
+  const f = await fixture(t, [fact, product, rule], version331);
   await f.scan();
   await f.project();
-  await persist331(f);
+  await persistPrevious(f);
   const j = structuredClone(f.job());
   j.candidates[0].quote[0] += 3;
   await f.ctx.save("episodeJob:" + j.jobId, j, j.rev);
@@ -572,7 +778,7 @@ test("T12 旧关联逐项核对证明与操作，原文或作者变化时只读�
 });
 
 test("T12 同一回答中只有已结算的旧条目能继续引用，另一项的意图不补写", async (t) => {
-  const f = await fixture(t, [fact + product]);
+  const f = await fixture(t, [fact + product], version331);
   f.quotes = [fact, product];
   await f.scan();
   const commit = f.store.commit;
@@ -581,7 +787,7 @@ test("T12 同一回答中只有已结算的旧条目能继续引用，另一项�
     return commit(input, verify);
   };
   await f.project();
-  await persist331(f);
+  await persistPrevious(f);
   const old = f.job();
   const [created, pending] = old.results;
   assert.equal(created.caseId, pending.caseId);
@@ -603,36 +809,41 @@ test("T12 同一回答中只有已结算的旧条目能继续引用，另一项�
   assert.deepEqual(f.calls, ["extract", "verify", "verify"]);
 });
 
-for (const stage of ["pending", "replaced", "confirmed"]) {
-  test("T12 未结算的 3.3.1 关联不恢复、不重放 " + stage, async (t) => {
-    const f = await fixture(t);
-    await f.scan();
-    if (stage !== "pending") {
-      f.checkpoint = (name) => {
-        if (name === stage) throw Error("synthetic interruption");
-      };
-      await f.project();
-      f.checkpoint = null;
-      assert.equal(
-        f.ops()[0].state,
-        stage === "replaced" ? "intent" : "confirmed",
-      );
-    }
-    await persist331(f);
-    const old = f.job();
-    assert.equal(old.results[0].reason, "awaitingProject");
-    const reads = f.reads;
-    await f.boot();
+async function checkPreviousPending(t, version, stage) {
+  const f = await fixture(t, [rule], version);
+  await f.scan();
+  if (stage !== "pending") {
+    f.checkpoint = (name) => {
+      if (name === stage) throw Error("synthetic interruption");
+    };
     await f.project();
-    await f.boot();
-    assert.equal(f.reads, reads);
-    assert.deepEqual(f.items(), []);
-    assert.deepEqual(f.job(), old);
-    assert.equal(f.ops().length, stage === "pending" ? 0 : 1);
-    if (stage === "replaced") assert.notEqual(f.ops()[0].state, "confirmed");
-    assert.deepEqual(f.calls, ["extract", "verify"]);
-  });
+    f.checkpoint = null;
+    assert.equal(
+      f.ops()[0].state,
+      stage === "replaced" ? "intent" : "confirmed",
+    );
+  }
+  await persistPrevious(f);
+  const old = f.job();
+  assert.equal(old.results[0].reason, "awaitingProject");
+  const reads = f.reads;
+  await f.boot();
+  await f.project();
+  await f.boot();
+  assert.equal(f.reads, reads);
+  assert.deepEqual(f.items(), []);
+  assert.deepEqual(f.job(), old);
+  assert.equal(f.ops().length, stage === "pending" ? 0 : 1);
+  if (stage === "replaced") assert.notEqual(f.ops()[0].state, "confirmed");
+  assert.deepEqual(f.calls, ["extract", "verify"]);
 }
+
+for (const version of [version331, version332])
+  for (const stage of ["pending", "replaced", "confirmed"]) {
+    test("T14 未结算的关联不恢复、不重放 " + version + " " + stage, (t) =>
+      checkPreviousPending(t, version, stage),
+    );
+  }
 
 test("T8 无目录沿用原工作级参考，登记和重启不迁移", async (t) => {
   const f = await fixture(t);

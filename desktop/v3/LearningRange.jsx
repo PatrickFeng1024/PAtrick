@@ -552,6 +552,9 @@ const blockers = {
   format: "分析结果格式有误",
   unknown: "送达不明，请在原任务中确认，不能换版重试。",
   transient: "等待重试",
+  unavailable: "处理端暂时不可用，请稍后重试",
+  authWaiting: "等待重试",
+  authTimeout: "登录核验未完成，请检查登录后重试",
   unsupported: "处理端不支持隔离分析",
   storage: "保存失败，请检查磁盘",
   oversize: "片段超出可核对范围",
@@ -584,6 +587,14 @@ const caseReasons = {
   typeDisagreement: [
     "复核分类不一致",
     "提取和复核对原话的分类不同。请说明这是项目现状还是长期要求。",
+  ],
+  contextUnclear: [
+    "适用条件待核实",
+    "请在同一条要求里说明适用对象、前提和例外。",
+  ],
+  previousProtocol: [
+    "旧依据需重新核对",
+    "请重新选择包含旧依据的会话。其他要求会继续学习。",
   ],
   notSupported: [
     "复核未确认",
@@ -780,7 +791,7 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
                 {page.offset + 1}–{page.offset + page.rows.length} /{" "}
                 {page.total}
               </small>
-              {page.rows.map(({ text, reason, at }, index) => {
+              {page.rows.map(({ text, reason, at, occurrence }, index) => {
                 const [why, hint] = Object.hasOwn(caseReasons, reason)
                   ? caseReasons[reason]
                   : caseReasons.review;
@@ -792,6 +803,11 @@ function Breakdown({ data, batchId, canRead, showProjectHint }) {
                         <small>{at ? date(at) : "时间未知"}</small>
                       )}
                     </div>
+                    {text &&
+                      Number.isSafeInteger(occurrence) &&
+                      occurrence > 0 && (
+                        <small>相同原话出现次序 {occurrence}</small>
+                      )}
                     {text && <blockquote dir="auto">{text}</blockquote>}
                     {hint && <small>{hint}</small>}
                   </div>
@@ -897,9 +913,18 @@ function Batch({
     !revoked &&
     state !== "paused" &&
     p.failed + p.pending > 0;
+  const authTimeout = hasIssue("authTimeout");
+  const retryAuth = canRetry && authTimeout;
+  const retryOther =
+    canRetry &&
+    (!authTimeout ||
+      unknown ||
+      stats.issues?.some(
+        (issue) => !["authWaiting", "authTimeout"].includes(issue.reason),
+      ));
   const current =
     impact?.batchId === batchId &&
-    (!impact.retry || (canRetry && impact.unknown === unknown));
+    (!impact.retry || (retryOther && impact.unknown === unknown));
   const canRead =
     expanded &&
     !pending &&
@@ -976,6 +1001,9 @@ function Batch({
             {stats?.retryAt && " · 可重试时间 " + date(stats.retryAt)}
           </p>
         )
+      )}
+      {retryAuth && (unknown || reason !== "authTimeout") && (
+        <p>{blockers.authTimeout}</p>
       )}
       {(breakdown || stats?.input) && (
         <details
@@ -1066,7 +1094,12 @@ function Batch({
           {!stopped && (
             <button onClick={() => control("cancel")}>取消剩余</button>
           )}
-          {canRetry && (
+          {retryAuth && (
+            <button onClick={() => run(() => task("retryAuth"))}>
+              重试登录异常页
+            </button>
+          )}
+          {retryOther && (
             <button onClick={() => ask({ batchId, retry: true, unknown })}>
               重试待补
             </button>

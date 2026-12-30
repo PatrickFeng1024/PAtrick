@@ -412,6 +412,9 @@ Markdown 原文|Markdown source
 分析结果格式有误|Invalid analysis result
 送达不明，请在原任务中确认，不能换版重试。|Delivery unknown. Check the original task. You can’t retry by switching versions.
 等待重试|Waiting to retry
+登录核验未完成，请检查登录后重试|Sign-in check incomplete. Check your account and try again.
+重试登录异常页|Retry sign-in checks
+处理端暂时不可用，请稍后重试|Agent unavailable. Try again later.
 处理端不支持隔离分析|The processor does not support isolated analysis
 保存失败，请检查磁盘|Save failed. Check disk space.
 片段超出可核对范围|Excerpt too large to verify
@@ -434,6 +437,11 @@ Markdown 原文|Markdown source
 请指明适用的项目或工作范围。|Specify the project or tasks this applies to.
 复核分类不一致|Classification mismatch
 提取和复核对原话的分类不同。请说明这是项目现状还是长期要求。|Extraction and review classified your words differently. Clarify whether you described current project behavior or set an ongoing requirement.
+适用条件待核实|Conditions need verification
+请在同一条要求里说明适用对象、前提和例外。|State what the requirement applies to, its conditions and any exceptions together.
+旧依据需重新核对|Earlier evidence needs review
+请重新选择包含旧依据的会话。其他要求会继续学习。|Select the conversations containing the earlier evidence again. Other requirements will continue to be processed.
+相同原话出现次序|Occurrence of the same quote
 复核未确认|Not confirmed in review
 复核未能从原话中确认这项判断。请补充适用条件和例外。|The review could not confirm this decision from your original words. Specify when it applies and any exceptions.
 原文暂不可核对|Original temporarily unavailable
