@@ -140,6 +140,21 @@ export async function installChat(ctx) {
     await verify(ctx, w);
     if (w.copy && !w.targets.length) await verifyCopy(w, ctx.dir);
   }
+  // An explicitly linked answer can only resume the exact original session.
+  // Compare against the committed work, not a projection with config applied.
+  function checkReply(w, config, sessionId = w.sessionId) {
+    if (!config?.replySessionId) return;
+    requireThat(
+      !config.newSession &&
+        !w.pendingChoice &&
+        w.sessionId === config.replySessionId &&
+        w.activeSession?.sessionId === config.replySessionId &&
+        sessionId === config.replySessionId &&
+        config.grantRev === settings().rev &&
+        Object.keys(currentConfig(w)).every((k) => w[k] === config[k]),
+      "原会话、配置或授权已变化，答复未发出",
+    );
+  }
   // No in-memory callbacks survive a restart. A lost permission may never be approved.
   for (const w of db.all("work:")) {
     if (!w.native || w.status === "done") continue;
@@ -471,7 +486,12 @@ export async function installChat(ctx) {
         w.phase === "chat" &&
         !w.uncertain &&
         !w.request &&
-        !w.question &&
+        (!w.question ||
+          (w.question.manualOnly &&
+            w.status === "waiting" &&
+            w.dispatch === "settled" &&
+            !w.queueHeld &&
+            !w.queue?.length)) &&
         !(w.status === "paused" && w.dispatch === "prepared") &&
         ["active", "waiting", "paused"].includes(w.status),
       "请先处理当前请求或核对送达情况",
@@ -634,6 +654,10 @@ export async function installChat(ctx) {
         case "cancelSelection":
         case "newSession": {
           requireThat(
+            !w.dispatchConfig?.replySessionId,
+            "已关联的答复不能切换会话或配置",
+          );
+          requireThat(
             !w.uncertain &&
               !w.stopping &&
               ["waiting", "paused", "active"].includes(w.status),
@@ -679,7 +703,11 @@ export async function installChat(ctx) {
                 ],
               }),
             );
-          } else await store(w, { pendingChoice: nextChoice });
+          } else
+            await store(w, {
+              pendingChoice: nextChoice,
+              ...(w.question?.manualOnly ? { question: null } : {}),
+            });
           break;
         }
         case "retry":
@@ -890,6 +918,7 @@ export async function installChat(ctx) {
           );
           if (!ctx.quota[w.agent]) await api.probe();
           await check({ ...w, ...w.dispatchConfig });
+          checkReply(w, w.dispatchConfig);
           if (w.dispatch === "prepared")
             start(
               await store(w, {
@@ -911,6 +940,46 @@ export async function installChat(ctx) {
             });
           break;
         }
+        case "discardReply": {
+          const line = w.messages.at(-1);
+          const pending = w.decisions?.at(-1);
+          requireThat(
+            d.expectedRev === w.rev &&
+              d.generation === w.generation &&
+              w.status === "paused" &&
+              w.dispatch === "prepared" &&
+              w.dispatchConfig?.replySessionId &&
+              !w.writingSessionId &&
+              !w.uncertain &&
+              !active.has(w.id) &&
+              !w.request &&
+              !w.question &&
+              line?.by === "你" &&
+              line.id === w.pendingId &&
+              pending?.manualOnly &&
+              pending.id === line.questionId &&
+              pending.answerId === line.id &&
+              pending.dispatch === "prepared" &&
+              w.answers?.at(-1) === line.text,
+            "只能取消尚未发送的关联答复",
+          );
+          await store(w, {
+            messages: w.messages.slice(0, -1),
+            decisions: w.decisions.slice(0, -1),
+            answers: w.answers.slice(0, -1),
+            generation: w.generation + 1,
+            dispatch: "settled",
+            dispatchConfig: null,
+            pendingId: null,
+            messageDigest: null,
+            clientMessageId: null,
+            queueHeld: false,
+            phase: "chat",
+            status: "waiting",
+            warning: "",
+          });
+          break;
+        }
         case "abandon":
           requireThat(
             w.status === "paused" && w.uncertain && !active.has(w.id),
@@ -925,7 +994,9 @@ export async function installChat(ctx) {
           break;
         case "review":
           requireThat(
-            w.status === "waiting" &&
+            !w.request &&
+              !w.question &&
+              w.status === "waiting" &&
               w.phase === "chat" &&
               w.dispatch === "settled" &&
               !w.queue?.length,
@@ -1050,6 +1121,7 @@ export async function installChat(ctx) {
       requireThat(!sent);
       await check(target(work(id)));
       validateConfig(config, last()?.attachments);
+      checkReply(work(id), config, session.sessionId);
       verifyMemory();
       w = target(
         await update({
@@ -1060,6 +1132,7 @@ export async function installChat(ctx) {
         }),
       );
       signal.throwIfAborted();
+      checkReply(work(id), config, session.sessionId);
       sent = true;
     };
     const onAccepted = ({ turnId, sessionId } = {}) => {
@@ -1208,6 +1281,7 @@ export async function installChat(ctx) {
             initial.messageDigest === fingerprint(line)),
         "消息或附件已改变",
       );
+      checkReply(initial, config);
       validateConfig(config, line.attachments);
       await check(w);
       signal.throwIfAborted();
@@ -1251,6 +1325,7 @@ export async function installChat(ctx) {
       validateConfig(config, line.attachments);
       verifyMemory();
       session = await pool.take(w, signal, context);
+      checkReply(work(id), config, session.sessionId);
       if (!w.sessionId && session.contextApplied === false) versions = [];
       c.session = session;
       requireThat(
@@ -1348,7 +1423,9 @@ export async function installChat(ctx) {
       await locked(async () => {
         if (!same()) return;
         const cur = work(id);
-        const notSent = !sent || (!accepted && error?.sent === false);
+        const notSent =
+          !sent ||
+          (!config.replySessionId && !accepted && error?.sent === false);
         const unknown = cur.uncertain || (!notSent && !stopConfirmed);
         if (
           notSent &&

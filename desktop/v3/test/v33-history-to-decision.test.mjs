@@ -10,7 +10,11 @@ import { setup } from "./fixtures/standard-session.mjs";
 import { codexHistorySource } from "../history-source.mjs";
 import { installEpisodeLearning } from "../learning-pipeline.mjs";
 import { installTranscriptScanner } from "../transcript-scanner.mjs";
-import { activeQuestion, composerAction } from "../composer-state.mjs";
+import {
+  activeQuestion,
+  composerAction,
+  createChatEditor,
+} from "../composer-state.mjs";
 import { installChat } from "../native-chat.mjs";
 import { installRouting } from "../routing.mjs";
 import { deliveryEvidence } from "../experience.mjs";
@@ -189,9 +193,20 @@ async function desktop(t, ctx) {
         return {
           sessionId,
           close() {},
-          async send({ text, clientMessageId, onWriting, onAccepted }) {
+          capabilities: { attachments: true, images: true },
+          async send({
+            text,
+            clientMessageId,
+            onWriting,
+            onAccepted,
+            attachments,
+          }) {
             await onWriting();
-            sent.push({ text, id: clientMessageId });
+            sent.push({
+              text,
+              id: clientMessageId,
+              ...(attachments.length ? { files: attachments } : {}),
+            });
             await onAccepted({ sessionId, turnId: "turn-" + sent.length });
             return { text: replies.shift() };
           },
@@ -904,4 +919,269 @@ test("T13 · 首段限定与转述跨页保留，不允许核对结果覆盖本�
     [old],
   );
   assert.ok(!requests.join("").includes(email));
+});
+
+const shortQuestion = "提醒服务要暂停推送吗？";
+const shortTask = { title: shortQuestion, goal: "核对提醒服务" };
+const linked = (w) => ({
+  versioned: true,
+  grantRev: w.question.grantRev,
+  replyKey: activeQuestion(w).key,
+});
+function typeReply(ctx, w, text) {
+  const editor = createChatEditor(w, (method, data) => ctx.api[method](data));
+  editor.draft(w, text);
+  return editor;
+}
+function answerData(w) {
+  return {
+    id: w.id,
+    generation: w.generation,
+    expectedRev: w.rev,
+    questionId: w.question.id,
+    revision: w.question.revision,
+    step: 0,
+    draftId: randomUUID(),
+    draftRev: 1,
+    grantRev: w.question.grantRev,
+    text: "手动处理。",
+  };
+}
+
+test("T16 · 固定四次代答和八次交还，原会话逐条核对接收正文、引用和交付", async (t) => {
+  const { ctx, refs, ask } = await projectRules(t);
+  const cases = [
+    ["起草内部文档", languageQuestion, undefined, rule],
+    ["核对库存列表导出", inventoryQuestion, undefined, inventory],
+    ["起草内部文档", languageQuestion, "这份用英文"],
+    ["核对库存列表导出", inventoryQuestion, "这份库存列表导出按名称排序"],
+    ["核对库存列表导出", inventoryQuestion, "库存列表导出按序号排序"],
+    ["核对库存列表导出", inventoryQuestion, "库存列表导出按时长排序"],
+    ["起草外部文档", "外部文档使用哪种语言？"],
+    ["起草周报", "内部周报使用哪种语言？"],
+    ["核对行程列表导出", "行程列表导出默认按什么排序？"],
+    [shortTask.goal, shortQuestion],
+    ["起草内部文档", languageQuestion, undefined, rule],
+    ["核对库存列表导出", inventoryQuestion, undefined, inventory],
+  ];
+  let auto = 0,
+    handed = 0;
+  for (const [goal, title, latest, trigger] of cases) {
+    const standard = refs.find((r) => r.trigger === trigger);
+    const answer = standard?.action ?? "  本次请等我核实。\n";
+    const artifact = standard?.action ?? "收到。";
+    const chat = await ask({ goal, title, latest, refs, artifact });
+    const { current: w, question: q } = chat;
+    const inputs = latest ? [goal, latest] : [goal];
+    if (!trigger) {
+      assert.deepEqual(
+        chat.sent.map((m) => m.text),
+        inputs,
+      );
+      assert.equal(w.status, "waiting");
+      assert.equal(conversation(w.messages, w.decisions).at(-1).body, title);
+      const target = activeQuestion(w);
+      assert.equal(target?.q.title, title);
+      assert.equal(!!q.manualOnly, title === shortQuestion);
+      const opts = q.manualOnly
+        ? linked(w)
+        : { versioned: true, grantRev: ctx.settings().rev };
+      assert.equal(composerAction(w, { text: answer }, opts).mode, "answer");
+      const editor = typeReply(ctx, w, answer);
+      assert.equal(await editor.send(w, false, opts), true);
+      handed++;
+    } else auto++;
+    const done = await chat.finish();
+    assert.equal(w.sessionId, done.sessionId);
+    assert.equal(done.decisions.length, 1, title);
+    const [decision] = done.decisions;
+    assert.equal(decision.title, title);
+    assert.equal(decision.channel, trigger ? "auto" : "desktop");
+    assert.equal(decision.dispatch, "settled");
+    assert.equal(decision.answer, answer);
+    assert.equal(chat.sent.at(-1).id, decision.answerId);
+    assert.deepEqual(
+      chat.sent.map((m) => m.text),
+      [...inputs, answer],
+    );
+    assert.equal(done.results.at(-1).text, artifact);
+    assert.equal(activeQuestion(done), undefined);
+    if (trigger) {
+      const { itemId, version, digest, evidenceRefs, caseIds } = standard;
+      assert.deepEqual(decision.standards, [
+        { itemId, version, digest, evidenceRefs, caseIds },
+      ]);
+    } else {
+      assert.equal(decision.standards, undefined);
+      assert.ok(
+        workEvents(done).some(
+          (e) =>
+            e.actor === "user" && e.text === answer && e.questionId === q.id,
+        ),
+      );
+    }
+  }
+  assert.deepEqual({ auto, handed }, { auto: 4, handed: 8 });
+});
+
+test("T16 · 等待本人无需新授权，普通发送不关联，旧题和跨端均失效", async (t) => {
+  const { ctx, ask, refs } = await projectRules(t);
+  ctx.request = () => assert.fail("不能分析或调研");
+  ctx.assess = () => assert.fail("不能封存预测");
+  const seen = [];
+  ctx.onWork = (w) => seen.push(!!w.question?.manualOnly);
+  const chat = await ask({ ...shortTask, refs });
+  const { current: w } = chat;
+  assert.equal(w.question?.manualOnly, true);
+  assert.equal(w.question.grants, undefined);
+  assert.equal(w.question.private, true);
+  assert.deepEqual(w.question.options, []);
+  assert.ok(!seen.includes(true));
+  assert.equal(composerAction(w, { text: "继续" }).mode, "send");
+  await ctx.routeNativeQuestion(w);
+  const data = answerData(w);
+  for (const mod of [
+    { channel: "feishu" },
+    { generation: w.generation - 1 },
+    { expectedRev: w.rev - 1 },
+    { grantRev: w.question.grantRev - 1 },
+    { draftId: undefined },
+    { useAdvice: true },
+    { text: undefined, cancelled: true },
+    { text: undefined, optionId: "yes" },
+  ])
+    await assert.rejects(ctx.api.reply({ ...data, ...mod }));
+  await assert.rejects(
+    ctx.api.questionGrant({ ...data, purposes: [], denied: true }),
+  );
+  await assert.rejects(ctx.api.markComplete({ ...data, rev: w.rev }));
+  await assert.rejects(ctx.api.chat({ ...data, action: "review" }));
+  const text = "  请核对下一份文件。 ";
+  const editor = typeReply(ctx, w, text);
+  assert.equal(
+    await editor.send(w, false, {
+      versioned: true,
+      grantRev: w.question.grantRev,
+    }),
+    true,
+  );
+  const done = await chat.finish();
+  assert.equal(done.decisions.length, 0);
+  assert.equal(done.messages.at(-2).questionId, undefined);
+  assert.equal(done.question, null);
+  assert.equal(done.messages.at(-2).text, text);
+  await assert.rejects(ctx.api.reply(data));
+  assert.equal(chat.sent.length, 2);
+});
+
+test("T16 · 两个提交竞争同一题，只有一次真正发出", async (t) => {
+  const { ctx, ask } = await projectRules(t);
+  for (const kind of ["reply", "chat"]) {
+    const chat = await ask(shortTask);
+    const w = chat.current;
+    const data = answerData(w);
+    const second =
+      kind === "reply"
+        ? ctx.api.reply({ ...data, text: "另一答复" })
+        : ctx.api.chat({
+            action: "send",
+            id: w.id,
+            text: "另一任务",
+            generation: w.generation,
+            expectedRev: w.rev,
+            requestId: randomUUID(),
+            permission: w.permission,
+          });
+    const res = await Promise.allSettled([second, ctx.api.reply(data)]);
+    const done = await chat.finish();
+    assert.equal(res.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal(chat.sent.length, 2);
+    assert.equal(done.sessionId, w.sessionId);
+    assert.equal(done.messages.at(-2).text, chat.sent.at(-1).text);
+  }
+});
+
+test("T16 · 本人关联答复只接受当前草稿的附件，原生调用不携带临时凭据", async (t) => {
+  const { ctx, ask } = await projectRules(t);
+  const { pickAttachments } = await import("../attachments.mjs");
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgEpH7DwABpAE8k4sOtwAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const chat = await ask(shortTask);
+  const w = chat.current;
+  const data = answerData(w);
+  const [file] = await pickAttachments(ctx, {
+    action: "import",
+    workId: w.id,
+    draftId: data.draftId,
+    draftRev: 1,
+    files: [{ name: "proof.png", type: "image/png", bytes }],
+  });
+  assert.ok(file.ref);
+  data.attachments = [file];
+  await assert.rejects(ctx.api.reply({ ...data, draftId: "another" }));
+  assert.equal(chat.sent.length, 1);
+  assert.ok(ctx.attachmentGrants.has(file.ref));
+  assert.equal((await ctx.api.reply(data)).accepted, true);
+  const done = await chat.finish();
+  assert.equal(ctx.attachmentGrants.has(file.ref), false);
+  assert.deepEqual(chat.sent.at(-1).files, [
+    {
+      name: "proof.png",
+      mimeType: "image/png",
+      data: bytes.toString("base64"),
+    },
+  ]);
+  assert.equal(chat.sent.at(-1).text, data.text);
+  assert.equal(done.sessionId, w.sessionId);
+});
+test("T16 · 盲评时的补充追问不能封存预测或取得本人的独立选择标记", async (t) => {
+  const { ctx, ask } = await projectRules(t);
+  const before = ctx.settings();
+  await ctx.save("settings", { ...before, judgmentMode: "blind" }, before.rev);
+  let assessed = 0;
+  ctx.assess = async () => {
+    assessed++;
+  };
+  const chat = await ask(shortTask);
+  const w = chat.current;
+  assert.equal(w.independent, true);
+  assert.equal(assessed, 0);
+  assert.equal(w.forecast, undefined);
+  assert.equal(
+    (await ctx.api.reply({ ...answerData(w), independent: true })).accepted,
+    true,
+  );
+  const done = await chat.finish();
+  assert.equal(done.independentAnswer, undefined);
+  assert.equal(done.forecast, undefined);
+});
+
+test("T16 · 保存后写入前的撤权保留草稿，只能取消未发送的答复", async (t) => {
+  const { ctx, ask } = await projectRules(t);
+  const chat = await ask(shortTask);
+  const w = chat.current,
+    text = "暂时不要切换。";
+  const save = ctx.save;
+  ctx.save = async (...args) => {
+    const row = await save(...args);
+    if (row.dispatch === "prepared" && row.dispatchConfig?.replySessionId) {
+      const s = ctx.settings();
+      await save("settings", { ...s, agents: [] }, s.rev);
+    }
+    return row;
+  };
+  const editor = typeReply(ctx, w, text);
+  assert.equal(await editor.send(w, false, linked(w)), false);
+  assert.equal(editor.snapshot().text, text);
+  const blocked = ctx.db.get("work:" + w.id);
+  assert.equal(blocked.dispatch, "prepared");
+  assert.equal(blocked.status, "paused");
+  await assert.rejects(ctx.api.chat({ action: "resume", id: w.id }));
+  editor.observe(blocked);
+  assert.equal(await editor.act(blocked, "discardReply"), true);
+  assert.equal(ctx.db.get("work:" + w.id).decisions.length, 0);
+  assert.equal(editor.snapshot().text, text);
+  assert.equal(chat.sent.length, 1);
 });

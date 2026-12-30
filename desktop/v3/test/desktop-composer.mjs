@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { isolatedProfile } from "./fixtures/live-learning-env.mjs";
 
 // Written only into the fixture profile. The probe uses an ephemeral thread,
-// while the conversation uses a resumable one. Echo only the actual input.
-async function composerPeer(hold) {
+// while the conversation uses a resumable one. Echo except for scripted turns.
+async function composerPeer({ hold, manual }) {
   const { createInterface } = await import("node:readline");
   const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\n");
   let ephemeral;
@@ -38,7 +38,15 @@ async function composerPeer(hold) {
         });
         break;
       case "model/list":
-        reply({ data: [{ model: "composer-example", isDefault: true }] });
+        reply({
+          data: [
+            {
+              model: "composer-example",
+              isDefault: true,
+              inputModalities: ["text", "image"],
+            },
+          ],
+        });
         break;
       case "thread/start":
       case "thread/resume":
@@ -68,10 +76,15 @@ async function composerPeer(hold) {
         });
         break;
       case "turn/start": {
+        const input = p.input[0]?.text;
+        const answering = input === manual.answer;
         if (
           ephemeral ||
-          p.input.length !== 1 ||
+          p.input.length !== (answering ? 2 : 1) ||
           p.input[0].type !== "text" ||
+          (answering &&
+            (p.input[1].type !== "image" ||
+              p.input[1].url !== "data:image/png;base64," + manual.png)) ||
           [
             "baseInstructions",
             "developerInstructions",
@@ -79,8 +92,15 @@ async function composerPeer(hold) {
             "outputSchema",
           ].some((key) => key in p)
         )
-          throw Error("Expected one native text input");
-        const text = p.input[0].text;
+          throw Error("Unexpected native text or attachment");
+        const text =
+          input === manual.ask
+            ? manual.first
+            : input === manual.ordinary
+              ? manual.second
+              : answering
+                ? "已记录推送条件。"
+                : input;
         const turnId = p.clientUserMessageId;
         reply({ turn: { id: turnId, status: "inProgress", items: [] } });
         send({
@@ -111,6 +131,14 @@ async function composerPeer(hold) {
 
 const profile = await isolatedProfile();
 const hold = '{"status":"needs_input","question":"这是原文"}';
+const manual = {
+  ask: "核对提醒安排。",
+  first: "提醒服务要暂停推送吗？",
+  ordinary: "先核对日报安排。",
+  second: "日报需要延迟发送吗？",
+  answer: "  仅在站点停运时延迟。\n\t其他时间照常发送。  ",
+  png: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgEpH7DwABpAE8k4sOtwAAAABJRU5ErkJggg==",
+};
 let app;
 try {
   const peer = join(profile.env.TMPDIR, "composer-peer.mjs");
@@ -119,7 +147,7 @@ try {
     "#!/usr/bin/env node\nawait (" +
       composerPeer.toString() +
       ")(" +
-      JSON.stringify(hold) +
+      JSON.stringify({ hold, manual }) +
       ");\n",
     { mode: 0o700 },
   );
@@ -569,6 +597,103 @@ try {
     assert.equal(await page.locator(".chat-error").count(), 0);
     console.log(
       "PASS native echo, source, colors, queue edit/remove, interrupt and explicit resume",
+    );
+
+    const link = button("回复此题");
+    const unlink = button("取消关联");
+    const idle = page.locator('.dock-primary[aria-busy="false"]');
+    async function expectManual(title) {
+      await page.getByText(title, { exact: true }).waitFor();
+      await link.waitFor();
+      await idle.waitFor();
+      const current = await work();
+      assert.equal(current.question.manualOnly, true);
+      assert.equal(current.question.title, title);
+      assert.equal(current.question.sourceSession.sessionId, sent.sessionId);
+      assert.equal(
+        (await page.locator(".chat").innerText()).split(title).length,
+        2,
+      );
+      assert.equal(await button("标记完成").count(), 0);
+      assert.equal(await button("提交验收").count(), 0);
+      assert.equal(await page.locator(".native-request").count(), 0);
+      assert.equal(await button("发送").count(), 1);
+      return current;
+    }
+    await editor.fill(manual.ask);
+    await editor.press("Enter");
+    const firstPrompt = await expectManual(manual.first);
+    await editor.fill(manual.ordinary);
+    await editor.press("Enter");
+    const nextPrompt = await expectManual(manual.second);
+    assert.notEqual(nextPrompt.question.id, firstPrompt.question.id);
+    assert.equal(nextPrompt.messages.at(-2).text, manual.ordinary);
+    assert.equal(nextPrompt.messages.at(-2).questionId, undefined);
+    assert.equal(nextPrompt.decisions.length, firstPrompt.decisions.length);
+
+    await editor.fill(manual.answer);
+    await editor.evaluate((el, png) => {
+      const data = new globalThis.DataTransfer();
+      data.items.add(
+        new globalThis.File([Uint8Array.fromBase64(png)], "日报.png", {
+          type: "image/png",
+        }),
+      );
+      el.dispatchEvent(
+        new globalThis.ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, manual.png);
+    await button("日报.png").waitFor();
+    const focused = () =>
+      editor.evaluate((el) => el === globalThis.document.activeElement);
+    await link.press("Enter");
+    assert.ok(await focused());
+    await unlink.click();
+    assert.ok(await focused());
+    await link.click();
+    await editor.press("Escape");
+    await link.waitFor();
+    await editor.press("Escape");
+    assert.equal(await editor.inputValue(), manual.answer);
+    assert.equal(await button("日报.png").count(), 1);
+    assert.equal((await work()).rev, nextPrompt.rev);
+
+    await link.click();
+    await button("权限设置").click();
+    await button("只读").click();
+    assert.equal(await unlink.count(), 0);
+    await button("取消切换").click();
+    await link.click();
+    await page.getByTitle("无项目对话", { exact: true }).click();
+    assert.equal(await editor.inputValue(), "");
+    await page.locator("nav .work").filter({ hasText: "Codex" }).click();
+    await link.waitFor();
+    assert.equal(await editor.inputValue(), manual.answer);
+    assert.equal(await button("日报.png").count(), 1);
+    await link.click();
+    await button("回答问题").waitFor();
+    await page.locator(".dock-primary").dblclick();
+    await button("标记完成").waitFor();
+    await idle.waitFor();
+    const answered = await work();
+    assert.equal(answered.sessionId, sent.sessionId);
+    assert.ok(!answered.question);
+    assert.equal(answered.messages.length, nextPrompt.messages.length + 2);
+    assert.equal(answered.messages.at(-2).questionId, nextPrompt.question.id);
+    assert.equal(answered.messages.at(-2).text, manual.answer);
+    assert.equal(answered.messages.at(-2).attachments[0].data, manual.png);
+    assert.equal(answered.messages.at(-1).text, "已记录推送条件。");
+    assert.equal(await link.count(), 0);
+    assert.equal(await unlink.count(), 0);
+    assert.equal(await page.locator(".dock-chip").count(), 0);
+    assert.equal(await editor.inputValue(), "");
+    assert.equal(await page.locator(".chat-error").count(), 0);
+    console.log(
+      "PASS ordinary send, local unlink, navigation and one linked native reply with image",
     );
     if (process.env.PATRICK_CHAT_PERF === "1") {
       const { measureConversation } =

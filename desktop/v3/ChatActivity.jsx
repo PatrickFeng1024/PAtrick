@@ -15,7 +15,9 @@ import AgentIcon from "./AgentIcon.jsx";
 import { validateAnswer } from "./decisions.mjs";
 import {
   activeQuestion,
+  canDiscardReply,
   canResume,
+  pendingReply,
   shortcut,
   unconfirmed,
 } from "./composer-state.mjs";
@@ -125,20 +127,22 @@ export function NativeActions({ w, act, busy, en }) {
                 "Paused. Unsent messages are saved.",
               )}
         </span>
-        {w.nativeVersion >= 2 && w.dispatch === "prepared" && (
-          <details>
-            <summary>{t("另开会话", "New session")}</summary>
-            <p>
-              {t(
-                "按下方所选配置仅发送本条原文和附件，不转交旧对话。",
-                "Send only this message and its attachments with the selected configuration.",
-              )}
-            </p>
-            <button disabled={busy} onClick={() => act("newSession")}>
-              {t("新开会话并发送", "Start new session and send")}
-            </button>
-          </details>
-        )}
+        {w.nativeVersion >= 2 &&
+          w.dispatch === "prepared" &&
+          !pendingReply(w) && (
+            <details>
+              <summary>{t("另开会话", "New session")}</summary>
+              <p>
+                {t(
+                  "按下方所选配置仅发送本条原文和附件，不转交旧对话。",
+                  "Send only this message and its attachments with the selected configuration.",
+                )}
+              </p>
+              <button disabled={busy} onClick={() => act("newSession")}>
+                {t("新开会话并发送", "Start new session and send")}
+              </button>
+            </details>
+          )}
         {(w.dispatch === "prepared" || !w.queue?.length) && (
           <button disabled={busy} onClick={() => act("resume")}>
             {w.dispatch === "prepared"
@@ -146,9 +150,14 @@ export function NativeActions({ w, act, busy, en }) {
               : t("继续对话", "Resume chat")}
           </button>
         )}
+        {canDiscardReply(w) && (
+          <button disabled={busy} onClick={() => act("discardReply")}>
+            {t("取消发送", "Cancel send")}
+          </button>
+        )}
       </div>
     );
-  if (w.status === "waiting" && w.phase === "chat")
+  if (w.status === "waiting" && w.phase === "chat" && !w.question?.manualOnly)
     return (
       <div className="turn-state">
         <span role="status">
@@ -661,7 +670,7 @@ export function ChatTray({
   const question = activeQuestion(w);
   return (
     <>
-      {question && (
+      {question && !question.q.manualOnly && (
         <Request
           key={question.key}
           {...{ w, question, act, busy, en, call, notice }}

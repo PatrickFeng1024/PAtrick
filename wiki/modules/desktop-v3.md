@@ -3,6 +3,7 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/manual-followup.test.mjs
   - desktop/v3/test/v333-statements.test.mjs
   - desktop/v3/test/v333-review.test.mjs
   - desktop/v3/test/v333-policy.test.mjs
@@ -523,3 +524,5 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 - **T6**　补齐实包回归与基准，修复滚动区底色并记录双端和听写验收
 
 - **Preview 9**　首页和安装包均从 `patrick.svg` 取图。打包时生成 10 个规格，写入磁盘卷和应用签名覆盖的 `PAtrick.icns`。Finder 和运行中的应用读取同一资源，开发环境单独设置 Dock 图标。分发 `.dmg.zip` 保留安装文件的 Finder 属性，保留裸 DMG 和直接解压的应用 ZIP。用 `node test/mac-icons.mjs` 复核。
+
+**3.3.4 中文追问**　完整回复没有现成问题时，`chat-flow.mjs` 识别少量行动问句。`question-router.mjs` 只在桌面保存可选手答，保留普通聊天模式，绕过推送、授权和预测。`composer-state.mjs` 共用草稿与附件，仅显式关联才作答。`native-chat.mjs` 绑定原生会话和设置版本，接收回执后才清空同版草稿。未写入时可在原会话恢复或取消，送达不明不重发。

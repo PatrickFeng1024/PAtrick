@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
-import { activeQuestion, terminalQuestion } from "./chat-flow.mjs";
+import {
+  activeQuestion,
+  manualFollowup,
+  repeatsQuestion,
+  terminalQuestion,
+} from "./chat-flow.mjs";
 import { validateAnswer } from "./decisions.mjs";
 import { sealForecast } from "./judgment.mjs";
 import { deliveryEvidence } from "./experience.mjs";
@@ -163,6 +168,35 @@ export async function answerActiveQuestion(
     permission = q.kind === "permission";
   const auto = input[automatic];
   const channel = auto ? "auto" : (input.channel ?? "desktop");
+  // Optional prompts are plain owner text on this desktop. They are never
+  // grants, remote replies, predictions, or implicit answers on Enter.
+  if (q.manualOnly) {
+    check(
+      !rpc &&
+        channel === "desktop" &&
+        !auto &&
+        !input.cancelled &&
+        !input.useAdvice &&
+        typeof input.text === "string" &&
+        input.text.isWellFormed() &&
+        !input.text.includes("\0") &&
+        input.text.length <= 65536 &&
+        typeof input.draftId === "string" &&
+        input.draftId.length > 0 &&
+        Number.isSafeInteger(input.draftRev) &&
+        input.draftRev >= 0 &&
+        input.expectedRev === w.rev &&
+        input.grantRev === q.grantRev &&
+        q.grantRev === ctx.settings().rev &&
+        q.sourceSession?.sessionId &&
+        !w.pendingChoice &&
+        w.dispatch === "settled" &&
+        w.status === "waiting" &&
+        w.phase === "chat" &&
+        !w.queue?.length,
+      "原会话或授权已变化，请核对后再答复",
+    );
+  }
   check(
     auto ||
       channel === "desktop" ||
@@ -301,6 +335,12 @@ export async function answerActiveQuestion(
               effort: w.effort,
               permission: w.permission,
               cwd: w.cwd,
+              ...(q.manualOnly
+                ? {
+                    grantRev: q.grantRev,
+                    replySessionId: q.sourceSession.sessionId,
+                  }
+                : {}),
             },
             writingSessionId: null,
             stopping: false,
@@ -327,14 +367,27 @@ export async function answerActiveQuestion(
         : result;
     resolve(valid ? wire : { cancelled: true });
   } else if (!result.cancelled) {
-    if (!authorized(ctx, row, {}) || (auto && !stillValid(ctx, w, q, auto))) {
+    if (
+      !authorized(ctx, row, {}) ||
+      (q.manualOnly && ctx.settings().rev !== q.grantRev) ||
+      (auto && !stillValid(ctx, w, q, auto))
+    ) {
       await save(ctx, row, {
         status: "paused",
         queueHeld: true,
-        dispatch: "cancelled",
+        dispatch: q.manualOnly ? "prepared" : "cancelled",
         warning: "授权已变化，答复未发出。",
       });
-      return w.id;
+      return q.manualOnly
+        ? { generation: row.generation, accepted: false, dispatch: "prepared" }
+        : w.id;
+    }
+    if (q.manualOnly) {
+      // Resolve on the adapter's accepted event, never on the journal write.
+      const receipt = Promise.withResolvers();
+      ctx.continueNative(row, receipt);
+      notify(ctx, row);
+      return receipt.promise;
     }
     ctx.continueNative(row);
   }
@@ -495,10 +548,46 @@ async function completed(ctx, w, text, makeQuestion) {
     return;
   w = { ...w, decisions: settledDecisions(w) };
   const title = terminalQuestion(text);
-  const duplicate = w.requestReceipts?.some(
-    (r) => r.generation === w.generation && r.title === title,
-  );
-  if (title && duplicate) return;
+  const followup = title ? undefined : manualFollowup(text);
+  if (
+    (title || followup) &&
+    w.requestReceipts?.some(
+      (r) =>
+        r.generation === w.generation &&
+        repeatsQuestion(title ?? followup, r.title),
+    )
+  )
+    return;
+  if (followup) {
+    if (
+      w.revoked ||
+      w.stopping ||
+      w.pendingChoice ||
+      !w.sessionId ||
+      !authorized(ctx, w, {})
+    )
+      return;
+    // Local suggestion only. Keep the ordinary composer enabled and never
+    // send this prompt to an adviser, prediction engine or mobile channel.
+    return save(ctx, w, {
+      phase: "chat",
+      generation: w.generation + 1,
+      question: {
+        ...makeQuestion({ question: followup }),
+        kind: "question",
+        returnMode: "followUp",
+        step: 0,
+        route: "manual_hint",
+        manualOnly: true,
+        private: true,
+        options: [],
+        allowText: true,
+        sourceSession: source(w),
+        receivedAt: now(ctx),
+        grantRev: ctx.settings().rev,
+      },
+    });
+  }
   let delivery, correction, mismatch;
   if (!title) {
     const receipts = ctx.deliveryReceipts?.(w) ?? [];
@@ -624,7 +713,8 @@ async function grant(ctx, d) {
   const [w, q] = current(ctx, d);
   const { purposes = [], scope = "question" } = d;
   check(
-    !q.requiresApproval &&
+    !q.manualOnly &&
+      !q.requiresApproval &&
       q.kind === "question" &&
       ["question", "session"].includes(scope) &&
       Array.isArray(purposes) &&
@@ -783,6 +873,7 @@ async function routeQuestion(ctx, w, tasks) {
   if (
     !q ||
     q.kind !== "question" ||
+    q.manualOnly ||
     q.complex ||
     q.requiresApproval ||
     w.independent ||

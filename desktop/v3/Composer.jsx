@@ -22,8 +22,10 @@ import {
 import AgentIcon from "./AgentIcon.jsx";
 import {
   activeQuestion,
+  canLinkReply,
   composerAction,
   currentConfig,
+  pendingReply,
   shortcut,
   unconfirmed,
   continueList,
@@ -484,7 +486,10 @@ export default function Composer({
     picker = useRef(),
     previous = useRef("");
   const first = w.status === "draft";
-  const question = activeQuestion(w);
+  const current = activeQuestion(w);
+  // This link lives only for the mounted composer. Navigation keeps the draft.
+  const [reply, link] = useState();
+  const question = current?.q.manualOnly && !reply ? undefined : current;
   const switching = !first && !!pendingChoice;
   const config = currentConfig(w);
   const recipient = question?.allowText ? config.manual : manual;
@@ -536,10 +541,24 @@ export default function Composer({
     unsupported: attachments.some((f) => !supported(f)),
     versioned: true,
     grantRev: state.settings.rev,
+    replyKey: reply?.key,
   };
+  const canLink =
+    canLinkReply(w, current, flags) &&
+    state.settings.agents.includes(w.agent) &&
+    (!w.account || !quota?.account || quota.account === w.account);
+  useLayoutEffect(() => {
+    if (
+      reply &&
+      (!canLink ||
+        reply.key !== current?.key ||
+        reply.grantRev !== flags.grantRev)
+    )
+      link(undefined);
+  }, [reply, canLink, current?.key, flags.grantRev]);
   const action = composerAction(w, { text, attachments }, flags);
   const locked = busy || stopping || picking;
-  const settingsLocked = !first && !w.native;
+  const settingsLocked = !first && (!w.native || pendingReply(w));
   const status = stopping
     ? t("正在停止", "Stopping")
     : busy
@@ -583,6 +602,10 @@ export default function Composer({
   function close() {
     open("");
     restore();
+  }
+  function unlink() {
+    link(undefined);
+    close();
   }
   usePopover(root, popup, open, restore);
   useLayoutEffect(() => {
@@ -840,12 +863,14 @@ export default function Composer({
       if (popup) {
         open("");
         if (popup !== "usage") restore();
-      } else if (completing) dismiss(text);
+      } else if (reply) unlink();
+      else if (completing) dismiss(text);
       else if (session.current) cancelDictation();
       else if (editor.snapshot().queueEdit) {
         editor.editQueue(null);
         restore();
-      } else if (question)
+      } else if (current?.q.manualOnly) return;
+      else if (question)
         void act(question.rpc ? "answer" : "reply", { cancelled: true });
       else if (
         !picking &&
@@ -955,6 +980,7 @@ export default function Composer({
     : ["confirm", "readOnly"];
   const hint =
     question?.allowText &&
+    !question.q.manualOnly &&
     !question.q.options?.length &&
     !question.q.researching &&
     !w.advice?.text;
@@ -990,9 +1016,39 @@ export default function Composer({
           )
         : picking
           ? t("正在检查附件…", "Checking attachments…")
-          : "";
+          : editor.snapshot().reattach
+            ? t(
+                "原附件已失效，请重新添加。",
+                "Please attach the original files again.",
+              )
+            : "";
   return (
     <>
+      {canLink && !reply && (
+        <div className="turn-state">
+          <span>
+            <span role="status">
+              {t("等你回答", "Waiting for your answer")}
+            </span>
+            {" · "}
+            <button
+              disabled={locked}
+              onClick={() => {
+                link({ key: current.key, grantRev: flags.grantRev });
+                close();
+              }}
+            >
+              {t("回复此题", "Reply to this question")}
+            </button>
+          </span>
+        </div>
+      )}
+      {reply && (
+        <div className="next-choice" role="status">
+          <span>{t("正在回复此题", "Replying to this question")}</span>
+          <button onClick={unlink}>{t("取消关联", "Unlink")}</button>
+        </div>
+      )}
       {switching && (
         <div className="next-choice" role="status">
           <AgentIcon agent={config.manual} />
@@ -1454,6 +1510,7 @@ export default function Composer({
                 <button
                   key={modelId(m)}
                   aria-pressed={choice.mode === modelId(m)}
+                  disabled={settingsLocked || busy}
                   onClick={() => {
                     update({ mode: modelId(m) });
                     close();

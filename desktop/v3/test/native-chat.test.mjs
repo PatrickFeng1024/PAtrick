@@ -74,7 +74,9 @@ async function fixture(t, respond, agents = ["Codex"]) {
   const send = (text = goal, requestId = randomUUID()) =>
     call({ action: "send", text, requestId });
   return {
-    api,
+    get api() {
+      return app.api;
+    },
     providers,
     id,
     until,
@@ -631,4 +633,167 @@ test("a versioned editor retains a rejected switch and the original accepted ses
   assert.equal(w.agent, "Codex");
   assert.equal(w.messages.at(-1).text, "  next\n");
   assert.deepEqual(a.texts, [goal]);
+});
+
+const extraPrompt = "提醒服务要暂停推送吗？";
+function association(w) {
+  return {
+    id: w.id,
+    questionId: w.question.id,
+    revision: w.question.revision,
+    step: 0,
+    generation: w.generation,
+    expectedRev: w.rev,
+    draftId: randomUUID(),
+    draftRev: 1,
+    grantRev: w.question.grantRev,
+    text: "  先等站点确认。\n",
+  };
+}
+async function extraConversation(t, agent = "Codex") {
+  const a = await fixture(
+    t,
+    async (_input, _agent, n) => ({ text: n === 1 ? extraPrompt : "收到。" }),
+    [agent],
+  );
+  await a.send();
+  const w = await a.until((w) => w.question?.manualOnly);
+  assert.equal(w.phase, "chat");
+  assert.equal(w.advice, undefined);
+  const data = association(w);
+  return { a, w, data };
+}
+
+test("T16 · 同一原生问题的结尾复述不能再弹一次", async (t) => {
+  const a = await fixture(t, async (input) => {
+    await input.onRequest({
+      id: 21,
+      kind: "question",
+      title: extraPrompt,
+      allowText: true,
+      options: [],
+    });
+    return { text: "已记录原答复。\n" + extraPrompt };
+  });
+  await a.send();
+  const w = await a.until((row) => row.request);
+  await a.call({
+    action: "answer",
+    requestId: w.request.id,
+    text: "这次不用。",
+  });
+  await a.until((row) => row.dispatch === "settled");
+  await a.restart();
+  assert.equal(a.status().question, null);
+  assert.equal(a.status().requestReceipts.length, 1);
+  assert.deepEqual(a.texts, [goal]);
+});
+
+test("T16 · 两端只在原生接收回执后确认提交，重启后没有旧题", async (t) => {
+  for (const agent of ["Codex", "Antigravity"])
+    await t.test(agent, async (t) => {
+      const { a, w, data } = await extraConversation(t, agent);
+      const open = a.providers[agent].openSession;
+      const allowed = Promise.withResolvers();
+      const invoked = Promise.withResolvers();
+      await a.restart();
+      a.providers[agent].openSession = async (options) => {
+        assert.equal(options.sessionId, w.sessionId);
+        const session = await open(options);
+        return {
+          ...session,
+          async send(input) {
+            invoked.resolve();
+            await allowed.promise;
+            return session.send(input);
+          },
+        };
+      };
+      let resolved = false;
+      const receipt = a.api.reply(data).finally(() => {
+        resolved = true;
+      });
+      try {
+        await Promise.race([invoked.promise, receipt]);
+        assert.equal(resolved, false);
+        assert.equal(a.status().dispatch, "prepared");
+      } finally {
+        allowed.resolve();
+      }
+      assert.equal((await receipt).accepted, true);
+      const done = await a.until((x) => x.dispatch === "settled");
+      assert.equal(done.sessionId, w.sessionId);
+      assert.equal(done.messages.at(-2).text, data.text);
+      await a.restart();
+      await assert.rejects(a.api.reply(data));
+      assert.deepEqual(a.texts, [goal, data.text]);
+    });
+});
+test("T16 · 未写入的关联答复只能恢复原会话，撤权或改变配置后禁止转投", async (t) => {
+  for (const mode of ["resume", "settings", "swapped", "unknown"])
+    await t.test(mode, async (t) => {
+      const { a, w, data } = await extraConversation(t);
+      await a.restart();
+      const original = a.providers.Codex.openSession;
+      a.providers.Codex.openSession = async (options) => {
+        if (mode === "swapped")
+          return original({ ...options, sessionId: "another-thread" });
+        if (mode === "unknown")
+          return {
+            ...(await original(options)),
+            async send(input) {
+              await input.onWriting();
+              throw Error("disconnect");
+            },
+          };
+        throw Error("断线");
+      };
+      const receipt = await a.api.reply(data);
+      assert.equal(receipt.accepted, false);
+      const paused = await a.until((row) => row.status === "paused");
+      assert.equal(paused.uncertain, mode === "unknown");
+      assert.equal(
+        paused.dispatch,
+        mode === "unknown" ? "unknown" : "prepared",
+      );
+      assert.equal(paused.dispatchConfig.replySessionId, w.sessionId);
+      assert.deepEqual(a.texts, [goal]);
+      await assert.rejects(a.call({ action: "newSession", manual: "Codex" }));
+      await assert.rejects(a.call({ action: "select", manual: "Codex" }));
+      a.providers.Codex.openSession = original;
+      if (mode === "settings")
+        await a.api.preferences({
+          ...a.api.snapshot().settings,
+          policy: "授权版本已变化",
+        });
+      await a.restart();
+      if (mode === "unknown" || mode === "settings") {
+        await assert.rejects(a.call({ action: "resume" }));
+        const cancel = {
+          action: "discardReply",
+          generation: a.status().generation,
+          expectedRev: a.status().rev,
+        };
+        await assert.rejects(
+          a.call({ ...cancel, expectedRev: cancel.expectedRev - 1 }),
+        );
+        if (mode === "unknown") await assert.rejects(a.call(cancel));
+        else {
+          await a.call(cancel);
+          assert.equal(a.status().status, "waiting");
+          assert.equal(a.status().decisions.length, 0);
+          assert.equal(a.status().messages.length, 2);
+          assert.equal(a.status().messages.at(-1).text, extraPrompt);
+          await assert.rejects(a.call(cancel));
+          await assert.rejects(a.api.reply(data));
+        }
+        assert.deepEqual(a.texts, [goal]);
+      } else {
+        await a.call({ action: "resume" });
+        const done = await a.until((x) => x.dispatch === "settled");
+        assert.equal(done.sessionId, w.sessionId);
+        assert.deepEqual(a.texts, [goal, data.text]);
+        await assert.rejects(a.call({ action: "resume" }));
+      }
+    });
 });

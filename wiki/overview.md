@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-30
 sources:
+  - desktop/v3/chat-flow.mjs
+  - desktop/v3/question-router.mjs
   - desktop/v3/learning-contract.mjs
   - desktop/v3/learning-privacy.mjs
   - desktop/v3/learning-statements.mjs
@@ -218,3 +220,5 @@ flowchart TB
 - [测试矩阵、发布证据与双平台 CI](./operations/testing-and-ci.md) — Node 26 `erasableSyntaxOnly`、本地验收命令与 GitHub Actions 矩阵
 
 - [V3 桌面应用实现与验证范围](modules/desktop-v3.md)
+
+**3.3.4**　中文行动追问支持在原处手答，普通消息和手动关联分开。按原生接收回执判断发送是否完成。历史学习仍沿用 3.3.3 协议。

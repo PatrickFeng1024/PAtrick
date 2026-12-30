@@ -143,7 +143,7 @@ export function installProjects(ctx) {
         delete view.forecast;
         delete view.independentAnswer;
         if (copy) view.copy = { cwd: copy.cwd };
-        if (w.question && w.status === "waiting")
+        if (w.question && !w.question.manualOnly && w.status === "waiting")
           view.advice = ctx.advise?.(w, w.question);
         return view;
       }),

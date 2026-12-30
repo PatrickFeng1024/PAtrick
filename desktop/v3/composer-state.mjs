@@ -52,6 +52,19 @@ export function activeQuestion(w) {
   const form =
     q.complex ??
     !!(q.fields?.length || q.schema?.properties || q.questions?.length);
+  const key = [w.id, w.generation, id, q.revision, q.step];
+  if (q.manualOnly)
+    key.push(
+      w.rev,
+      q.sourceSession,
+      q.grantRev,
+      w.sessionId,
+      w.activeSession?.sessionId,
+      w.account,
+      w.cwd,
+      w.roots,
+      currentConfig(w),
+    );
   return {
     q,
     id,
@@ -62,11 +75,61 @@ export function activeQuestion(w) {
       !permission &&
       !form &&
       (rpc ? q.allowText === true : q.allowText !== false),
-    key: JSON.stringify([w.id, w.generation, id, q.revision, q.step]),
+    key: JSON.stringify(key),
     locked: ["prepared", "writing", "accepted", "unknown", "settled"].includes(
       q.dispatch,
     ),
   };
+}
+
+export function canLinkReply(w, question, flags) {
+  if (!question?.q.manualOnly || question.rpc || !question.allowText)
+    return false;
+  const { sourceSession: source, grantRev } = question.q;
+  return (
+    w.native === true &&
+    w.status === "waiting" &&
+    w.phase === "chat" &&
+    (!w.dispatch || w.dispatch === "settled") &&
+    !w.pendingChoice &&
+    !flags.switching &&
+    !flags.invalidConfig &&
+    !w.queue?.length &&
+    w.authorized !== false &&
+    (grantRev == null ||
+      flags.grantRev == null ||
+      grantRev === flags.grantRev) &&
+    !!source?.sessionId &&
+    source.sessionId === (w.sessionId ?? w.activeSession?.sessionId) &&
+    (!w.activeSession || source.sessionId === w.activeSession.sessionId) &&
+    (!source.agent || source.agent === w.agent) &&
+    (!source.accountRef ||
+      source.accountRef === (w.account ?? w.activeSession?.accountRef)) &&
+    (!source.turnId || source.turnId === w.turnId)
+  );
+}
+
+function dispatchLine(w) {
+  const id = w.pendingId ?? w.clientMessageId;
+  return w.messages?.findLast((m) =>
+    id == null ? m.by === "你" : m.id === id,
+  );
+}
+
+export function pendingReply(w) {
+  return (
+    ["prepared", "writing"].includes(w.dispatch) &&
+    !!(w.dispatchConfig?.replySessionId || dispatchLine(w)?.questionId)
+  );
+}
+
+export function canDiscardReply(w) {
+  return (
+    w.status === "paused" &&
+    w.dispatch === "prepared" &&
+    !!w.dispatchConfig?.replySessionId &&
+    !unconfirmed(w)
+  );
 }
 
 export function currentConfig(w) {
@@ -84,7 +147,9 @@ export function currentConfig(w) {
 // Used by pointer and keyboard dispatch, and safe to import in the host.
 // A disabled action retains its identity for feedback, never for dispatch.
 export function composerAction(w, draft = {}, flags = {}) {
-  const question = activeQuestion(w);
+  const current = activeQuestion(w);
+  const linked = flags.replyKey !== undefined;
+  const question = current?.q.manualOnly && !linked ? undefined : current;
   const running = w.status === "active" || !!question?.q.researching;
   const canStop = running || !!question?.rpc;
   const files = draft.attachments ?? [];
@@ -102,6 +167,9 @@ export function composerAction(w, draft = {}, flags = {}) {
     w.stopping ||
     w.revoked ||
     unconfirmed(w) ||
+    (linked &&
+      (flags.replyKey !== current?.key || !canLinkReply(w, current, flags))) ||
+    pendingReply(w) ||
     question?.locked ||
     w.request?.dispatch ||
     w.question?.dispatch ||
@@ -250,6 +318,8 @@ export function createChatEditor(
   let slot = ordinary;
   let config = work.pendingChoice;
   let pending,
+    retry,
+    submittedRev,
     stopGeneration,
     saveFailed = false;
   let value = {
@@ -286,7 +356,7 @@ export function createChatEditor(
   function draft(w, text, paths = value.paths) {
     slot.draftRev++;
     slot.text = text;
-    update({ paths });
+    update({ paths, ...(!text && { reattach: false }) });
     if (w.status === "draft" && !pending && slot === ordinary) saveDraft();
   }
   function choose({ attachments, ...patch }) {
@@ -295,7 +365,7 @@ export function createChatEditor(
       slot.draftRev++;
     }
     if (Object.keys(patch).length) config = { ...config, ...patch };
-    update();
+    update(attachments?.length ? { reattach: false } : {});
   }
   function cancelChoice() {
     config = undefined;
@@ -335,9 +405,61 @@ export function createChatEditor(
     )
       await stop(w.native === true, w.generation);
   }
+  function removeUsed(slot, files) {
+    if (!files?.length) return false;
+    const keep = slot.attachments.filter(
+      (file) =>
+        !files.some(
+          (sent) => sent === file || (sent.ref && sent.ref === file.ref),
+        ),
+    );
+    if (keep.length === slot.attachments.length) return false;
+    slot.attachments = keep;
+    return true;
+  }
+  function consume(ticket) {
+    const { slot, revision, attachments } = ticket;
+    if (slot.draftRev === revision) {
+      slot.text = "";
+      slot.attachments = [];
+      slot.draftRev++;
+      slot.selection = { start: 0, end: 0, top: 0 };
+    } else if (removeUsed(slot, attachments)) slot.draftRev++;
+  }
+  function restoreReply(w) {
+    const line = dispatchLine(w);
+    const removed =
+      retry?.questionId === line?.questionId &&
+      removeUsed(ordinary, retry?.attachments);
+    const fill = !ordinary.text && line?.text;
+    if (fill) {
+      ordinary.text = fill;
+      ordinary.selection = { start: fill.length, end: fill.length, top: 0 };
+    }
+    if (removed || fill) ordinary.draftRev++;
+    retry = undefined;
+    update({ reattach: removed || !!line?.attachments?.length });
+  }
   function observe(w) {
+    // Resume schedules another attempt. Only the original message's native
+    // receipt can consume the retained draft, even if we missed "accepted".
+    if (
+      retry &&
+      !unconfirmed(w) &&
+      ["accepted", "settled"].includes(w.dispatch)
+    ) {
+      const same =
+        retry.questionId != null
+          ? dispatchLine(w)?.questionId === retry.questionId
+          : (w.pendingId ?? w.clientMessageId) === retry.messageId;
+      if (same && w.id === id) {
+        consume(retry);
+        retry = undefined;
+      }
+    }
     const question = activeQuestion(w);
-    const key = question?.allowText ? question.key : "";
+    const key =
+      question?.allowText && !question.q.manualOnly ? question.key : "";
     const changed = work !== w || !value.choice;
     work = w;
     if (!slots.has(key)) slots.set(key, newDraft());
@@ -373,6 +495,24 @@ export function createChatEditor(
   observe(work);
 
   async function send(w, independent, options = {}) {
+    const linked = options.replyKey !== undefined;
+    const manualPrompt = w.question?.manualOnly && !w.request;
+    if (
+      w.id !== id ||
+      (manualPrompt && submittedRev != null && w.rev === submittedRev) ||
+      (linked &&
+        (!Number.isSafeInteger(options.grantRev) ||
+          !Number.isSafeInteger(w.rev)))
+    )
+      return;
+    if (manualPrompt && work !== w) {
+      const latest = activeQuestion(work);
+      if (
+        activeQuestion(w)?.key !== latest?.key ||
+        (linked && !canLinkReply(work, latest, options))
+      )
+        return;
+    }
     const { text, choice, busy, stopping } = value;
     const { attachments, ...requested } = choice;
     const action = composerAction(
@@ -382,7 +522,7 @@ export function createChatEditor(
         ...options,
         busy,
         stopping,
-        switching: !!config && w.status !== "draft",
+        switching: options.switching || (!!config && w.status !== "draft"),
       },
     );
     if (
@@ -393,8 +533,14 @@ export function createChatEditor(
     const mode = options.alternate ? action.alternate : action.mode;
     if (!mode) return;
     const first = w.status === "draft";
-    const question = activeQuestion(w);
-    const ticket = { slot, revision: slot.draftRev, config, cancelled: false };
+    const question = mode === "answer" ? activeQuestion(w) : undefined;
+    const ticket = {
+      slot,
+      revision: slot.draftRev,
+      attachments,
+      config,
+      cancelled: false,
+    };
     pending = ticket;
     update({ busy: true });
     let result;
@@ -412,12 +558,15 @@ export function createChatEditor(
       if (question) {
         const answer = answerCommand(w, { text, independent, attachments });
         if (!answer) return;
+        if (linked) ticket.questionId = question.id;
         result = await call(question.rpc ? "chat" : "reply", {
           ...answer,
-          ...(options.versioned && !question.rpc && detail),
+          ...((linked || options.versioned) && !question.rpc && detail),
+          ...(linked && { expectedRev: w.rev, grantRev: options.grantRev }),
         });
       } else {
         const requestId = crypto.randomUUID();
+        ticket.messageId = requestId;
         const { manual, model, permission, ...settings } = requested;
         result = await call("chat", {
           action: mode === "steer" ? "steer" : "send",
@@ -428,7 +577,8 @@ export function createChatEditor(
           model: model || undefined,
           attachments,
           requestId,
-          ...(options.versioned && {
+          ...(manualPrompt && { expectedRev: w.rev }),
+          ...((manualPrompt || options.versioned) && {
             ...detail,
             clientMessageId: requestId,
             generation: w.generation,
@@ -443,20 +593,25 @@ export function createChatEditor(
           }),
         });
       }
-      if (result?.dispatch === "unknown" || result?.accepted === false)
-        return false;
-      if (ticket.slot.draftRev === ticket.revision) {
-        ticket.slot.text = "";
-        ticket.slot.attachments = [];
-        ticket.slot.draftRev++;
-        ticket.slot.selection = { start: 0, end: 0, top: 0 };
-      } else if (
-        ticket.slot.attachments === attachments &&
-        attachments.length
+      const prepared = ["prepared", "writing"].includes(result?.dispatch);
+      const unknown = result?.dispatch === "unknown";
+      const accepted =
+        result?.accepted ?? ["accepted", "settled"].includes(result?.dispatch);
+      // A second click can arrive before the refreshed work reaches React.
+      if (manualPrompt && (prepared || unknown || accepted))
+        submittedRev = w.rev;
+      if (
+        prepared ||
+        unknown ||
+        result?.accepted === false ||
+        (manualPrompt && !accepted)
       ) {
-        // A keystroke during IPC is a new draft. Do not reuse consumed grants.
-        ticket.slot.attachments = [];
+        if (prepared || (linked && !unknown)) retry = ticket;
+        if (ticket.cancelled) update({ stopping: false });
+        return false;
       }
+      consume(ticket);
+      if (value.reattach) update({ reattach: false });
       if (!question && ticket.config === config) config = undefined;
     } catch (error) {
       if (first && ticket.revision !== ordinary.draftRev) saveDraft();
@@ -479,7 +634,7 @@ export function createChatEditor(
   }
 
   async function act(w, action, data = {}) {
-    if (value.busy || value.stopping) return false;
+    if (w.id !== id || value.busy || value.stopping) return false;
     let command,
       method = "chat";
     const question = activeQuestion(w);
@@ -493,14 +648,30 @@ export function createChatEditor(
         return false;
       command = { action, id };
     } else if (action === "reply" || action === "answer") {
-      if (!question || (action === "reply") === question.rpc) return false;
+      if (
+        !question ||
+        question.q.manualOnly ||
+        (action === "reply") === question.rpc
+      )
+        return false;
       command = answerCommand(w, data);
       if (!question.rpc) method = "reply";
     } else if (!w.native || !["waiting", "active", "paused"].includes(w.status))
       return false;
-    else if (action === "resume" && canResume(w)) command = { action, id };
+    else if (action === "resume" && canResume(w))
+      command = {
+        action,
+        id,
+        ...(pendingReply(w) && {
+          generation: w.generation,
+          expectedRev: w.rev,
+        }),
+      };
+    else if (action === "discardReply" && canDiscardReply(w))
+      command = { action, id, generation: w.generation, expectedRev: w.rev };
     else if (
       ["review", "complete"].includes(action) &&
+      !w.question?.manualOnly &&
       w.status === "waiting" &&
       w.phase === "chat" &&
       w.dispatch === "settled" &&
@@ -517,6 +688,7 @@ export function createChatEditor(
       } else command = { action, id };
     } else if (
       action === "newSession" &&
+      !pendingReply(w) &&
       w.status === "paused" &&
       w.dispatch === "prepared"
     ) {
@@ -556,8 +728,10 @@ export function createChatEditor(
     update({ busy: true });
     try {
       const result = await call(method, command);
+      if (result === false || result?.accepted === false) return false;
+      if (action === "discardReply") restoreReply(w);
       if (action === "newSession") cancelChoice();
-      return result?.accepted !== false;
+      return true;
     } finally {
       update({ busy: false });
     }

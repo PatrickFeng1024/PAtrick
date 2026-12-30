@@ -3,6 +3,10 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-30
 sources:
+  - desktop/v3/test/composer-state.test.mjs
+  - desktop/v3/test/desktop-composer.mjs
+  - desktop/v3/test/manual-followup.test.mjs
+  - desktop/v3/test/native-chat.test.mjs
   - desktop/v3/agy.mjs
   - desktop/v3/test/agy.test.mjs
   - desktop/v3/test/v333-statements.test.mjs
@@ -181,3 +185,5 @@ for dir in release-evidence/*/; do node scripts/check-release-evidence.mjs "$dir
 ### 旧版安装回归
 
 T23 的已安装控制器在可迁移包内实际打开随包的原生数据库驱动。升级演练使用已批准的来源修订来验证恢复写入门禁。T25 演练先验证采集仅产生建议，再由本人确认生成唯一工作。Mac 测试须使用可独立迁移的 Node 26。该要求仅涉及旧控制器。
+
+**3.3.4 回归**　在 `desktop/v3` 下运行 `node --test test/manual-followup.test.mjs test/composer-state.test.mjs test/native-chat.test.mjs test/v33-history-to-decision.test.mjs`。固定四个应答和八个应询问，合成原生接收端逐条核对。`node test/desktop-composer.mjs` 在已构建的 Electron 或指定的 `APP_BIN` 内验证键盘、切换工作、带图片关联与取消。真实测评按协议和来源分组，已完成的历史不因界面变化而重发。

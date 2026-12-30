@@ -3,6 +3,9 @@ title: "安全、信任边界与无虚拟机门禁"
 category: concepts
 updated: 2026-12-30
 sources:
+  - desktop/v3/question-router.mjs
+  - desktop/v3/native-chat.mjs
+  - desktop/v3/chat-flow.mjs
   - desktop/v3/learning-contract.mjs
   - desktop/v3/learning-statements.mjs
   - desktop/v3/episode-consolidator.mjs
@@ -107,3 +110,5 @@ GitHub 交付授权绑定到账号、域、凭据引用与配置版本。指定�
   - [pack-release.mjs](../../scripts/pack-release.mjs) 自动过滤上述违禁文件路径，确保发行包仅包含原生与纯粹 JS/TS/Swift 运行资产。
 
 参见：[工程不变量、锁定资产与编码红线](../operations/invariants-and-guardrails.md)、[SQLite 存储、node:sqlite 与迁移体系](../modules/storage-and-migrations.md)、[服务端路由与运行时装配](../modules/service-http-api.md)。
+
+**3.3.4 手答**　`manualOnly` 由桌面生成，不能申请引用、研究、预测、转交飞书或审批。准备后只允许相同账号、原生会话、权限、模型、目录与设置修订。`discardReply` 仅撤销本机可证明未写入且仍匹配的最后一条关联答复，禁止清除送达不明记录。
