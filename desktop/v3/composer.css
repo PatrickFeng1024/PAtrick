@@ -23,9 +23,12 @@
   flex: none;
 }
 .chat .chat-latest {
+  /* Keep the jump control outside the scroll area's height calculation. */
+  --jump-height: 32px;
   position: relative;
   z-index: 1;
-  margin: -34px auto 2px;
+  flex: 0 0 var(--jump-height);
+  margin: calc(-2px - var(--jump-height)) auto 2px;
   padding: 5px 12px;
   background: #30353d;
   color: #e9eff5;

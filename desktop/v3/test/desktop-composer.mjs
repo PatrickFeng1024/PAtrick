@@ -451,6 +451,24 @@ try {
       if (literal) assert.equal(await body.textContent(), expected);
       await row.getByRole("button", { name: "查看原文" }).click();
       assert.equal(await raw.textContent(), expected);
+      if (!literal) {
+        // The last expanded reply overflows. Follow it, scroll back to the
+        // top and return. Showing the jump button must cost zero layout space,
+        // including the fractional part that clientHeight rounds away.
+        const region = page.locator(".chat-scroll");
+        const jump = page.locator(".chat-latest");
+        const height = () =>
+          region.evaluate((el) => el.getBoundingClientRect().height);
+        await region.evaluate((el) => (el.scrollTop = el.scrollHeight));
+        await jump.waitFor({ state: "detached" });
+        const atEnd = await height();
+        await region.evaluate((el) => (el.scrollTop = 0));
+        await jump.waitFor();
+        assert.equal(await height(), atEnd, "Jump button resized chat");
+        await jump.click();
+        await jump.waitFor({ state: "detached" });
+        assert.equal(await height(), atEnd);
+      }
       await button("返回正文").click();
       await raw.waitFor({ state: "detached" });
     }
