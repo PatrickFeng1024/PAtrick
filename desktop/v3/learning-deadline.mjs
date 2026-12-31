@@ -1,20 +1,26 @@
 // One restricted learning request. Startup, retries and openInput share
 // the first window. Only the authorized handoff can start a second one.
-const windowMs = 90_000;
+const defaultWindowMs = 90_000;
+const defaultPreflightMs = 60_000;
 
 export function learningDeadline(
   parent,
   timeout,
   now = () => performance.now(),
+  {
+    preflightMs = defaultPreflightMs,
+    prepareMs = defaultWindowMs,
+    replyTimeoutMs = defaultWindowMs,
+  } = {},
 ) {
   const expiry = new AbortController();
   const signal = parent
     ? AbortSignal.any([parent, expiry.signal])
     : expiry.signal;
   const start = now();
-  let due = start + windowMs;
+  let due = start + prepareMs;
   let released = false;
-  let timer = setTimeout(expire, windowMs);
+  let timer = setTimeout(expire, prepareMs);
 
   function expire() {
     if (timer && !signal.aborted)
@@ -27,7 +33,7 @@ export function learningDeadline(
     if (!timer) throw new Error("Learning call closed");
   }
   function preflight() {
-    if (now() - start >= 60_000) expire();
+    if (now() - start >= preflightMs) expire();
     check();
   }
   function release() {
@@ -35,8 +41,8 @@ export function learningDeadline(
     if (released) throw new Error("Input already released");
     released = true;
     clearTimeout(timer);
-    due = now() + windowMs;
-    timer = setTimeout(expire, windowMs);
+    due = now() + replyTimeoutMs;
+    timer = setTimeout(expire, replyTimeoutMs);
   }
   function close() {
     clearTimeout(timer);

@@ -5,6 +5,8 @@ import {
   uncovered,
   identifierKey,
   dependsOnLabel,
+  detectLabeledPiiSpans,
+  detectV34OptOut,
 } from "./learning-identifiers.mjs";
 import { safe } from "./experience.mjs";
 import { numberUnits, selectedUnit } from "./learning-units.mjs";
@@ -836,5 +838,205 @@ export function maskLearningPrompt(
       };
     },
     dispose,
+  };
+}
+
+// ---- V3.4 Request-Scoped Value-Level HMAC Masker & Zero-Leak Guards ----
+
+const V34_SECRET_PATTERNS = [
+  ["pem", /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|$)/g, "hard_blocked_secret"],
+  ["api_key", /\bsk[-_](?:live|proj|ant-)?[A-Za-z0-9_-]{16,}\b|\b(?:rk_live|ghp|gho|ghs|github_pat|glpat|hf|npm|pypi|xox[baprs])[-_][A-Za-z0-9_-]{12,}\b|\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\bya29\.[0-9A-Za-z_-]{20,}\b/g, "hard_blocked_secret"],
+  ["dsn_password", /(?:postgres|mysql|mongodb|redis):\/\/[^:\s/]+:([^@\s/]+)@/gi, "hard_blocked_secret"],
+  ["jwt", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "hard_blocked_secret"],
+  ["bearer", /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, "hard_blocked_secret"],
+  ["kv_secret", /\b(?:api[_-]?key|password|passwd|secret|access[_-]?token|auth[_-]?token)\s*[:=]\s*["']?([^\s"',;]{8,})["']?/gi, "hard_blocked_secret"],
+  ["id_card", /\b[1-9]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b|\b\d{3}-\d{2}-\d{4}\b|\b[EG]\d{8}\b/g, "hard_blocked_secret"],
+  ["email", /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}\b/g, "reviewable"],
+  ["phone", /(?<![\w+])(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\w)|\b(?:\+1[ -]?)?\(?\d{3}\)?[ -]\d{3}[ -]\d{4}\b/g, "reviewable"],
+  ["ipv4", /\b(?!127\.0\.0\.1\b|0\.0\.0\.0\b)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g, "reviewable"],
+  ["sensitive_url", /https?:\/\/[^\s"'<>]+[?&](?:token|key|secret|sig|auth|password|api_key)=[^\s"'<>&#]+/gi, "reviewable"],
+];
+
+export function findSensitiveSpans(text) {
+  const s = String(text ?? "");
+  const spans = [];
+  for (const [kind, re, tier] of V34_SECRET_PATTERNS) {
+    re.lastIndex = 0;
+    for (const m of s.matchAll(re)) {
+      const val = kind === "dsn_password" || kind === "kv_secret" ? m[1] : m[0];
+      if (!val || /^(?:example|placeholder|changeme|your[_-]|xxx+)/i.test(val)) continue;
+      const offset = m.index + (m[0].length - val.length >= 0 ? m[0].indexOf(val) : 0);
+      spans.push({ start: offset, end: offset + val.length, kind, tier, value: val });
+    }
+  }
+  for (const p of detectLabeledPiiSpans(s)) {
+    spans.push({ start: p.start, end: p.end, kind: p.kind, tier: "reviewable", value: p.value });
+  }
+  return spans.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+export function propagateOptOutTaint(turns = []) {
+  const out = turns.map((t) => ({ ...t, taintedByOptOut: Boolean(t.taintedByOptOut) }));
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].role === "owner") {
+      const res = detectV34OptOut(out[i].text);
+      if (res.optOut) {
+        out[i].optOut = true;
+        out[i].optOutScope = res.scope;
+        out[i].taintedByOptOut = true;
+        out[i].text = `[OPT_OUT_${res.scope === "session" ? "SESSION" : "TURN"}_TOMBSTONE]`;
+        if (i + 1 < out.length && out[i + 1].role === "assistant") {
+          out[i + 1].taintedByOptOut = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function scrubKnownAliases(text, aliasToToken = new Map()) {
+  const src = String(text ?? "");
+  if (!aliasToToken.size) return src;
+  // Single-pass tokenizer skipping existing <<V34_...>> placeholders.
+  const tokenRe = /<<V34_[A-Za-z0-9:_-]+>>/g;
+  const segments = [];
+  let cursor = 0;
+  for (const m of src.matchAll(tokenRe)) {
+    segments.push({ skip: false, text: src.slice(cursor, m.index) });
+    segments.push({ skip: true, text: m[0] });
+    cursor = m.index + m[0].length;
+  }
+  segments.push({ skip: false, text: src.slice(cursor) });
+  const entries = [...aliasToToken.entries()].sort((a, b) => b[0].length - a[0].length);
+  return segments
+    .map((seg) => {
+      if (seg.skip || !seg.text) return seg.text;
+      let s = seg.text;
+      for (const [raw, placeholder] of entries) {
+        if (!raw || raw.length < 2) continue;
+        const variants = [
+          raw,
+          encodeURIComponent(raw),
+          raw.replace(/\\/g, "\\\\"),
+          raw.replace(/\//g, "\\/"),
+        ];
+        for (const v of variants) {
+          if (!v) continue;
+          const isShortAscii = /^[a-zA-Z0-9._-]+$/.test(v) && v.length <= 6;
+          const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const re = new RegExp(isShortAscii ? `(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])` : escaped, "gi");
+          s = s.replace(re, placeholder);
+        }
+      }
+      return s;
+    })
+    .join("");
+}
+
+export function createRequestMasker() {
+  const key = randomBytes(32);
+  const envelopeNonce = randomBytes(16).toString("hex");
+  const tokenToRawByTurn = new Map(); // turnId -> Map<placeholder, raw>
+  const globalAliasToToken = new Map(); // raw -> placeholder
+  let maskedCount = 0;
+  let disposed = false;
+
+  const placeholderFor = (kind, raw) => {
+    const tag = createHmac("sha256", key).update(`${kind}\0${raw}`).digest("hex").slice(0, 12);
+    return `<<V34_${envelopeNonce.slice(0, 8)}_${kind.toUpperCase()}_${tag}>>`;
+  };
+
+  function maskTurn(turn) {
+    if (disposed) throw new Error("MASKER_DISPOSED");
+    const src = String(turn.text ?? "");
+    const spans = findSensitiveSpans(src);
+    if (!spans.length) {
+      return { ...turn, text: scrubKnownAliases(src, globalAliasToToken), maskedCount: 0 };
+    }
+    const turnMap = tokenToRawByTurn.get(turn.turnId) || new Map();
+    tokenToRawByTurn.set(turn.turnId, turnMap);
+    // Merge overlapping spans left-to-right.
+    const merged = [];
+    for (const sp of spans) {
+      const prev = merged.at(-1);
+      if (prev && sp.start < prev.end) continue;
+      merged.push(sp);
+    }
+    let out = "";
+    let cursor = 0;
+    let count = 0;
+    for (const sp of merged) {
+      const ph = placeholderFor(sp.kind, sp.value);
+      out += src.slice(cursor, sp.start) + ph;
+      turnMap.set(ph, sp.value);
+      globalAliasToToken.set(sp.value, ph);
+      cursor = sp.end;
+      count++;
+      maskedCount++;
+    }
+    out += src.slice(cursor);
+    return { ...turn, text: scrubKnownAliases(out, globalAliasToToken), maskedCount: count };
+  }
+
+  function assertZeroRawLeak(logicalFields, wireLine) {
+    const checkStr = (hay, label) => {
+      const s = String(hay ?? "");
+      for (const raw of globalAliasToToken.keys()) {
+        if (!raw || raw.length < 3) continue;
+        for (const variant of [raw, encodeURIComponent(raw), raw.replace(/\\/g, "\\\\")]) {
+          if (!variant) continue;
+          const isShortAscii = /^[a-zA-Z0-9._-]+$/.test(variant) && variant.length <= 6;
+          const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const re = new RegExp(isShortAscii ? `(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])` : escaped, "i");
+          if (re.test(s)) {
+            const err = new Error(`RAW_LEAK_DETECTED:${label}`);
+            err.code = "RAW_LEAK_DETECTED";
+            throw err;
+          }
+        }
+      }
+    };
+    checkStr(typeof logicalFields === "string" ? logicalFields : JSON.stringify(logicalFields), "logical");
+    checkStr(wireLine, "wire");
+    return true;
+  }
+
+  function unmaskPositionBound(text, { allowedTurnIds = [], verbatimQuote = false, evidenceTurnId = "" } = {}) {
+    let s = String(text ?? "").normalize("NFKC").replace(/[\u200B-\u200F\uFEFF]/g, "");
+    const permit = verbatimQuote ? [evidenceTurnId] : [evidenceTurnId, ...allowedTurnIds];
+    const allowedMap = new Map();
+    for (const tid of permit) {
+      const m = tokenToRawByTurn.get(tid);
+      if (m) for (const [ph, raw] of m.entries()) allowedMap.set(ph, raw);
+    }
+    for (const [ph, raw] of allowedMap.entries()) {
+      s = s.split(ph).join(raw);
+    }
+    // Strip any unmapped or truncated nonce placeholder fragments.
+    const partialRe = new RegExp(`<<V34_${envelopeNonce.slice(0, 8)}[^>]*>>?`, "g");
+    s = s.replace(partialRe, "[REDACTED]");
+    return s;
+  }
+
+  return {
+    envelopeNonce,
+    getMaskedCount: () => maskedCount,
+    getKnownValues: () => [...globalAliasToToken.keys()],
+    maskTurn,
+    scrub: (text) => scrubKnownAliases(text, globalAliasToToken),
+    assertZeroRawLeak,
+    unmaskPositionBound,
+    classifyResidual(text) {
+      const spans = findSensitiveSpans(text);
+      if (!spans.length) return { clean: true, tier: null, spans: [] };
+      const hard = spans.some((s) => s.tier === "hard_blocked_secret");
+      return { clean: false, tier: hard ? "hard_blocked_secret" : "reviewable", spans };
+    },
+    dispose() {
+      disposed = true;
+      key.fill(0);
+      tokenToRawByTurn.clear();
+      globalAliasToToken.clear();
+    },
   };
 }

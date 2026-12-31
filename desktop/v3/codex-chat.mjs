@@ -665,7 +665,17 @@ function output(hooks) {
       tools.set(i.id, status);
       if (status === "inProgress") running.add(i.id);
       else running.delete(i.id);
-      hooks.onTool?.({ id: i.id, title: titles.get(i.type), status });
+      const tool = { id: i.id, title: titles.get(i.type), status };
+      Object.defineProperties(tool, {
+        toolKind: { value: i.type, enumerable: false },
+        sourceClass: {
+          value: /web|search|mcp|command|image|collab|fetch|file/i.test(String(i.type))
+            ? "external"
+            : "local",
+          enumerable: false,
+        },
+      });
+      hooks.onTool?.(tool);
     }
   }
   return {

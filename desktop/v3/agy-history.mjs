@@ -1060,3 +1060,44 @@ export function agyHistorySource(home = homedir()) {
     },
   };
 }
+
+const TEMP_PATH_RE = /^(?:\/private)?\/(?:tmp|var\/folders)\//i;
+
+// V3.4 L0 discovery filter: drop /tmp automation & subagent logs, tag UNDATED
+// with mtime fallback and INDEX_LAG explicitly.
+export function normalizeAgyV34Sessions(rawSessions = [], { tmpDir = "" } = {}) {
+  const tmpNorm = tmpDir ? tmpDir.replace(/\/+$/, "").toLowerCase() : "";
+  const out = [];
+  for (const s of rawSessions) {
+    if (!s || typeof s !== "object") continue;
+    const cwd = String(s.cwd || "");
+    const lowerCwd = cwd.toLowerCase();
+    if (
+      s.isSubagent === true ||
+      s.parentSessionId ||
+      /subagent|automation/i.test(String(s.originator || s.kind || "")) ||
+      TEMP_PATH_RE.test(lowerCwd) ||
+      (tmpNorm && lowerCwd.startsWith(tmpNorm))
+    ) {
+      continue;
+    }
+    let timeReliability = "exact";
+    let sortTs = Number(s.updatedAt || s.at || 0);
+    if (s.indexLag === true) {
+      timeReliability = "index_lag";
+    } else if (!Number.isFinite(sortTs) || sortTs <= 0) {
+      const mtime = Number(s.mtimeMs || 0);
+      sortTs = Number.isFinite(mtime) && mtime > 0 ? mtime : 0;
+      timeReliability = sortTs > 0 ? "mtime_fallback" : "undated";
+    }
+    out.push({
+      ...s,
+      source: "agy",
+      backendKind: "agy",
+      timeReliability,
+      sortTs,
+      canonicalKey: s.canonicalKey || `agy:${s.id || s.sessionId || ""}`,
+    });
+  }
+  return out.sort((a, b) => b.sortTs - a.sortTs);
+}

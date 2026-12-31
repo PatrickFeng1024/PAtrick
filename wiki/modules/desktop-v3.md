@@ -3,60 +3,50 @@ title: "V3 桌面客户端"
 category: modules
 updated: 2026-12-31
 sources:
+  - docs/requirements/PAtrick产品设计-V3.4.md
+  - docs/plans/PAtrick技术设计-V3.4.md
+  - desktop/v3/v34-clean-slate.mjs
+  - desktop/v3/learning-window.mjs
+  - desktop/v3/auto-reply-gate.mjs
+  - desktop/v3/V34Panel.jsx
+  - desktop/v3/test/v34-adversarial-20.test.mjs
+  - desktop/v3/test/v34-eval-gate-t40.test.mjs
+  - desktop/v3/test/desktop-v34.mjs
   - docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md
   - desktop/v3/test/diagnose-conditions.mjs
   - desktop/v3/test/fixtures/v3314-conditions.json
   - desktop/v3/learning-consent.mjs
   - desktop/v3/learning-receipts.mjs
   - desktop/v3/test/v331-receipt-writer.mjs
-  - desktop/v3/test/v3312-postposed.test.mjs
   - desktop/v3/test/v3311-fixture.mjs
-  - desktop/v3/test/v3311-additive.test.mjs
-  - desktop/v3/test/v3311-policy.test.mjs
   - desktop/v3/test/fixtures/v3311-additive.json
-  - desktop/v3/test/v3310-scope.test.mjs
   - desktop/v3/test/fixtures/v3310-scope.json
-  - desktop/v3/test/v3310-metrics.test.mjs
   - desktop/v3/test/v339-receipts.test.mjs
   - desktop/v3/learning-identifiers.mjs
   - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
   - docs/plans/PAtrick-V3.3/历史学习实施细节.md
-  - desktop/v3/test/v338-items.test.mjs
   - desktop/v3/learning-deadline.mjs
   - desktop/v3/test/v336-numbering.test.mjs
   - desktop/v3/test/v336-reference.test.mjs
-  - desktop/v3/test/v336-witness.test.mjs
-  - desktop/v3/test/v335-metrics.test.mjs
-  - desktop/v3/test/v335-project.test.mjs
   - docs/plans/PAtrick-V3.3/历史学习验收.md
   - desktop/v3/test/manual-followup.test.mjs
-  - desktop/v3/test/v333-statements.test.mjs
-  - desktop/v3/test/v333-review.test.mjs
   - desktop/v3/test/v333-policy.test.mjs
   - desktop/v3/learning-units.mjs
   - desktop/v3/learning-comparison.mjs
-  - desktop/v3/test/v332-units.test.mjs
-  - desktop/v3/test/v332-statements.test.mjs
   - desktop/v3/test/v332-comparison.test.mjs
   - desktop/v3/test/v332-cases.test.mjs
   - desktop/v3/test/v331-live-trust.test.mjs
   - desktop/v3/learning-association.mjs
-  - desktop/v3/test/v331-associate.test.mjs
   - desktop/v3/test/v331-upgrade.test.mjs
   - desktop/v3/test/v331-path-privacy.test.mjs
   - docs/requirements/PAtrick产品设计-V3.3.md
   - docs/plans/PAtrick技术设计-V3.3.md
   - desktop/v3/learning-contract.mjs
   - desktop/v3/learning-privacy.mjs
-  - desktop/v3/learning-statements.mjs
   - desktop/v3/test/history-native.test.mjs
   - desktop/v3/test/learning-privacy.test.mjs
   - desktop/v3/test/desktop-v33.mjs
-  - desktop/v3/test/v33-history-to-decision.test.mjs
-  - desktop/v3/test/v33-judgments.test.mjs
-  - desktop/v3/test/v33-proof.test.mjs
   - desktop/v3/test/v33-source.test.mjs
-  - desktop/v3/test/v33-view.test.mjs
   - docs/plans/PAtrick-V3.2/实施与验收.md
   - desktop/v3/LearningRange.jsx
   - desktop/v3/cognitive-upgrade.mjs
@@ -68,10 +58,8 @@ sources:
   - desktop/v3/test/desktop-v32.mjs
   - desktop/v3/test/history-follow.test.mjs
   - desktop/v3/test/v32-bench.mjs
-  - desktop/v3/test/v32-e2e-integration.test.mjs
   - desktop/v3/test/v32-policy-fixture.mjs
   - desktop/v3/test/v32-policy-live.mjs
-  - desktop/v3/test/v32-policy.test.mjs
   - desktop/v3/test/v32-sessions-live.mjs
   - desktop/v3/episode-consolidator.mjs
   - desktop/v3/learning-access.mjs
@@ -79,7 +67,6 @@ sources:
   - desktop/v3/learning-metrics.mjs
   - desktop/v3/learning-pipeline.mjs
   - desktop/v3/learning-scanner.mjs
-  - desktop/v3/test/episode-learning.test.mjs
   - desktop/v3/learning-providers.mjs
   - desktop/v3/test/learning-providers.test.mjs
   - desktop/v3/AgentIcon.jsx
@@ -269,6 +256,14 @@ tags: [desktop, electron, v3]
 ---
 
 # V3 桌面客户端
+
+**V3.4（T31–T40，版本 `3.4.0`）**　在 `desktop/v3` 实施无旧版兼容架构，生产数据目录切至同级 `<appData>/PAtrick-v3.4`（保护 V3.3 实包不受 `UNKNOWN_WORKSPACE_DATA` 影响；测试保留 `PATRICK_V3_HOME`/`PATRICK_V34_HOME`）。复用现有 `events.db`（`DELETE` 独占模式、`fullfsync`、`secure_delete`、`recursive_triggers=ON`、`foreign_keys=ON`），0 新建数据库文件，新增 5 张 `STRICT` 表并经 `writer.mjs` 的 `v34Rpc` 与 `journal.mjs` 的 `db.v34()` 串行提交。核心逻辑收敛于 3 个零 `electron` 模块：
+
+- [`v34-clean-slate.mjs`](../../desktop/v3/v34-clean-slate.mjs)：`V34_DDL`、严格 JSON/JCS、HMAC-SHA256 连续防篡改审计链与锚点（`audit_anchor`，密钥仅于解锁后读取 `twin-private/v34-audit-hmac.key`）、只读 `O_RDONLY|O_NOFOLLOW` 导入旧版禁学清单、原子 Markdown 镜像（`mirror_hash` 检测手工改动）。
+- [`learning-window.mjs`](../../desktop/v3/learning-window.mjs)：三元字节预算、精确线上报文计量、头中尾 3×104-bit 三哨兵（防静默截断）、`175,000 B → 32,768 B` 半减与 Stage 2 批缩放（`15→8→4→1`）、`c=1/c=3` AIMD 并发调度、OAuth 单飞与独立 5h `20%` / 周 `5%` 配额门槛、睡眠唤醒不自动恢复。
+- [`auto-reply-gate.mjs`](../../desktop/v3/auto-reply-gate.mjs)：6 步无环线性网关、`ENABLE_HIGH_RISK_AUTO_REPLY = false`（代码锁死）、8 项权限分类矩阵（APFS 小写/NFC/无软链、云盘/同步空间、Python/Node 删除、邮件/计费/FX 等）、密钥输出与间接外泄防护、`only_once` JCS 参数摘要与 `generation_epoch` 防重放。
+
+UI 通过 [`V34Panel.jsx`](../../desktop/v3/V34Panel.jsx) 在 `Learning.jsx` 挂载禁学确认门控（含四项同意告知与「跳过，直接开工」离线直达）、在 `Twin.jsx` 挂载 Mode A/B 切换与 8 项权限/审计校验导出清理面板。`codex-chat.mjs`/`agy-chat.mjs` 以不可枚举属性附加 `toolKind` 与 `sourceClass` 供 `native-chat.mjs` 同步锁定污点，`question-router.mjs` 在 `saveWithAttachments` 之前执行 6 步网关。已退役 `learning-statements.mjs`（1,941 行）及 30 个旧版词法否决测试。因 `AgentIcon.jsx` 使用 `Uint8Array.fromBase64`，`desktop/v3/package.json` 的 `test` 与 `test:acceptance` 统一以 `ELECTRON_RUN_AS_NODE=1 electron --test --test-concurrency=4 --test-timeout=45000` 运行（`attachments.mjs` 仅在 `process.type === "browser"` 时调用 `nativeImage`；`history-source.test.mjs` 与 `fixtures/history.mjs` 透传 `ELECTRON_RUN_AS_NODE`）。验收脚本见 `test/v34-adversarial-20.test.mjs`（T39 20 项对抗 + 40 会话隐私回归）、`test/v34-eval-gate-t40.test.mjs`（T40 四项门禁）与 `test/desktop-v34.mjs`（Playwright E2E）。
 
 **对话定位**　回到底部按钮的占位与负边距使用同一个高度，按钮切换时滚动区高度不变。实包测试比较含小数的边界框，并保留悬停前后逐像素核对。
 

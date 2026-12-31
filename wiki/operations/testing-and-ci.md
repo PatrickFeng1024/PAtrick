@@ -3,6 +3,9 @@ title: "测试矩阵、发布证据与双平台 CI"
 category: operations
 updated: 2026-12-31
 sources:
+  - desktop/v3/test/v34-adversarial-20.test.mjs
+  - desktop/v3/test/v34-eval-gate-t40.test.mjs
+  - desktop/v3/test/desktop-v34.mjs
   - docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md
   - desktop/v3/test/diagnose-conditions.mjs
   - desktop/v3/test/fixtures/v3314-conditions.json
@@ -11,9 +14,6 @@ sources:
   - desktop/v3/test/v3314-consent.test.mjs
   - desktop/v3/test/fixtures/v3314-consent.json
   - desktop/v3/test/learning.test.mjs
-  - desktop/v3/test/v33-view.test.mjs
-  - desktop/v3/test/v3313-disjoint.test.mjs
-  - desktop/v3/test/v3313-offers.test.mjs
   - desktop/v3/test/v331-receipt-writer.mjs
   - desktop/v3/episode-consolidator.mjs
   - desktop/v3/learning-access.mjs
@@ -21,36 +21,21 @@ sources:
   - desktop/v3/learning-contract.mjs
   - desktop/v3/learning-pipeline.mjs
   - desktop/v3/learning-privacy.mjs
-  - desktop/v3/test/v3312-postposed.test.mjs
   - desktop/v3/test/v3311-fixture.mjs
   - desktop/v3/learning-metrics.mjs
-  - desktop/v3/test/v3311-additive.test.mjs
-  - desktop/v3/test/v3311-policy.test.mjs
   - desktop/v3/test/fixtures/v3311-additive.json
-  - desktop/v3/test/v3310-scope.test.mjs
   - desktop/v3/test/fixtures/v3310-scope.json
-  - desktop/v3/test/v3310-metrics.test.mjs
   - desktop/v3/test/startup.test.mjs
   - desktop/v3/test/recovery.test.mjs
-  - desktop/v3/test/v339-access.test.mjs
   - desktop/v3/test/v339-legacy.test.mjs
-  - desktop/v3/test/v339-privacy.test.mjs
-  - desktop/v3/test/v339-quarantine.test.mjs
   - desktop/v3/test/v339-receipts.test.mjs
-  - desktop/v3/test/v339-scan-page.test.mjs
   - desktop/v3/test/fixtures/v339-privacy.json
-  - desktop/v3/test/v338-family.test.mjs
   - desktop/v3/test/fixtures/v338-lists.json
-  - desktop/v3/test/v338-items.test.mjs
   - desktop/v3/test/learning-privacy.test.mjs
   - desktop/v3/test/v337-deadline.test.mjs
-  - desktop/v3/test/v33-recovery.test.mjs
   - desktop/v3/test/codex.test.mjs
   - desktop/v3/test/v336-numbering.test.mjs
   - desktop/v3/test/v336-reference.test.mjs
-  - desktop/v3/test/v336-witness.test.mjs
-  - desktop/v3/test/v335-project.test.mjs
-  - desktop/v3/test/v335-metrics.test.mjs
   - docs/plans/PAtrick-V3.3/历史学习验收.md
   - desktop/v3/test/composer-state.test.mjs
   - desktop/v3/test/desktop-composer.mjs
@@ -58,22 +43,14 @@ sources:
   - desktop/v3/test/native-chat.test.mjs
   - desktop/v3/agy.mjs
   - desktop/v3/test/agy.test.mjs
-  - desktop/v3/test/v333-statements.test.mjs
-  - desktop/v3/test/v333-review.test.mjs
   - desktop/v3/test/v333-policy.test.mjs
-  - desktop/v3/test/v332-units.test.mjs
-  - desktop/v3/test/v332-statements.test.mjs
   - desktop/v3/test/v332-comparison.test.mjs
   - desktop/v3/test/v332-cases.test.mjs
   - desktop/v3/pack.mjs
   - desktop/v3/test/v331-live-trust.test.mjs
-  - desktop/v3/test/v331-associate.test.mjs
   - desktop/v3/test/v331-path-privacy.test.mjs
   - desktop/v3/test/v331-upgrade.test.mjs
-  - desktop/v3/test/episode-learning.test.mjs
-  - desktop/v3/test/v33-judgments.test.mjs
   - desktop/v3/test/desktop-v33.mjs
-  - desktop/v3/test/v33-history-to-decision.test.mjs
   - desktop/v3/test/desktop-v32.mjs
   - desktop/v3/package.json
   - tests/integration/T21-recovery.test.ts
@@ -140,6 +117,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 # 测试矩阵、发布证据与双平台 CI
 
+**V3.4 桌面端验证**　因 `AgentIcon.jsx` 使用 `Uint8Array.fromBase64`，`desktop/v3/package.json` 的 `test` 与 `test:acceptance` 统一以 `ELECTRON_RUN_AS_NODE=1 electron --test --test-concurrency=4 --test-timeout=45000` 运行。新增 T39 对抗与隐私回归 [`v34-adversarial-20.test.mjs`](../../desktop/v3/test/v34-adversarial-20.test.mjs)、T40 四项门禁 [`v34-eval-gate-t40.test.mjs`](../../desktop/v3/test/v34-eval-gate-t40.test.mjs) 与 Playwright E2E [`desktop-v34.mjs`](../../desktop/v3/test/desktop-v34.mjs)。
+
 **Mac 构建复验**　已安装锁定的依赖且缓存 Electron 运行包时，断网运行桌面端的 `npm run pack:mac`。核对产物 SHA-256、挂载卷、应用签名与 `app.asar`，再对主程序运行实包验收。缺少对应架构的校验值应中止。
 
 **3.3.3 回归**　在桌面目录执行 `node --test test/agy.test.mjs test/v333-*.test.mjs test/v33-history-to-decision.test.mjs test/v331-associate.test.mjs test/episode-learning.test.mjs` 和 `npm run test:learning:ui`。验证认证超时只恢复未发页、限额不绕过、转述不改旧标准、整条脱敏复核、多页拒绝、重复位置、升级重开、旧依据隔离、当前要求优先、多条规则共存和跨项目拦截。按消息与产物分开验收代答、交还和交付。该对照不添加本人证据。
@@ -148,7 +127,7 @@ tags: [testing, ci, verification, vitest, github-actions]
 
 **3.3.1 实证**　从 `desktop/v3` 运行 `node --test test/v33*.test.mjs test/episode-learning.test.mjs test/learning-privacy.test.mjs`。检查未核实输入零外发、普通任务误建、请求级代号、项目补关联不重发、同对象代答及授权中断恢复。真实历史按独立批次保留清单、先验判读和原文核对，仓库只保存匿名统计。原始与二次意见有分歧时均保留，缺少本人盲评须注明。
 
-**V3.3 桌面学习**　在 `desktop/v3` 执行 `npm run build`、`npm test`、`npm run test:acceptance`，另用 `npm run test:learning:ui` 验证合成快照的中英文控件。Mac 临时签名打包后，设置 `APP_BIN` 指向应用的 `Contents/MacOS/PAtrick`，执行 `npm run smoke` 及 `npm run test:acceptance:app`。[原生格式合成回放](../../desktop/v3/test/v33-history-to-decision.test.mjs)覆盖目录、学习、问答授权、原话回读、撤回。真实留出集的统计单独报告。
+**V3.3 桌面学习**　在 `desktop/v3` 执行 `npm run build`、`npm test`、`npm run test:acceptance`，另用 `npm run test:learning:ui` 验证合成快照的中英文控件。Mac 临时签名打包后，设置 `APP_BIN` 指向应用的 `Contents/MacOS/PAtrick`，执行 `npm run smoke` 及 `npm run test:acceptance:app`。原生格式合成回放（V3.4 已收敛至 [对抗与准入套件](../../desktop/v3/test/v34-adversarial-20.test.mjs)）覆盖目录、学习、问答授权、原话回读、撤回。真实留出集的统计单独报告。
 
 T21 恢复测试先等待观察器开始读回，再触发受控的中止信号。从中止开始检查原有的 25 ms 响应界限，避免把前置鉴权和数据库准备计入读回。测试同时校验生产代码传入的策略期限。
 

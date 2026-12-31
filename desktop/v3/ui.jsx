@@ -287,6 +287,11 @@ function App() {
             </small>
           </div>
           <i />
+          {state.v34?.highRiskFlagEnabled && (
+            <small className="v34-warn-badge" role="status">
+              高危权限已解锁
+            </small>
+          )}
           <button
             title="学习任务"
             className={learning ? "learn" : ""}

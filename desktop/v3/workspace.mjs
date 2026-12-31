@@ -245,8 +245,9 @@ function compatible(path, data, ctx) {
       check(!referencesOld(k), "PATH_DEPENDENCY");
       if (v != null && ["copy", "cwd", "recovery"].includes(k))
         check(false, "PATH_DEPENDENCY");
-      if (["roots", "targets"].includes(k) && Array.isArray(v)) {
-        for (const item of v)
+      if (["roots", "targets", "mainRepoRoot"].includes(k)) {
+        const list = Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
+        for (const item of list)
           if (typeof item === "string" && isAbsolute(item)) {
             check(!overlap(absolute(item), ctx.to), "PROJECT_OVERLAP");
           }

@@ -30,6 +30,8 @@ const methods = [
   "mobile",
   "accept",
   "deliver",
+  "v34",
+  "v34VerifyAuditAnchor",
 ];
 contextBridge.exposeInMainWorld("patrick", {
   ...Object.fromEntries(

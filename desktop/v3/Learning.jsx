@@ -14,6 +14,7 @@ import {
 import "./learning.css";
 import { LearningPrivacy, LearningRange } from "./LearningRange.jsx";
 import { StartupIcon } from "./Brand.jsx";
+import { V34ExclusionGate } from "./V34Panel.jsx";
 
 const names = {
   Codex: "Codex",
@@ -939,6 +940,7 @@ export default function Learning({ state, call, close, mode = "welcome" }) {
               legacy={mode !== "jobs" && (() => toggle(true))}
             />
           )}
+          <V34ExclusionGate state={state} call={call} />
           {advanced && (
             <button onClick={() => toggle(false)}>返回会话范围</button>
           )}

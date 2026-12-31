@@ -123,6 +123,31 @@ export function projectTextRange(text, range) {
   return item && range[0] === item.at ? [item.from, range[1]] : range;
 }
 
+// Single-source UTF-8 byte-range slicer for V3.4 anchors. Rejects invalid
+// bounds, mid-UTF-8 continuation bytes, and split UTF-16 surrogate pairs.
+export function utf8Range(text, startByte, endByte) {
+  if (
+    typeof text !== "string" ||
+    !Number.isSafeInteger(startByte) ||
+    !Number.isSafeInteger(endByte) ||
+    startByte < 0 ||
+    endByte < startByte
+  ) {
+    throw new RangeError("INVALID_UTF8_RANGE");
+  }
+  const buf = Buffer.from(text, "utf8");
+  if (endByte > buf.length) throw new RangeError("UTF8_RANGE_OUT_OF_BOUNDS");
+  // Reject landing on UTF-8 continuation bytes (10xxxxxx).
+  if (startByte < buf.length && (buf[startByte] & 0xc0) === 0x80)
+    throw new RangeError("UTF8_RANGE_SPLIT_MULTIBYTE");
+  if (endByte < buf.length && (buf[endByte] & 0xc0) === 0x80)
+    throw new RangeError("UTF8_RANGE_SPLIT_MULTIBYTE");
+  const slice = buf.subarray(startByte, endByte).toString("utf8");
+  if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(slice))
+    throw new RangeError("UTF8_RANGE_SPLIT_SURROGATE");
+  return slice;
+}
+
 export function originalNumber(text, range) {
   const item = numberedItem(text, range);
   return item && range[0] === item.from ? item.marker : "";

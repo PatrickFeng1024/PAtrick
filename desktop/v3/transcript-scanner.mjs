@@ -1689,3 +1689,100 @@ export async function installTranscriptScanner(ctx) {
   scanner.recover();
   return scanner;
 }
+
+const INJECTION_WRAPPER_RE =
+  /<(?:system-reminder|developer_instructions|environment_context|user_info|turn_context|world_state)>[\s\S]*?<\/(?:system-reminder|developer_instructions|environment_context|user_info|turn_context|world_state)>/gi;
+
+// V3.4 L0/L1 helpers: Orca top-level transcript_full.jsonl discovery, backend_kind
+// fail-closed routing, cross-source canonical_key dedup with bidirectional pause,
+// multi-frame owner pairing, injection stripping, and quote/paste/attachment isolation.
+export function classifyOrcaBackend(entry) {
+  const raw = String(entry?.backend_kind ?? entry?.backendKind ?? entry?.provider ?? "").toLowerCase();
+  if (raw === "codex" || raw === "openai-codex") return "codex";
+  if (raw === "agy" || raw === "antigravity") return "agy";
+  return "unknown"; // Fail-closed when missing or unrecognized.
+}
+
+export function stripInjectionWrappers(text) {
+  return String(text ?? "")
+    .replace(INJECTION_WRAPPER_RE, "")
+    .replace(/[\u202A-\u202E\u2066-\u2069]/g, "")
+    .trim();
+}
+
+export function normalizeV34TranscriptTurns(frames = []) {
+  const turns = [];
+  let pendingContext = [];
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (!f || typeof f !== "object") continue;
+    const fType = String(f.type || f.role || "").toLowerCase();
+    // Skip metadata frames while keeping pairing intact across them.
+    if (["developer", "world_state", "turn_context", "token_usage_record"].includes(fType)) {
+      if (f.cwd) pendingContext.push(f.cwd);
+      continue;
+    }
+    const isExternal =
+      f.quoted === true ||
+      f.pasted === true ||
+      f.attachment === true ||
+      ["quoted", "pasted", "attachment", "tool", "mcp", "web", "external"].includes(
+        String(f.sourceClass || f.origin || "").toLowerCase(),
+      );
+    const role = isExternal
+      ? "external_quote"
+      : fType === "user" || fType === "owner"
+        ? "owner"
+        : fType === "assistant"
+          ? "assistant"
+          : "other";
+    const cleaned = stripInjectionWrappers(f.text ?? f.content ?? "");
+    if (!cleaned) continue;
+    turns.push({
+      turnId: String(f.turnId || f.id || `T${i}`),
+      role,
+      isExternalQuote: isExternal,
+      text: cleaned,
+      timestamp: Number(f.timestamp || 0) || null,
+      cwd: f.cwd || pendingContext.at(-1) || null,
+    });
+  }
+  return turns;
+}
+
+export function dedupOrcaSessions(entries = [], pausedCanonicalKeys = new Set()) {
+  const byKey = new Map();
+  const paused = new Set(pausedCanonicalKeys);
+  const tmpRe = /^(?:\/private)?\/(?:tmp|var\/folders)\//i;
+  for (const e of entries) {
+    if (!e || typeof e !== "object") continue;
+    if (e.isSubagent === true || e.parentSessionId || tmpRe.test(String(e.cwd || ""))) continue;
+    const file = String(e.transcriptPath || e.path || "");
+    const source = String(e.source || (file.endsWith("transcript_full.jsonl") ? "orca" : "unknown"));
+    const backendKind = source === "orca" ? classifyOrcaBackend(e) : e.backendKind || source;
+    const canonicalKey = String(e.canonicalKey || `${backendKind}:${e.nativeSessionId || e.sessionId || file}`);
+    if (e.status === "paused_by_user_phrase") paused.add(canonicalKey);
+    const prev = byKey.get(canonicalKey);
+    // Prefer top-level Orca transcript_full.jsonl only when richer, keeping both linked.
+    if (!prev || (source === "orca" && file.endsWith("transcript_full.jsonl") && prev.source !== "orca")) {
+      byKey.set(canonicalKey, {
+        ...e,
+        source,
+        backendKind,
+        canonicalKey,
+        linkedSources: [...new Set([...(prev?.linkedSources || []), source])],
+      });
+    } else {
+      prev.linkedSources = [...new Set([...(prev.linkedSources || [prev.source]), source])];
+    }
+  }
+  // Propagate pause bidirectionally across linked sources sharing canonicalKey.
+  const result = [];
+  for (const item of byKey.values()) {
+    result.push({
+      ...item,
+      status: paused.has(item.canonicalKey) ? "paused_by_user_phrase" : item.status || "active",
+    });
+  }
+  return result;
+}
