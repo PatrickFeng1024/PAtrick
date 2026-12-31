@@ -3,6 +3,8 @@ title: "PAtrick 架构全景与阅读指南"
 category: overview
 updated: 2026-12-31
 sources:
+  - docs/requirements/PAtrick产品设计-V3.4.md
+  - docs/plans/PAtrick技术设计-V3.4.md
   - docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md
   - docs/plans/PAtrick-V3.3/3.3.14-拒绝保护与原文核对.md
   - desktop/v3/learning-consent.mjs
@@ -88,6 +90,8 @@ tags: [overview, architecture, v2-lite, onboarding]
 ---
 
 # PAtrick 架构全景与阅读指南
+
+**V3.4 架构设计（待实施）**　[V3.4 产品设计](../docs/requirements/PAtrick产品设计-V3.4.md)与[精简后技术设计](../docs/plans/PAtrick技术设计-V3.4.md)确立零旧版兼容的独立同级目录 `<appData>/PAtrick-v3.4`（复用现有 `events.db` `DELETE` 独占引擎，0 新建数据库文件、18 → 5 张 `STRICT` 表降幅 72.2%）、3 个内聚模块（`v34-clean-slate`、`learning-window`、`auto-reply-gate` 6 步线性网关）、自适应 400K 窗口（Codex 240K / AGY `175,000 B` + 头中尾三哨兵）、双生效模式与 8 项可控权限门控；经三轮独立审阅与 `:memory:` DDL 实测后待按 T31–T40 实施。
 
 **3.3.3**　学习时核对限制条件约束的具体要求。工作时优先遵从本人当次要求，未核实的适用条件只作参考。
 

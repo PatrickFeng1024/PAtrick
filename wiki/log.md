@@ -704,3 +704,7 @@
 ## [2026-12-31] commit-sync | 3.3.14 条件与例外诊断
 - **Commit Scope**　补齐产品验收、技术设计和独立审阅意见。新增虚构题集及隔离诊断，区分复核前拦截、提议、写入和重启后证据。
 - **Wiki Updates**　同步全景、桌面模块、测试矩阵和仓库指引。区分压力测试、长会话正式学习和独立盲标，注明受限问答、误收与未核实项。
+
+## [2026-12-31] commit-sync | V3.4 技术设计三轮独立架构审阅与精简
+- **Commit Scope**　`docs/plans/PAtrick技术设计-V3.4.md`、`docs/requirements/PAtrick产品设计-V3.4.md`（口径对齐 `175,000 B ≈ 170.9 KiB`）。经三轮独立审阅，在功能 100% 等价前提下将新建 DB 文件 1 → 0（复用 `events.db` `DELETE` 独占）、新建表 18 → 5 张 `STRICT` 表（−72.2%）、移除冗余锁与队列、收敛为 3 个内聚模块与 6 步无环线性网关，并通过 `node:sqlite` `:memory:` 触发器实测。
+- **Wiki Updates**　更新 `wiki/overview.md` 登记 V3.4 设计基线。
