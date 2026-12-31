@@ -348,7 +348,11 @@ async function scopedSelection(ctx, request) {
         );
         file = material(name, Buffer.from(entry.bytes));
       }
-      if (file.mimeType && process.versions.electron) {
+      if (
+        file.mimeType &&
+        process.versions.electron &&
+        process.type === "browser"
+      ) {
         const { nativeImage } = await import("electron");
         check(
           !nativeImage

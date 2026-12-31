@@ -86,7 +86,11 @@ async function isolated(parent, fn) {
   const home = os.homedir(),
     gem = join(home, ".gemini");
   const project = join(gem, "config/projects/default-cli-project.json");
-  const bin = join(home, ".local/bin/agy");
+  const testHome = Boolean(process.env.PATRICK_V3_HOME || process.env.PATRICK_V34_HOME);
+  const bin =
+    testHome && process.env.PATRICK_AGY_PATH && isAbsolute(process.env.PATRICK_AGY_PATH)
+      ? process.env.PATRICK_AGY_PATH
+      : join(home, ".local/bin/agy");
   if (!(await fs.lstat(bin)).isFile())
     throw error("UNAVAILABLE", "请检查 agy 安装路径");
   // Only allow the stock empty project metadata that agy requires to start.
@@ -204,17 +208,24 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
     proc.stdout.on("data", (chunk) => {
       if (failure || closed) return;
       size += Buffer.byteLength(chunk);
-      if (size > 4 * 1024 * 1024) return fail(invalid());
+      if (size > (consume ? 16 : 4) * 1024 * 1024) return fail(invalid());
       buffer += chunk;
       if (!consume) return;
       const lines = buffer.split("\n");
       buffer = lines.pop();
+      if (Buffer.byteLength(buffer) > 4 * 1024 * 1024) return fail(invalid());
       for (const line of lines) {
         if (failure) break;
         if (!line.trim()) continue;
+        if (Buffer.byteLength(line) > 4 * 1024 * 1024) return fail(invalid());
         try {
           const task = consume(JSON.parse(line), proc.stdin);
-          if (task) Promise.resolve(task).catch(() => fail(invalid()));
+          if (task)
+            Promise.resolve(task).catch((err) => {
+              if (err?.code === "TIMEOUT" || err?.code === "ABORT_ERR" || err?.name === "AbortError")
+                fail(err);
+              else fail(invalid());
+            });
         } catch (e) {
           fail(
             e === quota
@@ -247,10 +258,13 @@ function invoke(ctx, args, { signal, consume, timeout = 15000 } = {}) {
 async function identify(ctx, signal, mode) {
   const actual = await invoke(ctx, ["--version"], { signal });
   ctx.version = actual;
-  if (actual !== version && actual !== "1.6.5")
+  if (actual !== version && actual !== "1.6.5") {
+    ctx.upgradeWarning = `检测到未验证的 Antigravity CLI 版本 (${actual})，请确认后继续`;
     throw Object.assign(error("VERSION", "Antigravity 版本尚未验证"), {
       version: /^\d+\.\d+\.\d+$/.test(actual) ? actual : "",
+      upgradeWarning: ctx.upgradeWarning,
     });
+  }
   // Ordinary probing keeps its one status retry. Learning shares the retry
   // budget across all preflight reads, never across agent invocations.
   const readStatus = () =>
@@ -285,9 +299,14 @@ async function identify(ctx, signal, mode) {
 // Retry only read-only checks. Recheck the version and pin the first proven
 // account even when it was the model listing that failed. The 60s preflight
 // leaves at least 30s for isolated init and the final release check.
-async function learningCall(parent, signal, accountRef, ready) {
-  const deadline = learningDeadline(signal, () =>
-    error("TIMEOUT", "Antigravity 学习请求超时"),
+async function learningCall(parent, signal, accountRef, ready, v34Window = false) {
+  const deadline = learningDeadline(
+    signal,
+    () => error("TIMEOUT", "Antigravity 学习请求超时"),
+    undefined,
+    v34Window
+      ? { preflightMs: 60_000, prepareMs: 60_000, replyTimeoutMs: 600_000 }
+      : {},
   );
   const bound = deadline.signal;
   const startup = setTimeout(deadline.expire, 60000);
@@ -557,12 +576,13 @@ function stream(ctx, model, prompt, schema, onText, web, release) {
       }
       const r = event.result;
       if (event.event !== "result" || !object(r)) throw invalid();
+      const boundedErr = String(r.error ?? "").slice(0, 2048);
       if (
         r.status === "ERROR" &&
-        (!r.conversation_id || r.conversation_id === session) &&
+        (!session || !r.conversation_id || r.conversation_id === session) &&
         (r.error_code === "QUOTA_EXCEEDED" ||
-          /^(?:QUOTA_EXCEEDED\b|(?:You have |You've )?(?:exceeded|exhausted) (?:your |the )?(?:model |usage )?quota\b|(?:model )?quota (?:exhausted|exceeded)\b)/i.test(
-            r.error,
+          /^(?:QUOTA_EXCEEDED\b|(?:You have |You've )?(?:exceeded|exhausted) (?:your |the )?(?:model |usage )?quota\b|(?:model )?quota (?:exhausted|exceeded)\b)|(?:^|[:\s])5-hour third-party usage limit reached\b/i.test(
+            boundedErr,
           ))
       )
         throw quota;
@@ -882,6 +902,7 @@ async function agentTurn({
   encoded,
   onText,
   web,
+  v34Window = false,
 }) {
   async function execute(ctx, account, models, bound, release) {
     if (!models.has(model)) throw error("MODEL", "Antigravity 当前没有此模型");
@@ -934,10 +955,34 @@ async function agentTurn({
     );
     return turn.result();
   }
-  if (openInput) return learningCall(parent, signal, accountRef, execute);
+  if (openInput) return learningCall(parent, signal, accountRef, execute, v34Window);
   return isolated(parent, async (ctx) => {
     const account = await identify(ctx, signal);
     const models = catalog(await invoke(ctx, ["models"], { signal }));
     return execute(ctx, account, models, signal);
   });
+}
+
+// Clean orphan .patrick-agy-* temp dirs (and stale agy.log) left by SIGKILLed workers.
+export async function sweepOrphanAgyDirs(parent = os.tmpdir(), maxAgeMs = 10 * 60_000) {
+  let removed = 0;
+  try {
+    const entries = await fs.readdir(parent, { withFileTypes: true });
+    const now = Date.now();
+    for (const ent of entries) {
+      if (!ent.isDirectory() || !ent.name.startsWith(".patrick-agy-")) continue;
+      const full = join(parent, ent.name);
+      try {
+        const st = await fs.lstat(full);
+        if (now - st.mtimeMs < maxAgeMs) continue;
+        await fs.rm(full, { recursive: true, force: true });
+        removed++;
+      } catch {
+        /* ignore busy or vanished dir */
+      }
+    }
+  } catch {
+    /* ignore unreadable tmp */
+  }
+  return removed;
 }

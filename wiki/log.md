@@ -708,3 +708,7 @@
 ## [2026-12-31] commit-sync | V3.4 技术设计三轮独立架构审阅与精简
 - **Commit Scope**　`docs/plans/PAtrick技术设计-V3.4.md`、`docs/requirements/PAtrick产品设计-V3.4.md`（口径对齐 `175,000 B ≈ 170.9 KiB`）。经三轮独立审阅，在功能 100% 等价前提下将新建 DB 文件 1 → 0（复用 `events.db` `DELETE` 独占）、新建表 18 → 5 张 `STRICT` 表（−72.2%）、移除冗余锁与队列、收敛为 3 个内聚模块与 6 步无环线性网关，并通过 `node:sqlite` `:memory:` 触发器实测。
 - **Wiki Updates**　更新 `wiki/overview.md` 登记 V3.4 设计基线。
+
+## [2026-12-31] commit-sync | V3.4 全量实施 (T31–T40) 与对抗验收
+- **Commit Scope**　`desktop/v3/{v34-clean-slate.mjs,learning-window.mjs,auto-reply-gate.mjs,V34Panel.jsx,writer.mjs,journal.mjs,runtime.mjs,main.mjs,preload.mjs,attachments.mjs,codex.mjs,agy.mjs,codex-chat.mjs,agy-chat.mjs,native-chat.mjs,question-router.mjs,learning-*.mjs,judgment.mjs,episode-consolidator.mjs,workspace.mjs,package.json,Learning.jsx,Twin.jsx,ui.jsx}`；退役 `learning-statements.mjs` 及 30 个旧版词法否决测试；新增 T39（20 项对抗用例 + 40 会话隐私回归）、T40（4 项准入门禁）与 `desktop-v34.mjs` Playwright E2E；`test` 与 `test:acceptance` 切换为 `ELECTRON_RUN_AS_NODE=1 electron` 并修复 `nativeImage` 与子进程环境变量透传。
+- **Wiki Updates**　更新 `wiki/overview.md`、`wiki/modules/desktop-v3.md`、`wiki/concepts/security-and-trust-profiles.md`、`wiki/operations/testing-and-ci.md` 及 `AGENTS.md`，移除已退役文件的 `sources:` 条目并登记 V3.4 模块与测试。

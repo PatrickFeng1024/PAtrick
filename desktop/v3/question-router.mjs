@@ -350,24 +350,56 @@ export async function answerActiveQuestion(
             request: null,
           }),
   };
+  // V3.4 Step 6 write-before-act gate: execute 6-step linear pipeline BEFORE saveWithAttachments.
+  const v34EpochAtEntry = ctx.v34?.getGenerationEpoch?.() ?? 0;
+  let v34AuditSeq = null;
+  if (auto && ctx.v34?.evaluateAutoReply && auto.v34Rule) {
+    const gate = await ctx.v34.evaluateAutoReply({
+      source: "patrick_work",
+      sessionId: w.id,
+      projectId: w.projectId || "global",
+      projectRoot: w.cwd || "",
+      rule: auto.v34Rule,
+      structuredPayload: q.structuredPayload || {
+        tool_name: q.kind === "permission" ? q.toolName || "exec_command" : "question",
+        toolKind: q.toolKind || q.kind,
+        argv: q.argv,
+        cwd_realpath: w.cwd || "",
+        paths: q.paths,
+        truncated: q.truncated,
+        requiresApproval: Boolean(q.requiresApproval),
+      },
+      replyText: String(result?.text ?? picked?.label ?? ""),
+      onlyOnceApproval: input?.onlyOnceApproval ?? null,
+    });
+    if (!gate.allowed) {
+      throw Error(`V34_GATE_BLOCKED:${gate.reason}`);
+    }
+    v34AuditSeq = gate.auditSeq;
+  }
   // A unique operation per contender is essential. Journal replay of a shared
   // operation key would let the losing contender send the winner's row again.
   const row = await saveWithAttachments(ctx, files, save, ctx, w, fields);
   ctx.cancelQuestion(w.id);
   if (rpc) {
+    const epochValid =
+      !auto || !ctx.v34 || ctx.v34.getGenerationEpoch() === v34EpochAtEntry;
     const valid =
       result.cancelled ||
-      (authorized(ctx, row, q) && (!auto || stillValid(ctx, w, q, auto)));
+      (epochValid && authorized(ctx, row, q) && (!auto || stillValid(ctx, w, q, auto)));
     const wire =
       picked?.instruction &&
       q.allowText &&
       q.research &&
       !q.fields?.[0]?.options.length
         ? { text: picked.instruction }
-        : result;
+        : { ...result, ...(auto ? { automatic: true, v34AuditSeq } : {}) };
     resolve(valid ? wire : { cancelled: true });
   } else if (!result.cancelled) {
+    const epochValid =
+      !auto || !ctx.v34 || ctx.v34.getGenerationEpoch() === v34EpochAtEntry;
     if (
+      !epochValid ||
       !authorized(ctx, row, {}) ||
       (q.manualOnly && ctx.settings().rev !== q.grantRev) ||
       (auto && !stillValid(ctx, w, q, auto))
@@ -870,12 +902,13 @@ function validAuto(ctx, w, q, auto) {
 
 async function routeQuestion(ctx, w, tasks) {
   const q = activeQuestion(w);
+  const v34PermAllowed = Boolean(q?.kind === "permission" && ctx.v34?.evaluateAutoReply);
   if (
     !q ||
-    q.kind !== "question" ||
+    (q.kind !== "question" && !v34PermAllowed) ||
     q.manualOnly ||
     q.complex ||
-    q.requiresApproval ||
+    (q.requiresApproval && !v34PermAllowed) ||
     w.independent ||
     w.blindGroup ||
     !authorized(ctx, w, q) ||

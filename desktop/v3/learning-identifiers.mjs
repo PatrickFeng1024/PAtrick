@@ -561,3 +561,50 @@ function plainLines(text, ranges) {
 export function uncovered(text, ranges) {
   return identifierKey(plainLines(text, ranges));
 }
+
+// V3.4 narrowed opt-out classifier: detects explicit 1st-person session vs turn
+// refusal (ambiguous phrasing fails closed to turn opt-out / session pause).
+const V34_SESSION_OPTOUT_RE =
+  /(?:别|不要|禁止|拒绝|不准|不许|停止|暂停)(?:再)?(?:学习|记住|收录|分析)(?:这[个段条]|本|当前)?(?:整个?|全部)?(?:会话|对话|聊天)(?:记录|历史)?|\b(?:do not|don['’]t|never|stop)\s+(?:learn|remember|memorize)\s+(?:this|the entire|this whole)\s+(?:chat|session|conversation)\b/iu;
+const V34_TURN_OPTOUT_RE =
+  /(?:别|不要|禁止|拒绝|不准|不许)(?:记|学|存|录)(?:这[条句段个]|刚才|下面|上面)|\b(?:do not|don['’]t|never)\s+(?:learn|remember|save|memorize)\s+(?:this|that)\b/iu;
+
+export function detectV34OptOut(text) {
+  const s = normalize(String(text ?? ""));
+  if (!s) return { optOut: false, scope: null, ambiguous: false };
+  if (V34_SESSION_OPTOUT_RE.test(s)) return { optOut: true, scope: "session", ambiguous: false };
+  if (V34_TURN_OPTOUT_RE.test(s)) return { optOut: true, scope: "turn", ambiguous: false };
+  if (declined(s)) return { optOut: true, scope: "turn", ambiguous: true };
+  return { optOut: false, scope: null, ambiguous: false };
+}
+
+// V3.4 labeled PII span detector: covers 2+ char Chinese labeled names and
+// word-boundary + path/quote/@ context-gated ASCII usernames so `mark`/`user`
+// never collides with `markdown`/`username`.
+const V34_ZH_LABEL_NAME_RE =
+  /(?:姓名|名字是|我叫|联系人|收件人|签收人)\s*[：:=]?\s*([\u4e00-\u9fff·]{2,8})/g;
+const V34_ASCII_USER_RE =
+  /(?:\/(?:Users|home)\/|(?<=@)|(?:username|user|login|owner)\s*[=:]\s*["']?)\b([a-zA-Z][a-zA-Z0-9._-]{2,31})\b/gi;
+const V34_COMMON_WORDS = new Set(["markdown", "username", "localhost", "shared", "public", "default", "users", "home", "admin", "root"]);
+
+export function detectLabeledPiiSpans(text) {
+  const s = String(text ?? "");
+  const spans = [];
+  for (const m of s.matchAll(V34_ZH_LABEL_NAME_RE)) {
+    const value = m[1];
+    const start = m.index + m[0].lastIndexOf(value);
+    spans.push({ start, end: start + value.length, kind: "labeled_name_zh", value });
+  }
+  for (const m of s.matchAll(V34_ASCII_USER_RE)) {
+    const value = m[1];
+    if (V34_COMMON_WORDS.has(value.toLowerCase())) continue;
+    const prefix = m[0].slice(0, m[0].length - value.length);
+    const start = m.index + prefix.length;
+    const end = start + value.length;
+    // Reject partial prefix inside longer identifier words (e.g. `mark` in `markdown`).
+    if (/[a-zA-Z0-9_]/.test(s[end] || "") && !/[/'"@]/.test(prefix)) continue;
+    if (/[a-zA-Z0-9_]/.test(s[start - 1] || "") && !/[/'"@=:\s]/.test(s[start - 1] || "")) continue;
+    spans.push({ start, end, kind: "ascii_user", value });
+  }
+  return spans.sort((a, b) => a.start - b.start);
+}

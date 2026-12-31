@@ -3,14 +3,13 @@ title: "安全、信任边界与无虚拟机门禁"
 category: concepts
 updated: 2026-12-31
 sources:
+  - desktop/v3/auto-reply-gate.mjs
+  - desktop/v3/v34-clean-slate.mjs
+  - desktop/v3/learning-window.mjs
   - desktop/v3/learning.mjs
   - desktop/v3/projects.mjs
   - desktop/v3/learning-consent.mjs
   - desktop/v3/learning-receipts.mjs
-  - desktop/v3/test/v3312-postposed.test.mjs
-  - desktop/v3/test/v3311-additive.test.mjs
-  - desktop/v3/test/v3311-policy.test.mjs
-  - desktop/v3/test/v331-associate.test.mjs
   - desktop/v3/learning-identifiers.mjs
   - desktop/v3/learning-deadline.mjs
   - desktop/v3/LearningRange.jsx
@@ -22,7 +21,6 @@ sources:
   - desktop/v3/native-chat.mjs
   - desktop/v3/chat-flow.mjs
   - desktop/v3/learning-contract.mjs
-  - desktop/v3/learning-statements.mjs
   - desktop/v3/episode-consolidator.mjs
   - desktop/v3/judgment.mjs
   - desktop/v3/learning-units.mjs

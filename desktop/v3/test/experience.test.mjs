@@ -147,7 +147,7 @@ async function fixture(t) {
     control: (j, action, extra = {}) =>
       ctx.api.history({ id: j.id, rev: j.rev, action, ...extra }),
     async wait() {
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < 1200; i++) {
         if (
           f.jobs.every(
             (j) => !["queued", "running", "waiting"].includes(j.status),

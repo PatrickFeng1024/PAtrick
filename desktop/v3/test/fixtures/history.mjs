@@ -145,6 +145,9 @@ export function historyFixture() {
     PATRICK_CODEX_PATH: join(bin, "codex.mjs"),
     PATH: bin,
     LANG: "en_US.UTF-8",
+    ...(process.env.ELECTRON_RUN_AS_NODE
+      ? { ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE }
+      : {}),
   };
   const cleanup = () =>
     rmSync(home, { recursive: true, force: true, maxRetries: 5 });

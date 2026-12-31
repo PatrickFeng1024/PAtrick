@@ -5,10 +5,13 @@ updated: 2026-12-31
 sources:
   - docs/requirements/PAtrick产品设计-V3.4.md
   - docs/plans/PAtrick技术设计-V3.4.md
+  - desktop/v3/v34-clean-slate.mjs
+  - desktop/v3/learning-window.mjs
+  - desktop/v3/auto-reply-gate.mjs
+  - desktop/v3/V34Panel.jsx
   - docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md
   - docs/plans/PAtrick-V3.3/3.3.14-拒绝保护与原文核对.md
   - desktop/v3/learning-consent.mjs
-  - desktop/v3/test/v3312-postposed.test.mjs
   - docs/requirements/PAtrick-V3.3/历史学习场景与验收.md
   - docs/plans/PAtrick-V3.3/历史学习实施细节.md
   - desktop/v3/learning-deadline.mjs
@@ -19,7 +22,6 @@ sources:
   - desktop/v3/question-router.mjs
   - desktop/v3/learning-contract.mjs
   - desktop/v3/learning-privacy.mjs
-  - desktop/v3/learning-statements.mjs
   - desktop/v3/episode-consolidator.mjs
   - desktop/v3/judgment.mjs
   - desktop/v3/learning-units.mjs
@@ -91,7 +93,7 @@ tags: [overview, architecture, v2-lite, onboarding]
 
 # PAtrick 架构全景与阅读指南
 
-**V3.4 架构设计（待实施）**　[V3.4 产品设计](../docs/requirements/PAtrick产品设计-V3.4.md)与[精简后技术设计](../docs/plans/PAtrick技术设计-V3.4.md)确立零旧版兼容的独立同级目录 `<appData>/PAtrick-v3.4`（复用现有 `events.db` `DELETE` 独占引擎，0 新建数据库文件、18 → 5 张 `STRICT` 表降幅 72.2%）、3 个内聚模块（`v34-clean-slate`、`learning-window`、`auto-reply-gate` 6 步线性网关）、自适应 400K 窗口（Codex 240K / AGY `175,000 B` + 头中尾三哨兵）、双生效模式与 8 项可控权限门控；经三轮独立审阅与 `:memory:` DDL 实测后待按 T31–T40 实施。
+**V3.4 已落地（T31–T40）**　[V3.4 产品设计](../docs/requirements/PAtrick产品设计-V3.4.md)与[精简后技术设计](../docs/plans/PAtrick技术设计-V3.4.md)已在 `desktop/v3` 完成实施：独立同级目录 `<appData>/PAtrick-v3.4`（复用现有 `events.db` `DELETE` 独占引擎，0 新建数据库文件、18 → 5 张 `STRICT` 表降幅 72.2%）、3 个内聚零 Electron 模块（`v34-clean-slate.mjs`、`learning-window.mjs`、`auto-reply-gate.mjs` 6 步线性网关）与 `V34Panel.jsx` 界面、自适应 400K 窗口（Codex 240K / AGY `175,000 B` + 头中尾三哨兵）、双生效模式（Mode A/B）与 8 项可控权限门控（`ENABLE_HIGH_RISK_AUTO_REPLY = false` 保持代码锁定）；已退役 `learning-statements.mjs` 及对应 30 个旧版词法否决测试，保留全部回归测试并通过 T39 20 项对抗用例、T40 4 项准入门禁与桌面 E2E。
 
 **3.3.3**　学习时核对限制条件约束的具体要求。工作时优先遵从本人当次要求，未核实的适用条件只作参考。
 

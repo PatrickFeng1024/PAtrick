@@ -139,3 +139,5 @@ V3.3.4 文字补问限桌面手答。关联答复须核实原生会话、工作�
 V3.2 的原生会话按账号、工作、会话及请求版本绑定。收到权限请求只允许本人在受信桌面明确作答。发送结果未知时不重投。个人资料的范围、有效期与来源必须在引用前重新核对，升级和回退都要保留撤回记录。
 
 桌面端离线验证运行 `npm run test:acceptance`，打包后指定隔离的 `APP_BIN` 再运行 `npm run test:acceptance:app`。输入框专项见 `test/desktop-v32-composer.mjs`，大样本对照见 `test/v32-bench.mjs`。真实模型合成题验证 `test/v32-policy-live.mjs` 会消耗在线额度，须经本人授权单独启用，严禁混入真实会话。
+
+**V3.4 独立桌面端（`desktop/v3` v3.4.0）**：零旧版兼容数据目录为同级 `<appData>/PAtrick-v3.4`（测试使用 `PATRICK_V3_HOME`/`PATRICK_V34_HOME`），复用现有 `events.db`（0 新建 DB、5 张 `STRICT` 表、经 `writer.mjs` `v34Rpc` 与 `db.v34()` 串行写入）。新增 `v34-clean-slate.mjs`、`learning-window.mjs`、`auto-reply-gate.mjs` 与 `V34Panel.jsx`，退役 `learning-statements.mjs` 及 30 个旧版词法否决测试。高风险自动代答保持 `ENABLE_HIGH_RISK_AUTO_REPLY = false` 锁定。`npm test` 与 `npm run test:acceptance` 使用 `ELECTRON_RUN_AS_NODE=1 electron --test --test-concurrency=4 --test-timeout=45000`；桌面端 E2E 新增 `node test/desktop-v34.mjs`。

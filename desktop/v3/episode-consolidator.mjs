@@ -2,6 +2,7 @@ import {
   inNumberedLine,
   projectTextRange,
   originalNumber,
+  utf8Range,
 } from "./learning-units.mjs";
 import { dependsOnLabel } from "./learning-identifiers.mjs";
 import { hash } from "./journal.mjs";
@@ -28,26 +29,50 @@ import {
   selectedLocation,
   occurrenceOf,
 } from "./learning-privacy.mjs";
-import {
-  core,
-  additiveObligation,
-  cutsRange,
-  interpret,
-  locateStatement,
-  missingRuleContext,
-  assistanceOffer,
-  contextReviewEligible,
-  projectReviewEligible,
-  witnessEligible,
-  projectIntentHeld,
-  statementVeto,
-  presentProjectFact,
-  retentionSubject,
-  productDefault,
-  overlaps,
-  publishable,
-  qualified,
-} from "./learning-statements.mjs";
+// V3.4: lexical veto engine (learning-statements.mjs) retired. Semantic
+// extraction & review belong to the isolated zero-tool agent; host enforces
+// only UTF-8 anchoring, privacy gating, and structural shape invariants.
+const _finalMarks = /[。.!！；;？?\s]+$/u;
+const core = (s) => String(s ?? "").trimStart().replace(_finalMarks, "");
+const publishable = (s) => typeof s === "string" && !/[\r\n]/u.test(s) && s.trim().length > 0 && privacyRanges(s)?.length === 0;
+const overlaps = (ranges, [lo, hi]) => ranges == null || ranges.some(({ start, end }) => start < hi && end > lo);
+const cutsRange = (ranges, at) => ranges.some(({ start, end }) => start < at && at < end);
+const qualified = () => false;
+const missingRuleContext = () => false;
+const assistanceOffer = () => false;
+const statementVeto = () => false;
+const presentProjectFact = () => true;
+const projectIntentHeld = () => false;
+const contextReviewEligible = () => true;
+const projectReviewEligible = () => true;
+const witnessEligible = () => true;
+const additiveObligation = () => null;
+const retentionSubject = () => null;
+const productDefault = () => null;
+const interpret = (part, candidate) =>
+  !part
+    ? { text: "", action: "", global: false, project: false, suggested: false }
+    : {
+        text: part.text,
+        action: core(part.text),
+        global: candidate?.scope === "global",
+        project: candidate?.scope === "project",
+        suggested: false,
+        duration: candidate?.duration || "long",
+        stance: candidate?.stance || "affirm",
+        scope: candidate?.scope || "project",
+      };
+const locateStatement = (text, quoteRange, ranges = []) => {
+  if (typeof text !== "string" || !Array.isArray(quoteRange) || quoteRange.length !== 2) return null;
+  const [lo, hi] = quoteRange;
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi) || lo < 0 || hi <= lo) return null;
+  if (ranges?.length && overlaps(ranges, [lo, hi])) return null;
+  try {
+    return { range: [lo, hi], text: utf8Range(text, lo, hi) };
+  } catch {
+    return null;
+  }
+};
 
 import {
   extractContract,

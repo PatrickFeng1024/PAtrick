@@ -89,7 +89,12 @@ test("stdio identification never enumerates or resumes, archives only after a gr
     } finally { client.close() }
   `,
       ],
-      { cwd: f.dir, env: f.env },
+      {
+        cwd: f.dir,
+        env: process.env.ELECTRON_RUN_AS_NODE
+          ? { ...f.env, ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE }
+          : f.env,
+      },
     );
   run("");
   assert.deepEqual(f.calls(), ["initialize", "initialized", "account/read"]);

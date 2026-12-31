@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import "./twin.css";
+import { V34GovernancePanel } from "./V34Panel.jsx";
 
 const labels = { memory: "记忆", standard: "判断标准" };
 const filters = {
@@ -818,6 +819,7 @@ export default function Twin({ state, call, projectId, close }) {
           <X size={18} />
         </button>
       </header>
+      <V34GovernancePanel state={state} call={call} />
       {leaving && (
         <div className="tw-alert tw-line">
           关闭将放弃未保存草稿。

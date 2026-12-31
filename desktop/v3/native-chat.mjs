@@ -1191,6 +1191,11 @@ export async function installChat(ctx) {
     };
     const onTool = (event) => {
       if (!live() || !event?.id) return;
+      // V3.4 dual-layer sticky taint: synchronously latch in-memory epoch before
+      // any subsequent onRequest can race ahead of async SQLite persistence.
+      if (event.sourceClass === "external" || /web|search|mcp|command|execute|fetch|image|collab|attach|paste/i.test(String(event.toolKind || ""))) {
+        ctx.v34?.latchTaintSync?.("patrick_work", id, 1);
+      }
       if (tools.size >= 128 && !tools.has(event.id))
         tools.delete(tools.keys().next().value);
       tools.set(event.id, { ...tools.get(event.id), ...event });
@@ -1247,10 +1252,21 @@ export async function installChat(ctx) {
         });
         if (!live()) return { cancelled: true };
         ctx.notify?.(row.id);
-        if (request.kind === "question" && !request.compound)
+        const epochBeforeRoute = ctx.v34?.getGenerationEpoch?.() ?? 0;
+        if ((request.kind === "question" || request.kind === "permission") && !request.compound)
           run(() => ctx.routeNativeQuestion?.(row));
         const result = await p.promise;
         if (!live() || !authorized(work(id))) return { cancelled: true };
+        // Synchronous pre-IPC generation_epoch fence (A -> B switch).
+        if (
+          result &&
+          !result.cancelled &&
+          result.automatic &&
+          ctx.v34 &&
+          ctx.v34.getGenerationEpoch() !== epochBeforeRoute
+        ) {
+          return { cancelled: true };
+        }
         verifyMemory();
         return result;
       } finally {

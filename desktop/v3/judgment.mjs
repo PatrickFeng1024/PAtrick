@@ -1,14 +1,83 @@
 import { createHash } from "node:crypto";
 import { confirmedProjectEnding } from "./learning-receipts.mjs";
-import {
-  additiveObligation,
-  productDefault,
-  retentionSubject,
-} from "./learning-statements.mjs";
 import { writingObject } from "./cognitive-index.mjs";
 import { ownerInput, topicFor } from "./experience.mjs";
 import { matchesGrant } from "./delivery.mjs";
 import { parsed } from "./routing.mjs";
+
+// Inlined V3.4-clean structural matchers formerly imported from learning-statements.mjs.
+const _finalMarks = /[。.!！；;？?\s]+$/u;
+const _core = (s) => s.trimStart().replace(_finalMarks, "");
+const _denial =
+  /(?:不同意|不赞同|不希望|不愿意|不接受|不认可|不支持|不采纳|不确定|拒绝|否决|并非|不是|不代表|不算|没(?:有)?同意|没(?:有)?说|别记|不要记|禁止记|忘记|撤销|作废|取消|收回|说错了|不对|未定|待定|待确认|不一定|也许|可能|大概|再议|举例|例如|假设|假如|原话|转述|转发|\b(?:what if|maybe|disagree|do not remember|don't remember)\b)/iu;
+const _negative =
+  /(?:禁止|禁用|而非|改掉|取代|代替|不(?:再|能|准|许|要|可|得|用|允许|使用|选|采用|写|发|做|放|加|保留|喜欢|习惯)|从不|绝不|别用|勿用|杜绝|避免|\b(?:never|don't|do not|must not)\b)/iu;
+const _dependency =
+  /(?:除非|除外|例外|除了|以外|之外|只要|只在|仅在|仅当|只限|仅限|只对|仅对|只适用|仅适用|限于|前提|否则|但|不过|然而|除去|如果|假如|要是|即使|即便|哪怕|若|当.+时|才(?:能|可|用|允许|采用)|情况下|不适用|不包括|不包含|另议|另行|条件是|针对|只有|一旦|除.*外|\b(?:unless|except|only if|only for|provided that|if|otherwise|but)\b)/iu;
+const _onHold =
+  /还(?:在|没|未|需|得|拿不准|悬着)|没(?:有)?定[。！\s]*$|尚无(?:结论|定论)|暂缓|暂不(?:采用|实施|确定|上线|执行|通过)|待(?:讨论|确定|决定|商定|确认|斟酌|评估|核实|审核|定夺|复议|敲定|研究|批准|评审)|\b(?:on hold|postponed|undecided|pending approval)\b/iu;
+const _periodSetting =
+  /(?:保存|保留|归档|留存)(?:期限|周期|时长)(?:设为|应为|为|是)\s*(?:[1-9]\d{0,2}|[一二三四五六七八九十百]{1,4})\s*(?:个?月|年|日|天)(?=[，,。；;！!.\s]|$)/gu;
+const _ordering = /^\s*(?:\d{1,2}[.、）)]|[-*] )\s*/u;
+function productDefault(raw) {
+  const statement = _core(raw).replace(
+    /^(?:(?:本项目|这个项目|该项目|今后|以后|从现在起|往后|定下来|统一|[，, ])+)/u,
+    "",
+  );
+  const match =
+    /^([\p{Script=Han}a-z0-9_-]{2,32})默认(?:采用|使用|为)?((?:按|以|用|显示|开启|关闭|隐藏|保存为|导出为|选择|选中|保留|启用|禁用)[\p{L}\d _-]{1,36})$/iu.exec(
+      statement,
+    );
+  if (
+    !match ||
+    _dependency.test(raw) ||
+    _denial.test(statement) ||
+    _negative.test(statement) ||
+    /(?:内部|对外|外部|仅|[全部各此某该]项目|用户组|角色|暂|现在|目前|只|之后|之前|今天|今年|尚未|例外|时$)/u.test(match[1]) ||
+    /(?:或者|除|否则|而|时候|以外|仅|以及|同时|如果|之[前后])/u.test(match[2])
+  )
+    return null;
+  return { object: match[1], action: match[2] };
+}
+function retentionSubject(raw) {
+  const value = _core(raw).replace(_ordering, "");
+  const match = Array.from(value.matchAll(_periodSetting));
+  if (!match.length) return;
+  if (match.length !== 1 || match[0].index + match[0][0].length !== value.length) return null;
+  const subject = value.slice(0, match[0].index).trim().replace(/的$/u, "").trim();
+  return /^[\p{L}\d_-]{2,32}$/u.test(subject) ? subject : null;
+}
+function additiveObligation(raw) {
+  if (typeof raw !== "string" || !raw.includes("不只是")) return;
+  const s = _core(raw);
+  if (
+    s.length > 256 ||
+    !/^[\p{L}\d_，, -]+$/u.test(s) ||
+    /[我你他她旧那试想拟暂]|这[批单轮份]|过去|以前|上个项目|上一个项目|别的项目|别处|据称|据说|传闻|据悉|转述|别家|竞品|友商|别人|其他|第三方|曾经|昨天|举例|比如|希望|计划|考虑|建议|决定|授权|讨论|审批|通过|等|反馈|批准|确认|拍板|未|没|前提|方案|请|麻烦|签[字批名]|才[能可]|[待再]定|同意|商量|评估|过会|弄清|核准|研究|保留意见|作罢|主管|老板|领导|客户|上级|负责人/u.test(s)
+  )
+    return;
+  const [prefix, tail, duplicate] = s.split("不只是");
+  if (!tail || duplicate !== undefined) return;
+  const [first, second, remainder] = tail.split(/[，,]\s*/u);
+  if (!second || remainder !== undefined || first.trim().length < 2) return;
+  const obligation =
+    /^([\p{L}\d_-]{0,16}?)(?:还必须|还得|还需(?:要)?|还要|也(?:需(?:要)?|要)|必须|需要|应当|应该|都要)(?!先|再|问|找|由|靠|听|看|去|待|让)([\p{L}\d_-]{3,64})$/u.exec(second);
+  if (!obligation) return;
+  const [, later, action] = obligation;
+  if (_onHold.test([prefix, first, later, action].join(" "))) return;
+  if (prefix) {
+    const name = prefix.replace(/^(?:以后|往后|今后|从现在起|每(?:次|当)[^，,]{2,22}[，,]\s*)/u, "");
+    if (
+      later ||
+      !/^[\p{L}\d_-]{1,14}(?:系统|平台|工具|日志|台账|页面|模块|记录表|编辑器|播放器|日历|界面|程序|看板|屏)上?$/u.test(name) ||
+      /[的说据]|[引举]例|当时|去年|原有|原来|历史|上代|上一|另一|[某对]方|规定|提出/u.test(name)
+    )
+      return;
+    return { subject: name.replace(/上$/u, ""), predicate: s.slice(prefix.length) };
+  }
+  if (later.length >= 2 && !/个别|别的|另一|曾经|之前|上家|别处|原先|原来|某家/u.test(later))
+    return { subject: later, predicate: second.slice(later.length) };
+}
 
 const hash = (x) =>
   createHash("sha256").update(JSON.stringify(x)).digest("hex");

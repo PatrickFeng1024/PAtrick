@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import { migrateWorkspace, verifyWorkspace } from "./workspace.mjs";
 import { runtime } from "./runtime.mjs";
 import { createDictation } from "./dictation.mjs";
+import { resolveV34DataDir } from "./v34-clean-slate.mjs";
 const dictate = createDictation();
 function cancelDictation() {
   void dictate({ action: "cancel" }).catch(() => {});
@@ -38,8 +39,11 @@ const extra = [
 ];
 process.env.PATH = [process.env.PATH, ...extra].filter(Boolean).join(delimiter);
 app.setName("PAtrick");
-if (process.env.PATRICK_V3_HOME)
-  app.setPath("userData", process.env.PATRICK_V3_HOME);
+const v34Paths = resolveV34DataDir({
+  appDataDir: app.getPath("appData"),
+  legacyUserDataDir: app.getPath("userData"),
+});
+app.setPath("userData", v34Paths.userDataDir);
 let moving = false,
   inflight = 0;
 let win,
@@ -140,6 +144,9 @@ if (!app.requestSingleInstanceLock()) {
       const startHost = async (config) => {
         const instance = await runtime({
           dir: config.dir,
+          legacyDir: v34Paths.legacyDir,
+          openInFinder: (p) => shell.showItemInFolder(p),
+          trashItem: (p) => shell.trashItem(p),
           onPreview(titles) {
             if (host || moving || stopping || preview) return;
             preview = { preview: titles, seq: -1 };
@@ -201,7 +208,10 @@ if (!app.requestSingleInstanceLock()) {
           } catch {
             caps.secure = false;
           }
-          if (caps.secure) await instance.api.mobile({ action: "resume" });
+          if (caps.secure) {
+            await instance.api.mobile({ action: "resume" });
+            await instance.api.v34VerifyAuditAnchor?.();
+          }
           return caps.secure;
         };
         instance.api.moveWorkspace = async ({ rev }) => {
@@ -302,7 +312,7 @@ if (!app.requestSingleInstanceLock()) {
       // Overlap loading the local shell with opening the exclusive journal.
       // Only snapshot can wait here. Commands are rejected, never queued.
       powerMonitor.on("suspend", () => host?.suspendLearning?.("sleep"));
-      powerMonitor.on("resume", () => host?.suspendLearning?.(""));
+      powerMonitor.on("resume", () => host?.onPowerResume?.());
       const loading = win.loadFile(entry);
       host = await startHost(binding);
       firstSnapshot.resolve();

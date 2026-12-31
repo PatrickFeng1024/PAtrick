@@ -20,12 +20,12 @@ import {
   targetIdFor,
 } from "./learning-association.mjs";
 import { originalNumber } from "./learning-units.mjs";
-import {
-  publishable,
-  noDecision,
-  missingRuleContext,
-  assistanceOffer,
-} from "./learning-statements.mjs";
+// V3.4: lexical veto engine (learning-statements.mjs) retired; host checks
+// privacy & structure only, leaving semantic decisions to the isolated agent.
+const publishable = (s) => typeof s === "string" && !/[\r\n]/u.test(s) && s.trim().length > 0 && privacyRanges(s)?.length === 0;
+const noDecision = () => false;
+const missingRuleContext = () => false;
+const assistanceOffer = () => false;
 import {
   learningOptionId,
   occurrenceOf,
@@ -2971,6 +2971,8 @@ export async function installEpisodeLearning(
       while (worker || front) await (worker ?? front.settled);
     },
     suspend(reason) {
+      // Never auto-wake after sleep resume latch; require explicit wake().
+      if (!reason && suspended === "sleep_resume_manual") return;
       suspended = reason;
       notify();
       if (!reason) wake();

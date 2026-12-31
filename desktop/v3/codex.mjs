@@ -73,7 +73,12 @@ const disabled = [
   "daemon_updates",
 ];
 async function authDirectory() {
-  const path = resolve(process.env.CODEX_HOME || join(homedir(), ".codex"));
+  const testHome = Boolean(
+    process.env.PATRICK_V3_HOME ||
+      process.env.PATRICK_V34_HOME ||
+      process.env.NODE_TEST_CONTEXT,
+  );
+  const path = resolve((testHome && process.env.CODEX_HOME) || join(homedir(), ".codex"));
   return files.realpath(path).catch(() => path);
 }
 
@@ -106,6 +111,14 @@ const searchProfile =
 (allow process-exec (literal (param "EXECUTABLE")) (literal (param "CODE_HOST")))
 (deny file-read-data (subpath (param "PERSONAL")))
 (allow file-read-data (literal (param "AUTH")) (literal (param "EXECUTABLE")) (literal (param "CODE_HOST")) (subpath (param "SCRATCH")))`;
+// V3.4 zero-tool learning sandbox: drops CODE_HOST / arbitrary node exec.
+const learningProfile =
+  profile +
+  `
+(deny process-exec)
+(allow process-exec (literal (param "EXECUTABLE")))
+(deny file-read-data (subpath (param "PERSONAL")))
+(allow file-read-data (literal (param "AUTH")) (literal (param "EXECUTABLE")) (subpath (param "SCRATCH")))`;
 const searchDisabled = [
   ...disabled,
   "view_image",
@@ -148,7 +161,7 @@ const searchSchema = {
     },
   },
 };
-async function launch(root, live, signal) {
+async function launch(root, live, signal, learning = false) {
   const home = join(root, "home"),
     cwd = join(root, "empty");
   await files.mkdir(home);
@@ -156,6 +169,11 @@ async function launch(root, live, signal) {
   const original = await authDirectory();
   const auth = join(original, "auth.json");
   await files.symlink(auth, join(home, "auth.json"));
+  const testHome = Boolean(
+    process.env.PATRICK_V3_HOME ||
+      process.env.PATRICK_V34_HOME ||
+      process.env.NODE_TEST_CONTEXT,
+  );
   const dirs = [
     ...(process.env.PATH || "").split(delimiter).filter((p) => isAbsolute(p)),
     "/opt/homebrew/bin",
@@ -163,7 +181,7 @@ async function launch(root, live, signal) {
     "/usr/bin",
     "/bin",
   ];
-  const override = process.env.PATRICK_CODEX_PATH;
+  const override = testHome ? process.env.PATRICK_CODEX_PATH : undefined;
   const candidates = override ? [override] : dirs.map((p) => join(p, "codex"));
   let cli;
   for (const path of candidates) {
@@ -179,7 +197,7 @@ async function launch(root, live, signal) {
     }
   }
   if (!cli) throw failure("MISSING", "未找到 Codex CLI，请检查安装路径");
-  if (live) cli = await searchExecutable(cli);
+  if (live || (learning && !testHome)) cli = await searchExecutable(cli);
   signal.throwIfAborted();
   const child = childProcess.spawn(
     "/usr/bin/sandbox-exec",
@@ -190,18 +208,19 @@ async function launch(root, live, signal) {
       "ORIGINAL=" + original,
       "-D",
       "AUTH=" + auth,
-      ...(live
+      ...(live || learning
         ? [
             "-D",
             "PERSONAL=" + homedir(),
             "-D",
             "EXECUTABLE=" + cli,
-            "-D",
-            "CODE_HOST=" + join(dirname(cli), "codex-code-mode-host"),
+            ...(live
+              ? ["-D", "CODE_HOST=" + join(dirname(cli), "codex-code-mode-host")]
+              : []),
           ]
         : []),
       "-p",
-      live ? searchProfile : profile,
+      live ? searchProfile : learning && !testHome ? learningProfile : profile,
       cli,
       "app-server",
       "--stdio",
@@ -331,11 +350,9 @@ function connection(child, signal, learning) {
         if (msg.id !== requestId) throw protocol();
         if (msg.error) {
           const e = remoteError(msg.error);
-          // Only the local method name is safe to report. An opaque RPC
-          // failure, even during initialize, is not proof of a transient fault.
-          if (learning && e.code === "CODEX") {
+          if (learning) {
             e.stage = method;
-            e.message = "Codex 请求失败（" + method + "）";
+            if (e.code === "CODEX") e.message = "Codex 请求失败（" + method + "）";
           }
           throw e;
         }
@@ -370,7 +387,7 @@ async function withServer(
   );
   let rpc;
   try {
-    const { child, home, cwd } = await launch(root, live, signal);
+    const { child, home, cwd } = await launch(root, live, signal, learning);
     rpc = connection(child, signal, learning);
     const init = await rpc.request("initialize", {
       clientInfo: { name: "patrick", title: "PAtrick", version: "3.1.0" },
@@ -394,7 +411,13 @@ async function withServer(
 }
 
 async function discover(rpc, state, requested, bindAccount) {
-  const login = await rpc.request("account/read", { refreshToken: false });
+  let login;
+  try {
+    login = await rpc.request("account/read", { refreshToken: false });
+  } catch (e) {
+    if (e && typeof e === "object") e.stage = "account/read";
+    throw e;
+  }
   if (
     login.account?.type !== "chatgpt" ||
     (bindAccount && !validString(login.userId, 512))
@@ -601,9 +624,21 @@ function probeState(learning) {
 // Each retry uses a new process, empty directory, model list and thread.
 // Only the proven account binding survives. The 60s preflight shares
 // the preparation window with the release check, never the answer window.
-async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
-  const deadline = learningDeadline(signal, timeout);
+async function learningCall(
+  signal,
+  { accountRef, model, effort, cwd, v34Window = false },
+  ready,
+) {
+  const deadline = learningDeadline(
+    signal,
+    timeout,
+    undefined,
+    v34Window
+      ? { preflightMs: 60_000, prepareMs: 60_000, replyTimeoutMs: 600_000 }
+      : {},
+  );
   const bound = deadline.signal;
+  const startMs = Date.now();
   const startup = setTimeout(deadline.expire, 60000);
   const delays = [500, 1500];
   function bindAccount(account) {
@@ -618,7 +653,10 @@ async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
       bound.throwIfAborted();
       const controller = new AbortController();
       const current = AbortSignal.any([bound, controller.signal]);
-      const timer = setTimeout(() => controller.abort(timeout()), 30000);
+      const attemptMs = v34Window
+        ? Math.min(20_000, Math.max(1000, 60_000 - (Date.now() - startMs)))
+        : 30_000;
+      const timer = setTimeout(() => controller.abort(timeout()), attemptMs);
       let preparing = true;
       try {
         const result = await withServer(
@@ -668,7 +706,8 @@ async function learningCall(signal, { accountRef, model, effort, cwd }, ready) {
           !preparing ||
           attempt >= delays.length ||
           !(e instanceof AdapterError) ||
-          !["TIMEOUT", "DISCONNECTED"].includes(e.code)
+          !["TIMEOUT", "DISCONNECTED"].includes(e.code) ||
+          (v34Window && e.stage && e.stage !== "account/read")
         )
           throw e;
       } finally {
@@ -1396,4 +1435,28 @@ export async function checkUpdate() {
   if (name !== "@openai/codex" || !/^\d+\.\d+\.\d+$/.test(version))
     throw protocol();
   return { latest: version };
+}
+
+// Clean orphan patrick-codex-* temp dirs left by SIGKILLed learning workers.
+export async function sweepOrphanCodexDirs(parent = tmpdir(), maxAgeMs = 10 * 60_000) {
+  let removed = 0;
+  try {
+    const entries = await files.readdir(parent, { withFileTypes: true });
+    const now = Date.now();
+    for (const ent of entries) {
+      if (!ent.isDirectory() || !ent.name.startsWith("patrick-codex-")) continue;
+      const full = join(parent, ent.name);
+      try {
+        const st = await files.lstat(full);
+        if (now - st.mtimeMs < maxAgeMs) continue;
+        await files.rm(full, { recursive: true, force: true });
+        removed++;
+      } catch {
+        /* ignore busy or vanished dir */
+      }
+    }
+  } catch {
+    /* ignore unreadable tmp */
+  }
+  return removed;
 }

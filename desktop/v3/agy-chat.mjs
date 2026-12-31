@@ -667,6 +667,15 @@ function makeTurn(sessionId, hooks, previous) {
               : (last?.title ?? "Antigravity 工具");
       if (last?.status === status && last.title === title) return;
       const tool = { id, title, status };
+      Object.defineProperties(tool, {
+        toolKind: { value: kind ?? "unknown", enumerable: false },
+        sourceClass: {
+          value: /execute|fetch|web|mcp|search|read|attach|image|collab/i.test(String(kind ?? ""))
+            ? "external"
+            : "local",
+          enumerable: false,
+        },
+      });
       tools.set(id, { ...tool, kind });
       if (kind !== "think") hooks.onTool?.(tool);
       settled();

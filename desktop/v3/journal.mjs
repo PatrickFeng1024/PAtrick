@@ -103,6 +103,19 @@ export async function openJournal(dir, onPreview) {
       q = job.catch(() => {});
       return job;
     },
+    v34(op, payload = {}) {
+      const job = q.then(async () => {
+        if (db.error) throw Error(db.error);
+        const res = await call("v34", { op, payload });
+        if (res?.row) {
+          db.seq = res.row.seq;
+          remember(res.row);
+        }
+        return res;
+      });
+      q = job.catch(() => {});
+      return job;
+    },
     async close() {
       await q;
       await call("close");
