@@ -1,10 +1,21 @@
-import { useState, useRef, useLayoutEffect, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   CircleAlert,
   CircleCheck,
+  CircleStop,
   Clock3,
-  ListOrdered,
+  CornerDownRight,
+  ListEnd,
   MessageCircleQuestion,
   Pencil,
   ShieldQuestion,
@@ -21,6 +32,28 @@ import {
   shortcut,
   unconfirmed,
 } from "./composer-state.mjs";
+
+export function isPatrickDecisionCard(q) {
+  return !!(
+    q &&
+    (q.recommendation ||
+      q.research ||
+      q.researching ||
+      q.grants?.length ||
+      q.options?.some((o) => o.pros?.length || o.cons?.length))
+  );
+}
+
+export function promptReplacesComposer(w, promptCollapsed, typingCustom) {
+  const current = activeQuestion(w);
+  if (!current || current.q.manualOnly || promptCollapsed) return false;
+  const { q, rpc, permission, form } = current;
+  if (!rpc) return false;
+  if (permission || form) return true;
+  if (isPatrickDecisionCard(q)) return false;
+  if (q.options?.length > 0 && (!q.allowText || !typingCustom)) return true;
+  return false;
+}
 
 export function deliveryLabel(w, en) {
   if (w.native !== true) return;
@@ -83,12 +116,147 @@ function Tool({ tool, en }) {
   );
 }
 
-export function Tools({ tools, en }) {
-  if (!tools?.length) return null;
+export function Tools({ tools, active = false, en }) {
+  const [open, setOpen] = useState(false);
+  const hasTools = !!tools?.length;
+  if (!hasTools && !active) return null;
+  if (!hasTools) {
+    return (
+      <div className="chat-tools" aria-label={en ? "Working" : "正在思考"}>
+        <div
+          className="tool-run-trigger"
+          data-native-chat-tool-run-state="live"
+          role="status"
+        >
+          <span className="tool-run-label">
+            {en ? "Thinking…" : "正在思考…"}
+          </span>
+        </div>
+      </div>
+    );
+  }
+  const live =
+    active &&
+    tools.some((t) =>
+      ["running", "pending", "in_progress", "inProgress"].includes(t.status),
+    );
+  const failed = tools.some((t) =>
+    ["failed", "error", "denied"].includes(t.status),
+  );
+  const summary =
+    tools.length === 1
+      ? tools[0].title
+      : live
+        ? en
+          ? `Running ${tools.length} tools…`
+          : `正在运行 ${tools.length} 项工具…`
+        : en
+          ? `${tools.length} tool calls`
+          : `${tools.length} 项工具调用`;
   return (
     <div className="chat-tools" aria-label={en ? "Tool activity" : "工具活动"}>
-      {tools.map((tool) => (
-        <Tool key={tool.id} tool={tool} en={en} />
+      <button
+        type="button"
+        className="tool-run-trigger"
+        data-native-chat-tool-run-state={live ? "live" : "settled"}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="tool-run-label">{summary}</span>
+        {!live &&
+          (failed ? (
+            <CircleAlert className="tool-error" aria-hidden="true" />
+          ) : (
+            <Check className="tool-ok" aria-hidden="true" />
+          ))}
+        <ChevronRight className="tool-chevron" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="tool-run-members">
+          {tools.map((tool) => (
+            <Tool key={tool.id} tool={tool} en={en} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function MessageRail({ items, scroll, follow, en }) {
+  const [active, setActive] = useState(() => Math.max(0, items.length - 1));
+  const [hover, setHover] = useState(-1);
+  useEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const onScroll = () => {
+      const nodes = [
+        ...el.querySelectorAll(".chat-column .chat-message.outgoing.user"),
+      ];
+      if (!nodes.length) return;
+      const mid =
+        el.getBoundingClientRect().top + el.getBoundingClientRect().height * 0.4;
+      let best = 0;
+      let dist = Infinity;
+      nodes.forEach((node, i) => {
+        const d = Math.abs(node.getBoundingClientRect().top - mid);
+        if (d < dist) {
+          dist = d;
+          best = i;
+        }
+      });
+      setActive(best);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scroll, items.length]);
+  const jump = (i) => {
+    const el = scroll.current;
+    const node = el?.querySelectorAll(
+      ".chat-column .chat-message.outgoing.user",
+    )[i];
+    if (!node) return;
+    follow.current = false;
+    setActive(i);
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  const label = (m) =>
+    (m.body ?? m.text ?? "").trim().split(/\r?\n/, 1)[0].slice(0, 48) ||
+    (en ? "Message" : "消息");
+  return (
+    <div
+      className="chat-rail"
+      role="toolbar"
+      aria-label={en ? "Your messages" : "已发消息"}
+      onKeyDown={(e) => {
+        if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+        const buttons = [...e.currentTarget.querySelectorAll("button")];
+        const idx = buttons.indexOf(document.activeElement);
+        if (idx < 0) return;
+        e.preventDefault();
+        const next =
+          e.key === "ArrowDown"
+            ? Math.min(buttons.length - 1, idx + 1)
+            : Math.max(0, idx - 1);
+        buttons[next]?.focus();
+      }}
+    >
+      {items.map((m, i) => (
+        <button
+          key={m.id ?? m.index ?? i}
+          type="button"
+          className="rail-tick"
+          aria-label={label(m)}
+          aria-current={i === active ? "true" : undefined}
+          onMouseDown={(e) => e.preventDefault()}
+          onMouseEnter={() => setHover(i)}
+          onMouseLeave={() => setHover(-1)}
+          onFocus={() => setHover(i)}
+          onBlur={() => setHover(-1)}
+          onClick={() => jump(i)}
+        >
+          {hover === i && <span className="rail-preview">{label(m)}</span>}
+        </button>
       ))}
     </div>
   );
@@ -99,7 +267,7 @@ export function NativeActions({ w, act, busy, en }) {
   if (w.status === "stopped") return null;
   if (unconfirmed(w))
     return (
-      <div className="turn-state uncertain">
+      <div className="turn-state is-notice uncertain">
         <span role="status">
           {t(
             "送达未确认，请先核对原会话。放弃跟踪会保留原话和未发队列，不会重发或撤销已执行的操作。",
@@ -115,7 +283,7 @@ export function NativeActions({ w, act, busy, en }) {
     );
   if (w.status === "paused")
     return (
-      <div className="turn-state">
+      <div className="turn-state is-notice">
         <span role="status">
           {w.dispatch === "prepared"
             ? t(
@@ -157,101 +325,149 @@ export function NativeActions({ w, act, busy, en }) {
         )}
       </div>
     );
-  if (w.status === "waiting" && w.phase === "chat" && !w.question?.manualOnly)
+  if (w.status === "waiting" && w.phase === "chat" && !w.question?.manualOnly) {
+    const canAct = w.dispatch === "settled" && !w.queue?.length;
+    if (!canAct) return null;
+    const useComplete =
+      w.nativeVersion >= 2 &&
+      typeof window !== "undefined" &&
+      window.patrick?.markComplete;
+    if (useComplete && w.delivery?.canMark === false) return null;
     return (
       <div className="turn-state">
-        <span role="status">
-          {t("已回复，可继续对话", "Replied. You can continue chatting.")}
-        </span>
-        {w.dispatch === "settled" &&
-          !w.queue?.length &&
-          (w.nativeVersion >= 2 &&
-          typeof window !== "undefined" &&
-          window.patrick?.markComplete ? (
-            w.delivery?.canMark !== false && (
-              <button disabled={busy} onClick={() => act("complete")}>
-                {t("标记完成", "Mark complete")}
-              </button>
-            )
-          ) : (
-            <button disabled={busy} onClick={() => act("review")}>
-              {t("提交验收", "Submit for review")}
-            </button>
-          ))}
+        {useComplete ? (
+          <button disabled={busy} onClick={() => act("complete")}>
+            {t("标记完成", "Mark complete")}
+          </button>
+        ) : (
+          <button disabled={busy} onClick={() => act("review")}>
+            {t("提交验收", "Submit for review")}
+          </button>
+        )}
       </div>
     );
-  if (w.status === "active")
-    return (
-      <div className="turn-state" role="status">
-        <AgentIcon agent={w.agent} />
-        {w.agent} · {t("执行中", "Working")}
-      </div>
-    );
+  }
   return null;
 }
 
-function QueuedItem({ item, index, act, busy, en, editor, queueEdit, w }) {
+function QueuedItem({
+  item,
+  index,
+  act,
+  busy,
+  en,
+  editor,
+  queueEdit,
+  w,
+  steerPreview,
+}) {
+  const [expanded, setExpanded] = useState(false);
   const edit = queueEdit?.id === item.id ? queueEdit.text : null;
   const set = (text) =>
     editor.editQueue(text == null ? null : { id: item.id, text });
   const t = (zh, english) => (en ? english : zh);
+  const canExpand =
+    typeof item.text === "string" &&
+    (item.text.includes("\n") || item.text.length > 60);
   async function save() {
     if (edit?.trim() && (await act("edit", { queueId: item.id, text: edit })))
       set(null);
   }
   return (
-    <li>
-      <span>{index + 1}</span>
+    <li
+      className="queued-item"
+      data-steer-preview={steerPreview ? "true" : undefined}
+    >
+      {item.error ? (
+        <CircleAlert className="queued-icon is-error" aria-hidden="true" />
+      ) : (
+        <ListEnd className="queued-icon" aria-hidden="true" />
+      )}
       {edit == null ? (
         <>
-          <div className="queued-text" tabIndex={0}>
-            <span>{item.text}</span>
-            {item.requestedConfig && (
-              <small>
-                <AgentIcon agent={item.requestedConfig.agent} size={14} />{" "}
-                {item.requestedConfig.agent} · {item.requestedConfig.model}
-              </small>
+          <div className={"queued-main" + (expanded ? " is-expanded" : "")}>
+            <div className="queued-text" tabIndex={0}>
+              {item.text}
+            </div>
+            {(item.requestedConfig || item.error || item.attachments?.length > 0) && (
+              <div className="queued-badges">
+                {item.requestedConfig && (
+                  <span className="queued-badge">
+                    <AgentIcon agent={item.requestedConfig.agent} size={12} />{" "}
+                    {item.requestedConfig.agent} · {item.requestedConfig.model}
+                  </span>
+                )}
+                {item.attachments?.length > 0 && (
+                  <span className="queued-badge">
+                    {item.attachments.map((a) => a.name).join(", ")}
+                  </span>
+                )}
+                {item.error && (
+                  <span className="queued-badge is-error">{item.error}</span>
+                )}
+              </div>
             )}
-            {item.error && <small>{item.error}</small>}
-            {item.attachments?.map((a, i) => (
-              <small key={i}>{a.name}</small>
-            ))}
+          </div>
+          {canExpand && (
+            <button
+              type="button"
+              className="queued-expand"
+              aria-label={
+                expanded
+                  ? t("收起排队消息", "Collapse queued message")
+                  : t("展开排队消息", "Expand queued message")
+              }
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              <ChevronRight />
+            </button>
+          )}
+          <div className="queued-actions">
+            <button
+              type="button"
+              className="queued-tool"
+              disabled={busy}
+              aria-label={
+                t("编辑排队消息 ", "Edit queued message ") + (index + 1)
+              }
+              title={t("编辑", "Edit")}
+              onClick={() => set(item.text)}
+            >
+              <Pencil />
+            </button>
+            <button
+              type="button"
+              className="queued-tool"
+              disabled={busy}
+              aria-label={
+                t("移除排队消息 ", "Remove queued message ") + (index + 1)
+              }
+              title={t("移除", "Remove")}
+              onClick={() => act("remove", { queueId: item.id })}
+            >
+              <Trash2 />
+            </button>
           </div>
           {w.nativeVersion >= 2 && !activeQuestion(w) && (
             <button
+              type="button"
+              className="queued-send-now"
+              data-queued-message-send
               disabled={busy || item.dispatch === "unknown"}
               onClick={() => act("sendNow", { queueId: item.id })}
             >
+              {w.status === "active" ? <CircleStop /> : <CornerDownRight />}
               {item.error
                 ? t("重试", "Retry")
                 : w.status === "active"
-                  ? t("中断并发送", "Interrupt and send")
+                  ? t("中断并发送", "Interrupt & send")
                   : t("立即发送", "Send now")}
             </button>
           )}
-          <button
-            disabled={busy}
-            aria-label={
-              t("编辑排队消息 ", "Edit queued message ") + (index + 1)
-            }
-            onClick={() => set(item.text)}
-          >
-            <Pencil />
-            {t("编辑", "Edit")}
-          </button>
-          <button
-            disabled={busy}
-            aria-label={
-              t("移除排队消息 ", "Remove queued message ") + (index + 1)
-            }
-            onClick={() => act("remove", { queueId: item.id })}
-          >
-            <Trash2 />
-            {t("移除", "Remove")}
-          </button>
         </>
       ) : (
-        <>
+        <div className="queued-edit-box">
           <textarea
             aria-label={t("编辑排队消息", "Edit queued message")}
             rows={1}
@@ -271,15 +487,26 @@ function QueuedItem({ item, index, act, busy, en, editor, queueEdit, w }) {
               }
             }}
           />
-          <button disabled={busy || !edit.trim()} onClick={save}>
-            <Check />
-            {t("保存", "Save")}
-          </button>
-          <button disabled={busy} onClick={() => set(null)}>
-            <X />
-            {t("取消", "Cancel")}
-          </button>
-        </>
+          <div className="queued-edit-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => set(null)}
+            >
+              <X />
+              {t("取消", "Cancel")}
+            </button>
+            <button
+              type="button"
+              className="is-save"
+              disabled={busy || !edit.trim()}
+              onClick={save}
+            >
+              <Check />
+              {t("保存", "Save")}
+            </button>
+          </div>
+        </div>
       )}
     </li>
   );
@@ -507,18 +734,81 @@ function QuestionGrant({ w, q, call, notice, t, busy }) {
   );
 }
 
-function Request({ w, question, act, busy, en, call, notice }) {
+function splitRecommended(raw, en) {
+  const match = /\s*(?:\(Recommended\)|（推荐）)\s*$/i.exec(raw ?? "");
+  if (!match) return { text: raw, recommended: false };
+  return {
+    text: raw.slice(0, match.index).trim(),
+    recommended: true,
+    badge: en ? "Recommended" : "推荐",
+  };
+}
+
+function Request({
+  w,
+  question,
+  act,
+  busy,
+  en,
+  call,
+  notice,
+  promptCollapsed = false,
+  setPromptCollapsed,
+  typingCustom = false,
+  setTypingCustom,
+}) {
   const { q, rpc, permission, form } = question;
   const [deferred, defer] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const t = (zh, english) => (en ? english : zh);
   const answer = (data) => act(rpc ? "answer" : "reply", data);
-  const card = !permission && !form && (q.options?.length > 0 || q.research);
+  const isDecision = !permission && !form && isPatrickDecisionCard(q);
+  const isOrcaCard =
+    rpc &&
+    !isDecision &&
+    (permission || form || q.options?.length > 0);
+  const isSlimPrompt =
+    rpc && !isDecision && !permission && !form && !q.options?.length;
   const title = permission
-    ? t("工具权限请求", "Tool permission")
-    : card
+    ? q.title || t("工具权限请求", "Tool permission")
+    : isDecision
       ? t("需要你决定", "Your decision")
       : t("智能体提问", "Agent question");
-  if (card && deferred)
+
+  useEffect(() => {
+    if (!isOrcaCard || permission || form || promptCollapsed || typingCustom)
+      return;
+    const onKey = (e) => {
+      if (
+        busy ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.shiftKey ||
+        !/^[1-9]$/.test(e.key)
+      )
+        return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "SELECT" ||
+          (target.tagName === "TEXTAREA" &&
+            !target.closest('.composer[data-dock-hidden="true"]')))
+      )
+        return;
+      const opt = q.options?.[Number(e.key) - 1];
+      if (!opt) return;
+      e.preventDefault();
+      void answer({ optionId: opt.id });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isOrcaCard, permission, form, promptCollapsed, typingCustom, busy, q.options]);
+
+  if (isDecision && deferred)
     return (
       <button onClick={() => defer(false)}>
         {t("继续决定", "Continue decision")}
@@ -526,44 +816,207 @@ function Request({ w, question, act, busy, en, call, notice }) {
     );
   if (
     !rpc &&
-    !card &&
+    !isDecision &&
     !q.grants?.length &&
     !q.note &&
     !q.researching &&
     !w.questionGrants?.length
   )
     return null;
+
+  if (isOrcaCard && promptCollapsed) {
+    return (
+      <article
+        className="native-request prompt-strip"
+        aria-label={permission ? t("工具权限请求", "Tool permission") : title}
+      >
+        <span className="prompt-strip-title">{q.title || title}</span>
+        <button
+          type="button"
+          aria-label={t("展开请求", "Expand request")}
+          title={t("展开请求", "Expand request")}
+          onClick={() => setPromptCollapsed?.(false)}
+        >
+          <ChevronUp />
+        </button>
+        <button
+          type="button"
+          aria-label={t("取消请求", "Cancel request")}
+          title={t("取消请求", "Cancel request")}
+          disabled={busy}
+          onClick={() => answer({ cancelled: true })}
+        >
+          <X />
+        </button>
+      </article>
+    );
+  }
+
+  if (isDecision) {
+    return (
+      <article
+        className="native-request decision-card outgoing"
+        aria-label={title}
+      >
+        <div className="tray-title">
+          <MessageCircleQuestion />
+          <span role="heading" aria-level={3}>
+            {title}
+          </span>
+          <button disabled={busy} onClick={() => defer(true)}>
+            {t("稍后决定", "Decide later")}
+          </button>
+          {q.recommendation && (
+            <span className="decision-rec">{q.recommendation}</span>
+          )}
+          <i />
+          <button
+            disabled={busy}
+            aria-label={t("取消请求", "Cancel request")}
+            onClick={() => answer({ cancelled: true })}
+          >
+            {t("取消请求", "Cancel request")}
+          </button>
+        </div>
+        <div className="request-content">
+          {(rpc || q.fromResult) && <strong>{q.title}</strong>}
+          {q.detail && <pre>{q.detail}</pre>}
+          {q.researching && (
+            <small role="status">
+              {t(
+                "正在比较三种方案，仍可直接回复。",
+                "Comparing approaches. You can answer now.",
+              )}
+            </small>
+          )}
+          {q.note && <small>{q.note}</small>}
+          <QuestionGrant
+            key={q.grants?.[0]?.token ?? q.id}
+            {...{ w, q, call, notice, t, busy }}
+          />
+          {q.research && (
+            <details className="research-details">
+              <summary>
+                {t("查看全部做法与依据", "All approaches and sources")}
+              </summary>
+              {q.research.candidates?.map((r) => (
+                <p key={r.title}>
+                  {r.title} · {r.source} · {r.quote} · {r.counterevidence} ·{" "}
+                  {r.unknown}
+                </p>
+              ))}
+              {q.research.eliminated?.map((r) => (
+                <p key={r.title}>
+                  {r.title} · {r.reason}
+                </p>
+              ))}
+              {q.internet?.sources?.map((r) => (
+                <p key={r.key}>
+                  {r.title} · {r.url} · {r.excerpt}
+                </p>
+              ))}
+            </details>
+          )}
+          <div className="choices">
+            {q.options?.map((o, i) => (
+              <button
+                key={o.id}
+                disabled={busy}
+                aria-label={t("选择", "Choose ") + (o.label ?? o.title)}
+                onClick={() => answer({ optionId: o.id })}
+              >
+                <span>
+                  {String.fromCharCode(65 + i) + "　"}
+                  <strong>{o.label ?? o.title}</strong>
+                </span>
+                {o.description && <small>{o.description}</small>}
+                {o.pros?.length > 0 && (
+                  <small>
+                    {t("优点　", "Pros ")}
+                    {o.pros.join(" · ")}
+                  </small>
+                )}
+                {o.cons?.length > 0 && (
+                  <small className="cost">
+                    {t("缺点　", "Cons ")}
+                    {o.cons.join(" · ")}
+                  </small>
+                )}
+                {o.source && <small>{o.source}</small>}
+              </button>
+            ))}
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  if (isSlimPrompt) {
+    return (
+      <article className="native-request manual-request" aria-label={title}>
+        <div className="tray-title">
+          <MessageCircleQuestion />
+          <span role="heading" aria-level={3}>
+            {q.title || title}
+          </span>
+          <i />
+          <button
+            type="button"
+            className="icon-only"
+            disabled={busy}
+            aria-label={t("取消请求", "Cancel request")}
+            title={t("取消请求", "Cancel request")}
+            onClick={() => answer({ cancelled: true })}
+          >
+            <X />
+          </button>
+        </div>
+      </article>
+    );
+  }
+
+  const longDetail = typeof q.detail === "string" && q.detail.length > 160;
   return (
     <article
-      className={
-        "native-request " +
-        (permission
-          ? "approval"
-          : card
-            ? "decision-card outgoing"
-            : "manual-request")
-      }
-      aria-label={title}
+      className={"native-request " + (permission ? "approval" : "orca-question")}
+      aria-label={permission ? t("工具权限请求", "Tool permission") : title}
     >
       <div className="tray-title">
         {permission ? <ShieldQuestion /> : <MessageCircleQuestion />}
         <span role="heading" aria-level={3}>
-          {title}
+          {permission ? title : q.title || title}
         </span>
-        {card && (
-          <button disabled={busy} onClick={() => defer(true)}>
-            {t("稍后决定", "Decide later")}
+        {!permission && q.totalSteps > 1 && (
+          <span className="prompt-step">
+            {(q.step ?? 0) + 1} / {q.totalSteps}
+          </span>
+        )}
+        <i />
+        {isOrcaCard && setPromptCollapsed && (
+          <button
+            type="button"
+            className="icon-only"
+            disabled={busy}
+            aria-label={t("收起请求", "Collapse request")}
+            title={t("收起请求", "Collapse request")}
+            onClick={() => setPromptCollapsed(true)}
+          >
+            <ChevronDown />
           </button>
         )}
-        {q.recommendation && <span>{q.recommendation}</span>}
-        <i />
-        <button disabled={busy} onClick={() => answer({ cancelled: true })}>
-          {t("取消请求", "Cancel request")}
+        <button
+          type="button"
+          className="icon-only"
+          disabled={busy}
+          aria-label={t("取消请求", "Cancel request")}
+          title={t("取消请求", "Cancel request")}
+          onClick={() => answer({ cancelled: true })}
+        >
+          <X />
         </button>
       </div>
       <div className="request-content">
-        {(rpc || q.fromResult) && <strong>{q.title}</strong>}
-        {q.detail && <pre>{q.detail}</pre>}
+        {q.detail && (!longDetail || detailsOpen) && <pre>{q.detail}</pre>}
         {permission && (
           <small>
             {[q.tool, q.directory, q.risk]
@@ -575,83 +1028,90 @@ function Request({ w, question, act, busy, en, call, notice }) {
             )}
           </small>
         )}
-        {!permission && (
-          <>
-            {q.researching && (
-              <small role="status">
-                {t(
-                  "正在比较三种方案，仍可直接回复。",
-                  "Comparing approaches. You can answer now.",
-                )}
-              </small>
-            )}
-            {q.note && <small>{q.note}</small>}
-            <QuestionGrant
-              key={q.grants?.[0]?.token ?? q.id}
-              {...{ w, q, call, notice, t, busy }}
-            />
-            {q.research && (
-              <details className="research-details">
-                <summary>
-                  {t("查看全部做法与依据", "All approaches and sources")}
-                </summary>
-                {q.research.candidates?.map((r) => (
-                  <p key={r.title}>
-                    {r.title} · {r.source} · {r.quote} · {r.counterevidence} ·{" "}
-                    {r.unknown}
-                  </p>
-                ))}
-                {q.research.eliminated?.map((r) => (
-                  <p key={r.title}>
-                    {r.title} · {r.reason}
-                  </p>
-                ))}
-                {q.internet?.sources?.map((r) => (
-                  <p key={r.key}>
-                    {r.title} · {r.url} · {r.excerpt}
-                  </p>
-                ))}
-              </details>
-            )}
-          </>
-        )}
         {!permission && form ? (
           <QuestionForm {...{ q, answer, busy, t }} />
         ) : (
-          <div className={card ? "choices" : "request-options"}>
-            {q.options?.map((o, i) => (
-              <button
-                key={o.id}
-                disabled={busy}
-                aria-label={
-                  (permission ? "" : t("选择", "Choose ")) +
-                  (o.label ?? o.title)
-                }
-                onClick={() => answer({ optionId: o.id })}
-              >
-                <span>
-                  {card && String.fromCharCode(65 + i) + "　"}
-                  <strong>{o.label ?? o.title}</strong>
-                </span>
-                {o.description && <small>{o.description}</small>}
-                {!permission && o.pros?.length > 0 && (
-                  <small>
-                    {t("优点　", "Pros ")}
-                    {o.pros.join(" · ")}
-                  </small>
-                )}
-                {!permission && o.cons?.length > 0 && (
-                  <small className="cost">
-                    {t("缺点　", "Cons ")}
-                    {o.cons.join(" · ")}
-                  </small>
-                )}
-                {!permission && o.source && <small>{o.source}</small>}
-              </button>
-            ))}
+          <div
+            className={
+              permission ? "request-options" : "request-options is-question-list"
+            }
+          >
+            {q.options?.map((o, i) => {
+              const rawLabel = o.label ?? o.title;
+              if (permission) {
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    disabled={busy}
+                    aria-label={rawLabel}
+                    onClick={() => answer({ optionId: o.id })}
+                  >
+                    {rawLabel}
+                  </button>
+                );
+              }
+              const parsed = splitRecommended(rawLabel, en);
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  className="orca-question-option"
+                  disabled={busy}
+                  aria-label={t("选择", "Choose ") + rawLabel}
+                  onClick={() => answer({ optionId: o.id })}
+                >
+                  <span className="option-radio" aria-hidden="true" />
+                  <span className="option-body">
+                    <span className="option-label-row">
+                      <strong>{parsed.text}</strong>
+                      {parsed.recommended && (
+                        <span className="option-recommended">
+                          {parsed.badge}
+                        </span>
+                      )}
+                    </span>
+                    {o.description && <small>{o.description}</small>}
+                  </span>
+                  {i < 9 && (
+                    <kbd className="option-digit" aria-hidden="true">
+                      {i + 1}
+                    </kbd>
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
+      {permission && longDetail && (
+        <button
+          type="button"
+          className="approval-details-toggle"
+          aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen((v) => !v)}
+        >
+          {t("详情", "Details")}
+          <ChevronDown />
+        </button>
+      )}
+      {!permission && !form && q.allowText && setTypingCustom && (
+        <button
+          type="button"
+          className="orca-question-writein"
+          onClick={() => {
+            setTypingCustom((v) => !v);
+            requestAnimationFrame(() =>
+              document.querySelector(".composer textarea")?.focus(),
+            );
+          }}
+        >
+          <Pencil />
+          {typingCustom
+            ? t("返回选项", "Back to options")
+            : t("输入其他回答…", "Type your answer…")}
+        </button>
+      )}
     </article>
   );
 }
@@ -665,15 +1125,34 @@ export function ChatTray({
   queueEdit,
   call,
   notice,
+  steerHeadPreview = false,
+  promptCollapsed = false,
+  setPromptCollapsed,
+  typingCustom = false,
+  setTypingCustom,
 }) {
   const closed = !["waiting", "active", "paused"].includes(w.status);
   const question = activeQuestion(w);
+  const showResumeHeader =
+    canResume(w) && !(w.status === "paused" && w.dispatch === "prepared");
   return (
     <>
       {question && !question.q.manualOnly && (
         <Request
           key={question.key}
-          {...{ w, question, act, busy, en, call, notice }}
+          {...{
+            w,
+            question,
+            act,
+            busy,
+            en,
+            call,
+            notice,
+            promptCollapsed,
+            setPromptCollapsed,
+            typingCustom,
+            setTypingCustom,
+          }}
         />
       )}
       {!!w.queue?.length && (
@@ -681,37 +1160,32 @@ export function ChatTray({
           className="chat-queue"
           aria-label={en ? "Queued messages" : "排队消息"}
         >
-          <div className="tray-title">
-            <ListOrdered />
-            {w.status === "active"
-              ? en
-                ? "Queued"
-                : "排队中"
-              : en
-                ? "Unsent"
-                : "未发送"}{" "}
-            · {w.queue.length}
-            <i />
-            {canResume(w) &&
-              !(w.status === "paused" && w.dispatch === "prepared") && (
-                <button disabled={busy} onClick={() => act("resume")}>
-                  {en ? "Resume queue" : "恢复队列"}
-                </button>
-              )}
-          </div>
-          <ol>
+          {showResumeHeader && (
+            <div className="chat-queue-header">
+              <span>
+                {en ? "Paused queue" : "已暂停队列"} · {w.queue.length}
+              </span>
+              <button disabled={busy} onClick={() => act("resume")}>
+                {en ? "Resume queue" : "恢复队列"}
+              </button>
+            </div>
+          )}
+          <ol className="chat-queue-list">
             {w.queue.map((item, index) =>
               closed ? (
-                <li key={item.id}>
-                  <span>{index + 1}</span>
-                  <div className="queued-text" tabIndex={0}>
-                    {item.text}
+                <li key={item.id} className="queued-item">
+                  <ListEnd className="queued-icon" aria-hidden="true" />
+                  <div className="queued-main">
+                    <div className="queued-text" tabIndex={0}>
+                      {item.text}
+                    </div>
                   </div>
                 </li>
               ) : (
                 <QueuedItem
                   key={item.id}
                   {...{ item, index, act, en, editor, queueEdit, w }}
+                  steerPreview={steerHeadPreview && index === 0}
                   busy={busy || unconfirmed(w)}
                 />
               ),

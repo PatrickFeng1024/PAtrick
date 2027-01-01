@@ -1,6 +1,5 @@
-import AgentIcon from "./AgentIcon.jsx";
 import { memo, useEffect, useRef, useState } from "react";
-import { Check, Copy, Braces, X } from "lucide-react";
+import { ArrowUp, Braces, Check, Copy, WrapText, X } from "lucide-react";
 import { marked } from "marked";
 import { tokens } from "./Markdown.jsx";
 import { transcript } from "./transcript.mjs";
@@ -14,7 +13,7 @@ if (typeof document !== "undefined" && document.adoptedStyleSheets) {
   document.adoptedStyleSheets.push(sheet);
 }
 
-function CopyText({ value, label, en, compact }) {
+function CopyText({ value, label, en, iconOnly = false }) {
   const [result, set] = useState("");
   useEffect(() => {
     if (result) {
@@ -43,13 +42,13 @@ function CopyText({ value, label, en, compact }) {
   return (
     <button
       type="button"
-      className={compact ? "copy-paragraph" : undefined}
+      className={iconOnly ? "icon-tool" : undefined}
       title={state}
-      aria-label={compact ? state : label}
+      aria-label={label}
       onClick={copy}
     >
       {result === "ok" ? <Check /> : <Copy />}
-      {!compact && <span aria-live="polite">{state}</span>}
+      {!iconOnly && <span aria-live="polite">{state}</span>}
     </button>
   );
 }
@@ -65,9 +64,9 @@ const languages = new Map([
   ["html", "HTML"],
   ["css", "CSS"],
 ]);
-function language(info, en) {
+function codeLanguage(info) {
   const tag = info?.trim().split(/\s+/, 1)[0];
-  return tag ? (languages.get(tag.toLowerCase()) ?? tag) : en ? "Code" : "代码";
+  return tag ? (languages.get(tag.toLowerCase()) ?? tag) : "";
 }
 
 function Diff({ text }) {
@@ -88,6 +87,52 @@ function Diff({ text }) {
       {i < lines.length - 1 ? "\n" : ""}
     </span>
   ));
+}
+
+function CodeBlock({ token, en, streaming }) {
+  const [wrap, setWrap] = useState(false);
+  const lang = codeLanguage(token.lang);
+  const controls = !streaming && (
+    <div className={lang ? "code-actions" : "code-actions floating"}>
+      <button
+        type="button"
+        className="icon-tool"
+        aria-label={en ? "Toggle line wrap" : "切换自动换行"}
+        title={en ? "Toggle line wrap" : "切换自动换行"}
+        aria-pressed={wrap}
+        onClick={() => setWrap((v) => !v)}
+      >
+        <WrapText />
+      </button>
+      <CopyText
+        value={token.text}
+        label={en ? "Copy code" : "复制代码"}
+        en={en}
+        iconOnly
+      />
+    </div>
+  );
+  return (
+    <div className={"message-code " + (lang ? "has-lang" : "no-lang")}>
+      {lang ? (
+        <div className="code-head">
+          <span className="code-language">{lang}</span>
+          {controls}
+        </div>
+      ) : (
+        controls
+      )}
+      <pre data-wrap={wrap ? "true" : undefined}>
+        <code>
+          {/^(?:diff|patch)\b/i.test(token.lang ?? "") ? (
+            <Diff text={token.text} />
+          ) : (
+            token.text
+          )}
+        </code>
+      </pre>
+    </div>
+  );
 }
 
 function NativeImage({ file }) {
@@ -113,16 +158,6 @@ const Prose = memo(function Prose({ body, en, streaming }) {
     return (
       <div className="message-prose">
         {tokens(marked.lexer(body, { gfm: true, breaks: true }), {
-          paragraph: streaming
-            ? undefined
-            : (value) => (
-                <CopyText
-                  compact
-                  value={value}
-                  label={en ? "Copy paragraph" : "复制段落"}
-                  en={en}
-                />
-              ),
           link: (t, i) => (
             <span key={i} className="message-url">
               {t.type === "image" && (en ? "Image · " : "图片 · ")}
@@ -136,27 +171,7 @@ const Prose = memo(function Prose({ body, en, streaming }) {
             </span>
           ),
           code: (t, i) => (
-            <div className="message-code" key={i}>
-              <span className="code-language">{language(t.lang, en)}</span>
-              <div>
-                {!streaming && (
-                  <CopyText
-                    value={t.text}
-                    label={en ? "Copy code" : "复制代码"}
-                    en={en}
-                  />
-                )}
-              </div>
-              <pre>
-                <code>
-                  {/^(?:diff|patch)\b/i.test(t.lang ?? "") ? (
-                    <Diff text={t.text} />
-                  ) : (
-                    t.text
-                  )}
-                </code>
-              </pre>
-            </div>
+            <CodeBlock key={i} token={t} en={en} streaming={streaming} />
           ),
         })}
       </div>
@@ -205,6 +220,8 @@ function Source({ text, en, related, decision, matchReason, onClose }) {
     const close = (e) => {
       if (e.key === "Escape" && !e.isComposing) {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
         onClose();
       }
     };
@@ -299,6 +316,7 @@ export const ChatMessage = memo(function ChatMessage({
   text,
   en,
   streaming = false,
+  isLastSettled = false,
   view,
   native = false,
   incomplete = false,
@@ -306,21 +324,38 @@ export const ChatMessage = memo(function ChatMessage({
   matchReason,
 }) {
   const [raw, showRaw] = useState(false);
+  const articleRef = useRef(null);
   const { body, markdown, owner, decision, related } =
     view ?? transcript(text, by, { streaming, native });
   const self = by === "你" || owner;
   const automatic = decision?.channel === "auto" || view?.automatic;
   const outgoing = self || by === "PAtrick";
   const author = self ? (en ? "You" : "你") : by;
+  const scrollToTop = () => {
+    const el = articleRef.current;
+    const container = el?.closest(".chat-scroll");
+    if (!el || !container) return;
+    const top =
+      el.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      16;
+    container.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  };
   return (
     <article
+      ref={articleRef}
       className={[
         "chat-message",
         outgoing ? "outgoing" : "incoming",
         self ? "user" : "",
         automatic ? "automatic" : "",
         streaming ? "streaming" : "",
-      ].join(" ")}
+        isLastSettled && !outgoing ? "is-last-settled" : "",
+        raw ? "source-open" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       tabIndex={streaming ? undefined : 0}
       onPointerDownCapture={(e) => {
         delete e.currentTarget.dataset.keyboard;
@@ -350,11 +385,6 @@ export const ChatMessage = memo(function ChatMessage({
       }}
       aria-live="off"
     >
-      {!outgoing && (
-        <div className="message-author">
-          <AgentIcon agent={by} /> {author}
-        </div>
-      )}
       {by === "PAtrick" && !self && (
         <div className="message-author">
           {automatic
@@ -363,7 +393,7 @@ export const ChatMessage = memo(function ChatMessage({
               : "PAtrick 代答"
             : "PAtrick"}
           {decision && (
-            <button onClick={() => showRaw(true)}>
+            <button type="button" onClick={() => showRaw(true)}>
               {en ? "Evidence" : "依据"} ↗
             </button>
           )}
@@ -420,13 +450,6 @@ export const ChatMessage = memo(function ChatMessage({
         ) : (
           <div className="message-plain">{body}</div>
         )}
-        {streaming && (
-          <span
-            className="message-pulse"
-            role="status"
-            aria-label={en ? "Writing" : "正在输出"}
-          />
-        )}
       </div>
       {delivery && (
         <div role="status" className="message-delivery">
@@ -440,7 +463,7 @@ export const ChatMessage = memo(function ChatMessage({
       )}
       {!streaming && (
         <div className="message-tools">
-          {to && (
+          {outgoing && to && (
             <div className="message-meta">
               <strong>
                 {automatic
@@ -451,22 +474,52 @@ export const ChatMessage = memo(function ChatMessage({
               </strong>
               <span>→</span>
               {to}
-              {at != null && <time>{new Date(at).toLocaleTimeString()}</time>}
+              {at != null && (
+                <time dateTime={new Date(at).toISOString()}>
+                  {new Date(at).toLocaleTimeString()}
+                </time>
+              )}
             </div>
+          )}
+          <CopyText
+            en={en}
+            label={en ? "Copy message text" : "复制正文"}
+            value={view?.native ? text : body}
+            iconOnly
+          />
+          {!outgoing && (
+            <button
+              type="button"
+              className="icon-tool"
+              aria-label={en ? "Scroll message to top" : "滚至消息顶部"}
+              title={en ? "Scroll message to top" : "滚至消息顶部"}
+              onClick={scrollToTop}
+            >
+              <ArrowUp />
+            </button>
           )}
           <button
             type="button"
+            className="icon-tool"
+            aria-label={en ? "View original" : "查看原文"}
+            title={en ? "View original" : "查看原文"}
             aria-expanded={raw}
             onClick={() => showRaw(!raw)}
           >
             <Braces />
-            {en ? "View original" : "查看原文"}
           </button>
-          <CopyText
-            en={en}
-            label={en ? "Copy text" : "复制正文"}
-            value={view?.native ? text : body}
-          />
+          {!outgoing && to && (
+            <div className="message-meta">
+              <strong>{author}</strong>
+              <span>→</span>
+              {to}
+              {at != null && (
+                <time dateTime={new Date(at).toISOString()}>
+                  {new Date(at).toLocaleTimeString()}
+                </time>
+              )}
+            </div>
+          )}
         </div>
       )}
       {raw && (

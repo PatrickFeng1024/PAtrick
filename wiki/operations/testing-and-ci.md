@@ -1,8 +1,9 @@
 ---
 title: "测试矩阵、发布证据与双平台 CI"
 category: operations
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
+  - desktop/v3/test/orca-parity.test.mjs
   - desktop/v3/test/v34-adversarial-20.test.mjs
   - desktop/v3/test/v34-eval-gate-t40.test.mjs
   - desktop/v3/test/desktop-v34.mjs
@@ -118,6 +119,8 @@ tags: [testing, ci, verification, vitest, github-actions]
 # 测试矩阵、发布证据与双平台 CI
 
 **V3.4 桌面端验证**　因 `AgentIcon.jsx` 使用 `Uint8Array.fromBase64`，`desktop/v3/package.json` 的 `test` 与 `test:acceptance` 统一以 `ELECTRON_RUN_AS_NODE=1 electron --test --test-concurrency=4 --test-timeout=45000` 运行。新增 T39 对抗与隐私回归 [`v34-adversarial-20.test.mjs`](../../desktop/v3/test/v34-adversarial-20.test.mjs)、T40 四项门禁 [`v34-eval-gate-t40.test.mjs`](../../desktop/v3/test/v34-eval-gate-t40.test.mjs) 与 Playwright E2E [`desktop-v34.mjs`](../../desktop/v3/test/desktop-v34.mjs)。
+
+**Orca 对话与输入框对齐验证**　新增 [`orca-parity.test.mjs`](../../desktop/v3/test/orca-parity.test.mjs)（Chromium 内存束验证暗/亮表面色、短气泡自适应、单色发送按钮、最新消息操作条常显、代码换行切换、工具折叠、`MessageRail`、圆形回到底部、三段折叠、`Meta`/`Control` 预览与 `Cmd/Ctrl+Shift+Enter` 插队、`QuestionCard` 快捷键与折叠条），并同步更新 `desktop-composer.mjs`、`desktop-scenarios.mjs`、`desktop-v32-composer.mjs` 与 `chat-reading.test.mjs` 的旧样式断言。
 
 **Mac 构建复验**　已安装锁定的依赖且缓存 Electron 运行包时，断网运行桌面端的 `npm run pack:mac`。核对产物 SHA-256、挂载卷、应用签名与 `app.asar`，再对主程序运行实包验收。缺少对应架构的校验值应中止。
 

@@ -107,6 +107,8 @@ Agent 检查与更新|Agent checks and updates
 保存设置|Save settings
 首条消息预览|First message preview
 今天想完成什么？|What would you like to accomplish today?
+回到底部|Scroll to bottom
+已发消息|Your messages
 个目录|directories
 前往设置，选择允许的 Agent →|Choose allowed agents in Settings →
 移除|Remove

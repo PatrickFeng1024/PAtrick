@@ -1400,14 +1400,14 @@ try {
   const light = await page.evaluate(
     () => globalThis.matchMedia("(prefers-color-scheme: light)").matches,
   );
-  const userBlue = light ? "rgb(225, 239, 255)" : "rgb(27, 65, 109)";
+  const userBlue = light ? "rgb(240, 240, 240)" : "rgb(33, 33, 33)";
 
   async function checkMarkdown(work) {
     const last = page.locator("article.incoming").last();
     await page.mouse.move(3, 3);
     const rail = last.locator(".message-tools");
-    await rail.waitFor({ state: "hidden" });
-    assert.equal(await last.locator(".message-code button").isVisible(), false);
+    await rail.waitFor({ state: "visible" });
+    assert.equal(await last.locator(".message-code .code-head button").first().isVisible(), true);
     const height = () =>
       page.locator(".chat-scroll").evaluate((el) => el.scrollHeight);
     const beforeHeight = await height();
@@ -1418,7 +1418,7 @@ try {
     assert.match(await rail.locator("time").innerText(), /\d+:\d+/);
     assert.equal(beforeHeight, await height());
     await page.mouse.move(3, 3);
-    await rail.waitFor({ state: "hidden" });
+    await rail.waitFor({ state: "visible" });
     await page.keyboard.press("Tab");
     await last.focus();
     await rail.waitFor();
@@ -1456,6 +1456,13 @@ try {
         await last.getByRole("button", { name, exact: true }).click();
         assert.equal(await page.evaluate(() => globalThis.copied), expected);
       };
+      const wrapBtn = last.getByRole("button", {
+        name: "切换自动换行",
+        exact: true,
+      });
+      assert.equal(await wrapBtn.getAttribute("aria-pressed"), "false");
+      await wrapBtn.click();
+      assert.equal(await wrapBtn.getAttribute("aria-pressed"), "true");
       await copy("复制代码", "const size = 25;");
       // Scrolling to the code block or another foreground window can end
       // the previous hover. Re-enter the message for its separate action.
@@ -1479,7 +1486,13 @@ try {
     }
     await last.locator(".message-prose").waitFor();
     await page.mouse.move(3, 3);
-    await rail.waitFor({ state: "hidden" });
+    const earlierIncoming = page.locator("article.incoming");
+    if ((await earlierIncoming.count()) > 1) {
+      await earlierIncoming
+        .first()
+        .locator(".message-tools")
+        .waitFor({ state: "hidden" });
+    }
   }
   // Exercise rich messages independently as well, so an unrelated failure in
   // judgment or tool approval cannot hide a renderer regression.

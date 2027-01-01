@@ -1,25 +1,28 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowUp,
   Check,
   ChevronDown,
-  FileText,
+  CornerDownRight,
   Ellipsis,
-  Hand,
-  Search,
   FilePenLine,
-  ShieldAlert,
+  FileText,
+  Folder,
   GitBranch,
-  RotateCcw,
+  Hand,
   LoaderCircle,
-  ShieldCheck,
   Mic,
   Plus,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
   Square,
   X,
-  AudioLines,
 } from "lucide-react";
 import AgentIcon from "./AgentIcon.jsx";
+import { promptReplacesComposer } from "./ChatActivity.jsx";
 import {
   activeQuestion,
   canLinkReply,
@@ -34,15 +37,17 @@ import "./composer.css";
 
 function Meter({ usage }) {
   const ratio = usage ? Math.min(1, usage.used / usage.limit) : 0;
+  const critical = ratio >= 0.9;
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" strokeWidth="2">
-      <circle cx="8" cy="8" r="7" stroke="currentColor" opacity=".37" />
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" strokeWidth="1.8">
+      <circle cx="8" cy="8" r="6.5" stroke="currentColor" opacity=".28" />
       {usage && (
         <circle
           cx="8"
           cy="8"
-          r="7"
-          stroke={ratio > 0.9 ? "#ffbe71" : "currentColor"}
+          r="6.5"
+          stroke={critical ? "var(--chat-destructive)" : "currentColor"}
+          strokeLinecap="round"
           pathLength="1"
           strokeDasharray={ratio + " 1"}
           transform="rotate(-90 8 8)"
@@ -308,26 +313,28 @@ const permissionInfo = {
   ],
 };
 
-// Measure the actual controls, including translated labels and font changes.
-// Folded buttons stay measurable but leave both layout and keyboard order.
+// 3-stage toolbar collapse matching Orca:
+// 1) Full labels -> 2) data-compact (hide [data-composer-label] text) -> 3) priority overflow to Ellipsis -> terminal wrap fallback.
 function useToolbar(toolbar, popup, recording, label) {
-  const [folded, set] = useState([]);
+  const [layout, set] = useState({ compact: false, terminal: false, folded: [] });
   useLayoutEffect(() => {
     const bar = toolbar.current;
-    const buttons = [...bar.querySelectorAll("[data-key]")];
-    const observer = new ResizeObserver(measure);
+    if (!bar) return;
+    let disposed = false;
     function measure() {
+      if (disposed) return;
+      const buttons = [...bar.querySelectorAll("[data-key]")];
       const gap = (el) => parseFloat(getComputedStyle(el).columnGap) || 0;
       const width = (b) =>
         b.offsetWidth + (parseFloat(getComputedStyle(b).marginLeft) || 0);
-      const hidden = [];
       const pinned = (b) =>
         b.dataset.key === popup ||
         b === document.activeElement ||
-        (b.dataset.key === "mic" && recording);
+        (b.dataset.key === "mic" && recording) ||
+        b.dataset.key === "mic-cancel";
       const more = buttons.find((b) => b.dataset.key === "more");
-      function total() {
-        return [...bar.children].reduce((sum, side) => {
+      const total = (hidden) =>
+        [...bar.children].reduce((sum, side) => {
           const shown = buttons.filter(
             (b) =>
               b.parentElement === side &&
@@ -340,25 +347,51 @@ function useToolbar(toolbar, popup, recording, label) {
             Math.max(0, shown.length - 1) * gap(side)
           );
         }, gap(bar));
+      const available = bar.clientWidth;
+      const prevCompact = bar.getAttribute("data-compact");
+      // Stage 1: try full labels.
+      bar.removeAttribute("data-compact");
+      let compact = false;
+      let terminal = false;
+      const hidden = [];
+      if (total(hidden) > available) {
+        // Stage 2: compact labels first before folding any control.
+        compact = true;
+        bar.setAttribute("data-compact", "true");
+        // Stage 3: fold controls in Orca priority order.
+        for (const key of ["usage", "mic", "mode", "access", "attach"]) {
+          if (total(hidden) <= available) break;
+          const b = buttons.find((el) => el.dataset.key === key);
+          if (b && !pinned(b)) hidden.push(key);
+        }
+        if (total(hidden) > available) terminal = true;
       }
-      for (const key of ["usage", "mic", "mode", "access", "attach"]) {
-        if (total() <= bar.clientWidth) break;
-        const b = buttons.find((b) => b.dataset.key === key);
-        if (b && !pinned(b)) hidden.push(key);
-      }
-      set((old) => (old.join() === hidden.join() ? old : hidden));
+      if (prevCompact === null) bar.removeAttribute("data-compact");
+      else bar.setAttribute("data-compact", prevCompact);
+      const sig = `${compact}:${terminal}:${hidden.join()}`;
+      set((old) =>
+        `${old.compact}:${old.terminal}:${old.folded.join()}` === sig
+          ? old
+          : { compact, terminal, folded: hidden },
+      );
     }
-    [bar, ...buttons].forEach((b) => observer.observe(b));
+    const resize = new ResizeObserver(measure);
+    resize.observe(bar);
+    [...bar.querySelectorAll("[data-key]")].forEach((b) => resize.observe(b));
+    const mutate = new MutationObserver(measure);
+    mutate.observe(bar, { childList: true, subtree: true, characterData: true });
     bar.addEventListener("focusin", measure);
     bar.addEventListener("focusout", measure);
     measure();
     return () => {
-      observer.disconnect();
+      disposed = true;
+      resize.disconnect();
+      mutate.disconnect();
       bar.removeEventListener("focusin", measure);
       bar.removeEventListener("focusout", measure);
     };
   }, [popup, recording, label]);
-  return folded;
+  return layout;
 }
 
 function usePopover(root, popup, open, restore) {
@@ -467,13 +500,18 @@ export default function Composer({
   draftId,
   draftRev,
   pendingChoice,
+  promptCollapsed = false,
+  typingCustom = false,
+  setSteerHeadPreview,
 }) {
   const en = state.settings.language === "en",
     t = (zh, english) => (en ? english : zh);
   const { manual, model, attachments, permission } = choice;
   const [popup, open] = useState(""),
     [recording, record] = useState(""),
-    [picking, choose] = useState(false);
+    [picking, choose] = useState(false),
+    [copiedRoot, setCopiedRoot] = useState(""),
+    [chord, setChord] = useState("up");
   const [suggestion, suggest] = useState(""),
     [cursor, move] = useState(0);
   const root = useRef(),
@@ -484,7 +522,14 @@ export default function Composer({
     gesture = useRef(),
     hover = useRef(),
     picker = useRef(),
+    chordPhase = useRef("up"),
+    chordTimer = useRef(),
     previous = useRef("");
+  const replacesComposer = promptReplacesComposer(
+    w,
+    promptCollapsed,
+    typingCustom,
+  );
   const first = w.status === "draft";
   const current = activeQuestion(w);
   // This link lives only for the mounted composer. Navigation keeps the draft.
@@ -574,13 +619,106 @@ export default function Composer({
     permissionInfo[permission] ?? permissionInfo.confirm;
   const scope = t(zh, english);
   const modes = caps.modes ?? [];
-  const overflow = useToolbar(
+  const {
+    compact: toolbarCompact,
+    terminal: toolbarTerminal,
+    folded: overflow,
+  } = useToolbar(
     toolbar,
     popup,
     !!recording,
     [modelName, scope, percentage, modes.length].join(),
   );
   const folded = (key) => overflow.includes(key);
+  const isMac = /mac|darwin/i.test(
+    state.caps?.platform ??
+      (typeof navigator !== "undefined" ? navigator.platform : ""),
+  );
+  const chordKey = isMac ? "Meta" : "Control";
+  const canSteerDraft =
+    w.status === "active" &&
+    !!text.trim() &&
+    action.alternate === "steer" &&
+    !action.disabled;
+  const canSteerHead =
+    w.status === "active" &&
+    !text.trim() &&
+    !!w.queue?.length &&
+    w.nativeVersion >= 2 &&
+    !activeQuestion(w) &&
+    !action.disabled;
+  const chordEnabled =
+    !popup &&
+    !replacesComposer &&
+    state.settings.sendShortcut !== "mod-enter" &&
+    (canSteerDraft || canSteerHead);
+  useEffect(() => {
+    const release = () => {
+      clearTimeout(chordTimer.current);
+      if (chordPhase.current !== "up") {
+        chordPhase.current = "up";
+        setChord("up");
+      }
+    };
+    if (!chordEnabled) {
+      release();
+      return;
+    }
+    const el = field.current;
+    if (!el) return;
+    const onKeyDown = (e) => {
+      if (e.key !== chordKey) {
+        release();
+        return;
+      }
+      const otherChord =
+        e.altKey || e.shiftKey || (isMac ? e.ctrlKey : e.metaKey);
+      if (e.isComposing || otherChord) {
+        release();
+      } else if (!e.repeat && chordPhase.current === "up") {
+        chordPhase.current = "down";
+        setChord("down");
+        chordTimer.current = setTimeout(() => {
+          const next = document.hasFocus() ? "held" : "up";
+          chordPhase.current = next;
+          setChord(next);
+        }, 150);
+      }
+    };
+    const onKeyUp = (e) => {
+      if (e.key === chordKey) release();
+    };
+    const onHidden = () => {
+      if (document.hidden) release();
+    };
+    el.addEventListener("keydown", onKeyDown);
+    el.addEventListener("keyup", onKeyUp);
+    el.addEventListener("focusout", release);
+    el.addEventListener("compositionstart", release);
+    window.addEventListener("blur", release);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      el.removeEventListener("keydown", onKeyDown);
+      el.removeEventListener("keyup", onKeyUp);
+      el.removeEventListener("focusout", release);
+      el.removeEventListener("compositionstart", release);
+      window.removeEventListener("blur", release);
+      document.removeEventListener("visibilitychange", onHidden);
+      release();
+    };
+  }, [chordEnabled, chordKey, isMac]);
+  const chordPreview =
+    chord !== "held" || !chordEnabled
+      ? null
+      : canSteerDraft
+        ? "steer"
+        : canSteerHead
+          ? "steer-queued"
+          : null;
+  useEffect(() => {
+    setSteerHeadPreview?.(chordPreview === "steer-queued");
+    return () => setSteerHeadPreview?.(false);
+  }, [chordPreview, setSteerHeadPreview]);
   const capture = (el = field.current) => {
     if (!el || editor.snapshot().draftId !== draftId) return;
     editor.select({
@@ -1024,31 +1162,6 @@ export default function Composer({
             : "";
   return (
     <>
-      {canLink && !reply && (
-        <div className="turn-state">
-          <span>
-            <span role="status">
-              {t("等你回答", "Waiting for your answer")}
-            </span>
-            {" · "}
-            <button
-              disabled={locked}
-              onClick={() => {
-                link({ key: current.key, grantRev: flags.grantRev });
-                close();
-              }}
-            >
-              {t("回复此题", "Reply to this question")}
-            </button>
-          </span>
-        </div>
-      )}
-      {reply && (
-        <div className="next-choice" role="status">
-          <span>{t("正在回复此题", "Replying to this question")}</span>
-          <button onClick={unlink}>{t("取消关联", "Unlink")}</button>
-        </div>
-      )}
       {switching && (
         <div className="next-choice" role="status">
           <AgentIcon agent={config.manual} />
@@ -1076,29 +1189,38 @@ export default function Composer({
           )}
         </div>
       )}
-      {(problem ||
-        (action.canStop && action.mode !== "stop") ||
-        action.alternate) && (
-        <div className="dock-status" role="status">
-          {problem}
-          <i />
-          {action.alternate && (
-            <button onClick={() => submit(true)}>
-              {action.alternate === "steer"
-                ? t("补充本轮", "Add to turn")
-                : t("加入队列", "Queue message")}
-            </button>
-          )}
-          {action.canStop && action.mode !== "stop" && (
-            <button onClick={interrupt}>
-              <Square />
-              {t("停止执行", "Stop turn")}
-            </button>
-          )}
+      {problem && (
+        <div className="chat-notice" role="status">
+          <AlertCircle className="notice-icon" aria-hidden="true" />
+          <span className="notice-text">{problem}</span>
+        </div>
+      )}
+      {suggestion && (
+        <div className="dock-transcript-hint" role="status">
+          <button
+            type="button"
+            onClick={() =>
+              insert(
+                suggestion,
+                field.current.selectionStart,
+                field.current.selectionEnd,
+              )
+            }
+          >
+            {t("插入识别结果", "Insert transcript")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("关闭", "Close")}
+            onClick={() => suggest("")}
+          >
+            <X />
+          </button>
         </div>
       )}
       <div
         className="composer"
+        data-dock-hidden={replacesComposer ? "true" : undefined}
         ref={root}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes("Files")) e.preventDefault();
@@ -1114,10 +1236,14 @@ export default function Composer({
             {attachments.map((file, i) => (
               <div
                 key={file.ref ?? i}
-                className="dock-chip"
+                className={
+                  "dock-chip " + (file.mimeType ? "is-image" : "is-file")
+                }
                 data-failed={!!file.error}
               >
                 <button
+                  type="button"
+                  className="dock-chip-preview"
                   data-key={"file-" + i}
                   aria-label={file.name}
                   title={file.error || file.name}
@@ -1131,10 +1257,12 @@ export default function Composer({
                   ) : (
                     <FileText />
                   )}
-                  <span>{file.name}</span>
+                  <span className="dock-chip-label">{file.name}</span>
                 </button>
                 {file.error && (
                   <button
+                    type="button"
+                    className="dock-chip-retry"
                     disabled={locked}
                     aria-label={t("重试 ", "Retry ") + file.name}
                     onClick={() => attach(null, i)}
@@ -1143,6 +1271,8 @@ export default function Composer({
                   </button>
                 )}
                 <button
+                  type="button"
+                  className="dock-chip-remove"
                   disabled={locked}
                   aria-label={t("移除 ", "Remove ") + file.name}
                   onClick={() => {
@@ -1226,7 +1356,16 @@ export default function Composer({
               e.preventDefault();
               return;
             }
-            if (shortcut(event, state.settings.sendShortcut)) {
+            if (
+              (isMac ? event.metaKey : event.ctrlKey) &&
+              event.shiftKey &&
+              !event.altKey &&
+              !(isMac ? event.ctrlKey : event.metaKey) &&
+              canSteerHead
+            ) {
+              e.preventDefault();
+              void act("sendNow", { queueId: w.queue[0].id });
+            } else if (shortcut(event, state.settings.sendShortcut)) {
               e.preventDefault();
               submit();
             } else if (
@@ -1263,54 +1402,34 @@ export default function Composer({
             ))}
           </section>
         )}
-        {recording && (
-          <div className="dock-speaking" role="status">
-            <AudioLines />
-            {recording === "finishing"
-              ? t("正在转写…", "Transcribing…")
-              : t(
-                  "正在听写 · 再点一次结束",
-                  "Listening · click again to finish",
-                )}
-            <button onClick={cancelDictation}>
-              {t("取消听写", "Cancel dictation")}
-            </button>
-          </div>
-        )}
-        {suggestion && (
-          <div className="dock-speaking">
-            <button
-              onClick={() =>
-                insert(
-                  suggestion,
-                  field.current.selectionStart,
-                  field.current.selectionEnd,
-                )
-              }
-            >
-              {t("插入识别结果", "Insert transcript")}
-            </button>
-            <button onClick={() => suggest("")}>
-              <X />
-            </button>
-          </div>
-        )}
-        <div className="dock-row" ref={toolbar}>
+        <div
+          className="dock-row"
+          ref={toolbar}
+          data-compact={toolbarCompact ? "true" : undefined}
+          data-terminal={toolbarTerminal ? "true" : undefined}
+        >
           <div className="dock-left">
             {trigger("attach", <Plus />, { disabled: cannotAttach })}
             {trigger(
               "access",
               <>
                 <Icon />
-                <span>{scope}</span>
+                <span data-composer-label="true">{scope}</span>
                 <ChevronDown />
               </>,
-              { className: "dock-picker access-trigger" },
+              {
+                className: "dock-picker access-trigger",
+                "data-full-access": permission === "fullAccess" || undefined,
+              },
             )}
             {!!modes.length &&
-              trigger("mode", <span>{choice.mode || labels.mode}</span>, {
-                className: "dock-picker",
-              })}
+              trigger(
+                "mode",
+                <span data-composer-label="true">
+                  {choice.mode || labels.mode}
+                </span>,
+                { className: "dock-picker" },
+              )}
             {trigger("more", <Ellipsis />)}
           </div>
           <div className="dock-right">
@@ -1325,10 +1444,23 @@ export default function Composer({
             )}
             {usage &&
               trigger("usage", <Meter usage={usage} />, {
+                className: "usage-trigger",
                 onMouseEnter: () => hoverUsage(true),
                 onMouseLeave: () => hoverUsage(false),
                 onMouseDown: (e) => e.preventDefault(),
               })}
+            {recording && (
+              <button
+                type="button"
+                data-key="mic-cancel"
+                className="mic-cancel"
+                aria-label={t("取消听写", "Cancel dictation")}
+                title={t("取消听写", "Cancel dictation")}
+                onClick={cancelDictation}
+              >
+                <X />
+              </button>
+            )}
             {trigger(
               "mic",
               recording ? <Square fill="currentColor" /> : <Mic />,
@@ -1367,12 +1499,25 @@ export default function Composer({
             <button
               type="button"
               data-key="primary"
+              data-mode={chordPreview ?? action.mode}
               className={
-                "prime dock-primary" +
-                (action.mode === "stop" ? " is-running" : "")
+                "dock-primary" +
+                (!chordPreview && action.mode === "stop" ? " is-running" : "")
               }
-              aria-label={status}
-              title={status}
+              aria-label={
+                chordPreview === "steer"
+                  ? t("补充本轮", "Add to turn")
+                  : chordPreview === "steer-queued"
+                    ? t("中断并发送", "Interrupt & send")
+                    : status
+              }
+              title={
+                chordPreview === "steer"
+                  ? t("补充本轮", "Add to turn")
+                  : chordPreview === "steer-queued"
+                    ? t("中断并发送", "Interrupt & send")
+                    : status
+              }
               aria-disabled={action.disabled}
               aria-busy={busy || stopping}
               onMouseDown={(e) => e.preventDefault()}
@@ -1381,11 +1526,17 @@ export default function Composer({
                   e.preventDefault();
               }}
               onClick={(e) => {
-                if (e.detail < 2) submit();
+                if (e.detail >= 2) return;
+                if (chordPreview === "steer-queued" && w.queue?.[0])
+                  void act("sendNow", { queueId: w.queue[0].id });
+                else if (chordPreview === "steer") submit(true);
+                else submit();
               }}
             >
               {busy || stopping ? (
                 <LoaderCircle />
+              ) : chordPreview ? (
+                <CornerDownRight />
               ) : action.mode === "stop" ? (
                 <Square fill="currentColor" />
               ) : (
@@ -1521,10 +1672,21 @@ export default function Composer({
               ))}
             {popup === "usage" && usage && (
               <>
-                <strong>
-                  {t("模型上下文", "Model context")} · {percentage}
-                </strong>
-                <p>
+                <div className="usage-head">
+                  <strong>{t("上下文", "Context")}</strong>
+                  <span>{percentage}</span>
+                </div>
+                <div className="usage-bar" aria-hidden="true">
+                  <span
+                    data-critical={usage.used / usage.limit >= 0.9 || undefined}
+                    style={{
+                      width:
+                        Math.min(100, Math.round((100 * usage.used) / usage.limit)) +
+                        "%",
+                    }}
+                  />
+                </div>
+                <p className="usage-stats">
                   {w.agent} · {usage.used.toLocaleString()} /{" "}
                   {usage.limit.toLocaleString()} tokens
                 </p>
@@ -1534,9 +1696,10 @@ export default function Composer({
                   </small>
                 )}
                 {Object.entries(usage.breakdown ?? {}).map(([name, n]) => (
-                  <small key={name}>
-                    {name} · {String(n)}
-                  </small>
+                  <div className="usage-row" key={name}>
+                    <span>{name}</span>
+                    <span>{String(n)}</span>
+                  </div>
                 ))}
                 {usage.onDemand?.map((item) => (
                   <small key={nameOf(item)}>{nameOf(item)}</small>
@@ -1553,27 +1716,83 @@ export default function Composer({
         )}
       </div>
       <div className="dock-footer">
-        {hint && (
-          <span>
-            {t(
-              "暂无决策建议，需要你直接输入回复",
-              "No suggestion yet. Type your reply.",
-            )}
-          </span>
-        )}
-        <i />
-        {directories ||
-          (!!roots.length && (
-            <div className="dock-workspace">
-              <GitBranch />
-              {roots.map((path) => (
-                <span title={path} key={path}>
-                  {path.split(/[\\/]/).filter(Boolean).at(-1) || path}
-                </span>
-              ))}
-              {w.branch && <span>/ {w.branch}</span>}
-            </div>
-          ))}
+        <div className="dock-footer-left">
+          {directories ||
+            (!!roots.length && (
+              <div className="dock-workspace">
+                {roots.map((path) => {
+                  const base = path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+                  const copied = copiedRoot === path;
+                  return (
+                    <button
+                      type="button"
+                      className="dock-workspace-btn"
+                      key={path}
+                      title={path}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(path);
+                          setCopiedRoot(path);
+                          setTimeout(
+                            () =>
+                              setCopiedRoot((old) => (old === path ? "" : old)),
+                            1500,
+                          );
+                        } catch {}
+                      }}
+                    >
+                      {copied ? <Check /> : <Folder />}
+                      <span>{base}</span>
+                    </button>
+                  );
+                })}
+                {w.branch && (
+                  <span className="dock-branch">
+                    <GitBranch />
+                    {w.branch}
+                  </span>
+                )}
+              </div>
+            ))}
+        </div>
+        <div className="dock-footer-right">
+          {hint && (
+            <span>
+              {t(
+                "暂无决策建议，需要你直接输入回复",
+                "No suggestion yet. Type your reply.",
+              )}
+            </span>
+          )}
+          {canLink && !reply && (
+            <>
+              <span role="status">
+                {t("等你回答", "Waiting for your answer")}
+              </span>
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => {
+                  link({ key: current.key, grantRev: flags.grantRev });
+                  close();
+                }}
+              >
+                {t("回复此题", "Reply to this question")}
+              </button>
+            </>
+          )}
+          {reply && (
+            <>
+              <span role="status">
+                {t("正在回复此题", "Replying to this question")}
+              </span>
+              <button type="button" onClick={unlink}>
+                {t("取消关联", "Unlink")}
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </>
   );
