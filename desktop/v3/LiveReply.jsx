@@ -48,8 +48,15 @@ export default function LiveReply({
       recovering = false,
       frame;
     function commit(next) {
+      const first = !current.current?.text;
       current.current = next;
       if (native && editor) editor.partial = { generation, row: next };
+      if (first) {
+        clearTimeout(frame);
+        frame = undefined;
+        if (!selected()) set(next);
+        return;
+      }
       frame ??= setTimeout(() => {
         frame = undefined;
         if (!selected()) set(current.current);

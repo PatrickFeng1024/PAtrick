@@ -406,26 +406,30 @@ async function shot(label) {
         el.getBoundingClientRect();
       return { left, top, right, bottom, width, height };
     };
-    const controls = [
-      ...doc.querySelectorAll(".dock-row [data-key]:not([data-folded])"),
-    ].map((el) => {
-      const box = rect(el);
-      return {
-        key: el.dataset.key,
-        box,
-        hittable: el.contains(
-          doc.elementFromPoint(
-            box.left + box.width / 2,
-            box.top + box.height / 2,
-          ),
-        ),
-      };
-    });
+    const dockHidden = !!doc.querySelector('.composer[data-dock-hidden="true"]');
+    const controls = dockHidden
+      ? []
+      : [
+          ...doc.querySelectorAll(".dock-row [data-key]:not([data-folded])"),
+        ].map((el) => {
+          const box = rect(el);
+          return {
+            key: el.dataset.key,
+            box,
+            hittable: el.contains(
+              doc.elementFromPoint(
+                box.left + box.width / 2,
+                box.top + box.height / 2,
+              ),
+            ),
+          };
+        });
     const panel = doc.querySelector(".dock-pop");
     return {
       width: globalThis.innerWidth,
       height: globalThis.innerHeight,
       scrollWidth: doc.documentElement.scrollWidth,
+      dockHidden,
       controls,
       editor: rect(doc.querySelector(".composer textarea")),
       panel: panel ? rect(panel) : null,
@@ -451,11 +455,12 @@ async function shot(label) {
       : 0;
   report.screenshots.push({ name, ...geometry, editorOverlap });
   assert.equal(geometry.scrollWidth, geometry.width, name);
-  for (const key of ["models", "primary"])
-    assert.ok(
-      geometry.controls.find((c) => c.key === key)?.hittable,
-      name + " " + key,
-    );
+  if (!geometry.dockHidden)
+    for (const key of ["models", "primary"])
+      assert.ok(
+        geometry.controls.find((c) => c.key === key)?.hittable,
+        name + " " + key,
+      );
   for (const c of geometry.controls) {
     assert.ok(
       c.box.left >= 0 &&
@@ -1380,7 +1385,7 @@ async function main() {
       await region.evaluate((el) => {
         el.scrollTop = 45;
       });
-      await btn("↓ 回到底部").waitFor();
+      await btn("回到底部").waitFor();
       await streaming.evaluate((el) => {
         const selection = globalThis.getSelection();
         selection.setBaseAndExtent(el.firstChild, 0, el.firstChild, 4);
@@ -1397,7 +1402,7 @@ async function main() {
       );
       assert.equal(await region.evaluate((el) => el.scrollTop), anchor);
       await page.evaluate(() => globalThis.getSelection().removeAllRanges());
-      await btn("↓ 回到底部").click();
+      await btn("回到底部").click();
       await streaming.filter({ hasText: "最后一行" }).waitFor();
       await tick();
       assert.ok(

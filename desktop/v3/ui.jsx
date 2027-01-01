@@ -17,6 +17,8 @@ import {
   PanelLeft,
   ChevronDown,
   Activity,
+  MessageSquare,
+  ArrowDown,
 } from "lucide-react";
 import "./ui.css";
 import Brand from "./Brand.jsx";
@@ -251,7 +253,7 @@ function App() {
         </div>
       </aside>
       <main>
-        <header>
+        <header className={page === "chat" ? "chat-header" : undefined}>
           <button
             className="menu"
             aria-label="项目侧栏"
@@ -751,6 +753,14 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
   } = useEditor(editor, w);
   const [targets, pick] = useState([]);
   const [independentId, attest] = useState("");
+  const [steerHeadPreview, setSteerHeadPreview] = useState(false);
+  const [promptCollapsed, setPromptCollapsed] = useState(false);
+  const [typingCustom, setTypingCustom] = useState(false);
+  const requestId = w.request?.id;
+  useEffect(() => {
+    setPromptCollapsed(false);
+    setTypingCustom(false);
+  }, [requestId]);
   const { scroll, follow, away, latest, remember } = useReadingPosition(
     editor,
     draftMode,
@@ -777,6 +787,17 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
           )),
     [native, rows, w.pendingId],
   );
+  const lastSettledIncoming = useMemo(
+    () =>
+      w.status !== "active"
+        ? rows.findLast((m) => m.by !== "你" && !m.owner && m.by !== "PAtrick")
+        : null,
+    [rows, w.status],
+  );
+  const userTurns = useMemo(
+    () => rows.filter((m) => m.by === "你" || m.owner),
+    [rows],
+  );
   const history = earlier.length > 0 && (
     <details className="turn-history">
       <summary>已中断的对话</summary>
@@ -796,11 +817,9 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
   return (
     <div className="chat">
       {draftMode ? (
-        <div className="center scroll">
-          <div className="wave">
-            {Array.from({ length: 38 }, (_, k) => (
-              <em key={k} />
-            ))}
+        <div className="center scroll chat-empty">
+          <div className="chat-empty-badge" aria-hidden="true">
+            {w.agent ? <AgentIcon agent={w.agent} size={22} decorative /> : <MessageSquare />}
           </div>
           <h1>今天想完成什么？</h1>
           <small>
@@ -835,6 +854,7 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
                 at={m.at}
                 text={m.text}
                 view={m}
+                isLastSettled={m === lastSettledIncoming}
                 matchReason={
                   m === rows.at(-1) && w.question && w.advice?.mode === "ask"
                     ? w.advice.reason
@@ -843,7 +863,9 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
                 en={state.settings.language === "en"}
               />
             ))}
-            {native && <Tools tools={w.tools} en={en} />}
+            {native && (
+              <Tools tools={w.tools} active={w.status === "active"} en={en} />
+            )}
             {(w.status === "active" ||
               (native && w.phase === "request" && w.status === "waiting")) && (
               <LiveReply
@@ -951,11 +973,23 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
           </div>
         </div>
       )}
-      {away && !draftMode && (
-        <button className="chat-latest" onClick={latest}>
-          {en ? "↓ Latest" : "↓ 回到底部"}
-        </button>
+      {!draftMode && userTurns.length >= 2 && (
+        <MessageRail items={userTurns} scroll={scroll} follow={follow} en={en} />
       )}
+      <div className="chat-latest-anchor">
+        {away && !draftMode && (
+          <button
+            type="button"
+            className="chat-latest"
+            aria-label="回到底部"
+            title="回到底部"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={latest}
+          >
+            <ArrowDown />
+          </button>
+        )}
+      </div>
       {!ended(w) && (
         <div className="chat-dock">
           {native && (
@@ -963,6 +997,11 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
               {...{ w, act, en, editor, queueEdit, call, notice }}
               busy={busy || stopping}
               attached={!!choice.attachments.length}
+              steerHeadPreview={steerHeadPreview}
+              promptCollapsed={promptCollapsed}
+              setPromptCollapsed={setPromptCollapsed}
+              typingCustom={typingCustom}
+              setTypingCustom={setTypingCustom}
             />
           )}
           {err && (
@@ -971,8 +1010,8 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
               onClick={() => notice("")}
               role="alert"
             >
-              {err}
-              <X />
+              <span className="notice-text">{err}</span>
+              <X className="notice-close" />
             </button>
           )}
           <Composer
@@ -994,6 +1033,9 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
               choice,
               update,
               stopping,
+              promptCollapsed,
+              typingCustom,
+              setSteerHeadPreview,
             }}
             roots={draftMode ? (project?.roots ?? paths) : w.roots}
             independent={
@@ -1034,6 +1076,7 @@ function Chat({ w, project, call, go, state, notice, replyDrafts, err }) {
 import { createChatEditor, unconfirmed } from "./composer-state.mjs";
 import {
   ChatTray,
+  MessageRail,
   NativeActions,
   Tools,
   deliveryLabel,

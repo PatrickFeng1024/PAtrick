@@ -1,8 +1,18 @@
 ---
 title: "V3 桌面客户端"
 category: modules
-updated: 2026-12-31
+updated: 2027-01-01
 sources:
+  - desktop/v3/test/orca-parity.test.mjs
+  - desktop/v3/composer.css
+  - desktop/v3/chat-reading.css
+  - desktop/v3/Composer.jsx
+  - desktop/v3/ChatMessage.jsx
+  - desktop/v3/ChatActivity.jsx
+  - desktop/v3/LiveReply.jsx
+  - desktop/v3/ui.jsx
+  - desktop/v3/ui.css
+  - desktop/v3/locale.mjs
   - docs/requirements/PAtrick产品设计-V3.4.md
   - docs/plans/PAtrick技术设计-V3.4.md
   - desktop/v3/v34-clean-slate.mjs
@@ -581,3 +591,10 @@ Mac 的 `hiddenInset` 窗口在侧栏顶部留 38 px 给系统按钮，其他平
 “报告不得自动外发”有明确操作对象，仅从缺省对象的拒绝检查中排除该动作。原话有拒绝处理本人消息的表述时仍保留整条输入。
 
 **3.3.14 条件诊断**　[新增验收](../../docs/plans/PAtrick-V3.3/3.3.14-条件对照与长会话.md)区分正确的例外、不同对象、短期限时和自相矛盾。测试显式替换历史源和处理端，重启后按案例标识、出处、原话、动作、版本与日志交叉核对。临时项目不连接日常资料库。
+
+**Orca 1:1 对话与输入框对齐**　`desktop/v3` 在保留 PAtrick 决策建议（`需要你决定` 卡片与 `pros`/`cons`/调研依据）、自动代答（`PAtrick 代答` + V3.4 `evaluateAutoReply` 六步门禁）及无建议手答底栏小字提示（`暂无决策建议，需要你直接输入回复`）的前提下，将聊天区和输入区细节与交互对齐 Orca：
+- **配色与几何**：中性单色暗/亮表面令牌（暗色用户气泡 `rgb(33, 33, 33)`、亮色 `rgb(240, 240, 240)`，短句自适应宽度不再最小拉伸 `386px`；单色主发送按钮与次级停止按钮，输入框恒定边框无焦点闪烁；保留侧栏 `#d6fc80` 品牌丝带 P 与决策卡暖色底）；`46rem` 对齐列、`32px` 底部滚动渐变遮罩、零高度挂载 `32px` 毛玻璃圆形回到底部按钮（不抢焦点）及多轮对话右侧 `MessageRail`（`role="toolbar"`）快速跳转刻度。
+- **消息、代码块与工具折叠**：移除常规助手消息的重复作者头及每段悬浮复制按钮；`24px` 纯图标操作条（复制、滚至顶部、查看原文）在最新已完成助手回复上常显，历史回复与用户消息仅在悬停/聚焦时显露；代码块仅在有语言标记时展示顶栏（含自动换行切换与复制按钮），无标记时悬浮操作；流式文本首帧直出并按 `60ms` 节流保持文本节点选区稳定；工具调用聚合为可展开摘要行（`ToolRun` live shimmer / settled summary），移除多余「执行中」与「已回复，可继续对话」状态栏。
+- **阻塞请求与内嵌队列**：纯原生 `permission`（`ApprovalCard`）与 `question`（`QuestionCard` 含单选圆点、`（推荐）` 徽标、`1`–`9` 数字快捷键、`PromptStrip` 折叠条、表单及「输入其他回答…」）在打开时视觉替代输入框位置，通过 `data-dock-hidden="true"` 保持 `<textarea>` DOM 节点与键盘事件不断开；排队消息内嵌贴合输入框顶部，支持展开、行内编辑/保存/取消与立即/中断发送。
+- **工具栏三段折叠、快捷键预览与底栏**：`ResizeObserver` + `MutationObserver` 实现完整标签 → `data-compact` 隐文字 → 按 `usage → mic → mode → access → attach` 优先级折入 `Ellipsis`（极窄时 `terminal` 换行）；移除 `.dock-status` 与 `.dock-speaking` 额外横条，录音中在工具栏提供紧凑取消按钮；长按 `Cmd/Ctrl` `150ms` 实时预览主按钮为 `补充本轮` 或 `中断并发送`（高亮队首），`Cmd/Ctrl+Shift+Enter` 立即插队队首；附件为 `56px` 图片缩略图 / `44px` 文件卡片配右上角外凸圆叉；用量环弹窗带进度条与分类明细；`22px` 底部工作区栏支持点击复制目录路径与分支展示。
+- 专项回归见 [`orca-parity.test.mjs`](../../desktop/v3/test/orca-parity.test.mjs)。

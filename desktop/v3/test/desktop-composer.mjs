@@ -526,7 +526,7 @@ try {
       row
         .locator(".message-body")
         .evaluate((el) => globalThis.getComputedStyle(el).backgroundColor);
-    assert.equal(await background(outgoing), "rgb(27, 65, 109)");
+    assert.equal(await background(outgoing), "rgb(33, 33, 33)");
     assert.equal(await background(incoming), "rgba(0, 0, 0, 0)");
 
     await editor.fill(hold);

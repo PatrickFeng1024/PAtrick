@@ -304,17 +304,21 @@ test("chat renders stable Markdown, inert links, language and per-block copy wit
     '<th scope="col" data-align="center"',
     '<td data-align="right">42',
     "TypeScript",
-    "复制段落",
+    "切换自动换行",
+    "滚至消息顶部",
     "复制代码",
     "查看原文",
     "复制正文",
     "<code>const a = 1;</code>",
   ])
     assert.ok(html.includes(part), part);
-  assert.doesNotMatch(html, /<(?:script|iframe|img|a|input)\b|title=demo/);
-  for (const label of ["复制段落", "复制代码", "复制正文"])
+  assert.doesNotMatch(html, /<(?:script|iframe|img|a|input)\b|title=demo|复制段落/);
+  for (const label of ["复制代码", "复制正文"])
     await buttons.find((b) => b["aria-label"] === label).onClick();
-  assert.deepEqual(copied, ["第一段 **重点**", "const a = 1;", prose]);
+  assert.deepEqual(copied, ["const a = 1;", prose]);
+  const untagged = render("~~~\nplain line\n~~~");
+  assert.doesNotMatch(untagged, /class="code-head"|class="code-language"/);
+  assert.match(untagged, /class="message-code no-lang"/);
   const growing = render("已完 **重点**\n\n~~~ts\nlet a = 1;\n\n未结束", {
     streaming: true,
   });
