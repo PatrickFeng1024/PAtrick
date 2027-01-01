@@ -716,3 +716,7 @@
 ## [2027-01-01] commit-sync | desktop/v3 对话框与输入框 1:1 对齐 Orca
 - **Commit Scope**　`desktop/v3/{composer.css,chat-reading.css,ui.css,ui.jsx,locale.mjs,ChatMessage.jsx,LiveReply.jsx,ChatActivity.jsx,Composer.jsx}`、`desktop/v3/test/{orca-parity.test.mjs,chat-reading.test.mjs,desktop-composer.mjs,desktop-scenarios.mjs,desktop-v32-composer.mjs}`。在保留 PAtrick 决策建议（`需要你决定` 卡）、自动代答（`PAtrick 代答`）及底栏无建议小字提示、以及侧栏 `#d6fc80` 品牌丝带 P 与原话逐字纯净前提下，将暗/亮令牌、短气泡自适应宽度、单色主/次按钮、最新消息操作条常显、代码块语言顶栏与自动换行切换、工具折叠、`MessageRail`、零高度圆形回到底部、阻塞请求（`ApprovalCard`/`QuestionCard`/`PromptStrip`）替代输入框槽位并保活 `<textarea>`、内嵌排队消息托盘、工具栏三段折叠、`Cmd/Ctrl` `150ms` 预览与 `Cmd/Ctrl+Shift+Enter` 插队、`56px` 附件缩略图、用量进度弹窗及可复制目录底栏全部对齐 Orca。
 - **Wiki Updates**　同步 `wiki/modules/desktop-v3.md`、`wiki/operations/testing-and-ci.md` 与 `AGENTS.md`。
+
+## [2027-01-01] commit-sync | 稳定 desktop-composer.mjs 悬停定位检查
+- **Commit Scope**　`desktop/v3/test/desktop-composer.mjs`（`original()` 将目标消息居中后再执行悬停布局检查，避免浮动的 `32px` `.chat-latest` 圆形按钮遮挡触发 Playwright 自动滚动）。
+- **Wiki Updates**　确认既有 `wiki/` 说明无需改动；9/9 实包 `APP_BIN` E2E 全部通过。

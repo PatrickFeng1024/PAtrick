@@ -468,7 +468,7 @@ try {
     const raw = page.locator(".message-source .raw-message");
     async function original(row, expected, literal = true) {
       const body = row.locator(".message-body");
-      await row.scrollIntoViewIfNeeded();
+      await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
       const before = await body.boundingBox();
       await row.hover();
       assert.deepEqual(
